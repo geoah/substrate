@@ -66,6 +66,10 @@ enum FailurePresenter {
         /// The provider's and the agent's pages in the console.
         var providerPage: String?
         var agentPage: String?
+        /// The console's settings, where the cap over every agent is.
+        var settingsPage: String?
+        /// What a moment ahead is said by; nil where no time is said.
+        var clock: SpendLimit.Clock?
         /// The app has its own sheet for this provider's key.
         var keySheet = false
         /// Why a send cannot go now, as the composer says it.
@@ -118,6 +122,15 @@ enum FailurePresenter {
         let made = present(failure, context)
         guard let details = made.details else { return made.spoken }
         return "\(made.spoken) \(details.label): \(details.text)"
+    }
+
+    /// A chat whose next run waits at a spend limit: no failure, since the
+    /// server starts that run by itself.
+    static func paused(_ limit: SpendLimit, _ c: Context, clock: SpendLimit.Clock) -> FailurePresentation {
+        let over = limit.retryAt.map { $0 <= clock.now } ?? false
+        return FailurePresentation(
+            id: "paused|\(limit.kind)|\(limit.retryAt.map { String(Int($0.timeIntervalSince1970)) } ?? "")", tone: .warn,
+            sentence: "This chat is paused.", note: limit.paused(c.agent, clock: clock), button: over ? nil : sooner(limit, c))
     }
 
     static func id(_ failure: Failure) -> String {
@@ -176,9 +189,16 @@ enum FailurePresenter {
                     tone: .warn, sentence: "Too many replies are being written at once.", note: "Try again when one finishes.",
                     button: retry(failure, c))
             case .spendCap?:
+                let again = retry(failure, c)
+                guard let limit = failure.limit, let said = limit.refused(c.agent, clock: c.clock) else {
+                    // An older server names neither the cap nor a time.
+                    return Words(
+                        tone: .bad, sentence: "Today's spending limit is reached.", button: page("Open in Console", c.agentPage) ?? again,
+                        again: again)
+                }
+                let over = if let retryAt = limit.retryAt, let clock = c.clock { retryAt <= clock.now } else { false }
                 return Words(
-                    tone: .bad, sentence: "Today's spending limit is reached.", button: page("Open in Console", c.agentPage) ?? retry(failure, c),
-                    again: retry(failure, c))
+                    tone: .warn, sentence: said.sentence, note: said.note, button: (over ? nil : sooner(limit, c)) ?? again, again: again)
             case .nothingToContinue?:
                 // No button: the reply is whole, and the transcript shows it.
                 return Words(tone: .quiet, sentence: "\(c.agent) already finished this reply.", whole: true)
@@ -485,6 +505,17 @@ enum FailurePresenter {
     private static func key(_ title: String, _ c: Context) -> FailureButton? {
         if c.keySheet, let provider = c.providerID { return FailureButton(title: title, action: .addKey(provider: provider)) }
         return page(title, c.providerPage)
+    }
+
+    /// What lets a run start at a spend limit before its time: a higher
+    /// cap, or a key of the person's own in place of the operator's. Nil
+    /// where every key is busy, which ends by itself.
+    private static func sooner(_ limit: SpendLimit, _ c: Context) -> FailureButton? {
+        switch limit.cap {
+        case .agent?: page("Change the Cap", c.agentPage)
+        case .repository?, .unreadable?: page("Change the Cap", c.settingsPage)
+        case nil: limit.kind == "concurrent" ? nil : key("Add Your Own Key", c)
+        }
     }
 
     private static func page(_ title: String, _ url: String?) -> FailureButton? {

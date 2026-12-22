@@ -15,6 +15,7 @@ import {
   isConversation,
   nextRunAhead,
   nextRunComing,
+  pausedLimit,
   parseCapDollars,
   periodTotals,
   policySentence,
@@ -372,6 +373,22 @@ describe("agent runs", () => {
     )
   })
 
+  it("reads the limit a settled chat waits at, and none once it runs", () => {
+    const paused = {
+      limitKind: "agent_cap",
+      retryAt: "2026-12-22T15:00:00Z",
+      reason: "spend cap reached",
+    }
+    const chat = { status: "overbudget", provider: "anthropic" }
+    expect(pausedLimit(rec({ ...chat, paused }))).toEqual({
+      limitKind: "agent_cap",
+      retryAt: "2026-12-22T15:00:00Z",
+      provider: "anthropic",
+    })
+    expect(pausedLimit(rec(chat))).toBeUndefined()
+    expect(pausedLimit(rec({ status: "running", paused }))).toBeUndefined()
+  })
+
   it("reads a stored allowance refusal consistently in the chat and the agent's failure groups", () => {
     const thread = rec({
       status: "error",
@@ -514,6 +531,39 @@ describe("agent runs", () => {
       { now }
     )
     expect(spend).toEqual({ usd: 0.5, complete: true, running: 1 })
+    // A thread that lasts days counts by the hour, whenever it finished, and
+    // an hour counts until its end is a day old.
+    const hours = (...entries: [string, number][]) =>
+      rec({
+        mode: "chat",
+        status: "ok",
+        finishedAt: at(0.5),
+        costUSD: 90,
+        hourlyCost: entries.map(([hour, costUSD]) => ({ hour, costUSD })),
+      })
+    const minutesPast = now + 5 * 60_000
+    expect(
+      capWindowSpend(
+        [
+          hours(
+            ["2026-10-09T10:00:00Z", 40],
+            ["2026-10-09T11:00:00Z", 8],
+            ["2026-10-09T12:00:00Z", 2],
+            ["2026-10-10T11:00:00Z", 1]
+          ),
+          // Nothing of it is left in the day.
+          hours(),
+        ],
+        { now: minutesPast }
+      ).usd
+    ).toBe(3)
+    // One from before the hours were kept counts whole, by the same rule.
+    const whole = (finishedAt: string) =>
+      capWindowSpend([rec({ mode: "chat", finishedAt, costUSD: 5 })], {
+        now: minutesPast,
+      }).usd
+    expect(whole("2026-10-09T12:01:00Z")).toBe(5)
+    expect(whole("2026-10-09T11:59:00Z")).toBe(0)
     // A read that stopped inside the window makes the figure a floor.
     const floor = capWindowSpend(
       [

@@ -125,17 +125,23 @@ struct Failure: Codable, Hashable, Sendable {
     var seen: String?
     /// Seconds the provider asked to wait, on a rate limit.
     var retryAfter: Int?
+    /// The spend cap that refused the request, where the server named it.
+    var limit: SpendLimit?
     /// When the failure happened, which `retryAfter` counts from.
     var at: Date?
     /// A send whose delivery the check could not confirm either way.
     var unconfirmed = false
 
-    init(_ attempt: Attempt, _ why: Why, said: String? = nil, seen: String? = nil, retryAfter: Int? = nil, at: Date? = nil) {
+    init(
+        _ attempt: Attempt, _ why: Why, said: String? = nil, seen: String? = nil, retryAfter: Int? = nil, limit: SpendLimit? = nil,
+        at: Date? = nil
+    ) {
         self.attempt = attempt
         self.why = why
         self.said = said
         self.seen = seen
         self.retryAfter = retryAfter
+        self.limit = limit
         self.at = at
     }
 
@@ -148,6 +154,7 @@ struct Failure: Codable, Hashable, Sendable {
             why = .http(status: error.server.status, code: error.server.code, reason: error.reason)
             said = error.server.text
             retryAfter = error.retryAfter
+            limit = error.limit
         case let error as ServerError:
             why = .http(status: error.status, code: error.code, reason: nil)
             said = error.text
@@ -279,11 +286,13 @@ extension Failure.Why {
 }
 
 /// The server's refusal of an agent stream, with what its envelope says
-/// beyond the kit's `ServerError`: the `reason` that narrows the code.
+/// beyond the kit's `ServerError`: the `reason` that narrows the code, and
+/// the spend limit behind it.
 struct ChatRefusal: Error, Sendable {
     let server: ServerError
     let reason: String?
     let retryAfter: Int?
+    var limit: SpendLimit?
 
     /// `error`, with the envelope's reason where `body` holds one.
     static func reading(_ error: any Error, body: Data, retryAfter: String?) -> any Error {
@@ -291,7 +300,8 @@ struct ChatRefusal: Error, Sendable {
         let envelope = (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["error"] as? [String: Any]
         return ChatRefusal(
             server: server, reason: envelope?["reason"] as? String,
-            retryAfter: retryAfter.flatMap { Int($0.trimmingCharacters(in: .whitespaces)) })
+            retryAfter: retryAfter.flatMap { Int($0.trimmingCharacters(in: .whitespaces)) },
+            limit: SpendLimit(envelope?["limitKind"] as? String, retryAt: envelope?["retryAt"] as? String))
     }
 }
 

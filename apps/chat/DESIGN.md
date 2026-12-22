@@ -2380,8 +2380,8 @@ that matching, to delete when no such server is left). A reply whose row
 says `cutBy` reads "The reply stopped at the model's limit." with Continue.
 A refusal before the stream opens reads by the envelope's `reason`:
 `thread_busy`, `nothing_to_continue`, `turn_cap`, `message_id_taken`
-(a standing message's own card, with Edit Message), `spend_cap` ("Today's
-spending limit is reached.", Open in Console), `provider_key_missing`
+(a standing message's own card, with Edit Message), `spend_cap` (below),
+`provider_key_missing`
 ("Anthropic has no API key yet.", Add Key: a missing key is refused before
 any thread opens, so it is never a run's cause), and today's `quota` and
 `key_refused`. Anything else says what did not happen, with why as its note:
@@ -2397,6 +2397,23 @@ wasn't saved." (Try Again, in the card), "Your change wasn't saved." (at
 the memory's or the instruction's row). No sentence names the machinery
 (a run, an error, a stream, what the server said): a test holds every
 attempt for every reason to it.
+
+**A spend cap.** A refusal that names the cap (`limitKind`, `errors`
+revision 10) says whose it is and when a run may start, in the device's own
+clock: "Moss has reached its daily spend cap. It can run again from 17:00, or
+as soon as you raise the cap." or "Your agents have reached the daily spend
+cap. They can run again from 08:00 tomorrow, or as soon as you raise the
+cap.", with Change the Cap. Once that time is over it says "It can run again
+now." with Send Again. A server that names no cap gets "Today's spending
+limit is reached." with Open in Console.
+
+A chat whose next run waits at a limit (the thread's `paused`, `agents`
+revision 21) has a card under its newest turn in place of any other: "This
+chat is paused. Moss has reached its daily spend cap. Moss goes on by itself
+around 17:00, or a few minutes after you raise the cap." The button is Change
+the Cap, or Add Your Own Key where the limit is the operator's. There is no
+Try Again, which the same limit would refuse. Stop stands beside the composer
+and ends the wait, and the list marks the chat "Paused".
 
 **The details.** The server's own words (a thread's `reason`, an envelope's
 message) are behind a Details disclosure, under "The server said". What the
@@ -2422,7 +2439,8 @@ never under the server's name.
 - Add Key opens the app's own key sheet where the provider has no key, and
   otherwise the provider's record in the console (`data/…/llm/provider/<id>`),
   as Replace Key and Add Your Own Key do. Open in Console opens the agent's
-  page (`agents/<id>`): the nearest page to a model or a spending limit.
+  page (`agents/<id>`), where its model and its cap are. Change the Cap opens
+  that page too, or the console's settings for the cap over every agent.
   Each opens in the browser, and carries the external-link mark.
 - New Chat starts one with the same assistant.
 - **A failure with no button is rare, and each says why in the

@@ -8,6 +8,7 @@ import golden from "@/lib/api/agentcauses.golden.json"
 import {
   hasUnansweredMessage,
   nextRunWords,
+  pausedOutcome,
   turnOutcome,
   unansweredOutcome,
   unreadMessageNote,
@@ -39,7 +40,7 @@ describe("turnOutcome", () => {
       const o = turnOutcome({ status, cause, provider: "anthropic" }, "Moss")
       expect(o, cause).toBeDefined()
       expect(o!.title.trim().endsWith("."), cause).toBe(true)
-      expect(o!.action.label, cause).toBeTruthy()
+      expect(o!.action?.label, cause).toBeTruthy()
       // The sentence is the console's, never a status code or a vendor's
       // error type.
       expect(o!.title, cause).not.toMatch(/\d{3}|_error|rate_limit/)
@@ -127,6 +128,43 @@ describe("turnOutcome", () => {
     expect(before.said).toBeUndefined()
     expect(turnOutcome(run, "Moss", Date.parse(retryAt))).toMatchObject({
       detail: "The daily limit has since reset.",
+      action: { kind: "continue", label: "Try again" },
+    })
+  })
+
+  it("says a refusal at one of the person's own caps with when it ends and where the cap is", () => {
+    const now = Date.parse("2026-12-22T14:20:00Z")
+    const refusal = (limitKind: string, retryAt?: string) =>
+      turnOutcome(
+        failed("allowance_spent", { limitKind, retryAt }),
+        "Moss",
+        now
+      )
+    expect(refusal("agent_cap", "2026-12-22T15:00:00Z")).toEqual({
+      tone: "warn",
+      title: "Moss has reached its daily spend cap.",
+      detail: "It can run again from 17:00, or as soon as you raise the cap.",
+      action: { kind: "agent", label: "Change the cap" },
+    })
+    expect(refusal("repository_cap", "2026-12-23T06:00:00Z")).toEqual({
+      tone: "warn",
+      title: "Your agents have reached the daily spend cap.",
+      detail:
+        "They can run again from 08:00 tomorrow, or as soon as you raise the cap.",
+      action: { kind: "settings", label: "Change the cap" },
+    })
+    expect(refusal("cap_unreadable")).toEqual({
+      tone: "warn",
+      title: "The daily spend cap can’t be read.",
+      detail: "Your agents can run again once you correct it.",
+      action: { kind: "settings", label: "Change the cap" },
+    })
+    // A cap of 0 ends with no hour.
+    expect(refusal("agent_cap")?.detail).toBe(
+      "It can run again once you raise the cap."
+    )
+    expect(refusal("agent_cap", "2026-12-22T14:00:00Z")).toMatchObject({
+      detail: "It can run again now.",
       action: { kind: "continue", label: "Try again" },
     })
   })
@@ -336,5 +374,74 @@ describe("work that goes on by itself", () => {
     expect(nextRunWords({ reason: "new_cause", openSteps: 0 }, "Moss")).toBe(
       "This run ended before the work did. Moss goes on by itself."
     )
+  })
+})
+
+describe("pausedOutcome", () => {
+  const now = Date.parse("2026-12-22T14:20:00Z")
+  const later = "2026-12-22T15:00:00Z"
+
+  it.each([
+    [
+      { limitKind: "agent_cap", retryAt: later },
+      "Moss has reached its daily spend cap. Moss goes on by itself around 17:00, or a few minutes after you raise the cap.",
+      { kind: "agent", label: "Change the cap" },
+    ],
+    [
+      { limitKind: "repository_cap" },
+      "Your agents have reached the daily spend cap. Moss goes on by itself a few minutes after you raise the cap.",
+      { kind: "settings", label: "Change the cap" },
+    ],
+    [
+      { limitKind: "cap_unreadable" },
+      "The daily spend cap can’t be read. Moss goes on by itself a few minutes after you correct it.",
+      { kind: "settings", label: "Change the cap" },
+    ],
+    [
+      { limitKind: "shared_spend", retryAt: later, provider: "anthropic" },
+      "The next run would exceed the shared daily spending limit. Moss goes on by itself around 17:00.",
+      { kind: "provider", label: "Add your own key", provider: "anthropic" },
+    ],
+    [
+      { limitKind: "repository_spend" },
+      "The next run would exceed this repository’s daily allowance. Moss goes on by itself once the limit resets.",
+      { kind: "provider", label: "Add your own key" },
+    ],
+    [
+      { limitKind: "paused" },
+      "The operator has paused use of the shared keys. Moss goes on by itself once the operator resumes access.",
+      { kind: "provider", label: "Add your own key" },
+    ],
+    [
+      { limitKind: "concurrent" },
+      "Too many requests are using the shared keys at once. Moss goes on by itself within a few minutes.",
+      undefined,
+    ],
+    [
+      { limitKind: "a_newer_one" },
+      "The server’s allowance couldn’t cover the next run. Moss goes on by itself once it can.",
+      { kind: "provider", label: "Add your own key" },
+    ],
+  ])(
+    "says why a chat waits and when it goes on: %o",
+    (limit, detail, action) => {
+      const outcome = pausedOutcome(limit, "Moss", now)
+      expect(outcome).toEqual({
+        tone: "warn",
+        title: "This chat is paused.",
+        detail,
+        ...(action && { action }),
+      })
+    }
+  )
+
+  it("promises no time that is over", () => {
+    expect(
+      pausedOutcome(
+        { limitKind: "agent_cap", retryAt: later },
+        "Moss",
+        Date.parse(later)
+      ).detail
+    ).toBe("Moss goes on by itself within a few minutes.")
   })
 })

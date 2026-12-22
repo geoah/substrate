@@ -803,7 +803,7 @@ func TestPullWatchThatLostItsAccessWaitsForThePerson(t *testing.T) {
 	if !p.loop.postJob(jobDelivery{row: notice, content: toolJSON(events[0])}) {
 		t.Fatal("a run that is going on refused the notice")
 	}
-	if ended := p.loop.recheckResolutions(p.ctx); ended != nil {
+	if ended := p.loop.recheckResolutions(); ended != nil {
 		<-ended
 	}
 	if n := len(p.fake.requestsOf("mcp")); n != asked {

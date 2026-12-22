@@ -639,7 +639,7 @@ is one strip at its top. All three are the same component.
 | `model_unavailable` | Anthropic does not offer this model to your key. | Open in Console |
 | `context_too_long` | This chat is too long for the model. | New Chat |
 | `allowance_spent` | Today's allowance is used up. It resets at midnight UTC. | Add Your Own Key |
-| `spend_cap` | Today's spending limit is reached. | Open in Console |
+| `spend_cap` | Moss has reached its daily spend cap. It can run again from 17:00, or as soon as you raise the cap. | Change the Cap |
 | `turn_limit`, `tool_call_limit`, `deadline` | Moss ran out of room before finishing. | Continue |
 | `interrupted` | The server restarted while Moss was working. | Try Again |
 | `cutBy: length` | The reply stopped at the model's limit. | Continue |

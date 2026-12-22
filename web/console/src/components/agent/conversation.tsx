@@ -92,6 +92,7 @@ import {
   allowanceFields,
   allowanceReset,
   allowanceWords,
+  isSpendCap,
   type AllowanceLimit,
 } from "@/lib/allowance"
 import {
@@ -108,6 +109,7 @@ import {
 import {
   nextRunAhead,
   nextRunComing,
+  pausedLimit,
   threadWaitLeft,
   unfinishedTurn,
   type UnfinishedTurn,
@@ -115,6 +117,7 @@ import {
 import {
   cutReplyOutcome,
   hasUnansweredMessage,
+  pausedOutcome,
   turnOutcome,
   unansweredOutcome,
   unreadMessageNote,
@@ -299,8 +302,9 @@ function failureOf(err: Error): TurnFailure | null {
     : { message: err.message, at: Date.now() }
 }
 
-/** A chat whose last turn ended before it finished: one sentence, at most
- * one note, one button, and the server's own words under Details. The words
+/** A chat whose last turn ended before it finished, or that waits at a spend
+ * limit to go on: one sentence, at most one note, at most one button, and the
+ * server's own words under Details. The words
  * and the button are chosen in `lib/turn-outcome.ts`, by the run's cause;
  * this draws them. A button that continues the thread sends no message. */
 function UnfinishedNote({
@@ -339,7 +343,7 @@ function UnfinishedNote({
           )}
         </div>
         <div className="flex flex-col items-end gap-1">
-          {action.kind === "continue" && (
+          {action?.kind === "continue" && (
             // Held, not disabled: a disabled button takes no focus, so a
             // keyboard or a screen reader would never learn why it waits.
             <Button
@@ -353,7 +357,7 @@ function UnfinishedNote({
               {action.label}
             </Button>
           )}
-          {action.kind === "provider" && (
+          {action?.kind === "provider" && (
             <Button
               size="sm"
               variant="outline"
@@ -364,7 +368,7 @@ function UnfinishedNote({
               }
             />
           )}
-          {action.kind === "agent" && agentId && (
+          {action?.kind === "agent" && agentId && (
             <Button
               size="sm"
               variant="outline"
@@ -375,7 +379,14 @@ function UnfinishedNote({
               }
             />
           )}
-          {action.kind === "new-chat" && agentId && (
+          {action?.kind === "settings" && (
+            <Button
+              size="sm"
+              variant="outline"
+              render={<Link to="/settings">{action.label}</Link>}
+            />
+          )}
+          {action?.kind === "new-chat" && agentId && (
             <Button
               size="sm"
               variant="outline"
@@ -386,7 +397,7 @@ function UnfinishedNote({
               }
             />
           )}
-          {blocked && action.kind === "continue" && (
+          {blocked && action?.kind === "continue" && (
             <span id={why} className="text-[11.5px] text-muted-foreground">
               {blocked}
             </span>
@@ -410,18 +421,36 @@ function UnfinishedNote({
 function AllowanceNote({
   limit,
   provider,
+  agentId,
+  name,
 }: {
   limit: AllowanceLimit
   provider?: string
+  agentId?: string
+  name: string
 }) {
-  const { title, detail, retry } = allowanceWords(limit, useNow(60_000))
+  const { title, detail, retry } = allowanceWords(limit, useNow(60_000), name)
   return (
     <>
       <p className="font-medium">{title}</p>
       <p>{detail}</p>
       {!retry && (
         <div>
-          {provider ? (
+          {isSpendCap(limit) ? (
+            <Button
+              size="sm"
+              variant="outline"
+              render={
+                limit.limitKind === "agent_cap" && agentId ? (
+                  <Link to="/agents/$id" params={{ id: agentId }}>
+                    Change the cap
+                  </Link>
+                ) : (
+                  <Link to="/settings">Change the cap</Link>
+                )
+              }
+            />
+          ) : provider ? (
             <AddKeyButton providerId={provider} />
           ) : (
             <Button
@@ -439,11 +468,16 @@ function AllowanceNote({
 /** What became of a send that started no turn. */
 function OutcomeNote({
   outcome,
+  agentId,
+  name,
   onDiscard,
   onSendAgain,
   blocked,
 }: {
   outcome: Unsent
+  /** The chat's agent, and its name, for a cap that refused the message. */
+  agentId?: string
+  name: string
   onDiscard: () => void
   /** Sends an unanswered message once more, under the id it was sent with. */
   onSendAgain?: () => void
@@ -464,7 +498,12 @@ function OutcomeNote({
       className="flex flex-col gap-1.5"
     >
       {allowance && (
-        <AllowanceNote limit={allowance} provider={allowance.provider} />
+        <AllowanceNote
+          limit={allowance}
+          provider={allowance.provider}
+          agentId={agentId}
+          name={name}
+        />
       )}
       <p>{lead}</p>
       {!allowance && (
@@ -1710,6 +1749,7 @@ export function Conversation({
     err: ApiError,
     model?: string
   ): Unsent["allowance"] {
+    if (isSpendCap(err)) return allowanceFields(err)
     if (err.reason !== "quota") return undefined
     const provider = model
       ? chooseRunsOn([model], sessionRunCtx).chosen?.facts?.row
@@ -2223,8 +2263,16 @@ export function Conversation({
   // A provider's wait counts down. A daily limit needs a single wake-up
   // at the reset so an open chat can offer Try again.
   const refusedLimit = goOnError && refusedAllowance(goOnError)
+  // The thread as its last run left it: nothing works on it now.
+  const settledThread =
+    current && !busy && !threadRunning && !background ? threadRecord : null
+  const waitsAt = settledThread ? pausedLimit(settledThread) : undefined
+  const paused = waitsAt && pausedOutcome(waitsAt, name, now)
   const reset = allowanceReset(
-    refusedLimit?.retryAt ?? error?.retryAt ?? threadRecord?.properties.retryAt
+    waitsAt?.retryAt ??
+      refusedLimit?.retryAt ??
+      error?.retryAt ??
+      threadRecord?.properties.retryAt
   )
   const waiting =
     (threadRecord ? threadWaitLeft(threadRecord, now) : undefined) ??
@@ -2236,8 +2284,8 @@ export function Conversation({
   // Work that goes on by itself in a run that has not started: nobody has to
   // continue it, and it can still be stopped.
   const nextRun =
-    current && threadRecord && !busy && !threadRunning && !background
-      ? nextRunAhead(threadRecord, everyRow, now)
+    settledThread && !paused
+      ? nextRunAhead(settledThread, everyRow, now)
       : undefined
   const giveUpAt = nextRun?.until
   useEffect(() => {
@@ -2255,13 +2303,8 @@ export function Conversation({
   // The thread's last turn, when it ended before it finished. Read off the
   // stored thread, so a reload says it too, and only once nothing runs.
   const unfinished =
-    current &&
-    threadRecord &&
-    !busy &&
-    !threadRunning &&
-    !background &&
-    !nextRun
-      ? unfinishedTurn(threadRecord, name, now)
+    settledThread && !nextRun
+      ? unfinishedTurn(settledThread, name, now)
       : undefined
 
   // A failure the stream reported with its cause reads the same way before
@@ -2288,15 +2331,11 @@ export function Conversation({
   // A reply the model's limit cut settles fine, so the thread says nothing:
   // its row does, and going on from it is a continue like any other.
   const cut =
-    current &&
-    threadRecord?.properties.status === "ok" &&
-    !busy &&
-    !threadRunning &&
-    !background
+    settledThread?.properties.status === "ok"
       ? (cutReplyOutcome(
           everyRow,
-          typeof threadRecord.properties.provider === "string"
-            ? threadRecord.properties.provider
+          typeof settledThread.properties.provider === "string"
+            ? settledThread.properties.provider
             : undefined
         ) ?? (voiceActive ? undefined : unansweredOutcome(everyRow, name)))
       : undefined
@@ -2304,13 +2343,14 @@ export function Conversation({
   // message unread, one sent while it ran: the note says so, and that going
   // on reads it.
   const ended =
-    refusedLimit && !busy
+    paused ??
+    (refusedLimit && !busy
       ? turnOutcome(
           { status: "error", cause: "allowance_spent", ...refusedLimit },
           name,
           now
         )
-      : (unfinished ?? reported)
+      : (unfinished ?? reported))
   const outcome =
     ended && !ended.detail && !busy && hasUnansweredMessage(everyRow)
       ? { ...ended, detail: unreadMessageNote(ended.action) }
@@ -2396,7 +2436,7 @@ export function Conversation({
       }
       canDisableSandbox={canDisableSandbox}
       agentChoosesSandbox={agentChoosesSandbox}
-      onStop={streaming || nextRun ? stop : undefined}
+      onStop={streaming || nextRun || paused ? stop : undefined}
       stopping={stopping}
       agentId={agentId}
       agents={current ? undefined : pickable}
@@ -2452,11 +2492,13 @@ export function Conversation({
         </div>
       )}
       {voiceSnap.phase === "error" &&
-        (voiceSnap.errorReason === "quota" ? (
+        (voiceSnap.errorReason === "quota" || isSpendCap(voiceSnap) ? (
           <Callout tone="warn" role="alert" className="flex flex-col gap-1.5">
             <AllowanceNote
               limit={voiceSnap}
               provider={voiceSnap.provider ?? voiceCap?.provider}
+              agentId={agentId}
+              name={name}
             />
           </Callout>
         ) : (
@@ -2473,6 +2515,8 @@ export function Conversation({
           <OutcomeNote
             key={o.id}
             outcome={o}
+            agentId={agentId}
+            name={name}
             onDiscard={() => setUnsent(unsentAt, o.id, null)}
             onSendAgain={
               o.request ? () => send(o.message, o.request) : undefined
@@ -2605,7 +2649,7 @@ export function Conversation({
                     </span>
                   </Button>
                 )}
-              {(streaming || nextRun) && (
+              {(streaming || nextRun || paused) && (
                 <Button
                   size="sm"
                   variant="outline"

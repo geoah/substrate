@@ -48,6 +48,12 @@ struct ChatThread: Hashable, Sendable, Identifiable {
     /// How many of its questions, suggestions and calls to approve wait on
     /// a person, as a server that keeps marks counts them on the row.
     var waiting: Int { max(0, record["waitingOnPerson"]?.int ?? 0) }
+    /// The spend limit its next run waits at. The server starts that run by
+    /// itself, and any write of the thread's status takes this away.
+    var paused: SpendLimit? {
+        let held = record["paused"]
+        return SpendLimit(held?["limitKind"]?.string, retryAt: held?["retryAt"]?.string)
+    }
 
     func title(opening: String?) -> String { threadTitle(subject: subject, opening: opening) }
 

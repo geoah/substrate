@@ -71,17 +71,21 @@ describe("FailingBadge", () => {
         retryAt: "2099-12-19T00:00:00Z",
       },
       { ...status("cap", "ok"), held: "Owner’s cap reached" },
+      { ...status("own", "ok"), held: "raw cap", limitKind: "agent_cap" },
       { ...status("unrelated", "ok"), callable: "other", held: "hidden" },
       { ...status("cleared", "ok"), limitKind: "concurrent" },
     ])
-    expect(screen.getAllByText("On hold")).toHaveLength(2)
+    expect(screen.getAllByText("On hold")).toHaveLength(3)
     expect(screen.getByText("waiting")).toBeTruthy()
     expect(
       screen.getByText(/shared daily request limit.*resets on/)
     ).toBeTruthy()
     expect(screen.getByText("Owner’s cap reached")).toBeTruthy()
     expect(
-      screen.queryByText(/raw message|Failing|unrelated|cleared/)
+      screen.getByText(/The agent has reached its daily spend cap/)
+    ).toBeTruthy()
+    expect(
+      screen.queryByText(/raw message|raw cap|Failing|unrelated|cleared/)
     ).toBeNull()
   })
 

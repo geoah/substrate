@@ -7,8 +7,8 @@
 import type { TriggerStatus } from "@/lib/api/types"
 import { allowanceMessage } from "@/lib/allowance"
 
-/** A hold leaves deliveries waiting. It can be an owner's cap (only
- * `held` is supplied), or one of the operator's limits. */
+/** A hold leaves deliveries waiting: at the owner's cap, for which an older
+ * server supplies only `held`, or at one of the operator's limits. */
 export function triggerHold(
   status: TriggerStatus,
   now?: number

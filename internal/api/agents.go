@@ -307,7 +307,7 @@ func (h *handler) streamAgentEvents(w http.ResponseWriter, r *http.Request,
 func errorEvent(err error) substrate.AgentEvent {
 	_, p := problemFor(err)
 	ev := substrate.AgentEvent{Kind: substrate.AgentEventError, Code: p.Code, Error: err.Error()}
-	if p.Reason == substrate.ReasonQuota {
+	if atSpendLimit(p) {
 		ev.AllowanceLimit, ev.Error = p.AllowanceLimit, p.Message
 	}
 	var failure *substrate.AgentFailure

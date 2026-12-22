@@ -455,7 +455,7 @@ func TestAFailedAgentCallAnswersByItsCause(t *testing.T) {
 		{"anything else", failedRun(substrate.CauseInternal, 0, errors.New("a fault")), 500, codeInternal, "", ""},
 		// Refusals before the run started keep their status and say which.
 		{"the person's running turns", substrate.WithReason(fmt.Errorf("%w: 4 chat turns are already running", substrate.ErrConflict), substrate.ReasonTurnCap), 409, codeConflict, substrate.ReasonTurnCap, ""},
-		{"a spend cap", substrate.WithReason(fmt.Errorf("%w: spend cap reached", substrate.ErrGuard), substrate.ReasonSpendCap), 403, codeGuard, substrate.ReasonSpendCap, ""},
+		{"a spend cap", &substrate.SpendCapError{AllowanceLimit: substrate.AllowanceLimit{LimitKind: substrate.LimitAgentCap}, Message: "spend cap reached"}, 403, codeGuard, substrate.ReasonSpendCap, ""},
 		{"a row with no key", substrate.WithReason(fmt.Errorf("%w: llm/provider row declares no apiKey", substrate.ErrValidation), substrate.ReasonProviderKeyMissing), 422, codeValidation, substrate.ReasonProviderKeyMissing, ""},
 		{"a reason outside the closed set", substrate.WithReason(fmt.Errorf("%w: no", substrate.ErrConflict), "made_up"), 409, codeConflict, "", ""},
 	} {

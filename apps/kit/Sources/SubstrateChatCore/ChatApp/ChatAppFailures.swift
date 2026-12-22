@@ -15,7 +15,7 @@ public struct ScreenFailures: Codable, Equatable, Sendable {
     /// A stream dropped and is being opened again: a state, not a failure.
     public var reconnecting = false
     /// The chat is between two runs of work that goes on by itself, and the
-    /// next one is due: a state too.
+    /// next one is due or waits at a spend limit: a state too.
     public var goesOn = false
 }
 
@@ -34,7 +34,7 @@ extension ChatThread {
 extension ChatApp {
     /// What the words of a failure in one chat need: who it is with, on
     /// which provider, and where the console keeps both.
-    func failureContext(_ state: State, agent: String?, thread: String?) -> FailurePresenter.Context {
+    func failureContext(_ state: State, agent: String?, thread: String?, clock: SpendLimit.Clock? = nil) -> FailurePresenter.Context {
         let provider = state.provider(of: agent, thread: thread)
         var context = FailurePresenter.Context()
         context.agent = agent.map(agentName) ?? "The assistant"
@@ -44,6 +44,8 @@ extension ChatApp {
         context.host = state.session.map { ServerAddress.display($0.server) } ?? "the server"
         context.providerPage = provider.flatMap { state.session?.console("data/\(Kinds.provider)/\(segment($0.id))") }
         context.agentPage = agent.flatMap { state.session?.console("agents/\(segment($0))") }
+        context.settingsPage = state.session?.console("settings")
+        context.clock = clock
         context.keySheet = provider.map(state.lacksKey) ?? false
         context.thread = thread
         return context
@@ -61,10 +63,11 @@ extension ChatApp {
     ///   stream has said since (`TurnFold`). Only a stored row says how it
     ///   was cut, or went unanswered.
     func failures(
-        _ state: State, live: ConversationLive, row: ChatThread?, all: [Turn], turns: [TurnPresentation], pace: TurnPresenter.Pace? = nil
+        _ state: State, live: ConversationLive, row: ChatThread?, all: [Turn], turns: [TurnPresentation], pace: TurnPresenter.Pace? = nil,
+        clock: SpendLimit.Clock? = nil
     ) -> ScreenFailures {
         var out = ScreenFailures(reconnecting: live.failures.reconnecting)
-        var context = failureContext(state, agent: live.agent, thread: live.thread)
+        var context = failureContext(state, agent: live.agent, thread: live.thread, clock: clock)
         context.blocked = live.blocked
         let stored = all.filter { $0.row != nil }
 
@@ -88,10 +91,10 @@ extension ChatApp {
         // The work goes on by itself, as one of the chat's last turns says:
         // there is nothing to continue while its next run is due.
         let due = live.deleted ? nil : nextRunAwaited(row, turns: all).flatMap { (pace?.now ?? .distantPast) < $0 ? $0 : nil }
-        if let due {
-            pace?.wait(until: due)
-            out.goesOn = !working
-        }
+        // Or the run waits at a spend limit, for as long as it takes.
+        let paused = live.deleted || row?.running == true ? nil : row?.paused
+        if let due, paused == nil { pace?.wait(until: due) }
+        if due != nil || paused != nil { out.goesOn = !working }
         // A message that stands unsent is the newest turn, and its card is
         // its own: sending it again is what goes on from here, so the run
         // before it offers nothing.
@@ -101,15 +104,21 @@ extension ChatApp {
             var card = FailurePresenter.present(failure, unsent, dismiss: .edit)
             if card.button?.action == .edit { card.dismiss = nil }
             out.turns[id] = card
+            pace?.wait(until: clock?.ahead(failure.limit?.retryAt))
             out.spoken = card.spoken
         } else if !live.deleted, !working || resuming, let last = turns.last, last.id != live.unsent {
             context.busy = resuming
             context.kept = all.last.map { $0.role == .assistant && !$0.content.isEmpty } ?? false
             context.unread = live.unread
-            if due != nil {
+            if let paused, let clock {
+                out.turns[last.id] = FailurePresenter.paused(paused, context, clock: clock)
+                out.spoken = out.turns[last.id]?.spoken
+                pace?.wait(until: clock.ahead(paused.retryAt))
+            } else if due != nil {
                 // Nothing failed that the next run does not take up.
             } else if let failure = Self.turnFailure(row: row, live: live.failures.turn) {
                 out.turns[last.id] = FailurePresenter.present(failure, context)
+                pace?.wait(until: clock?.ahead(failure.limit?.retryAt))
                 out.spoken = out.turns[last.id]?.spoken
             } else if let turn = all.last, turn.role == .assistant, turn.cutBy == CutBy.length.rawValue || turn.cutBy == CutBy.filter.rawValue {
                 out.turns[last.id] = FailurePresenter.present(Failure(.reply, .cut(turn.cutBy ?? "")), context)
@@ -132,6 +141,7 @@ extension ChatApp {
             context.goesOn = out.goesOn
             let dismissible = failure.attempt == .send || failure.attempt == .attach
             out.strip = FailurePresenter.present(failure, context, dismiss: dismissible ? .dismiss : nil)
+            pace?.wait(until: clock?.ahead(failure.limit?.retryAt))
         } else if let rename = state.renameFailure, rename.thread == live.thread {
             context.subject = rename.subject
             out.strip = FailurePresenter.present(rename.failure, context, dismiss: .dismissRename)

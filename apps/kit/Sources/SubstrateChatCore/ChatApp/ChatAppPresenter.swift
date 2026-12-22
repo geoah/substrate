@@ -83,6 +83,9 @@ extension ChatApp {
         var visits = 0
         /// Its "New" line is read toward, or was not reached.
         var line: State.LineSeek?
+        /// What a time in its words is said by.
+        var locale: Locale
+        var timeZone: TimeZone
     }
 
     public func present(_ input: PresenterInput<ChatApp>) -> ChatPresentation {
@@ -137,11 +140,12 @@ extension ChatApp {
                 reading: ConversationReads(
                     live: live, state: state.conversed(live.thread), newFrom: state.conversations[key]?.newFrom,
                     opensAt: state.conversations[key]?.opensAt, visits: state.conversations[key]?.visits ?? 0,
-                    line: state.conversations[key]?.line),
+                    line: state.conversations[key]?.line, locale: input.locale, timeZone: input.timeZone),
                 at: input.now
             ) {
                 let pace = TurnPresenter.Pace(now: input.now, reveals: state.paces)
-                let screen = conversation(state, key, live, pace: pace)
+                let clock = SpendLimit.Clock(now: input.now, calendar: input.calendar, locale: input.locale)
+                let screen = conversation(state, key, live, pace: pace, clock: clock)
                 return (screen, pace.due ?? .distantFuture)
             }
             conversations[key] = screen.value
@@ -359,9 +363,11 @@ extension ChatApp {
             archived: reads.archived)
     }
 
-    /// The console's pill for a chat whose last turn didn't finish.
+    /// The console's pill for a chat whose last turn didn't finish, or whose
+    /// next run waits at a spend limit.
     static func unfinished(_ thread: ChatThread) -> ThreadRow.Unfinished? {
-        unfinishedTone(status: thread.status, reason: thread.reason).map { tone in
+        if thread.paused != nil { return ThreadRow.Unfinished(tone: .warn, words: "Paused") }
+        return unfinishedTone(status: thread.status, reason: thread.reason).map { tone in
             let words =
                 switch tone {
                 case .bad: "Failed"
@@ -402,7 +408,9 @@ extension ChatApp {
 
     // MARK: A conversation
 
-    private func conversation(_ state: State, _ key: ChildKey, _ live: ConversationLive, pace: TurnPresenter.Pace) -> ConversationScreen {
+    private func conversation(
+        _ state: State, _ key: ChildKey, _ live: ConversationLive, pace: TurnPresenter.Pace, clock: SpendLimit.Clock
+    ) -> ConversationScreen {
         let row = live.thread.flatMap { state.thread($0) }
         let held = live.thread.flatMap { state.transcripts[$0] }
         let agent = state.agent(live.agent)
@@ -589,7 +597,7 @@ extension ChatApp {
         // it is found the chat stands at the top of what it holds.
         let seeks = entry?.line == .reading && at == nil && newLine == nil
         let top = seeks ? held?.turns.first.map { stands(drawn($0.id)) } : nil
-        let failures = failures(state, live: live, row: row, all: all, turns: folded, pace: pace)
+        let failures = failures(state, live: live, row: row, all: all, turns: folded, pace: pace, clock: clock)
         return ConversationScreen(
             key: key, thread: live.thread, threadPath: live.thread.map { "\(Kinds.thread)/\($0)" },
             title: row.map(state.title) ?? live.called ?? (live.thread == nil ? "New Chat" : "Chat"),

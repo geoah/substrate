@@ -25,8 +25,18 @@ private func run(_ cause: String?, status: String = "error", said: String? = nil
     Failure(.reply, .run(status: status, cause: cause), said: said, retryAfter: retryAfter, at: at)
 }
 
+/// 09:00 on 3 November, in London's words.
+private let morning = SpendLimit.Clock(
+    now: Timestamp.parse("2026-11-03T09:00:00Z")!,
+    calendar: {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }(), locale: Locale(identifier: "en_GB"))
+
 private let providerPage = FailureAction.open("https://s.example.com/data/substrate.reamde.dev/llm/provider/anthropic")
 private let agentPage = FailureAction.open("https://s.example.com/agents/substrate.reamde.dev%2Fassistant%2Fmoss")
+private let settingsPage = FailureAction.open("https://s.example.com/settings")
 
 @Suite("A failure's sentence and its one button", .timeLimit(.minutes(10)))
 struct FailureSentences {
@@ -116,6 +126,103 @@ struct FailureSentences {
         let unknown = FailurePresenter.present(Failure(.send, .http(status: 409, code: "conflict", reason: "a_new_reason"), said: "words"), context())
         #expect(unknown.sentence == "Your message wasn't sent." && unknown.note == "Your message is in the box below.")
         #expect(unknown.button?.title == "Send Again")
+    }
+
+    @Test func aSpendCapSaysWhoseItIsAndWhenARunMayStart() {
+        func strip(_ kind: String?, _ retryAt: String? = nil, clock: SpendLimit.Clock? = morning) -> FailurePresentation {
+            let failure = Failure(
+                .send, .http(status: 403, code: "guard", reason: "spend_cap"), said: "spend cap reached",
+                limit: SpendLimit(kind, retryAt: retryAt))
+            return FailurePresenter.present(
+                failure,
+                context {
+                    $0.settingsPage = "https://s.example.com/settings"
+                    $0.clock = clock
+                })
+        }
+        let change = "Change the Cap"
+        let expected: [(FailurePresentation, String, String?, String, FailureAction)] = [
+            (
+                strip("agent_cap", "2026-11-03T17:00:00Z"), "Moss has reached its daily spend cap.",
+                "It can run again from 17:00, or as soon as you raise the cap.", change, agentPage
+            ),
+            (
+                strip("repository_cap", "2026-11-04T08:00:00Z"), "Your agents have reached the daily spend cap.",
+                "They can run again from 08:00 tomorrow, or as soon as you raise the cap.", change, settingsPage
+            ),
+            (
+                strip("cap_unreadable"), "The daily spend cap can't be read.", "Your agents can run again once you correct it.", change,
+                settingsPage
+            ),
+            // A cap of 0 has no time a run may start.
+            (strip("agent_cap"), "Moss has reached its daily spend cap.", "It can run again once you raise the cap.", change, agentPage),
+            (
+                strip("agent_cap", "2026-11-03T17:00:00Z", clock: nil), "Moss has reached its daily spend cap.",
+                "It can run again once you raise the cap.", change, agentPage
+            ),
+            // The time is over: what is left to do is to send it again.
+            (strip("agent_cap", "2026-11-03T09:00:00Z"), "Moss has reached its daily spend cap.", "It can run again now.", "Send Again", .send),
+            // An older server names no limit, and a newer one may name
+            // another.
+            (strip(nil), "Today's spending limit is reached.", nil, "Open in Console", agentPage),
+            (strip("team_cap", "2026-11-03T17:00:00Z"), "Today's spending limit is reached.", nil, "Open in Console", agentPage),
+        ]
+        for (strip, sentence, note, title, action) in expected {
+            #expect(strip.sentence == sentence)
+            #expect(strip.note == note)
+            #expect(strip.button?.title == title && strip.button?.action == action, "\(note ?? sentence)")
+            #expect(strip.details?.text == "spend cap reached")
+        }
+    }
+
+    @Test func aPausedChatSaysWhyItWaitsAndWhenItGoesOn() {
+        func card(_ kind: String, _ retryAt: String? = nil) -> FailurePresentation {
+            FailurePresenter.paused(
+                SpendLimit(kind, retryAt: retryAt)!, context { $0.settingsPage = "https://s.example.com/settings" }, clock: morning)
+        }
+        let expected: [(FailurePresentation, String, FailureAction?)] = [
+            (
+                card("agent_cap", "2026-11-03T17:00:00Z"),
+                "Moss has reached its daily spend cap. Moss goes on by itself around 17:00, or a few minutes after you raise the cap.", agentPage
+            ),
+            (
+                card("repository_cap", "2026-11-04T08:00:00Z"),
+                "Your agents have reached the daily spend cap. Moss goes on by itself around 08:00 tomorrow, or a few minutes after you raise the cap.",
+                settingsPage
+            ),
+            (
+                card("agent_cap"), "Moss has reached its daily spend cap. Moss goes on by itself a few minutes after you raise the cap.", agentPage
+            ),
+            (
+                card("cap_unreadable"), "The daily spend cap can't be read. Moss goes on by itself a few minutes after you correct it.",
+                settingsPage
+            ),
+            (card("agent_cap", "2026-11-03T08:59:00Z"), "Moss goes on by itself within a few minutes.", nil),
+            (
+                card("repository_spend", "2026-11-04T00:00:00Z"), "Today's allowance is used up. Moss goes on by itself around 00:00 tomorrow.",
+                providerPage
+            ),
+            (card("shared_tokens"), "Today's allowance is used up. Moss goes on by itself once it resets.", providerPage),
+            (
+                card("concurrent"), "Too many requests are using the shared keys at once. Moss goes on by itself within a few minutes.", nil
+            ),
+            (
+                card("paused"), "The operator has paused use of the shared keys. Moss goes on by itself once the operator resumes access.",
+                providerPage
+            ),
+            (card("a_new_limit"), "The server's allowance couldn't cover the next run. Moss goes on by itself once it can.", providerPage),
+        ]
+        for (card, note, action) in expected {
+            #expect(card.sentence == "This chat is paused." && card.tone == .warn && card.resume == nil)
+            #expect(card.note == note)
+            #expect(card.button?.action == action, "\(note)")
+            #expect(card.button.map(\.external) != false)
+        }
+        #expect(card("agent_cap").button?.title == "Change the Cap" && card("paused").button?.title == "Add Your Own Key")
+    }
+
+    @Test func aMomentFurtherAheadNamesItsDay() {
+        #expect(morning.words(Timestamp.parse("2026-11-05T08:00:00Z")!) == "08:00 on Thu 5 Nov")
     }
 
     @Test func aReplyCutShortSaysHow() {
@@ -302,7 +409,12 @@ struct FailureSentences {
         let refusal = ChatRefusal.reading(ServerError(status: 403, envelope: body)!, body: body, retryAfter: " 30 ")
         let spend = Failure(.send, refusal, server: origin)
         #expect(spend.why == .http(status: 403, code: "guard", reason: "spend_cap") && spend.retryAfter == 30 && spend.said == "the cap is reached")
-        #expect(spend.refusal() == 403 && !spend.neverSent)
+        #expect(spend.refusal() == 403 && !spend.neverSent && spend.limit == nil)
+        // And, from a server that names it, the cap and when a run may start.
+        let capped = Data(
+            #"{"error":{"code":"guard","reason":"spend_cap","message":"x","limitKind":"agent_cap","retryAt":"2026-11-03T17:00:00Z"}}"#.utf8)
+        let named = Failure(.send, ChatRefusal.reading(ServerError(status: 403, envelope: capped)!, body: capped, retryAfter: nil), server: origin)
+        #expect(named.limit == SpendLimit(kind: "agent_cap", retryAt: Timestamp.parse("2026-11-03T17:00:00Z")))
         #expect(Failure(.send, .offline).neverSent && Failure(.send, .unreachable).neverSent && !Failure(.send, .timeout).neverSent)
     }
 

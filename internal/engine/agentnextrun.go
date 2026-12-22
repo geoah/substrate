@@ -342,14 +342,12 @@ func startedByItself(rows []threadRow) bool {
 }
 
 // continueWork writes the row the next run starts from, inside the
-// transaction that settles the thread, and answers when the thread settled:
-// just before the row, so that the sweep finds it where this process ends
-// before that run starts.
-func (t *txn) continueWork(threadID string, next *nextRun, cause string, held map[string]any) (settled time.Time, err error) {
-	if _, err := t.putThreadSystemRowID(threadID, next.envelope(cause), nil, held); err != nil {
-		return time.Time{}, err
-	}
-	return t.now.Add(-time.Microsecond), nil
+// transaction that settles the thread, and answers its id and when the thread
+// settled: just before the row, so that the sweep finds it where this process
+// ends before that run starts.
+func (t *txn) continueWork(threadID string, next *nextRun, cause string, held map[string]any) (id string, settled time.Time, err error) {
+	id, err = t.putThreadSystemRowID(threadID, next.envelope(cause), nil, held)
+	return id, t.now.Add(-time.Microsecond), err
 }
 
 // waitingRow is a system row a settled thread holds that no run has read.
@@ -397,33 +395,45 @@ func (ds *dataset) waitingRows(ctx context.Context, threadID string, since time.
 }
 
 // heldToWaiting is ctx with the holders of every system row the turn is the
-// first to read added to whom it is held to: first, which starts it, those
-// after first, and those written since the thread settled. Work that goes on
-// waits as one of these rows, so a job's end or a decision that starts the
-// next run in its place holds that run to the last one's persons and apps
-// too.
-func (ds *dataset) heldToWaiting(ctx context.Context, thread *erow, first string) (context.Context, error) {
-	row, err := ds.loadRowDB(ctx, eref{Kind: typeMessage, ID: first})
-	if err != nil || row == nil {
-		return ctx, err
+// first to read added to whom it is held to: those no run has read
+// (unreadSince), and first, which starts the turn, with those after it. first
+// is "" for a turn a message starts. Work that goes on waits as one of these
+// rows, so a job's end or a decision that starts the next run in its place
+// holds that run to the last one's persons and apps too. It answers the time
+// after which those rows were written.
+func (ds *dataset) heldToWaiting(ctx context.Context, thread *erow, first string) (context.Context, time.Time, error) {
+	since, settled := unreadSince(thread)
+	if first != "" {
+		row, err := ds.loadRowDB(ctx, eref{Kind: typeMessage, ID: first})
+		if err != nil {
+			return ctx, since, err
+		}
+		if row != nil {
+			if before := row.CreatedAt.Add(-time.Microsecond); !settled || before.Before(since) {
+				since = before
+			}
+		}
 	}
-	since := row.CreatedAt.Add(-time.Microsecond)
-	if settled, ok := settledAt(thread); ok && settled.Before(since) {
-		since = settled
-	}
-	rows, err := ds.waitingRows(ctx, thread.ID, since)
+	ctx, _ = withRunJoiners(ctx)
+	return ctx, since, ds.joinWaiting(ctx, thread.ID, since)
+}
+
+// joinWaiting adds the holders of the thread's system rows written after since
+// to the joiners ctx carries.
+func (ds *dataset) joinWaiting(ctx context.Context, threadID string, since time.Time) error {
+	rows, err := ds.waitingRows(ctx, threadID, since)
 	if err != nil {
-		return ctx, err
+		return err
 	}
-	ctx, joiners := withRunJoiners(ctx)
+	_, joiners := withRunJoiners(ctx)
 	for _, r := range rows {
 		persons, tokens, err := ds.storedHolders(ctx, r.held)
 		if err != nil {
-			return ctx, err
+			return err
 		}
 		joiners.add(persons, tokens...)
 	}
-	return ctx, nil
+	return nil
 }
 
 // settledAt is when the thread last settled, false for one that never has.
@@ -432,21 +442,40 @@ func settledAt(row *erow) (time.Time, bool) {
 	return at, err == nil
 }
 
+// propThreadUnread is when the system rows begin that a settled thread's last
+// run left unread, where one of them is older than the settle.
+const propThreadUnread = "unreadSince"
+
+// unreadSince is the time after which a settled thread may hold system rows no
+// run has read, false for one that has never settled.
+func unreadSince(row *erow) (time.Time, bool) {
+	at, ok := settledAt(row)
+	if from, err := time.Parse(time.RFC3339Nano, propString(row, propThreadUnread)); err == nil && (!ok || from.Before(at)) {
+		return from, true
+	}
+	return at, ok
+}
+
 // dueResolution is the row the sweep starts a run of a settled thread from,
 // "" where none is due. What a person or a job reported resumes a thread at
 // any time. Work that goes on by itself is due once the wait its provider
 // asked for is over, and for nextRunWindow, and nothing else resumes a chat
-// that something outside its work ended. A row that is held to nobody starts
-// no run (errAskAgain): it waits for the person's next message.
+// that something outside its work ended. What a limit held back is due
+// whenever the limit lets it (dueRun). A row that is held to nobody starts no
+// run (errAskAgain): it waits for the person's next message.
 func (ds *dataset) dueResolution(ctx context.Context, row *erow) (string, error) {
 	settled, ok := settledAt(row)
 	if !ok {
 		return "", nil
 	}
-	rows, err := ds.waitingRows(ctx, row.ID, settled)
+	since, _ := unreadSince(row)
+	rows, err := ds.waitingRows(ctx, row.ID, since)
 	rows = slices.DeleteFunc(rows, func(r waitingRow) bool { return r.held == nil })
 	if err != nil || len(rows) == 0 {
 		return "", err
+	}
+	if row.Props[propThreadPaused] != nil {
+		return rows[0].id, nil
 	}
 	startsWork := func(r waitingRow) bool { return r.startsWork }
 	status := propString(row, "status")
@@ -464,11 +493,14 @@ func (ds *dataset) dueResolution(ctx context.Context, row *erow) (string, error)
 
 // awaitsNextRun reports whether the thread's work goes on in a run that has
 // not settled: the row that starts it was written as the thread settled, and
-// the thread has not settled since.
+// the thread has not settled since. A paused thread awaits one too.
 func (ds *dataset) awaitsNextRun(ctx context.Context, threadID string) (bool, error) {
 	row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: threadID})
 	if err != nil || row == nil || row.DeletedAt != nil {
 		return false, err
+	}
+	if row.Props[propThreadPaused] != nil {
+		return true, nil
 	}
 	settled, ok := settledAt(row)
 	if !ok {

@@ -299,9 +299,8 @@ func TestAnOwnersBudgetRefusesARunWithTheSpendCapsReason(t *testing.T) {
 	where := "(" + vocabulary.KindLLMAgentOverride + " " + budget + ")"
 	refused := func(what string, err error) {
 		t.Helper()
-		if !errors.Is(err, errSpendHeld) || substrate.ReasonOf(err) != substrate.ReasonSpendCap || !strings.HasSuffix(err.Error(), where) {
-			t.Fatalf("%s at the owner's cap = %v (reason %q), want a guard refusal with the reason spend_cap naming %s",
-				what, err, substrate.ReasonOf(err), where)
+		if !errors.Is(err, substrate.ErrSpendCap) || !strings.HasSuffix(withoutEnd(err.Error()), where) {
+			t.Fatalf("%s at the owner's cap = %v, want the spend cap's refusal naming %s", what, err, where)
 		}
 	}
 	_, err := ds.CallAgent(ctx, spendPackage+"/open", "go")

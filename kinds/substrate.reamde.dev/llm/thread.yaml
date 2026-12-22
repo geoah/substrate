@@ -35,7 +35,9 @@ data:
   # Version 28 binds a session to its reviewed sandbox destination.
   # Version 29 marks a sandbox the agent opened itself.
   # Version 30 keeps the write limit a run was started under.
-  version: 30
+  # Version 31 keeps what each hour cost, the limit a next run waits at and
+  # since when reports are unread (decision record 0349).
+  version: 31
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -261,6 +263,49 @@ data:
       description: the estimated cost in US dollars, the provider row's rates
         applied to the uncached, cached, written and completion tallies; 0
         when unpriced
+    # Stamped by the engine on every write that raises a root thread's
+    # `costUSD` (decision record 0349). A daily spend cap adds these up, so a
+    # chat's older turns leave the cap's day while its newer ones count.
+    hourlyCost:
+      type: object
+      repeated: true
+      writer: system
+      description: what each hour added to a root thread's `costUSD`, oldest
+        first; an hour goes once it has left the day a spend cap counts
+      fields:
+        hour:
+          type: datetime
+          required: true
+          description: when the clock hour began, in UTC
+        costUSD:
+          type: float
+          required: true
+          min: 0
+          description: what the hour added, in US dollars
+    # Written by the engine where a limit refused a run that was to start by
+    # itself, and dropped with the thread's next `status` (decision record
+    # 0349).
+    paused:
+      type: object
+      writer: system
+      description: the limit the thread's next run waits at; absent on a thread
+        no limit holds
+      fields:
+        limitKind:
+          type: string
+          required: true
+          fts: false
+          description: which limit holds the run, as a refused message names
+            it
+        retryAt:
+          type: datetime
+          description: when the limit lets a run start again if nothing more
+            is spent; absent where no time ends it
+        reason:
+          type: string
+          required: true
+          fts: false
+          description: the refusal's words
     startedAt:
       type: datetime
       required: true
@@ -268,6 +313,13 @@ data:
     finishedAt:
       type: datetime
       description: when the loop settled
+    # Written by the engine as a run settles, and dropped with the thread's
+    # next `status` (decision record 0349).
+    unreadSince:
+      type: datetime
+      writer: system
+      description: when the reports begin that the last run left unread, where
+        one came while it ran; absent where each came after it settled
     leaseUntil:
       type: datetime
       description: >-

@@ -83,11 +83,11 @@ public struct ThreadRow: Codable, Hashable, Sendable, Identifiable {
         case unread
     }
 
-    /// A chat whose last turn didn't finish, so it is found from the list;
-    /// the chat itself says why.
+    /// A chat whose last turn didn't finish, or whose next run waits at a
+    /// spend limit, so it is found from the list; the chat itself says why.
     public struct Unfinished: Codable, Hashable, Sendable {
         public var tone: UnfinishedTurn.Tone
-        /// "Didn’t finish", "Stopped", "Failed".
+        /// "Didn’t finish", "Stopped", "Failed", "Paused".
         public var words: String
     }
 

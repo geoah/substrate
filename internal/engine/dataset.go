@@ -828,6 +828,9 @@ type txn struct {
 	// claimThread): the one write that makes the thread's `heldTo` the
 	// turn's (heldto.go stampHeldTo). A hand's write of the lease does not.
 	claiming bool
+	// unread is what a settle writes as its thread's `unreadSince`, zero where
+	// its run read every report (agentpause.go stampNextRun).
+	unread time.Time
 	// report is the holders of the item a report row reports, set while
 	// that row is written (agentdecision.go putThreadSystemRowID): the row
 	// carries them and never the writer's (heldto.go stampHeldTo).
@@ -945,7 +948,7 @@ func (ds *dataset) inTxOn(ctx context.Context, db *sql.DB, actor substrate.Actor
 	t := &txn{
 		ctx: ctx, ds: ds, tx: tx, wc: wc, actor: actor,
 		principal: substrate.PrincipalFrom(ctx), onBehalfOf: substrate.OnBehalfOfFrom(ctx),
-		scoped: scoped, now: nowUTC(), internal: internal,
+		scoped: scoped, internal: internal,
 		decides: substrate.DecisionFrom(ctx), actorEpoch: ds.actors.now(),
 	}
 	// The changelog lock before anything else the transaction locks: the
@@ -964,6 +967,9 @@ func (ds *dataset) inTxOn(ctx context.Context, db *sql.DB, actor substrate.Actor
 	timing.acquired = time.Now()
 	pass()
 	t.seqLocked = true
+	// The clock is read under the lock, so times follow the order of the
+	// commits: what a transaction writes is newer than all it waited for.
+	t.now = nowUTC()
 	if err := fn(t); err != nil {
 		return err
 	}

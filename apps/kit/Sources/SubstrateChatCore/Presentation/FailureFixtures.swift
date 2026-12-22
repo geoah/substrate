@@ -45,9 +45,17 @@ public enum FailureFixtures {
         context.host = "s.example.com"
         context.providerPage = "https://s.example.com/data/substrate.reamde.dev/llm/provider/anthropic"
         context.agentPage = "https://s.example.com/agents/substrate.reamde.dev%2Fassistant%2Fmoss"
+        context.settingsPage = "https://s.example.com/settings"
         context.thread = "t1"
         context.subject = "Balcony plants"
         return context
+    }
+
+    /// The cap over one agent's runs, three hours before it lets one start.
+    static func cap(now: Date) -> SpendLimit { SpendLimit(kind: SpendLimit.Cap.agent.rawValue, retryAt: now.addingTimeInterval(3 * 3600)) }
+
+    static func clock(now: Date) -> SpendLimit.Clock {
+        SpendLimit.Clock(now: now, calendar: .current, locale: Locale(identifier: "en_US"))
     }
 
     /// A run whose card leads somewhere else than to the run again
@@ -72,6 +80,7 @@ public enum FailureFixtures {
                 name: "rate-limit", place: .turn,
                 failure: FailurePresenter.present(
                     Failure(.reply, .run(status: "error", cause: "provider_rate_limited"), said: limited, retryAfter: 20, at: now), context)),
+            Fixture(name: "paused", place: .turn, failure: FailurePresenter.paused(cap(now: now), context, clock: clock(now: now))),
             Fixture(
                 name: "details-open", place: .turn,
                 failure: FailurePresenter.present(Failure(.reply, .run(status: "error", cause: nil), said: limited), context), detailsOpen: true),
@@ -131,7 +140,9 @@ public enum FailureFixtures {
                 Failure(.reply, .run(status: status, cause: cause.rawValue), retryAfter: cause == .providerRateLimited ? 20 : nil, at: now), context)
         }
         out.append(FailurePresenter.present(Failure(.send, .http(status: 422, code: "validation", reason: "provider_key_missing")), context))
-        out.append(FailurePresenter.present(Failure(.send, .http(status: 403, code: "guard", reason: "spend_cap")), context))
+        var timed = context
+        timed.clock = clock(now: now)
+        out.append(FailurePresenter.present(Failure(.send, .http(status: 403, code: "guard", reason: "spend_cap"), limit: cap(now: now)), timed))
         out.append(FailurePresenter.present(Failure(.reply, .cut("length")), context))
         out.append(FailurePresenter.present(Failure(.send, .offline), context))
         return out

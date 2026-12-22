@@ -128,6 +128,19 @@ export function shortTime(iso: string, withSeconds = false): string {
   return withSeconds ? `${hm}:${pad(d.getSeconds())}` : hm
 }
 
+/** When something at most a few days ahead happens, to end a sentence with:
+ * `10:00`, `10:00 tomorrow`, `10:00 on Dec 24`, local timezone. */
+export function timeAhead(at: number, now = Date.now()): string {
+  const when = new Date(at)
+  const clock = shortTime(when.toISOString())
+  const tomorrow = new Date(now)
+  if (when.toDateString() === tomorrow.toDateString()) return clock
+  tomorrow.setDate(tomorrow.getDate() + 1)
+  return when.toDateString() === tomorrow.toDateString()
+    ? `${clock} tomorrow`
+    : `${clock} on ${MONTHS[when.getMonth()]} ${when.getDate()}`
+}
+
 /** A stored reference — the referent's record PATH — read back as the id it
  * names, or "" when the value is not a path. A cell repeating the whole
  * `<kind>/<id>` says the column's own kind back at the reader, so the surfaces

@@ -273,6 +273,13 @@ func sentinelProblem(err error) (int, substrate.ErrorPayload) {
 			p.AllowanceLimit, p.Message = refusal.AllowanceLimit, refusal.Message
 		}
 		return http.StatusForbidden, p
+	case errors.Is(err, substrate.ErrSpendCap):
+		p := substrate.ErrorPayload{Code: codeGuard, Reason: substrate.ReasonSpendCap, Message: err.Error()}
+		var refusal *substrate.SpendCapError
+		if errors.As(err, &refusal) {
+			p.AllowanceLimit = refusal.AllowanceLimit
+		}
+		return http.StatusForbidden, p
 	case errors.Is(err, substrate.ErrGuard):
 		return http.StatusForbidden, substrate.ErrorPayload{Code: codeGuard, Message: err.Error()}
 	case errors.Is(err, substrate.ErrForbidden):
@@ -304,6 +311,13 @@ func sentinelProblem(err error) (int, substrate.ErrorPayload) {
 		}
 		return http.StatusInternalServerError, substrate.ErrorPayload{Code: codeInternal, Message: "internal error"}
 	}
+}
+
+// atSpendLimit reports a refusal by the operator's allowance or by one of the
+// person's own spend caps: the two whose limitKind and retryAt ride every
+// transport.
+func atSpendLimit(p substrate.ErrorPayload) bool {
+	return p.Reason == substrate.ReasonQuota || p.Reason == substrate.ReasonSpendCap
 }
 
 // inDoubtMessage is what a write whose commit may have landed answers in

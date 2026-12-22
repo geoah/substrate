@@ -206,7 +206,7 @@ func (l *agentLoop) jobLoop(hub *turnHub, sub bool) *agentLoop {
 	in.notAfter = time.Time{}
 	in.tally = &agentTally{effects: map[string]int{}}
 	if root := l.in.tally.spend; sub && root != nil {
-		in.tally.spend = l.ds.spend.open(root.agent, root.thread, 0)
+		in.tally.spend = l.ds.spend.open(root.agent, root.thread)
 	}
 	// A job is bounded by its function's own timeout, never by the
 	// foreground cap a turn's calls take (decision record 0200).
@@ -350,11 +350,10 @@ func (ds *dataset) endJob(bg context.Context, j *agentJob, jl *agentLoop, run *t
 			return err
 		}
 		if tally.spend != nil && (tally.cost > 0 || tally.prompt > 0 || tally.completion > 0) {
-			cost, err := t.rollJobSpend(tally.spend.thread, tally)
-			if err != nil {
+			var err error
+			if rootCost, rolled, err = t.rollJobSpend(tally.spend.thread, tally); err != nil {
 				return err
 			}
-			rootCost, rolled = cost, true
 		}
 		tool, err := t.loadRow(eref{Kind: typeMessage, ID: j.row}, false)
 		if err != nil {
@@ -369,7 +368,7 @@ func (ds *dataset) endJob(bg context.Context, j *agentJob, jl *agentLoop, run *t
 	})
 	if tally.spend != nil {
 		if err == nil && rolled {
-			ds.spend.commit(tally.spend, rootCost, false)
+			ds.spend.commit(tally.spend, rootCost)
 		}
 		ds.spend.finish(tally.spend)
 	}
@@ -385,34 +384,35 @@ func (ds *dataset) endJob(bg context.Context, j *agentJob, jl *agentLoop, run *t
 }
 
 // rollJobSpend adds a sub-agent job's tally to the root thread's counters,
-// under the row lock as a settle does, and answers the row's new cost.
-func (t *txn) rollJobSpend(thread string, tally *agentTally) (float64, error) {
+// under the row lock as a settle does, and answers the row's new cost. A
+// deleted thread takes none.
+func (t *txn) rollJobSpend(thread string, tally *agentTally) (total float64, rolled bool, err error) {
 	if err := t.lockRegistryDepShared(); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	ref := eref{Kind: typeThread, ID: thread}
 	if err := t.lockRecord(ref); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	row, err := t.loadRow(ref, true)
 	if err != nil || row == nil || row.DeletedAt != nil {
-		return 0, err
+		return 0, false, err
 	}
 	base := func(key string) int {
 		v, _ := anyFloat(row.Props[key])
 		return int(v)
 	}
-	cost, _ := anyFloat(row.Props["costUSD"])
-	cost += tally.cost
+	total, _ = anyFloat(row.Props["costUSD"])
+	total += tally.cost
 	_, err = t.patch(ref, substrate.PatchInput{Properties: map[string]any{
 		"promptTokens":     base("promptTokens") + tally.prompt,
 		"completionTokens": base("completionTokens") + tally.completion,
 		"totalTokens":      base("totalTokens") + tally.prompt + tally.completion,
 		"cacheReadTokens":  base("cacheReadTokens") + tally.cacheRead,
 		"cacheWriteTokens": base("cacheWriteTokens") + tally.cacheWrite,
-		"costUSD":          cost,
+		"costUSD":          total,
 	}})
-	return cost, err
+	return total, err == nil, err
 }
 
 // retire forgets a finished job after jobRetention.

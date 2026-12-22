@@ -1284,7 +1284,7 @@ them:
 | `aggregate` | `experimental` | [The aggregate read](#the-aggregate-read), `aggregate=` on the records route. |
 | `embeddings` | `experimental` | The semantic arm of `q=`, its one door. |
 | `units` | `experimental` | `GET /api/v1/units` and `GET /api/v1/units/convert` ([units](#units-and-conversions)). |
-| `agents` | `experimental` | The agent chat and call routes, and a thread's `events`, `stop` and `continue` ([agents](agents.md)). Since revision 6 a message sent while a chat turn runs joins it ([a message while a turn runs](agents.md#a-message-while-a-turn-runs)). Since revision 7 a chat message may name the question it answers, `repliesTo` ([a message that answers a question](agents.md#a-message-that-answers-a-question)), and a resolved question, approval and change request link whose hand resolved it ([who resolved it](agents.md#who-resolved-it)). Since revision 8 the tool events and a tool row say when the call ran, `startedAt` and `finishedAt` ([when a call ran](agents.md#when-a-call-ran)). Revision 9 adds optional [chat effort](agents.md#chat-effort). Revision 10 adds [desktop expiry and owner stop requests](agent-sandbox.md#use-an-offline-desktop) on approval records. Revision 11 adds [tool review](agents.md#tool-review) through `autonomy` on chat and the thread, plus [task history and grants](agents.md#work-across-turns). Revision 15 adds [`cutBy` on the result](agents.md#a-reply-that-was-cut-short) and the causes `output_limit` and `output_filtered` for empty cuts. Revision 17 adds owner-initiated disposal of an idle draft at `llm/task/{id}/close`. Revision 18 lets an agent [open the sandbox a request needs](agent-sandbox.md) and starts its new chats with the review its owner chose. Revision 19 lets [work longer than one run](agents.md#work-longer-than-one-run) go on by itself, with `continues` on the result and on the `error` event. |
+| `agents` | `experimental` | The agent chat and call routes, and a thread's `events`, `stop` and `continue` ([agents](agents.md)). Since revision 6 a message sent while a chat turn runs joins it ([a message while a turn runs](agents.md#a-message-while-a-turn-runs)). Since revision 7 a chat message may name the question it answers, `repliesTo` ([a message that answers a question](agents.md#a-message-that-answers-a-question)), and a resolved question, approval and change request link whose hand resolved it ([who resolved it](agents.md#who-resolved-it)). Since revision 8 the tool events and a tool row say when the call ran, `startedAt` and `finishedAt` ([when a call ran](agents.md#when-a-call-ran)). Revision 9 adds optional [chat effort](agents.md#chat-effort). Revision 10 adds [desktop expiry and owner stop requests](agent-sandbox.md#use-an-offline-desktop) on approval records. Revision 11 adds [tool review](agents.md#tool-review) through `autonomy` on chat and the thread, plus [task history and grants](agents.md#work-across-turns). Revision 15 adds [`cutBy` on the result](agents.md#a-reply-that-was-cut-short) and the causes `output_limit` and `output_filtered` for empty cuts. Revision 17 adds owner-initiated disposal of an idle draft at `llm/task/{id}/close`. Revision 18 lets an agent [open the sandbox a request needs](agent-sandbox.md) and starts its new chats with the review its owner chose. Revision 19 lets [work longer than one run](agents.md#work-longer-than-one-run) go on by itself, with `continues` on the result and on the `error` event. Revision 21 says which [spend limit a chat waits at](agents.md#a-chat-that-waits-at-a-spend-limit), `paused`, and keeps a thread's cost by the hour, `hourlyCost`. |
 | `mcp` | `experimental` | The MCP door at `/mcp` and its protected-resource metadata ([connecting an assistant](mcp.md)). Revision 5 adds optional [effort](agents.md#chat-effort) to the chat tool. Revision 6 adds `cutBy` to the chat answer and reports empty cuts as `failed`. |
 | `images` | `experimental` | The outbound image proxy `GET /api/v1/images` ([image proxy](#image-proxy)). |
 | `operatorDefaults` | `experimental` | `GET /api/v1/operator/defaults` ([operator defaults](#operator-defaults)). |
@@ -2583,12 +2583,36 @@ The same fields appear on a failed chat turn with `cause = "allowance_spent"`
 (`agents` revision 14), on a held trigger beside `held` (`triggers`
 revision 3), and on the fatal voice error frame at session start
 (`voice` revision 3). The voice frame carries `code`, `reason` and
-`message` at its top level. The owner's rolling spend cap still uses
-`spend_cap`. A model context overflow still uses `context_too_long`.
+`message` at its top level. A model context overflow still uses
+`context_too_long`.
 
 Speech to text the operator pays for, a recording transcribed whole or a
 live session the app streams to the vendor itself, is charged to the same
 allowance under the slot `speech` ([speech to text](speech.md)).
+
+### Spend limit errors
+
+A run refused at the person's own
+[daily spend cap](agents.md#the-daily-spend-cap) answers HTTP 403 with
+`error.code = "guard"` and `error.reason = "spend_cap"`. Since revision 10 of
+the `errors` feature it carries the same two fields as an
+[operator limit](#operator-limit-errors):
+
+| `limitKind` | What happened | What to offer |
+| --- | --- | --- |
+| `agent_cap` | The agent's runs have spent its daily cap. | Show when a run may start, or change the agent's cap. |
+| `repository_cap` | The runs of all agents have spent the repository's daily cap. | Show when a run may start, or change the cap in Settings. |
+| `cap_unreadable` | The repository's daily cap is not a whole number of cents, so it holds every agent. | Correct the cap in Settings. |
+
+`error.retryAt` is the time at which enough spend has left the last 24 hours
+for a run to start, if nothing else is spent until then. It is absent where
+no time helps: at a cap of 0, and at one that cannot be read. A raised cap
+lets a run start at once. The
+fatal voice error frame at session start carries both fields as well.
+
+A thread whose next run waits at one of these limits, or at an operator
+limit, holds them in
+[`paused`](agents.md#a-chat-that-waits-at-a-spend-limit).
 
 ## Live conversation events
 
@@ -3101,7 +3125,7 @@ request meets the same answer, so the client sends the message under a new id
 Since revision 7 of the `errors` feature an agent run names why it was
 refused or failed ([calling an agent](agents.md#calling-an-agent)):
 `turn_cap` on `conflict`, the person's chat turns are all running;
-`spend_cap` on `guard`, a daily spend cap is reached; `provider_key_missing`
+`spend_cap` on `guard`, a [daily spend cap](#spend-limit-errors) is reached; `provider_key_missing`
 on `validation`, the provider row has no key; `provider_rate_limited`,
 `provider_billing`, `provider_overloaded`, `provider_unavailable` and
 `model_unavailable` on `unavailable`, the provider failed an agent call, with

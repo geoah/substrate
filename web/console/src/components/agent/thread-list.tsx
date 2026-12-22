@@ -56,7 +56,11 @@ import {
   type ChatRow,
 } from "@/lib/agent-chat"
 import type { SubstrateRecord } from "@/lib/api/types"
-import { unfinishedTone, type UnfinishedTurn } from "@/lib/agent-runs"
+import {
+  pausedLimit,
+  unfinishedTone,
+  type UnfinishedTurn,
+} from "@/lib/agent-runs"
 import { chatSections, threadWaiting } from "@/lib/thread-marks"
 import { cn } from "@/lib/utils"
 import { CHAT_PAGE, visibleChats } from "./visible-chats"
@@ -82,13 +86,17 @@ const UNFINISHED_PILLS = {
   UnfinishedTurn["tone"],
   { tone: PillTone; words: string }
 >
+const PAUSED_PILL = { tone: "warn", words: "Paused" } as const
 
-/** The mark of a chat whose last turn didn't finish, so it is found from
- * the list; the chat itself says why. */
+/** The mark of a chat whose last turn didn't finish, or that waits at a
+ * spend limit to go on, so it is found from the list; the chat itself says
+ * why. */
 function UnfinishedPill({ thread }: { thread: SubstrateRecord }) {
   const tone = unfinishedTone(thread)
-  if (!tone) return null
-  const pill = UNFINISHED_PILLS[tone]
+  const pill = pausedLimit(thread)
+    ? PAUSED_PILL
+    : tone && UNFINISHED_PILLS[tone]
+  if (!pill) return null
   return (
     <Pill tone={pill.tone} className="shrink-0">
       {pill.words}

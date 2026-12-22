@@ -734,11 +734,6 @@ What OpenUI's own guides say that this build has not taken up:
   nothing, and a builder cannot write the function that would. The book
   catalogue's lookup by ISBN needed a function and a trigger written by
   hand.
-- **A spend cap that counts a chat's own day.** A continued chat counts
-  its whole thread once a turn of it finishes in the window, so an app
-  changed over weeks meets the cap sooner each time. The builders' cap was
-  raised from 5 to 20 dollars a day; what the cap counts is the server's
-  rule.
 - **A change of prompt costs every open chat once.** A builder's prompt
   leads its chats, so applying a new one writes each chat to the
   provider's cache again at its next turn: 1.21 dollars for a chat of

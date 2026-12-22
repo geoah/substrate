@@ -1,9 +1,14 @@
-/** The operator's allowance is separate from a provider's rate limit and
- * the owner's rolling spend cap. Older servers only say that it refused the
- * call. A newer one may name a limit this console doesn't know yet. */
+/** The spend limits a run can meet: the operator's allowance, and the daily
+ * spend caps the person sets. Neither is a provider's rate limit. Older
+ * servers only say that one refused the call. A newer one may name a limit
+ * this console doesn't know yet. */
+
+import { timeAhead } from "@/lib/format"
+
 export interface AllowanceLimit {
   limitKind?: string
-  /** The reset of a daily limit, in UTC. */
+  /** When the limit lets a run start, in UTC: the reset of a daily
+   * allowance, or when the spend of the last 24 hours falls under a cap. */
   retryAt?: string
 }
 
@@ -26,6 +31,20 @@ const DAILY_LIMITS = new Map([
   ["shared_tokens", "the shared daily token limit"],
 ])
 
+/** The repository's cap where the setting holds no amount, which holds every
+ * agent until somebody corrects it. */
+const CAP_UNREADABLE = "cap_unreadable"
+
+/** Whether the limit is a daily spend cap the person sets: one agent's, or
+ * the repository's over all of them. */
+export function isSpendCap({ limitKind }: AllowanceLimit): boolean {
+  return (
+    limitKind === "agent_cap" ||
+    limitKind === "repository_cap" ||
+    limitKind === CAP_UNREADABLE
+  )
+}
+
 /** Date.parse alone accepts local dates and rolls invalid days into the next month. */
 export function allowanceReset(retryAt: unknown): number | undefined {
   if (
@@ -42,22 +61,58 @@ export function allowanceReset(retryAt: unknown): number | undefined {
   return reset
 }
 
-/** Only a known daily limit can promise a reset. A stored failure may be
- * read days later, when the right action is to try the turn again. */
+const BUSY = "Too many requests are using the shared keys at once."
+const OPERATOR_PAUSED = "The operator has paused use of the shared keys."
+
+function capHolds(limitKind: string | undefined, name: string): string {
+  if (limitKind === CAP_UNREADABLE) return "The daily spend cap can’t be read."
+  return limitKind === "agent_cap"
+    ? `${name} has reached its daily spend cap.`
+    : "Your agents have reached the daily spend cap."
+}
+
+/** What a refused request says. Only a known daily limit or cap can promise
+ * a time. A stored failure may be read days later, when the right action is
+ * to try the turn again. */
 export function allowanceWords(
-  { limitKind, retryAt }: AllowanceLimit,
-  now = Date.now()
+  limit: AllowanceLimit,
+  now = Date.now(),
+  name = "The agent"
 ) {
-  if (limitKind === "concurrent") {
-    return {
-      title: "Too many requests are using the shared keys at once.",
-      detail: "Try again shortly.",
-      retry: true,
+  const { limitKind, retryAt } = limit
+  const reset = allowanceReset(retryAt)
+  if (isSpendCap(limit)) {
+    const title = capHolds(limitKind, name)
+    if (limitKind === CAP_UNREADABLE) {
+      return {
+        title,
+        detail: "Your agents can run again once you correct it.",
+        retry: false,
+      }
     }
+    const they = limitKind === "agent_cap" ? "It" : "They"
+    if (reset === undefined) {
+      return {
+        title,
+        detail: `${they} can run again once you raise the cap.`,
+        retry: false,
+      }
+    }
+    if (reset <= now) {
+      return { title, detail: `${they} can run again now.`, retry: true }
+    }
+    return {
+      title,
+      detail: `${they} can run again from ${timeAhead(reset, now)}, or as soon as you raise the cap.`,
+      retry: false,
+    }
+  }
+  if (limitKind === "concurrent") {
+    return { title: BUSY, detail: "Try again shortly.", retry: true }
   }
   if (limitKind === "paused") {
     return {
-      title: "The operator has paused use of the shared keys.",
+      title: OPERATOR_PAUSED,
       detail: "Wait for the operator to resume access.",
       retry: false,
     }
@@ -71,7 +126,6 @@ export function allowanceWords(
     }
   }
   const title = `This request would have exceeded ${daily}.`
-  const reset = allowanceReset(retryAt)
   if (reset === undefined) {
     return { title, detail: "Try again later.", retry: false }
   }
@@ -92,4 +146,29 @@ export function allowanceWords(
 export function allowanceMessage(limit: AllowanceLimit, now?: number): string {
   const { title, detail } = allowanceWords(limit, now)
   return `${title} ${detail}`
+}
+
+/** Why a chat waits at a limit, and when it goes on. The server starts the
+ * run that waits by itself, and looks for one every two minutes. */
+export function pausedWords(
+  limit: AllowanceLimit,
+  now: number,
+  name: string
+): string {
+  const { limitKind } = limit
+  const reset = allowanceReset(limit.retryAt)
+  const soon = `${name} goes on by itself within a few minutes.`
+  if (reset !== undefined && reset <= now) return soon
+  const at = reset === undefined ? "" : `around ${timeAhead(reset, now)}`
+  if (isSpendCap(limit)) {
+    const changed = `a few minutes after you ${limitKind === CAP_UNREADABLE ? "correct it" : "raise the cap"}`
+    return `${capHolds(limitKind, name)} ${name} goes on by itself ${at ? `${at}, or ${changed}` : changed}.`
+  }
+  if (limitKind === "concurrent") return `${BUSY} ${soon}`
+  if (limitKind === "paused")
+    return `${OPERATOR_PAUSED} ${name} goes on by itself once the operator resumes access.`
+  const daily = limitKind && DAILY_LIMITS.get(limitKind)
+  return daily
+    ? `The next run would exceed ${daily}. ${name} goes on by itself ${at || "once the limit resets"}.`
+    : `The server’s allowance couldn’t cover the next run. ${name} goes on by itself once it can.`
 }

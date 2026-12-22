@@ -285,7 +285,10 @@ type agentInvocation struct {
 	hub *turnHub
 	// resume marks a continuation the engine started on its own (a
 	// resolution's resume): it never claims a thread its owner stopped.
-	resume bool
+	// reportsSince is when the system rows it is the first to read begin, as
+	// its starter read them and held it to their holders (heldToWaiting).
+	resume       bool
+	reportsSince time.Time
 	// unanswered marks the turn that messages sent while the last one ran
 	// start (agentqueue.go): it claims the thread only while its newest
 	// turn is still a person's message, so a turn that read them meanwhile
@@ -803,15 +806,20 @@ type agentLoop struct {
 	queued      []*queuedMessage
 	queueClosed bool
 	// unread are the queued messages the run never handed a model call, as
-	// its last settle found them.
-	unread []string
+	// its last settle found them, and unreadReport the system row the next run
+	// starts from: the first this run never read, or the one that settle wrote
+	// for work that goes on.
+	unread       []string
+	unreadReport string
+	// unreadFrom bounds unreadReport in a run that has not read its thread's
+	// rows: since when the thread held rows no run had read as it was claimed.
+	// Zero once the run has read them.
+	unreadFrom time.Time
 	// replied is set by the transaction that wrote the turn's user row when
 	// that message answered a question in words (in.repliesTo) which still
 	// waited: the row's block then says so.
 	replied bool
-	// openedAt marks when this invocation loaded (or minted) its thread: a
-	// resolution row landing AFTER it was not in the replayed history, so the
-	// settle-time re-check knows what this run could not have consumed.
+	// openedAt is when this invocation loaded (or minted) its thread.
 	openedAt time.Time
 	// raised are the records this turn raised that wait on a person, noted
 	// as each raise commits (pushsignals.go signalWaiting): its settle
@@ -864,8 +872,8 @@ type agentLoop struct {
 	gateOrdinal int
 	// jobInbox holds the toolCompleted rows of jobs that finished while the
 	// run goes, for its next batch, and consumed every system row the run
-	// handed the model, which the settle-time re-check skips. Both under
-	// jobMu: a job's end posts from its own goroutine.
+	// replayed or handed the model since: its settle leaves the others unread.
+	// Both under jobMu: a job's end posts from its own goroutine.
 	jobMu      sync.Mutex
 	jobInbox   []jobDelivery
 	consumed   []string
@@ -882,9 +890,6 @@ type agentLoop struct {
 	pressure   toolPressure
 	// leaseAt is the lease this run last wrote on the thread row.
 	leaseAt time.Time
-	// openCost is the thread's costUSD when this run opened it: 0 for a new
-	// thread, the stored total for a continued one.
-	openCost float64
 	// spend is the root run's spend (spend.go), set on the root loop alone:
 	// a settle of this loop that commits the thread row tells it so at once.
 	spend *spendRun
@@ -1137,7 +1142,7 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 		// when the loop returns by any other path, a panic included, they
 		// stay counted for the window, because no row will carry them
 		// (spend.go). run finishes it.
-		l.spend = ds.spend.open(ag.Identity(), l.threadID, l.openCost)
+		l.spend = ds.spend.open(ag.Identity(), l.threadID)
 		l.in.tally.spend = l.spend
 	}
 	l.event(substrate.AgentEvent{Kind: substrate.AgentEventThread, Thread: l.threadID})
@@ -1621,7 +1626,7 @@ loop:
 			case <-l.ds.startQueuedTurn(l.threadID, l.unread[0]):
 			case <-time.After(queuedTurnOpenWait):
 			}
-		} else if opened := l.recheckResolutions(sctx); l.goingOn {
+		} else if opened := l.recheckResolutions(); l.goingOn {
 			select {
 			case <-opened:
 			case <-time.After(queuedTurnOpenWait):
@@ -2016,6 +2021,10 @@ func (l *agentLoop) openThread(ctx context.Context) ([]llm.Message, error) {
 			return nil, l.failWrite(ctx, err)
 		}
 		rows, err := l.loadThreadRows(ctx)
+		if err == nil && l.in.resume {
+			// A report may have landed since the starter read what waits.
+			err = l.ds.joinWaiting(ctx, l.threadID, l.in.reportsSince)
+		}
 		if err != nil {
 			fail := turnFailure{cause: substrate.CauseInternal}
 			said := l.sayable("reading the thread", err)
@@ -2034,6 +2043,12 @@ func (l *agentLoop) openThread(ctx context.Context) ([]llm.Message, error) {
 		if queued := l.queuedIDs(); len(queued) > 0 {
 			rows = slices.DeleteFunc(rows, func(r threadRow) bool { return slices.Contains(queued, r.id) })
 		}
+		for _, r := range rows {
+			if r.role() == msgRoleSystem {
+				l.consume(r.id)
+			}
+		}
+		l.unreadFrom = time.Time{}
 		history, origin, maxTurn := replayView(rows, l.replaysTools(), l.ds.svc.log)
 		messages = append(messages, history...)
 		l.rows, l.origin, l.historyLen = rows, origin, len(history)
@@ -2210,19 +2225,19 @@ func (l *agentLoop) putSentMessage(t *txn) error {
 	return nil
 }
 
-// recheckResolutions spawns a continuation when a system row landed after
-// this run opened its thread: the run's history could not have contained it,
-// and its resume lost the lease to this run. The continuation goes through
-// the same admission every resume does (budget, opt-out), so a settled
-// thread with nothing new stays settled. The channel closes once the
-// continuation holds the thread, or will not for now; nil is none.
-func (l *agentLoop) recheckResolutions(ctx context.Context) <-chan struct{} {
-	first, err := l.ds.firstResolution(ctx, l.threadID, l.openedAt, l.consumedRows())
-	// A job's end posted after the read is in the inbox, and one after the
+// recheckResolutions spawns a continuation when the settle found a system row
+// this run never read: it landed after the run read its thread, and its resume
+// lost the lease to this run. So it does from the row the settle wrote for work
+// that goes on. The continuation goes through the same admission every resume
+// does (budget, opt-out), so a settled thread with nothing new stays settled.
+// The channel closes once the continuation holds the thread, or will not for
+// now; nil is none.
+func (l *agentLoop) recheckResolutions() <-chan struct{} {
+	// A job's end posted after the settle is in the inbox, and one after the
 	// close resumes the thread itself.
-	left := l.closeJobs()
-	if err != nil || first == "" {
-		first = left
+	first := l.closeJobs()
+	if l.unreadReport != "" {
+		first = l.unreadReport
 	}
 	if first == "" {
 		return nil
@@ -2327,7 +2342,6 @@ func (l *agentLoop) claimThread(ctx context.Context) error {
 		}
 		l.threadID = l.in.threadID
 		l.leaseAt = l.leaseUntil()
-		l.openCost, _ = anyFloat(row.Props["costUSD"])
 		l.pinnedStored = row.Props[propThreadPinned]
 		t.claiming = true
 		props := map[string]any{"status": threadRunning, "leaseUntil": l.leaseAt.Format(time.RFC3339Nano)}
@@ -2339,6 +2353,7 @@ func (l *agentLoop) claimThread(ctx context.Context) error {
 		if l.in.reasoningEffort != "" && l.in.reasoningEffort != propString(row, "reasoningEffort") {
 			props["reasoningEffort"] = l.in.reasoningEffort
 		}
+		l.unreadFrom, _ = unreadSince(row)
 		l.holdToThread(row)
 		if err := l.claimToolReview(t, row, props); err != nil {
 			return err
@@ -2555,10 +2570,10 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 	// What the row carries once this commits, for the root's spend: only a
 	// patch that committed puts the chain's cost on a row (spend.go).
 	var patched, goingOn bool
-	var lifetime float64
+	var total float64
 	var cause turnFailure
 	err = l.ds.runRecordTx(ctx, l.actor, exemptConversation, func(t *txn) error {
-		patched, held, goingOn = false, false, false
+		patched, held, goingOn, l.unreadReport = false, false, false, ""
 		t.causedBy = l.in.causedBy
 		// The last word on a stop: one that came after the run's own check
 		// still turns a natural end into `stopped`, here, in the transaction
@@ -2634,6 +2649,15 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 			if preview := lastReplyOf(reply); preview != "" {
 				props[propThreadLastReply] = preview
 			}
+			// No other write commits between this read and this settle (inTx):
+			// a report not found here finds the thread settled.
+			first, written, err := t.firstResolution(l.threadID, l.unreadFrom, l.consumedRows())
+			if err != nil {
+				return err
+			}
+			if first != "" {
+				l.unreadReport, t.unread = first, written.Add(-time.Microsecond)
+			}
 			// A message the run never read, or a stop that came meanwhile,
 			// decides what the thread does next.
 			if l.next != nil && len(unread) == 0 && l.stopRequested() == "" && unfinished(status, cause.cause) {
@@ -2641,9 +2665,12 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 				if substrate.IsPerson(work.onBehalfOf) {
 					work.onBehalfOf = l.ds.personActorFor(t.ctx, work.onBehalfOf)
 				}
-				settled, err := t.continueWork(l.threadID, l.next, cause.cause, work.value())
+				goesOn, settled, err := t.continueWork(l.threadID, l.next, cause.cause, work.value())
 				if err != nil {
 					return err
+				}
+				if first == "" {
+					l.unreadReport = goesOn
 				}
 				props["finishedAt"], goingOn = settled.Format(time.RFC3339Nano), true
 			}
@@ -2657,7 +2684,8 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 			if _, err := t.patch(eref{Kind: typeThread, ID: l.threadID}, substrate.PatchInput{Properties: props}); err != nil {
 				return err
 			}
-			patched, lifetime = true, baseCost+cost
+			t.unread = time.Time{}
+			patched, total = true, baseCost+cost
 			// What a push says of the settle (pushsignals.go), read from
 			// the row the patch left. Work that goes on has ended nothing.
 			if held && (!goingOn || len(l.raisedItems()) > 0) {
@@ -2674,9 +2702,7 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 	if err == nil && patched {
 		// At once, before the resolution re-check and the done event, so no
 		// check reads a committed thread as a run still going.
-		// A settle that lost its lease wrote no `finishedAt`, so no snapshot
-		// holds its cost until the run that claimed the thread settles.
-		l.ds.spend.commit(l.spend, lifetime, held)
+		l.ds.spend.commit(l.spend, total)
 	}
 	if err == nil {
 		l.settledStatus, l.settledReason, l.settledCause, l.goingOn = status, reason, cause, goingOn

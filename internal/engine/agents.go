@@ -1118,7 +1118,7 @@ func (ds *dataset) rerunInterruptedAgentRun(ctx context.Context, triggerID strin
 	// dispatched delivery does.
 	if tr.Agent != nil {
 		if ctx, err = ds.refuseAtSpendCap(ctx, tr.Agent, ""); err != nil {
-			if errors.Is(err, errSpendHeld) {
+			if errors.Is(err, substrate.ErrSpendCap) {
 				skipped(rerunOutcomeCapped)
 			} else {
 				skipped(webhookFireOutcome(err), "error", err)
@@ -1396,7 +1396,7 @@ func (ds *dataset) settleInterruptedThreads(ctx context.Context) error {
 				if err != nil {
 					return err
 				}
-				if settled, err = t.continueWork(id, next, substrate.CauseInterrupted, held); err != nil {
+				if _, settled, err = t.continueWork(id, next, substrate.CauseInterrupted, held); err != nil {
 					return err
 				}
 			}

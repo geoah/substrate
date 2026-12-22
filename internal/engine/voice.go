@@ -384,10 +384,12 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 	// provider. Check the person's caps here and reserve the resolved
 	// voice session below. A later text call has its own allowance check.
 	ds.spend.expireCap()
-	if held, err := ds.personSpendHold(ctx, ag); err != nil {
+	hold, err := ds.personSpendHold(ctx, ag)
+	if err != nil {
 		return nil, err
-	} else if held != "" {
-		return nil, spendRefusal(held)
+	}
+	if err := hold.refusal(); err != nil {
+		return nil, err
 	}
 	if err := ds.checkAgentVoiceMinutesLimit(ctx, ag); err != nil {
 		return nil, err

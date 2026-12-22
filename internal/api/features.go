@@ -162,8 +162,10 @@ var featureTable = []feature{
 	// (`turn_cap`, `spend_cap`, `provider_key_missing`) and of an agent call
 	// a provider failed (decision 0315). Revision 8: the reasons `no_relay`
 	// and `push_off`, a push route's refusals. Revision 9 adds the
-	// optional limitKind and retryAt on quota refusals.
-	{name: "errors", stability: substrate.StabilityStable, revision: 9, surfaces: []string{surfaceREST}},
+	// optional limitKind and retryAt on quota refusals. Revision 10 adds them
+	// to spend_cap refusals, with the kinds `agent_cap`, `repository_cap` and
+	// `cap_unreadable` (decision 0349).
+	{name: "errors", stability: substrate.StabilityStable, revision: 10, surfaces: []string{surfaceREST}},
 	// The changefeed: paged backward (`?before=`), resumed forward (`?from=`)
 	// and tailed (`?watch=1`, here and on the records route). Revision 2: a
 	// change links the actor record that wrote it, the one it acted for
@@ -380,7 +382,10 @@ var featureTable = []feature{
 	// Revision 20: a pull request an agent publishes is followed until it is
 	// merged or closed, and a system row tells its thread what changed
 	// (decision 0347).
-	{name: "agents", stability: substrate.StabilityExperimental, revision: 20, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 21: a thread whose work waits for a spend limit says so,
+	// `paused`, and goes on by itself; a thread's cost is kept by the hour
+	// it was spent in, `hourlyCost` (decision 0349).
+	{name: "agents", stability: substrate.StabilityExperimental, revision: 21, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
 		"GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",

@@ -230,7 +230,7 @@ func TestReadPlanThreadReadsSeekTheRefsIndex(t *testing.T) {
 	}
 	analyzeTables(t, ds)
 
-	loop := &agentLoop{ds: ds, threadID: thread, openedAt: time.Now().Add(time.Hour)}
+	loop := &agentLoop{ds: ds, threadID: thread}
 	transcript := func() string {
 		t.Helper()
 		rows, err := loop.loadThreadRows(ctx)
@@ -275,9 +275,17 @@ func TestReadPlanThreadReadsSeekTheRefsIndex(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	// The re-check reads the first system row written after the run opened;
-	// opened an hour from now, it finds none and resumes nothing.
-	recheck := func() { loop.recheckResolutions(ctx) }
+	unread := func() string {
+		t.Helper()
+		var first string
+		if err := ds.inTx(ctx, substrate.ActorSystem, true, func(tx *txn) (err error) {
+			first, _, err = tx.firstResolution(thread, time.Time{}, []string{"m0"})
+			return err
+		}); err != nil {
+			t.Fatalf("the first unread system row: %v", err)
+		}
+		return first
+	}
 
 	answers := func(when, wantTranscript string, wantNext int64, wantProse string) {
 		t.Helper()
@@ -293,6 +301,9 @@ func TestReadPlanThreadReadsSeekTheRefsIndex(t *testing.T) {
 		if got := prose(); got != wantProse {
 			t.Fatalf("%s: the recent prose is %q, want %q", when, got, wantProse)
 		}
+		if got := unread(); got != "m2" {
+			t.Fatalf("%s: a settle leaves %q unread first, want m2", when, got)
+		}
 	}
 	answers("read through refs", "m0,m1,m2,m3,m4", 5, "user:hello,assistant:hi,assistant:bye")
 
@@ -307,7 +318,7 @@ func TestReadPlanThreadReadsSeekTheRefsIndex(t *testing.T) {
 		{"the transcript", "SELECT e.id, e.props FROM records e", func() { transcript() }, 0},
 		{"the next turn", "max((e.props->>'turn')::bigint)", func() { nextTurn() }, 0},
 		{"the resume budget", "SELECT count(*) FROM records e", func() { resolutions() }, 4},
-		{"the re-check", "ORDER BY e.created_at, e.id LIMIT 1", recheck, 5},
+		{"what a settle leaves unread", "ORDER BY e.created_at, e.id LIMIT 1", func() { unread() }, 4},
 		{"the recent prose", "SELECT e.props->>'role', e.props->>'content' FROM records e", func() { prose() }, 2},
 	} {
 		q := log.sent(t, read.marker, read.run)
@@ -325,8 +336,8 @@ func TestReadPlanThreadReadsSeekTheRefsIndex(t *testing.T) {
 	// decide, and the turn is back.
 	undo := oweRefs(t, ds, typeMessage, msgRelThread)
 	answers("refs owed", "m0,m1,m2,m3,m4", 5, "user:hello,assistant:hi,assistant:bye")
-	if q := log.sent(t, "ORDER BY e.created_at, e.id LIMIT 1", recheck); strings.Contains(q.sql, "FROM refs r") {
-		t.Fatalf("with refs owed the re-check still reads refs:\n%s", q.sql)
+	if q := log.sent(t, "ORDER BY e.created_at, e.id LIMIT 1", func() { unread() }); strings.Contains(q.sql, "FROM refs r") {
+		t.Fatalf("with refs owed the settle still reads refs:\n%s", q.sql)
 	}
 	undo()
 	answers("nothing owed again", "m0,m1,m2,m3", 4, "user:hello,assistant:hi")
@@ -443,6 +454,19 @@ func TestReadPlanResolutionSweepReadsEachMessageOnce(t *testing.T) {
 		}
 		messages += 2
 	}
+	// One whose system row landed while its last run worked, which settled
+	// without having read it.
+	if err := ds.inTx(ctx, substrate.ActorPerson, false, func(tx *txn) error {
+		tx.unread = settledAgo
+		if err := putThread(tx, "owed-unread", threadOK, settlesLater); err != nil {
+			return err
+		}
+		tx.unread = time.Time{}
+		return putMessage(tx, "owed-unread-000", "owed-unread", msgRoleSystem, 0)
+	}); err != nil {
+		t.Fatalf("plant thread owed-unread: %v", err)
+	}
+	messages++
 	if _, err := ds.Delete(ctx, substrate.ActorPerson, typeMessage, "row-deleted-001", substrate.DeleteInput{}); err != nil {
 		t.Fatalf("delete the row: %v", err)
 	}
@@ -463,7 +487,7 @@ func TestReadPlanResolutionSweepReadsEachMessageOnce(t *testing.T) {
 	}
 	// What the sweep may read: each message's refs row and the message
 	// itself, and each thread, once.
-	budget := 2*messages + quiet + len(late)
+	budget := 2*messages + quiet + len(late) + 1
 	sweep := func(when, marker, want string) (loggedQuery, string) {
 		t.Helper()
 		q := log.sent(t, marker, func() { owed(when, want) })
@@ -474,23 +498,23 @@ func TestReadPlanResolutionSweepReadsEachMessageOnce(t *testing.T) {
 		return q, plan
 	}
 
-	q, plan := sweep("read through refs", "WITH settled", "owed-ok,owed-overbudget")
+	q, plan := sweep("read through refs", "WITH settled", "owed-ok,owed-overbudget,owed-unread")
 	if !strings.Contains(q.sql, "FROM refs r") || !strings.Contains(plan, "refs_dst_idx") {
 		t.Fatalf("the sweep does not seek the messages through refs:\n%s\n%s", q.sql, plan)
 	}
 
 	// The owed row's refs rows gone, a read through refs no longer finds it.
 	dropRefs(t, ds, typeMessage, "owed-ok-001")
-	sweep("refs rows dropped", "WITH settled", "owed-overbudget")
+	sweep("refs rows dropped", "WITH settled", "owed-overbudget,owed-unread")
 
 	// While the kind's `thread` refs rows are owed, the rows' own properties
 	// decide, and the thread is owed again.
 	undo := oweRefs(t, ds, typeMessage, msgRelThread)
-	if q, _ := sweep("refs owed", "WITH resolved", "owed-ok,owed-overbudget"); strings.Contains(q.sql, "FROM refs r") {
+	if q, _ := sweep("refs owed", "WITH resolved", "owed-ok,owed-overbudget,owed-unread"); strings.Contains(q.sql, "FROM refs r") {
 		t.Fatalf("with refs owed the sweep still reads refs:\n%s", q.sql)
 	}
 	undo()
-	sweep("nothing owed again", "WITH settled", "owed-overbudget")
+	sweep("nothing owed again", "WITH settled", "owed-overbudget,owed-unread")
 }
 
 // A list filtered by a repeated reference reads refs at the property's own

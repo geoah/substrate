@@ -8,7 +8,7 @@ struct ThreadFacts: Codable, Hashable, Sendable {
     /// The agent the thread is with.
     var agent: String?
     /// When the rate limit its last run ended on lifts, where the server
-    /// said how long.
+    /// said how long, and its next run does not wait at a spend limit.
     var retryAt: Date?
     /// A chat's thread, whose every run a server at `agents` 5 streams; an
     /// automated run's (a trigger, a schedule, a call) is never streamed.
@@ -24,8 +24,8 @@ struct ThreadFacts: Codable, Hashable, Sendable {
 
     init(_ thread: ChatThread) {
         self.init(
-            version: thread.record.version, status: thread.status, agent: thread.agentID, retryAt: thread.runFailure?.retryAt,
-            chat: !thread.automated)
+            version: thread.record.version, status: thread.status, agent: thread.agentID,
+            retryAt: thread.paused == nil ? thread.runFailure?.retryAt : nil, chat: !thread.automated)
     }
 
     var running: Bool { status == "running" }

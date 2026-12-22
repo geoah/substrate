@@ -1,141 +1,223 @@
 package engine
 
 import (
+	"maps"
 	"math"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/geoah/substrate/internal/substrate"
 )
 
-// The ledger reconciles by thread: what a snapshot already holds for a
-// thread is not added again, a committed continuation of a thread the
-// snapshot lacks adds the thread's lifetime cost, and a run no settle
-// committed adds its charge until it leaves the window.
-func TestSpendLedgerReconcilesWithTheSnapshotByThread(t *testing.T) {
-	now := time.Now()
-	const agent = "a.example.com/a/agent"
-	snapshot := func(threads map[string]float64) *spendSums {
-		s := &spendSums{threads: map[string]spendThread{}, byAgent: map[string]float64{}}
-		for id, usd := range threads {
-			s.threads[id] = spendThread{agent: agent, usd: usd}
-		}
-		return s
+// atHour is a minute of one day, whose 24th hour is the next day's first.
+func atHour(hour, minute int) time.Time {
+	return time.Date(2026, 12, 21, hour, minute, 0, 0, time.UTC)
+}
+
+func spentAt(entries map[time.Time]float64) hourlySpend {
+	h := hourlySpend{}
+	for at, usd := range entries {
+		h[spendHour(at)] += usd
 	}
+	return h
+}
+
+// An hour's spend counts until the whole hour is a day old, so a cent counts
+// for at least a day and never for more than an hour longer.
+func TestHourlySpendCountsAnHourUntilItsEndIsADayOld(t *testing.T) {
+	spent := spentAt(map[time.Time]float64{atHour(9, 5): 1, atHour(9, 55): 2, atHour(14, 0): 4})
+	for _, tc := range []struct {
+		now  time.Time
+		want float64
+	}{
+		{atHour(14, 0), 7},
+		{atHour(33, 55), 7},
+		{atHour(33, 59), 7},
+		{atHour(34, 0), 4},
+		{atHour(38, 59), 4},
+		{atHour(39, 0), 0},
+	} {
+		if got := spent.at(tc.now); math.Abs(got-tc.want) > spendEpsilon {
+			t.Errorf("at %s: %v, want %v", tc.now.Format(time.DateTime), got, tc.want)
+		}
+	}
+}
+
+// A cap lets a run start again once enough of the oldest hours have left the
+// window, and names no time where only another cap would.
+func TestHourlySpendIsUnderACapOnceEnoughHoursLeft(t *testing.T) {
+	spent := spentAt(map[time.Time]float64{atHour(9, 30): 1, atHour(11, 0): 2, atHour(12, 59): 4})
+	for _, tc := range []struct {
+		name string
+		cap  int
+		want time.Time
+	}{
+		{"the first hour is enough", 601, atHour(34, 0)},
+		{"what is left equals the cap, so the next hour has to go too", 600, atHour(36, 0)},
+		{"everything has to go", 400, atHour(37, 0)},
+		{"one cent", 1, atHour(37, 0)},
+	} {
+		at, ends := spent.under(tc.cap)
+		if !ends || !at.Equal(tc.want) {
+			t.Errorf("%s: %v (%v), want %v", tc.name, at, ends, tc.want)
+		}
+		if reachedCap(spent.at(at), tc.cap) {
+			t.Errorf("%s: the cap still holds at %v", tc.name, at)
+		}
+		if !reachedCap(spent.at(at.Add(-time.Second)), tc.cap) {
+			t.Errorf("%s: the cap held no longer a second before %v", tc.name, at)
+		}
+	}
+	if at, ends := spent.under(0); ends {
+		t.Errorf("a cap of 0 ends at %v, want never", at)
+	}
+}
+
+// Of two holds the one that ends last is the one a person is told of.
+func TestTheHoldThatEndsLastOutlastsTheOther(t *testing.T) {
+	hold := func(retryAt string) spendHold {
+		return spendHold{text: "held", limit: substrate.AllowanceLimit{LimitKind: substrate.LimitAgentCap, RetryAt: retryAt}}
+	}
+	none, forever := spendHold{}, hold("")
+	early, late := hold("2026-12-22T09:00:00Z"), hold("2026-12-22T10:00:00Z")
+	for _, tc := range []struct {
+		name string
+		a, b spendHold
+		want bool
+	}{
+		{"a later end", late, early, true},
+		{"an earlier end", early, late, false},
+		{"the same end", early, early, false},
+		{"no end", forever, late, true},
+		{"against no end", late, forever, false},
+		{"no end twice", forever, forever, false},
+		{"against no hold", early, none, true},
+		{"no hold", none, early, false},
+		{"no hold twice", none, none, false},
+	} {
+		if got := tc.a.outlasts(tc.b); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// What a thread's row says of its hours: its `hourlyCost`, or its whole cost
+// when it last finished where it has none.
+func TestStoredHoursReadAThreadsCost(t *testing.T) {
+	for _, tc := range []struct {
+		name, stored, finished string
+		usd                    float64
+		want                   hourlySpend
+	}{
+		{
+			"the stored hours", `[{"hour":"2026-12-21T09:00:00Z","costUSD":1.5},{"hour":"2026-12-21T11:00:00Z","costUSD":2}]`, "2026-12-21T11:10:00Z", 9,
+			spentAt(map[time.Time]float64{atHour(9, 0): 1.5, atHour(11, 0): 2}),
+		},
+		{"every hour gone", `[]`, "2026-12-21T11:10:00Z", 9, hourlySpend{}},
+		{"none stored", `null`, "2026-12-21T11:10:00.123Z", 9, spentAt(map[time.Time]float64{atHour(11, 0): 9})},
+		{"none stored and no cost", `null`, "2026-12-21T11:10:00Z", 0, hourlySpend{}},
+		{"none stored and still running", `null`, "", 9, hourlySpend{}},
+	} {
+		got, err := storedHours([]byte(tc.stored), tc.usd, tc.finished)
+		if err != nil || !maps.Equal(got, tc.want) {
+			t.Errorf("%s: %v (%v), want %v", tc.name, got, err, tc.want)
+		}
+	}
+}
+
+// The ledger adds only what the snapshot does not hold: a run that goes on
+// or was lost, and a settle that came after the snapshot was read, which the
+// thread's cost tells. It never adds what the thread cost before.
+func TestSpendLedgerAddsWhatTheSnapshotDoesNotHold(t *testing.T) {
+	now := atHour(12, 30)
+	const agent = "a.example.com/a/agent"
 	for _, tc := range []struct {
 		name     string
 		run      spendRun
 		snapshot map[string]float64
-		want     float64
+		want     hourlySpend
 	}{
 		{
-			"a run going on a new thread adds its charge",
-			spendRun{thread: "t", charge: 2},
-			nil, 2,
+			"a run going on a new thread",
+			spendRun{charge: 2},
+			nil, spentAt(map[time.Time]float64{now: 2}),
 		},
 		{
-			"a run going on a thread the snapshot holds adds its charge",
-			spendRun{thread: "t", base: 5, charge: 2},
+			"a run going on a thread the snapshot holds",
+			spendRun{charge: 2},
 			map[string]float64{"t": 5},
-			2,
+			spentAt(map[time.Time]float64{now: 2}),
 		},
 		{
-			// The moment between a settle's commit and the ledger's mark: an
-			// over-count until the mark, never an under-count.
-			"a run going adds its charge over whatever the snapshot holds",
-			spendRun{thread: "t", base: 5, charge: 2},
+			"a committed run the snapshot holds",
+			spendRun{charge: 2, state: spendCommitted, total: 7, at: now},
 			map[string]float64{"t": 7},
-			2,
+			hourlySpend{},
 		},
 		{
-			"a run going on a thread that finished before the window adds its charge alone",
-			spendRun{thread: "t", base: 5, charge: 2},
-			nil, 2,
+			"a committed run on a thread that cost more since",
+			spendRun{charge: 2, state: spendCommitted, total: 7, at: now},
+			map[string]float64{"t": 7.5},
+			hourlySpend{},
 		},
 		{
-			"a committed run the snapshot holds adds nothing",
-			spendRun{thread: "t", base: 5, charge: 2, state: spendCommitted, lifetime: 7, at: now},
-			map[string]float64{"t": 7},
-			0,
-		},
-		{
-			"a committed run the snapshot holds at its old cost adds its charge",
-			spendRun{thread: "t", base: 5, charge: 2, state: spendCommitted, lifetime: 7, at: now},
+			"a committed run the snapshot was read before",
+			spendRun{charge: 2, state: spendCommitted, total: 7, at: atHour(11, 59)},
 			map[string]float64{"t": 5},
-			2,
+			spentAt(map[time.Time]float64{atHour(11, 0): 2}),
 		},
 		{
-			"a committed continuation of a thread the snapshot lacks adds the thread's lifetime cost",
-			spendRun{thread: "t", base: 5, charge: 2, state: spendCommitted, lifetime: 7, at: now},
-			nil, 7,
+			"a committed run on a thread the snapshot lacks",
+			spendRun{charge: 2, state: spendCommitted, total: 7, at: now},
+			nil, spentAt(map[time.Time]float64{now: 2}),
 		},
 		{
-			"a lost run adds its charge whatever the snapshot holds",
-			spendRun{thread: "t", base: 5, charge: 2, state: spendLost, at: now},
-			map[string]float64{"t": 5},
-			2,
-		},
-		{
-			"a lost run outside the window adds nothing",
-			spendRun{thread: "t", charge: 2, state: spendLost, at: now.Add(-spendWindow - time.Minute)},
-			nil, 0,
-		},
-		{
-			"a committed run whose settle left the window adds nothing",
-			spendRun{thread: "t", charge: 2, state: spendCommitted, lifetime: 7, at: now.Add(-spendWindow - time.Minute)},
-			nil, 0,
+			"a lost run",
+			spendRun{charge: 2, state: spendLost, at: atHour(3, 0)},
+			map[string]float64{"t": 9},
+			spentAt(map[time.Time]float64{atHour(3, 0): 2}),
 		},
 	} {
 		run := tc.run
-		run.agent = agent
+		run.agent, run.thread = agent, "t"
 		l := spendLedger{runs: []*spendRun{&run}}
-		byAgent, all := l.unsettled(snapshot(tc.snapshot), now)
-		if math.Abs(all-tc.want) > spendEpsilon || math.Abs(byAgent[agent]-tc.want) > spendEpsilon {
+		byAgent, all := l.unsettled(&spendSums{threads: tc.snapshot}, now)
+		if !maps.Equal(all, tc.want) || !maps.Equal(byAgent[agent], tc.want) && len(tc.want) > 0 {
 			t.Errorf("%s: added %v (agent %v), want %v", tc.name, all, byAgent[agent], tc.want)
 		}
 	}
 
-	// Two runs on one thread count as the most either says it holds: a
-	// committed turn and the next one going on the same thread.
+	// Runs on one thread add up: a turn that settled after the snapshot, and
+	// the title and the next turn that charge beside it.
 	l := spendLedger{runs: []*spendRun{
-		{agent: agent, thread: "t", charge: 1, state: spendCommitted, lifetime: 1, at: now},
-		{agent: agent, thread: "t", base: 1, charge: 2},
+		{agent: agent, thread: "t", charge: 1, state: spendCommitted, total: 6, at: now},
+		{agent: agent, thread: "t", charge: 2},
+		{agent: agent, thread: "t", charge: 4},
 	}}
-	if _, all := l.unsettled(snapshot(nil), now); math.Abs(all-3) > spendEpsilon {
-		t.Errorf("a committed turn and the next going: added %v, want 3", all)
-	}
-
-	// A settle that lost its lease committed its cost onto a thread a newer
-	// claim holds: that claim's charges add to it, and so do a second run's.
-	l = spendLedger{runs: []*spendRun{
-		{agent: agent, thread: "t", charge: 2, state: spendCommitted, lifetime: 2, at: now},
-		{agent: agent, thread: "t", charge: 1},
-		{agent: agent, thread: "t", base: 2, charge: 1},
-	}}
-	if _, all := l.unsettled(snapshot(nil), now); math.Abs(all-4) > spendEpsilon {
-		t.Errorf("a lost-lease commit and two runs going: added %v, want 4", all)
+	if _, all := l.unsettled(&spendSums{threads: map[string]float64{"t": 5}}, now); math.Abs(all.at(now)-7) > spendEpsilon {
+		t.Errorf("a settled turn and two runs going: added %v, want 7", all)
 	}
 }
 
-// prune keeps a finished commit only while a snapshot in use may predate it,
-// and a commit of the counters alone and a lost run only while they are
-// inside the window.
+// prune keeps a commit only while a snapshot in use may predate it, and a
+// lost run until its hour leaves the window.
 func TestSpendLedgerPrunesWhatNoSnapshotNeeds(t *testing.T) {
-	now := time.Now()
+	now := atHour(12, 30)
 	l := spendLedger{runs: []*spendRun{
-		{thread: "old-commit", state: spendCommitted, finished: true, at: now.Add(-3 * spendViewMaxAge)},
-		{thread: "new-commit", state: spendCommitted, finished: true, at: now},
-		{thread: "old-counters", state: spendCommitted, at: now.Add(-3 * spendViewMaxAge)},
-		{thread: "gone-counters", state: spendCommitted, at: now.Add(-spendWindow - time.Minute)},
-		{thread: "old-lost", charge: 1, state: spendLost, at: now.Add(-spendWindow - time.Minute)},
+		{thread: "old-commit", state: spendCommitted, at: now.Add(-2 * spendViewMaxAge)},
+		{thread: "new-commit", state: spendCommitted, at: now.Add(-2*spendViewMaxAge + time.Second)},
+		{thread: "gone-lost", charge: 1, state: spendLost, at: atHour(11, 59).AddDate(0, 0, -1)},
+		{thread: "leaving-lost", charge: 1, state: spendLost, at: atHour(12, 0).AddDate(0, 0, -1)},
 		{thread: "new-lost", charge: 1, state: spendLost, at: now},
 		{thread: "free-lost", state: spendLost, at: now},
 	}}
 	l.now = func() time.Time { return now }
-	going := l.open("a", "going", 0)
-	committed := l.open("a", "committed", 0)
+	going := l.open("a", "going")
+	committed := l.open("a", "committed")
 	l.charge(committed, 1)
-	l.commit(committed, 1, true)
-	lost := l.open("a", "lost", 0)
+	l.commit(committed, 1)
+	lost := l.open("a", "lost")
 	l.charge(lost, 1)
 	l.finish(committed)
 	l.finish(lost)
@@ -143,7 +225,7 @@ func TestSpendLedgerPrunesWhatNoSnapshotNeeds(t *testing.T) {
 	for _, r := range l.runs {
 		kept = append(kept, r.thread)
 	}
-	if want := []string{"new-commit", "old-counters", "new-lost", "going", "committed", "lost"}; !slices.Equal(kept, want) {
+	if want := []string{"new-commit", "leaving-lost", "new-lost", "going", "committed", "lost"}; !slices.Equal(kept, want) {
 		t.Fatalf("kept %v, want %v", kept, want)
 	}
 	if going.state != spendRunning || committed.state != spendCommitted || lost.state != spendLost {
