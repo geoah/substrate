@@ -32,6 +32,7 @@ const BRANDS: Record<string, { name?: string; color: string }> = {
   whoop: { color: "var(--brand-whoop)" },
   applehealth: { color: "var(--brand-applehealth)" },
   firecrawl: { color: "var(--brand-firecrawl)" },
+  synci: { color: "var(--brand-synci)" },
 }
 
 function capitalise(text: string): string {

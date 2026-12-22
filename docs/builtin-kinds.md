@@ -4,9 +4,9 @@ This page maps the vocabulary this binary ships, package by package: the five
 packages a repository is seeded with, `substrate.reamde.dev/core`,
 `substrate.reamde.dev/llm`, `substrate.reamde.dev/console`,
 `substrate.reamde.dev/observations` and `substrate.reamde.dev/assistant`
-(agents, no kinds), the six well-known catalogues it can
-add (`health`, `labs`, `environment`, `clinical`, `routines` and `today`,
-under the same authority), and the sample packages it can add, the LLM sample among them,
+(agents, no kinds), the seven well-known catalogues it can
+add (`health`, `labs`, `environment`, `clinical`, `routines`, `today` and
+`banking`, under the same authority), and the sample packages it can add, the LLM sample among them,
 each copied into the repository's local namespace, `~`, when it is added. A
 kind is named `<authority>/<package>/<name>`;
 the tables give the name, and each heading gives the package as the tree
@@ -176,6 +176,22 @@ meter to write observations against, `environment/air_temperature`,
 `environment/relative_humidity`, `environment/illuminance`,
 `environment/atmospheric_pressure`, `environment/energy` and
 `environment/power`.
+
+## substrate.reamde.dev/banking (a well-known catalogue)
+
+Bank accounts and what moves through them, close to ISO 20022 and the UK Open
+Banking account information standard. Amounts are `money` and rates are
+`decimal`. Kinds only: it ships no function, trigger or record, and requires
+nothing. The [Synci provider](bundles-catalog.md#synci) requires it and fills
+it.
+
+| Kind           | What it is                                                                                                                                  |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `institution`  | One bank or other financial institution, its BIC, country and logo. Every provider that reaches the bank shares the row.                    |
+| `account`      | One account, pot, card or wallet, its currency, identifiers and latest balances. A pot names the account it belongs to in `parent`, and `synced` says whether the provider still reads it. |
+| `balance`      | One balance a bank reported for an account at one time.                                                                                     |
+| `transaction`  | One payment on an account: its signed amount, status, statement line and codes, and either its `counterparty` or, on a transfer, the owner's other account. |
+| `counterparty` | One merchant, organisation or person on the other side of payments, with the ways banks spell it. Its `contact` groups several under one.  |
 
 ## substrate.reamde.dev/routines (a well-known catalogue)
 

@@ -169,6 +169,9 @@ func TestBodyHelpersProviderOrigins(t *testing.T) {
 	if written := writeModules(t, firecrawlDir+"/bundle.yaml", dir); written != 1 {
 		t.Fatalf("wrote %d firecrawl modules, want 1", written)
 	}
+	if written := writeModules(t, synciDir+"/bundle.yaml", dir); written != 1 {
+		t.Fatalf("wrote %d synci modules, want 1", written)
+	}
 	targets := map[string][]string{
 		"beeper":    {"messagessync", "sendmessage"},
 		"google":    {"synccontacts", "syncgmail", "synccalendar", "syncdrive"},
@@ -187,6 +190,23 @@ func TestBodyHelpersProviderOrigins(t *testing.T) {
 		}
 	}
 	runBodyCases(t, bodyPython(t, dir), "py/test_provider_origins.py", dir)
+}
+
+// TestBodyHelpersSynci runs internal/providertest/py/test_synci.py against the
+// shared module and the four function bodies of the Synci bundle.
+func TestBodyHelpersSynci(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if mods := writeModules(t, providersDir+"/synci/bundle.yaml", dir); mods != 1 {
+		t.Fatalf("wrote %d synci modules, want synci_api.py alone", mods)
+	}
+	written := writeBodies(t, providersDir+"/synci/bundle.yaml", dir, func(name string) bool {
+		return name == "synciportal" || name == "syncisync" || name == "synciwebhook" || name == "adaptsynci"
+	})
+	if written != 4 {
+		t.Fatalf("wrote %d synci bodies, want 4", written)
+	}
+	runBodyCases(t, bodyPython(t, dir), "py/test_synci.py", dir)
 }
 
 // writeModules writes every shared module the bundle document ships into dir

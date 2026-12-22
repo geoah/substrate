@@ -182,10 +182,12 @@ func TestCatalogSaysWhatEachPackageIsFor(t *testing.T) {
 		// WHOOP requires health and is still no add-on: it has an account.
 		{id: "providers.substrate.reamde.dev/whoop", provider: true, brings: []string{substrate.BringsAccount, substrate.BringsCollections, substrate.BringsMetrics}},
 		{id: "providers.substrate.reamde.dev/firecrawl", provider: true, brings: []string{substrate.BringsTools}},
+		{id: "providers.substrate.reamde.dev/synci", provider: true, brings: []string{substrate.BringsAccount, substrate.BringsCollections}},
 		// Apple declares no account (its devices push) and is a provider
 		// because the binary ships it among its providers.
 		{id: "providers.substrate.reamde.dev/apple", provider: true, brings: []string{substrate.BringsCollections}},
 		{id: "providers.substrate.reamde.dev/slacklive", provider: true, addonFor: "providers.substrate.reamde.dev/slack"},
+		{id: "substrate.reamde.dev/banking", brings: []string{substrate.BringsCollections}},
 		{id: "substrate.reamde.dev/clinical", brings: []string{substrate.BringsCollections}},
 		{id: "substrate.reamde.dev/health", brings: []string{substrate.BringsCollections, substrate.BringsMetrics}},
 		{id: "substrate.reamde.dev/environment", brings: []string{substrate.BringsMetrics}},

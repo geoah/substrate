@@ -127,8 +127,8 @@ is the full contract a bundle author designs against. Accounts, triggers,
 and cursors persist by reference across upgrades.
 
 A **provider** is a bundle whose package a publisher owns: `google`, `github`,
-`linear`, `notion`, `whoop`, `beeper`, `slack`, `slacklive` and `applehealth`,
-all published under `providers.substrate.reamde.dev`. Adding one from the
+`linear`, `notion`, `whoop`, `synci`, `beeper`, `slack`, `slacklive` and
+`applehealth`, all published under `providers.substrate.reamde.dev`. Adding one from the
 catalog writes `source: published` on its package, and from then on only an
 install or an upgrade writes its declarations: a `POST …/vocabulary/apply`
 naming that package is `403` for every token, because a mirror kind edited
@@ -143,9 +143,9 @@ creates a package only in its repository's local namespace, `~`
 ([decision 0210](decisions/0210-a-token-declares-new-packages-only-under-its-repositorys-authority.md),
 [decision 0259](decisions/0259-a-repositorys-own-kinds-live-in-the-local-namespace.md)), so `substratectl add` is the one door. A
 copy a repository already holds as `installed`, applied by hand before that
-rule, stays editable until adding it again promotes it. The six well-known
+rule, stays editable until adding it again promotes it. The seven well-known
 catalogues under `substrate.reamde.dev` (`health`, `labs`, `environment`,
-`clinical`, `routines` and `today`) take
+`clinical`, `routines`, `today` and `banking`) take
 the same door and land published the same way ([the catalog](#the-catalog)).
 
 The upgrade has a read-only **preview** beside it: the catalog compares the
@@ -332,7 +332,7 @@ stay `substratectl apply` of the closure.
 A **provider** is a package that connects the substrate to an outside
 service: the shipped ones are every package under
 `providers.substrate.reamde.dev` (`google`, `github`, `linear`, `notion`,
-`whoop`, `beeper`, `slack`, `slacklive`, `apple`, `applehealth` and
+`whoop`, `synci`, `beeper`, `slack`, `slacklive`, `apple`, `applehealth` and
 `firecrawl`), and a package from an authority document is one when it
 declares an account kind. For the shipped ones it is read from the tree the
 closure came from, never guessed from an OAuth block or from the package's
@@ -853,9 +853,10 @@ count into `syncStreams.<stream>.cursor` for the page to read.
 
 The **catalog** lists everything shipped in the binary, in the two sorts
 [0048](decisions/0048-providers-are-published-samples-are-copied.md) draws:
-the eleven **providers** under `kinds/providers.substrate.reamde.dev`, the
-six well-known **catalogues** under `kinds/substrate.reamde.dev`
-(`health`, `labs`, `environment`, `clinical`, `routines` and `today`),
+the twelve **providers** under `kinds/providers.substrate.reamde.dev`, the
+seven well-known **catalogues** under `kinds/substrate.reamde.dev`
+(`health`, `labs`, `environment`, `clinical`, `routines`, `today` and
+`banking`),
 which are added the same way and are no providers, and the
 ten **samples** under `samples/` (`people`, `tasks`, `messaging`,
 `calendar`, `scheduling`, `ink`, and the worked examples `llm`, `notes`,
@@ -1079,12 +1080,13 @@ bare repository.** A provider ships mirror kinds in its own shape and writes
 nothing else: no reference pinned at a sample kind, no core row. So the
 console can add any of them to a repository that holds no sample,
 and the console's Add button is never disabled for a missing requirement. The
-three that require anything require a published package, which their Add
+four that require anything require a published package, which their Add
 takes first: `slacklive` requires the Slack provider and writes its rows
 ([0168](decisions/0168-a-provider-s-live-events-ship-as-an-opt-in-bundle-that-requires-it.md)),
-and `whoop` and `applehealth` require the `health` catalogue their adapters
+`whoop` and `applehealth` require the `health` catalogue their adapters
 write
-([0192](decisions/0192-observations-is-seeded-and-the-well-known-catalogues-are-first-party-packages.md)).
+([0192](decisions/0192-observations-is-seeded-and-the-well-known-catalogues-are-first-party-packages.md)),
+and `synci` requires `banking` in the same way.
 
 What reaches a `person`, an `emailmessage` or a `task` is the mapping the
 repository declares, from a mirror onto a kind of its own. A mapping onto a
