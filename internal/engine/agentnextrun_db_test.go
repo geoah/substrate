@@ -41,6 +41,12 @@ func savesPlan(statuses ...string) fakeTurn {
 	return fakeTurn{calls: []fakeCall{{"threadtask", toolJSON(map[string]any{"op": "plan", "name": "dinner", "goal": "Plan dinner", "steps": steps})}}}
 }
 
+// saysNext is the turn with a word on what comes next in its save.
+func saysNext(turn fakeTurn, next string) fakeTurn {
+	args := strings.TrimSuffix(turn.calls[0].args, "}") + `,"next":` + toolJSON(next) + "}"
+	return fakeTurn{calls: []fakeCall{{turn.calls[0].name, args}}}
+}
+
 // readsPlans is a model turn that works and moves no plan.
 var readsPlans = fakeTurn{calls: []fakeCall{{"threadtask", `{"op":"list"}`}}}
 
@@ -157,7 +163,7 @@ func TestWorkGoesOnPastARunsTurnLimit(t *testing.T) {
 	}
 	went := nextRuns(t, ds, res.Thread)
 	if len(went) != 1 || went[0].cause != substrate.CauseTurnLimit || went[0].continuation != 1 || went[0].openSteps != 2 ||
-		!strings.HasPrefix(went[0].plan, vocabulary.KindLLMTask+"/") || went[0].planVersion == 0 {
+		!strings.HasPrefix(went[0].plan, vocabulary.KindLLMTask+"/") || went[0].planSteps == "" {
 		t.Fatalf("the rows that started a run = %s", toolJSON(systemMessages(t, ds, res.Thread)))
 	}
 	if !requestCarries(reqs[3], nextRunAfterLimit+nextRunWork) {
@@ -203,6 +209,58 @@ func TestARunToldToSaveItsPlanEndsOnceItHas(t *testing.T) {
 	}
 	if went := nextRuns(t, ds, res.Thread); len(went) != 1 || went[0].openSteps != 1 {
 		t.Fatalf("the rows that started a run = %+v", went)
+	}
+}
+
+// A request that grows long without a plan is asked for one while the run
+// still has turns to follow it, once, and goes on in the same run.
+func TestALongRequestIsAskedForItsPlanOnce(t *testing.T) {
+	t.Parallel()
+	ds, fake := openPlannerDataset(t, map[string]any{"maxTurns": 16})
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	turns := func(n int) []fakeTurn { return slices.Repeat([]fakeTurn{readsPlans}, n) }
+	run := func(thread string, script ...fakeTurn) (*substrate.AgentResult, []int) {
+		t.Helper()
+		before := len(fake.requestsOf("cbuyer"))
+		fake.script("cbuyer", append(script, fakeTurn{content: "Dinner is planned."})...)
+		res, err := ds.ChatAgent(ctx, substrate.ActorPerson, planner, substrate.ChatInput{Thread: thread, Message: "Plan dinner"}, nil)
+		if err != nil || res.Status != threadOK || res.Reply != "Dinner is planned." {
+			t.Fatalf("the run = %+v, %v", res, err)
+		}
+		var asked []int
+		for i, req := range fake.requestsOf("cbuyer")[before:] {
+			if lastMessageText(req) == askForPlan {
+				asked = append(asked, i+1)
+			}
+		}
+		return res, asked
+	}
+
+	// The work goes on past the notice, with a plan or without.
+	res, asked := run("", append(turns(planAfterTurns), savesPlan("done"), readsPlans)...)
+	if !slices.Equal(asked, []int{planAfterTurns}) || res.Turns != planAfterTurns+3 {
+		t.Fatalf("asked on calls %v of %d turns", asked, res.Turns)
+	}
+	reqs := fake.requestsOf("cbuyer")
+	extends(t, reqs[planAfterTurns-1], reqs[planAfterTurns])
+	if _, asked = run("", turns(planAfterTurns+4)...); !slices.Equal(asked, []int{planAfterTurns}) {
+		t.Fatalf("an agent that did not answer it was asked on calls %v", asked)
+	}
+	// A plan saved for an earlier request is not this one's.
+	if _, asked = run(res.Thread, turns(planAfterTurns)...); !slices.Equal(asked, []int{planAfterTurns}) {
+		t.Fatalf("the next request was asked on calls %v", asked)
+	}
+	if last := fake.requestsOf("cbuyer"); requestCarries(last[len(last)-planAfterTurns-1], askForPlan) {
+		t.Fatal("a later run reads the notice of an earlier one")
+	}
+
+	for name, script := range map[string][]fakeTurn{
+		"a short request": turns(planAfterTurns - 2),
+		"one with a plan": append([]fakeTurn{savesPlan("working")}, turns(planAfterTurns+2)...),
+	} {
+		if _, asked := run("", script...); len(asked) != 0 {
+			t.Fatalf("%s was asked for a plan on calls %v", name, asked)
+		}
 	}
 }
 
@@ -370,11 +428,28 @@ func TestAnEarlierRequestsPlanDoesNotKeepWorkGoing(t *testing.T) {
 // person, whose Continue starts the count again.
 func TestWorkWhosePlanStandsStillStops(t *testing.T) {
 	t.Parallel()
+	saves := savesPlan("working", "pending")
+	for name, idle := range map[string][]fakeTurn{
+		"a plan nobody touches": slices.Repeat([]fakeTurn{readsPlans}, 6),
+		// New words for the same steps move nothing.
+		"a plan that says it anew": {
+			readsPlans, saysNext(saves, "Look again"), readsPlans, saysNext(saves, "Look once more"), readsPlans, saysNext(saves, "Look closer"),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			workStandsStill(t, append([]fakeTurn{saves}, idle...))
+		})
+	}
+}
+
+func workStandsStill(t *testing.T, script []fakeTurn) {
+	t.Helper()
 	ds, fake := openPlannerDataset(t, map[string]any{"maxTurns": 2})
 	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
 	// The run of the save, two idle runs, and the third, whose model makes
 	// a call on the turn that takes none.
-	fake.script("cbuyer", savesPlan("working", "pending"), readsPlans, readsPlans, readsPlans, readsPlans, readsPlans, readsPlans)
+	fake.script("cbuyer", script...)
 	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, planner, substrate.ChatInput{Message: "Plan dinner"}, nil)
 	if err != nil || !res.Continues {
 		t.Fatalf("the first run = %+v, %v", res, err)

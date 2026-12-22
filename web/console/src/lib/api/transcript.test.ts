@@ -622,7 +622,7 @@ describe("nextRunNoticeOf", () => {
     reason: "turn_limit",
     next: "Do the open steps of the plan.",
     plan: "substrate.reamde.dev/llm/task/p1",
-    planVersion: 3,
+    planSteps: "5d41402abc4b",
     openSteps: 2,
     continuation: 1,
   }

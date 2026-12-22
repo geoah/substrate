@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -99,11 +100,13 @@ func (l *agentLoop) dispatchThreadTask(ctx context.Context, fn *vocabulary.Funct
 			return toolError(err.Error()), false
 		}
 		props["steps"], props["phase"] = args["steps"], phase
-	} else {
-		for _, k := range []string{"phase", "completed", "next", "evidence"} {
-			if v, ok := args[k]; ok {
-				props[k] = v
-			}
+	} else if v, ok := args["phase"]; ok {
+		props["phase"] = v
+	}
+	for _, k := range planRemarks {
+		// A plan is one snapshot: what it no longer says is cleared.
+		if v, ok := args[k]; ok || op == "plan" {
+			props[k] = v
 		}
 	}
 	err := l.ds.runRecordTx(ctx, l.actor, exemptConversation, func(t *txn) error {
@@ -151,10 +154,8 @@ const threadTaskCanceled = "cancelled" //nolint:misspell // Spelling in the exis
 // A plan replaces its ordered steps as a single snapshot. Only cancellation
 // is independent of their statuses. Several helpers may work in parallel.
 func threadPlanPhase(args map[string]any) (string, error) {
-	for _, key := range []string{"completed", "next", "evidence", "artifact"} {
-		if _, ok := args[key]; ok {
-			return "", fmt.Errorf("use save for %s or include progress in the plan steps", key)
-		}
+	if _, ok := args["artifact"]; ok {
+		return "", errors.New("use save for an artifact")
 	}
 	steps, _ := args["steps"].([]any)
 	if len(steps) < 1 || len(steps) > 20 {
@@ -302,26 +303,51 @@ func (l *agentLoop) currentPlans(ctx context.Context) ([]map[string]any, error) 
 	var plans []map[string]any
 	for _, task := range tasks {
 		if task["operation"] == "plan" && (task["phase"] == "active" || task["phase"] == "blocked") {
-			plans = append(plans, map[string]any{"name": task["name"], "goal": task["goal"], "phase": task["phase"], "steps": task["steps"]})
+			plan := map[string]any{"name": task["name"], "goal": task["goal"], "phase": task["phase"], "steps": task["steps"]}
+			for _, k := range planRemarks {
+				if v, ok := task[k]; ok {
+					plan[k] = v
+				}
+			}
+			plans = append(plans, plan)
 		}
 	}
 	return plans, nil
 }
 
+// planRemarks are what a plan says of the work beside its steps. Where it is
+// too long for the model they go in this order, before any step.
+var planRemarks = []string{"evidence", "completed", "next"}
+
+// maxPlanContext fits the longest goal and steps a plan may have.
+const maxPlanContext = 16 << 10
+
 // planContext is what the model reads of plans, bounded: "" for none.
 func planContext(plans []map[string]any) (string, error) {
 	var block strings.Builder
+	cut := false
 	for _, plan := range plans {
 		data, err := json.Marshal(plan)
+		plan = maps.Clone(plan)
+		for _, remark := range planRemarks {
+			if err != nil || block.Len()+len(data) <= maxPlanContext {
+				break
+			}
+			cut = true
+			delete(plan, remark)
+			data, err = json.Marshal(plan)
+		}
 		if err != nil {
 			return "", err
 		}
-		if block.Len()+len(data) > 8192 {
-			block.WriteString("Use the task list to read the remaining plan details.\n")
-			break
+		if block.Len()+len(data) > maxPlanContext {
+			continue
 		}
 		block.Write(data)
 		block.WriteByte('\n')
+	}
+	if cut {
+		block.WriteString("Use the task list to read the remaining plan details.\n")
 	}
 	if block.Len() == 0 {
 		return "", nil

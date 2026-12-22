@@ -216,6 +216,92 @@ func TestThreadTaskPlanLifecycle(t *testing.T) {
 	assertPlan("completed", "Packed lunch", 2)
 }
 
+// A plan is saved with what else the model says of the work, and its next
+// save drops what that one leaves out.
+func TestAPlanCarriesItsNextStep(t *testing.T) {
+	t.Parallel()
+	ds, fake := openPlannerDataset(t, map[string]any{"maxTurns": 2})
+	saves := func(more string) fakeTurn {
+		return fakeTurn{calls: []fakeCall{{"threadtask", `{"op":"plan","name":"dinner","goal":"Plan dinner","steps":[{"label":"Shop","status":"working"}]` + more + `}`}}}
+	}
+	plan := func() map[string]any {
+		t.Helper()
+		rows, err := ds.liveRowsOf(t.Context(), vocabulary.KindLLMTask)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("plans = %v, %v", rows, err)
+		}
+		return rows[0].Props
+	}
+	fake.script("cbuyer", saves(`,"next":"Buy bread","completed":"Chose a menu","evidence":"Menu in the notes"`), fakeTurn{content: "Shopping."})
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, planner, substrate.ChatInput{Message: "Plan dinner"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settledOn(t, ds, res.Thread, threadOK, "Shopping.")
+	got := plan()
+	if got["next"] != "Buy bread" || got["completed"] != "Chose a menu" || got["evidence"] != "Menu in the notes" || got["phase"] != "active" {
+		t.Fatalf("the plan = %v", got)
+	}
+	// The run that goes on with the work reads them with the steps.
+	if reqs := fake.requestsOf("cbuyer"); !strings.Contains(lastMessageText(reqs[len(reqs)-1]), `"next":"Buy bread"`) {
+		t.Fatalf("the next run reads %q", lastMessageText(reqs[len(reqs)-1]))
+	}
+
+	fake.script("cbuyer", saves(``), fakeTurn{content: "Still shopping."})
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, planner, substrate.ChatInput{Thread: res.Thread, Message: "And?"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := plan(); got["next"] != nil || got["completed"] != nil || got["evidence"] != nil {
+		t.Fatalf("the plan keeps what its last save left out: %v", got)
+	}
+}
+
+// Where plans are too long for the model, what they say beside their steps
+// goes first, and no plan takes a later one with it.
+func TestLongPlansKeepTheirSteps(t *testing.T) {
+	plan := func(name string, steps, remarks int) map[string]any {
+		return map[string]any{
+			"name": name, "goal": "Plan dinner", "phase": "active",
+			"steps":     []any{map[string]any{"label": name + strings.Repeat("s", steps), "status": "working"}},
+			"completed": name + strings.Repeat("c", remarks), "next": name + strings.Repeat("n", remarks), "evidence": name + strings.Repeat("e", remarks),
+		}
+	}
+	for name, tc := range map[string]struct {
+		plans []map[string]any
+		want  []string
+		gone  []string
+		cut   bool
+	}{
+		"short plans":            {[]map[string]any{plan("a", 20, 20), plan("b", 20, 20)}, []string{"ass", "acc", "ann", "aee", "bss", "bcc", "bnn", "bee"}, nil, false},
+		"one remark too many":    {[]map[string]any{plan("a", 7000, 4000)}, []string{"ass", "acc", "ann"}, []string{"aee"}, true},
+		"room for steps alone":   {[]map[string]any{plan("a", 4000, 2500), plan("b", 4500, 2500)}, []string{"ass", "aee", "bss"}, []string{"bcc", "bnn", "bee"}, true},
+		"no room for the second": {[]map[string]any{plan("a", 4000, 2500), plan("b", 6000, 100), plan("c", 20, 20)}, []string{"ass", "aee", "css", "cee"}, []string{"bss"}, true},
+	} {
+		before := toolJSON(tc.plans)
+		block, err := planContext(tc.plans)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range tc.want {
+			if !strings.Contains(block, s) {
+				t.Errorf("%s: the model does not read %q", name, s)
+			}
+		}
+		for _, s := range tc.gone {
+			if strings.Contains(block, s) {
+				t.Errorf("%s: the model reads %q", name, s)
+			}
+		}
+		if strings.Contains(block, "remaining plan details") != tc.cut || len(block) > maxPlanContext+200 {
+			t.Errorf("%s: a block of %d bytes that ends in %q", name, len(block), block[max(0, len(block)-120):])
+		}
+		if toolJSON(tc.plans) != before {
+			t.Errorf("%s: the plans themselves were cut", name)
+		}
+	}
+}
+
 func TestThreadTaskPlanValidation(t *testing.T) {
 	steps := func(statuses ...string) []any {
 		var out []any

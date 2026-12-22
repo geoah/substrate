@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/geoah/substrate/internal/substrate"
@@ -32,6 +33,30 @@ func chatEffort(ag *vocabulary.Agent, effort string) (*vocabulary.Agent, error) 
 		return nil, fmt.Errorf("%w: effort must be low, medium or high", substrate.ErrValidation)
 	}
 	return &run, nil
+}
+
+// sandboxLimits gives a chat's run in a sandbox its agent's high-effort
+// limits. Reading, changing and testing a repository outlasts the ordinary
+// ones. An effort its person chose for the request stays a ceiling, also for
+// a run that resumes it.
+func (l *agentLoop) sandboxLimits() {
+	if l.in.mode != agentModeChat || l.in.environmentBinding == "" {
+		return
+	}
+	effort := l.in.turnContext.effort
+	if l.in.resume || l.in.continued {
+		for _, row := range slices.Backward(l.rows) {
+			if row.role() == "user" {
+				effort, _ = row.props["effort"].(string)
+				break
+			}
+		}
+	}
+	if effort == "low" || effort == "medium" {
+		return
+	}
+	l.limits.MaxTurns = max(l.limits.MaxTurns, l.limits.HighEffortMaxTurns)
+	l.limits.MaxToolCalls = max(l.limits.MaxToolCalls, l.limits.HighEffortMaxToolCalls)
 }
 
 // Keep effort beside the message that chose it, outside the shared system
