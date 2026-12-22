@@ -775,16 +775,21 @@ func TestRegisterUnderACallersDeadlineNamesItsCause(t *testing.T) {
 	// A caller's context shorter than registerBound (a Calling body's
 	// invocation) ends the register. The error names the caller's cause, not
 	// the register floor that did not run out.
+	//
+	// The module never finishes loading, so the deadline always comes first,
+	// and it leaves the process time to start. On a machine too slow for that
+	// the wait for a start answers instead, with the same cause.
 	r := New()
 	spec := Spec{
 		Repository: "t1", Function: "caller.g.test",
 		Runtime: "python",
-		Source:  "def main(input, host):\n    return {}\n",
+		Source:  "import time\ntime.sleep(60)\ndef main(input, host):\n    return {}\n",
 	}
-	ctx, cancel := context.WithTimeoutCause(context.Background(), time.Millisecond, errors.New("the caller's deadline"))
+	cause := errors.New("the caller's deadline")
+	ctx, cancel := context.WithTimeoutCause(context.Background(), time.Second, cause)
 	defer cancel()
 	err := r.Warm(ctx, spec)
-	if err == nil || !strings.Contains(err.Error(), "python register: the caller's deadline") {
+	if !errors.Is(err, cause) {
 		t.Fatalf("warm under a caller's deadline: %v", err)
 	}
 }
