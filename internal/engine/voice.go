@@ -1625,7 +1625,13 @@ func (ds *dataset) buildVoiceSystemPrompt(ctx context.Context, ag *vocabulary.Ag
 	if ag.Reads != nil {
 		l.catalogue = kindsCatalogue(ds.registry().Kinds(), ag.Reads.Kinds)
 	}
-	if err := l.composeSystemPrompt(ctx); err != nil {
+	l.composeSystemPrompt()
+	open, err := l.currentPlans(ctx)
+	if err != nil {
+		return "", err
+	}
+	plans, err := planContext(open)
+	if err != nil {
 		return "", err
 	}
 	voice := `You are speaking live with your owner. Keep your usual personality and follow the same owner instructions. Answer everyday conversation directly and briefly. Never read record paths, raw tool results or markdown aloud.
@@ -1634,7 +1640,7 @@ Before starting a search or handing off work, say one short, concrete sentence a
 	if cmp.Or(ag.Voice.Mode, vocabulary.AgentVoiceModeDualBrain) == vocabulary.AgentVoiceModeDualBrain {
 		voice += "\nUse query or neighborhood for a single small lookup. Hand off multi-step searches, earlier conversations, uncertain lookups, writes, proposals, external services and longer work to ask_moss immediately. The full Moss agent can use your other tools on this thread. After one inconclusive lookup, delegate instead of chaining searches. Send the complete request once and do not repeat the handoff while it runs."
 	}
-	return composeSystem(l.system(), renderTurnContext(ds.svc.now(), loc, nil).text, voice), nil
+	return composeSystem(l.system(), plans, renderTurnContext(ds.svc.now(), loc, nil).text, voice), nil
 }
 
 func (ds *dataset) resolveVoiceLocation(ctx context.Context, tz string) (*time.Location, string, error) {

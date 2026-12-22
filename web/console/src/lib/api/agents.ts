@@ -528,6 +528,9 @@ export interface AgentResult extends AllowanceLimit {
   /** Whole seconds the provider asked to wait, beside a cause that names a
    * wait. */
   retryAfter?: number
+  /** The run ended before its work did, and the work goes on by itself: the
+   * thread's next run starts without a message or a continue. */
+  continues?: boolean
   effects: number
   effectsByAction?: Record<string, number>
   turns: number

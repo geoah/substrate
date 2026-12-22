@@ -425,7 +425,7 @@ func TestAQueuedMessageStartsTheNextTurnWhenABudgetEndsTheRun(t *testing.T) {
 		t.Fatalf("%d model calls, want 3", len(reqs))
 	}
 	wantConversation(t, "the next turn", reqs[2],
-		"user:annotate twice", "assistant", "tool", "assistant", "tool", "user:then tell me", "user:"+chatBudgetNudge)
+		"user:annotate twice", "assistant", "tool", "assistant", "tool", "user:then tell me", "user:"+chatBudgetNudge+" "+savePlanNudge)
 }
 
 // A message never ran twice and is never lost across a restart: the row is
@@ -756,7 +756,7 @@ func TestTheLastTurnUnderADeadlineReadsAQueuedMessage(t *testing.T) {
 		t.Fatalf("%d model calls, want 2", len(reqs))
 	}
 	msgs := requestMessages(reqs[1])
-	if n := len(msgs); n < 3 || msgs[n-1]["content"] != finalTurnNudge || msgText(msgs[n-2]) != "and report back" {
+	if n := len(msgs); n < 3 || msgs[n-1]["content"] != finalTurnNudge+" "+savePlanNudge || msgText(msgs[n-2]) != "and report back" {
 		t.Fatalf("the last turn's request ended %v, want the message and then the word that the turn is the last", msgs[max(0, len(msgs)-2):])
 	}
 	if eventOf(q1.log, substrate.AgentEventMessageTaken, "q1") == nil {

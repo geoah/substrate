@@ -49,6 +49,7 @@
   "AgentResult": {
     "cause": false,
     "completionTokens": true,
+    "continues": false,
     "costUSD": true,
     "cutBy": false,
     "effects": true,

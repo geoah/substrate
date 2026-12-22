@@ -12,6 +12,7 @@ import {
   interactionIdOf,
   interactionNoticeOf,
   jobNoticeOf,
+  nextRunNoticeOf,
   proposedRequestId,
   pushCompacted,
   pushDelta,
@@ -612,6 +613,37 @@ describe("decisionNoticeOf", () => {
   it("says nothing about a system row that is not a decision", () => {
     expect(decisionNoticeOf(system("plain text"))).toBeUndefined()
     expect(decisionNoticeOf(system('{"event":"other"}'))).toBeUndefined()
+  })
+})
+
+describe("nextRunNoticeOf", () => {
+  const went = {
+    event: "workContinued",
+    reason: "turn_limit",
+    next: "Do the open steps of the plan.",
+    plan: "substrate.reamde.dev/llm/task/p1",
+    planVersion: 3,
+    openSteps: 2,
+    continuation: 1,
+  }
+
+  it("reads what ended the run and the steps left, never the model's words", () => {
+    const [turn] = transcriptOf([
+      row({ role: "system", content: JSON.stringify(went) }),
+    ])
+    expect(nextRunNoticeOf(turn)).toEqual({
+      reason: "turn_limit",
+      openSteps: 2,
+    })
+  })
+
+  it("reads no other row as one", () => {
+    const of = (role: "user" | "system", content: string) =>
+      nextRunNoticeOf({ role, content })
+    expect(of("user", JSON.stringify(went))).toBeUndefined()
+    expect(of("system", '{"event":"proposalDecision"}')).toBeUndefined()
+    expect(of("system", "{not json")).toBeUndefined()
+    expect(of("system", "plain words")).toBeUndefined()
   })
 })
 

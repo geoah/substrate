@@ -531,7 +531,8 @@ export function Composer({
   blockedReason?: string
   /** Sending cannot work at all (no agent, no key). */
   disabled?: boolean
-  /** Stops the running turn; set while one streams. */
+  /** Stops the running turn, or work about to go on in a next run; set
+   * while there is one. Send stays beside it unless `busy`. */
   onStop?: () => void
   /** A stop was asked for and the turn has not settled yet. */
   stopping?: boolean
@@ -852,7 +853,7 @@ export function Composer({
             {onStop && (
               <Button
                 size="icon-sm"
-                variant={queues ? "outline" : "default"}
+                variant={busy ? "default" : "outline"}
                 aria-label={stopping ? "Stopping" : "Stop"}
                 disabled={stopping}
                 onClick={onStop}
@@ -861,7 +862,7 @@ export function Composer({
                 {stopping ? <Spinner className="size-3.5" /> : <SquareIcon />}
               </Button>
             )}
-            {(!onStop || queues || voiceActive) && (
+            {(!onStop || !busy || voiceActive) && (
               <Button
                 size="icon-sm"
                 aria-label="Send"

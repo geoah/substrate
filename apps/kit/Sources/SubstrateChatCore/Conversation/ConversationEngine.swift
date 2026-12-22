@@ -853,7 +853,7 @@ extension Conversation {
                 state.run = .send(run)
                 state.provisional.mention(event.result?.mentions)
                 state.turnFailure = ended(event.result, at: at)
-                ended(&state, queueAfter: event.result?.status)
+                ended(&state, queueAfter: event.result?.status, goesOn: event.result?.continues == true)
                 return
             }
             if event.kind == .idle {
@@ -910,7 +910,7 @@ extension Conversation {
                 state.run = .attach(run)
                 state.provisional.mention(event.result?.mentions)
                 state.turnFailure = ended(event.result, at: at)
-                ended(&state, queueAfter: event.result?.status)
+                ended(&state, queueAfter: event.result?.status, goesOn: event.result?.continues == true)
                 return
             case .thread:
                 // Open again after a stream that dropped: no longer
@@ -940,9 +940,9 @@ extension Conversation {
 
     /// How a `done` result says its run ended, where it did not finish: a
     /// server that names causes says why here, before the thread's row is
-    /// read.
+    /// read. A run whose work goes on by itself failed at nothing.
     private func ended(_ result: AgentResult?, at: Date) -> Failure? {
-        guard let result, ["error", "overbudget", "stopped"].contains(result.status) else { return nil }
+        guard let result, !result.continues, ["error", "overbudget", "stopped"].contains(result.status) else { return nil }
         let wait = result.retryAfter ?? result.cause.flatMap { Self.passingCauses[$0] }
         return Failure(.reply, .run(status: result.status, cause: result.cause), said: result.reason, retryAfter: wait, at: at)
     }

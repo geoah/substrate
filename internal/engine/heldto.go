@@ -209,19 +209,80 @@ func (t *txn) continuedBy(held map[string]any) map[string]any {
 	default:
 		return next
 	}
-	ids, _ := storedHoldersOf(held)
-	continuer := actorID(t.actor)
+	added := storedHolders{onBehalfOf: actorID(t.actor)}
 	if substrate.IsPerson(t.actor) {
-		continuer = actorID(t.ds.personActorFor(t.ctx, t.actor))
+		added.onBehalfOf = actorID(t.ds.personActorFor(t.ctx, t.actor))
 	}
-	if continuer != ids.onBehalfOf && !slices.Contains(ids.continuedBy, continuer) {
-		next["continuedBy"] = append(slices.Clone(listOf(next["continuedBy"])), vocabulary.ActorRef(continuer))
+	if tok := substrate.PrincipalFrom(t.ctx); tok != "" {
+		added.tokens = []string{tok}
 	}
-	if tok := substrate.PrincipalFrom(t.ctx); tok != "" && !slices.Contains(ids.tokens, tok) {
+	return alsoHeldTo(next, added)
+}
+
+// alsoHeldTo is held with everyone added names as one who continued the
+// work: the holders before stay.
+func alsoHeldTo(held map[string]any, added storedHolders) map[string]any {
+	next := maps.Clone(held)
+	ids, _ := storedHoldersOf(held)
+	for _, person := range append([]string{added.onBehalfOf}, added.continuedBy...) {
+		if person == "" || person == ids.onBehalfOf || slices.Contains(ids.continuedBy, person) {
+			continue
+		}
+		ids.continuedBy = append(ids.continuedBy, person)
+		next["continuedBy"] = append(slices.Clone(listOf(next["continuedBy"])), vocabulary.ActorRef(person))
+	}
+	for _, tok := range added.tokens {
+		if slices.Contains(ids.tokens, tok) {
+			continue
+		}
+		ids.tokens = append(ids.tokens, tok)
 		next["tokens"] = append(slices.Clone(listOf(next["tokens"])),
 			map[string]any{vocabulary.ReferenceValueKey: vocabulary.RecordPath(kindToken, tok)})
 	}
 	return next
+}
+
+// crashedHolders are whom the work of the run a crash ended is held to: the
+// thread's holders, which its claim wrote, and the senders of the messages
+// that came since the run before it settled, who joined the run as it read
+// them. Nil where the thread holds none: it was claimed before they were
+// recorded.
+func (t *txn) crashedHolders(row *erow) (map[string]any, error) {
+	held := heldOf(row.Props[propHeldTo])
+	if held == nil {
+		return nil, nil
+	}
+	settled, _ := settledAt(row)
+	b := &builder{}
+	kind := b.arg(typeMessage)
+	thread, err := threadMessagesWhere(t.ctx, t.tx, b, "e", row.ID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := t.query(`
+		SELECT e.props->'`+propHeldTo+`' FROM records e
+		WHERE e.kind = `+kind+` AND e.deleted_at IS NULL AND `+thread+`
+		  AND e.props->>'role' = 'user' AND e.props->'`+propHeldTo+`' IS NOT NULL
+		  AND e.created_at > `+b.arg(settled)+`
+		ORDER BY e.created_at, e.id`, b.args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var sent any
+		if err := json.Unmarshal(raw, &sent); err != nil {
+			return nil, err
+		}
+		if sender, ok := storedHoldersOf(sent); ok {
+			held = alsoHeldTo(held, sender)
+		}
+	}
+	return held, rows.Err()
 }
 
 // reportHolders are the holders a report row is written with (txn.report).

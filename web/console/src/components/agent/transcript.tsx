@@ -14,6 +14,7 @@ import {
   CheckCircle2Icon,
   CheckIcon,
   ChevronRightIcon,
+  FastForwardIcon,
   FoldVerticalIcon,
   WrenchIcon,
   XCircleIcon,
@@ -45,6 +46,7 @@ import {
   interactionIdOf,
   interactionNoticeOf,
   jobNoticeOf,
+  nextRunNoticeOf,
   requestIdOf,
   type CompactionView,
   type JobNotice,
@@ -55,6 +57,7 @@ import type { SubstrateRecord } from "@/lib/api/types"
 import { splitRecordPath } from "@/lib/record-path"
 import { toolResult } from "@/lib/tool-views"
 import { toolName } from "@/lib/tools"
+import { nextRunWords } from "@/lib/turn-outcome"
 import { cn } from "@/lib/utils"
 import { ReplySources } from "@/components/agent/reply-sources"
 
@@ -71,12 +74,27 @@ function jobName(ended: JobNotice, agent?: SubstrateRecord): string {
  * raw content, so nothing in a thread is ever silently dropped. */
 function SystemTurn({
   turn,
+  agentId,
   agent,
 }: {
   turn: TurnView
+  agentId?: string
   agent?: SubstrateRecord
 }) {
   const [technical] = useTechnicalDetails()
+  const nextRun = nextRunNoticeOf(turn)
+  if (nextRun)
+    return (
+      <div
+        data-slot="next-run"
+        className="flex items-start justify-center gap-1.5 text-[12.5px] text-muted-foreground"
+      >
+        <FastForwardIcon className="mt-0.5 size-3.5 shrink-0 text-faint" />
+        <span>
+          {nextRunWords(nextRun, agentId ? agentName(agentId) : "The agent")}
+        </span>
+      </div>
+    )
   const notice = decisionNoticeOf(turn)
   const interaction = interactionNoticeOf(turn)
   const ended = jobNoticeOf(turn)
@@ -644,6 +662,7 @@ export function Transcript({
               <SystemTurn
                 key={group.turn.key}
                 turn={group.turn}
+                agentId={agentId}
                 agent={agent}
               />
             )

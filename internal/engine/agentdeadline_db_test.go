@@ -354,7 +354,7 @@ func TestAgentFinalPhaseNudgeStaysOutOfLaterRuns(t *testing.T) {
 	if len(reqs) != 2 {
 		t.Fatalf("run 1 requests = %d, want 2", len(reqs))
 	}
-	if msgs := requestMessages(reqs[1]); msgs[len(msgs)-1]["content"] != finalTurnNudge {
+	if msgs := requestMessages(reqs[1]); msgs[len(msgs)-1]["content"] != finalTurnNudge+" "+savePlanNudge {
 		t.Fatalf("run 1 never entered the final phase: status %q reason %q", res.Status, res.Reason)
 	}
 	if res.Status != threadOK {

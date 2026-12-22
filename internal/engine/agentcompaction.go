@@ -661,6 +661,11 @@ type compactionPlan struct {
 // question from its answer. The cut must also leave no obligation open: the
 // range is a prefix of the history that is complete on its own.
 //
+// Work that went on by itself (agentnextrun.go), or does after this run
+// (goesOn), has no user row between its runs, so its tail may also begin at
+// one of the agent's own turns. The summary then carries the person's words
+// as they wrote them (requestCovered).
+//
 // When an obligation opened early never closes (a pending ask in the oldest
 // run), no prefix is complete, so the head stays raw instead: the range
 // starts at the first run after the row that opened it (or at a summary that
@@ -668,7 +673,7 @@ type compactionPlan struct {
 // rule over the rows from there, and may not reach a row that closes an
 // obligation the skipped head opened. Nothing satisfying all of it means no
 // compaction this time.
-func planCompaction(rows []threadRow, view []llm.Message, origin []int, keepTokens int) (*compactionPlan, bool) {
+func planCompaction(rows []threadRow, view []llm.Message, origin []int, keepTokens int, goesOn bool) (*compactionPlan, bool) {
 	n := len(view)
 	if n == 0 || len(origin) != n {
 		return nil, false
@@ -689,12 +694,20 @@ func planCompaction(rows []threadRow, view []llm.Message, origin []int, keepToke
 	for _, s := range spans {
 		spanAt[s.at] = s
 	}
-	realUser := func(k int) bool {
-		return view[k].Role == llm.RoleUser && rows[origin[k]].role() == "user"
+	asked := lastUserRow(rows)
+	goesOn = goesOn || slices.ContainsFunc(rows[asked+1:], func(r threadRow) bool {
+		_, ok := workContinuedRow(r.role(), r.content())
+		return ok
+	})
+	starts := func(k int) bool {
+		if view[k].Role == llm.RoleUser && rows[origin[k]].role() == "user" {
+			return true
+		}
+		return goesOn && origin[k] > asked && view[k].Role == llm.RoleAssistant
 	}
 
 	full := walkObligations(rows, 0)
-	if plan, ok := planFrom(rows, view, origin, spanAt, realUser, 0, full.balanced, len(rows), keepFrom); ok {
+	if plan, ok := planFrom(rows, view, origin, spanAt, starts, 0, full.balanced, len(rows), keepFrom); ok {
 		return plan, true
 	}
 	if len(full.open) == 0 {
@@ -722,7 +735,7 @@ func planCompaction(rows []threadRow, view []llm.Message, origin []int, keepToke
 				s, base = k, sp.from
 				break
 			}
-			if realUser(k) {
+			if starts(k) {
 				s, base = k, origin[k]
 				break
 			}
@@ -741,22 +754,32 @@ func planCompaction(rows []threadRow, view []llm.Message, origin []int, keepToke
 				limit = oc.at
 			}
 		}
-		if plan, ok := planFrom(rows, view, origin, spanAt, realUser, s, w.balanced, limit, keepFrom); ok {
+		if plan, ok := planFrom(rows, view, origin, spanAt, starts, s, w.balanced, limit, keepFrom); ok {
 			return plan, true
 		}
 	}
 	return nil, false
 }
 
+// lastUserRow is the index of the thread's newest user row, -1 for none.
+func lastUserRow(rows []threadRow) int {
+	for i := len(rows) - 1; i >= 0; i-- {
+		if rows[i].role() == "user" {
+			return i
+		}
+	}
+	return -1
+}
+
 // planFrom picks the cut for a range starting at view[start]: the first
 // candidate at or after keepFrom, else the last one before it. A candidate
-// is a real user row after start whose preceding rows leave nothing open,
-// and whose row index is at most limit.
+// is a message after start that may begin a tail, whose preceding rows leave
+// nothing open, and whose row index is at most limit.
 func planFrom(rows []threadRow, view []llm.Message, origin []int, spanAt map[int]summarySpan,
-	realUser func(int) bool, start int, balanced []bool, limit, keepFrom int,
+	starts func(int) bool, start int, balanced []bool, limit, keepFrom int,
 ) (*compactionPlan, bool) {
 	candidate := func(k int) bool {
-		if k <= start || !realUser(k) || origin[k] > limit {
+		if k <= start || !starts(k) || origin[k] > limit {
 			return false
 		}
 		return origin[k] == 0 || balanced[origin[k]-1]
@@ -808,6 +831,40 @@ func planFrom(rows []threadRow, view []llm.Message, origin []int, spanAt map[int
 }
 
 // --- the summarizer call ---------------------------------------------------------
+
+// requestHeading opens what the engine adds to a summary that covers the
+// person's last message, and requestCap bounds it in characters.
+const (
+	requestHeading = "\n\n## The user's own messages, word for word\n"
+	requestCap     = 16000
+)
+
+// requestCovered is what the person wrote, where the range covers their last
+// message: the work they asked for still goes on, and a summary of a summary
+// wears their words down. The last message may only steer an earlier one, so
+// those before it follow while there is room for the whole of each.
+func requestCovered(rows []threadRow, plan *compactionPlan) string {
+	at := lastUserRow(rows)
+	if at < plan.fromIdx || at > plan.throughIdx {
+		return ""
+	}
+	said, room := []string{}, requestCap
+	for i := at; i >= plan.fromIdx; i-- {
+		if rows[i].role() != "user" {
+			continue
+		}
+		words := rows[i].content()
+		if i == at {
+			words = cutRunes(words, requestCap)
+		}
+		if room -= utf8.RuneCountInString(words); room < 0 {
+			break
+		}
+		said = append(said, "[User]: "+strings.ReplaceAll(words, "\n", "\n  "))
+	}
+	slices.Reverse(said)
+	return requestHeading + strings.Join(said, "\n")
+}
 
 // compactionTranscript renders the covered messages as labeled text, one
 // entry per message, so the summarizer reads a conversation instead of
@@ -902,7 +959,8 @@ func (l *agentLoop) compact(ctx context.Context, plan *compactionPlan, tokensBef
 	prompt.WriteString("\n</conversation>\n\n")
 	instructions := compactionPrompt
 	if plan.previous != "" {
-		prompt.WriteString("<previous-summary>\n" + plan.previous + "\n</previous-summary>\n\n")
+		previous, _, _ := strings.Cut(plan.previous, requestHeading)
+		prompt.WriteString("<previous-summary>\n" + previous + "\n</previous-summary>\n\n")
 		instructions = compactionUpdatePrompt
 	}
 	prompt.WriteString(instructions)
@@ -932,7 +990,7 @@ func (l *agentLoop) compact(ctx context.Context, plan *compactionPlan, tokensBef
 		return errors.New("summarizer returned no summary")
 	}
 	props := map[string]any{
-		"role": msgRoleSummary, "content": res.Content,
+		"role": msgRoleSummary, "content": res.Content + requestCovered(rows, plan),
 		"covers":       map[string]any{"from": fromID, "through": throughID},
 		"tokensBefore": tokensBefore, "model": l.model,
 		"promptTokens": 0, "completionTokens": 0,
@@ -981,7 +1039,7 @@ func (l *agentLoop) extendLease(ctx context.Context, d time.Duration) error {
 // loaded at open, and splices the new view in front of the run's own
 // messages: the new user turn and any tool exchanges since.
 func (l *agentLoop) compactHistory(ctx context.Context, messages []llm.Message, keep, tokensBefore int) ([]llm.Message, error) {
-	plan, ok := planCompaction(l.rows, messages[:l.historyLen], l.origin, keep)
+	plan, ok := planCompaction(l.rows, messages[:l.historyLen], l.origin, keep, false)
 	if !ok {
 		return nil, errNothingToCompact
 	}
@@ -1084,7 +1142,7 @@ func (l *agentLoop) compactAtSettle(ctx context.Context, reply string) {
 		}
 		l.rows = rows
 		view, origin, _ := replayView(rows, l.replaysTools(), l.ds.svc.log)
-		plan, ok := planCompaction(rows, view, origin, keep)
+		plan, ok := planCompaction(rows, view, origin, keep, l.next != nil)
 		if !ok {
 			return errNothingToCompact
 		}

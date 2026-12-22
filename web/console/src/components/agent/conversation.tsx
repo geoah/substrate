@@ -106,6 +106,8 @@ import {
   threadSubject,
 } from "@/lib/agent-chat"
 import {
+  nextRunAhead,
+  nextRunComing,
   threadWaitLeft,
   unfinishedTurn,
   type UnfinishedTurn,
@@ -1514,18 +1516,18 @@ export function Conversation({
   }
 
   // A turn's stream ended with its `done`. A message the turn never read
-  // starts the next turn itself where the turn ended on its own, so the
-  // page follows it there rather than hand over in between; with nothing
-  // running by then, the attach says so and the rows are read.
+  // starts the next turn itself where the turn ended on its own, and work
+  // that goes on by itself starts its next run, so the page follows it there
+  // rather than hand over in between; with nothing running by then, the
+  // attach says so and the rows are read.
   function finishRun(run: number) {
     if (run !== runRef.current) return
-    const status = resultRef.current?.status
+    const { status, continues } = resultRef.current ?? {}
     const thread = runThreadRef.current || current
-    if (
-      thread &&
+    const answersNext =
       hasWaiting(liveRef.current) &&
       (status === "ok" || status === "overbudget")
-    ) {
+    if (thread && (answersNext || continues)) {
       resultRef.current = null
       setStopping(false)
       return reattach(run, thread, 0)
@@ -1666,16 +1668,26 @@ export function Conversation({
   }, [pending])
 
   function stop() {
-    const thread = runThreadRef.current || current
+    // Between two runs of work that goes on by itself nothing streams, so no
+    // `done` answers the stop: its own answer does, and the rows are read.
+    const between = !streaming
+    const thread = between ? current : runThreadRef.current || current
     if (!thread || stopping) return
     setStopping(true)
-    stopThread(thread).catch((err: Error) => {
-      setStopping(false)
-      // The turn settled on its own first: its stream's `done` is the
-      // answer, and there is nothing to say about the stop.
-      if (err instanceof ApiError && err.status === 409) return
-      setError(failureOf(err))
-    })
+    stopThread(thread)
+      .then(() => {
+        if (!between) return
+        setStopping(false)
+        for (const queryKey of liveInvalidate)
+          void client.invalidateQueries({ queryKey })
+      })
+      .catch((err: Error) => {
+        setStopping(false)
+        // The turn settled on its own first: its stream's `done` is the
+        // answer, and there is nothing to say about the stop.
+        if (err instanceof ApiError && err.status === 409) return
+        setError(failureOf(err))
+      })
   }
 
   // Puts a message that started no turn back in the composer, unless
@@ -2216,28 +2228,43 @@ export function Conversation({
     (error?.retryAfter
       ? waitLeft({ status: "error", ...error, finishedAt: error.at }, now)
       : undefined)
+  // Every stored row, the ones the overlay stands in for included.
+  const everyRow = transcriptOrder(stored)
+  // Work that goes on by itself in a run that has not started: nobody has to
+  // continue it, and it can still be stopped.
+  const nextRun =
+    current && threadRecord && !busy && !threadRunning && !background
+      ? nextRunAhead(threadRecord, everyRow, now)
+      : undefined
+  const giveUpAt = nextRun?.until
   useEffect(() => {
-    if (waiting === undefined && (reset === undefined || reset <= now)) return
+    const wake = [reset, giveUpAt].filter(
+      (at): at is number => at !== undefined && at > now
+    )
+    if (waiting === undefined && wake.length === 0) return
     const delay =
-      waiting === undefined && reset !== undefined
-        ? Math.min(reset - Date.now(), 86_400_000)
+      waiting === undefined
+        ? Math.min(Math.min(...wake) - Date.now(), 86_400_000)
         : 1000
     const timer = setTimeout(() => setNow(Date.now()), delay)
     return () => clearTimeout(timer)
-  }, [waiting, now, reset])
+  }, [waiting, now, reset, giveUpAt])
   // The thread's last turn, when it ended before it finished. Read off the
   // stored thread, so a reload says it too, and only once nothing runs.
   const unfinished =
-    current && threadRecord && !busy && !threadRunning && !background
+    current &&
+    threadRecord &&
+    !busy &&
+    !threadRunning &&
+    !background &&
+    !nextRun
       ? unfinishedTurn(threadRecord, name, now)
       : undefined
-  // Every stored row, the ones the overlay stands in for included.
-  const everyRow = transcriptOrder(stored)
 
   // A failure the stream reported with its cause reads the same way before
   // the thread's record catches up: one place chooses the words.
   const reported =
-    error?.cause && !busy
+    error?.cause && !busy && !nextRun
       ? turnOutcome(
           {
             status: "error",
@@ -2366,7 +2393,7 @@ export function Conversation({
       }
       canDisableSandbox={canDisableSandbox}
       agentChoosesSandbox={agentChoosesSandbox}
-      onStop={streaming ? stop : undefined}
+      onStop={streaming || nextRun ? stop : undefined}
       stopping={stopping}
       agentId={agentId}
       agents={current ? undefined : pickable}
@@ -2399,7 +2426,7 @@ export function Conversation({
   )
   const sendFailureNotes = (
     <>
-      {error && !outcome && (
+      {error && !outcome && !nextRun && (
         <Callout tone="bad">
           {name} couldn’t answer: {error.message}
         </Callout>
@@ -2575,7 +2602,7 @@ export function Conversation({
                     </span>
                   </Button>
                 )}
-              {streaming && (
+              {(streaming || nextRun) && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -2699,6 +2726,11 @@ export function Conversation({
                   <p role="status" className="text-sm text-muted-foreground">
                     {name} is working on this chat in the background. Its answer
                     shows here when it finishes.
+                  </p>
+                )}
+                {nextRun && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {nextRunComing(nextRun, now)}
                   </p>
                 )}
                 {outcome && (

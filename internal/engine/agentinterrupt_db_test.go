@@ -21,10 +21,18 @@ import (
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
-// restartableAgentDataset is openAgentDataset on a service restart() can stop
-// and open again over the same database and data root: the next process.
-// extra options apply to every process.
+// restartableAgentDataset is openAgentDataset on a restartableDataset.
 func restartableAgentDataset(t *testing.T, extra ...Option) (*dataset, *fakeLLM, func() *dataset) {
+	t.Helper()
+	ds, restart := restartableDataset(t, extra...)
+	importVocabulary(t, ds, "tasks")
+	return ds, provisionAgents(t, ds), restart
+}
+
+// restartableDataset is a repository on a service restart() can stop and open
+// again over the same database and data root: the next process. extra options
+// apply to every process.
+func restartableDataset(t *testing.T, extra ...Option) (*dataset, func() *dataset) {
 	t.Helper()
 	ctx := context.Background()
 	dsn := MigratedDSN(t)
@@ -41,9 +49,6 @@ func restartableAgentDataset(t *testing.T, extra ...Option) (*dataset, *fakeLLM,
 	if err != nil {
 		t.Fatalf("open dataset: %v", err)
 	}
-	ds := d.(*dataset)
-	importVocabulary(t, ds, "tasks")
-	fake := provisionAgents(t, ds)
 	restart := func() *dataset {
 		t.Helper()
 		if err := svc.Close(); err != nil {
@@ -59,7 +64,7 @@ func restartableAgentDataset(t *testing.T, extra ...Option) (*dataset, *fakeLLM,
 		}
 		return d.(*dataset)
 	}
-	return ds, fake, restart
+	return d.(*dataset), restart
 }
 
 // keeperWebhook puts a webhook trigger running the keeper agent.

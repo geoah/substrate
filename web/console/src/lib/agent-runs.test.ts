@@ -13,6 +13,8 @@ import {
   failureGroups,
   heldBudget,
   isConversation,
+  nextRunAhead,
+  nextRunComing,
   parseCapDollars,
   periodTotals,
   policySentence,
@@ -279,6 +281,95 @@ describe("agent runs", () => {
       expect(unfinishedTurn(ended(status), "Moss")).toBeUndefined()
       expect(unfinishedTone(ended(status))).toBeUndefined()
     }
+  })
+
+  it("knows when a settled chat's work goes on in a run that has not started", () => {
+    const settledAt = "2026-10-17T10:00:00Z"
+    const settled = Date.parse(settledAt)
+    const minute = 60_000
+    const wrote = (
+      content: string,
+      createdAt = "2026-10-17T10:00:00.000001Z"
+    ) => ({
+      ...rec({ role: "system", content }),
+      createdAt,
+    })
+    const went = wrote('{"event":"workContinued","reason":"turn_limit"}')
+    const ran = (status: string, properties: Record<string, unknown> = {}) =>
+      rec({ status, finishedAt: settledAt, ...properties })
+    const limit = ran("overbudget", { cause: "turn_limit" })
+    const until = settled + 5 * minute
+    expect(nextRunAhead(limit, [went], settled + minute)).toEqual({
+      soon: true,
+      due: settled,
+      until,
+    })
+    // One that has not started by then may have been refused: the chat
+    // offers to continue.
+    expect(nextRunAhead(limit, [went], until)).toBeUndefined()
+    // A restart or an outage: the server looks for it every two minutes.
+    for (const thread of [
+      ran("stopped", { cause: "shutdown" }),
+      ran("error", { cause: "interrupted" }),
+      ran("error", { cause: "provider_overloaded" }),
+    ]) {
+      const ahead = nextRunAhead(thread, [went], settled + minute)
+      expect(ahead).toEqual({ soon: false, due: settled, until })
+      expect(nextRunAhead(thread, [went], until)).toBeUndefined()
+    }
+    // A provider that asked for a wait moves both.
+    const waits = nextRunAhead(
+      ran("error", { cause: "provider_rate_limited", retryAfter: 1200 }),
+      [went],
+      settled + minute
+    )
+    expect(waits).toEqual({
+      soon: false,
+      due: settled + 20 * minute,
+      until: settled + 25 * minute,
+    })
+    // It started, a person stopped it, or the thread settled again since.
+    expect(
+      nextRunAhead(ran("running"), [went], settled + minute)
+    ).toBeUndefined()
+    expect(
+      nextRunAhead(
+        ran("stopped", { cause: "requested" }),
+        [went],
+        settled + minute
+      )
+    ).toBeUndefined()
+    const later = { finishedAt: "2026-10-17T10:00:05Z" }
+    expect(
+      nextRunAhead(ran("overbudget", later), [went], settled + minute)
+    ).toBeUndefined()
+    // A job that ended since does not take its place, a message does.
+    const job = wrote('{"event":"toolCompleted"}', "2026-10-17T10:00:03Z")
+    expect(nextRunAhead(limit, [went, job], settled + minute)?.soon).toBe(true)
+    const message = {
+      ...rec({ role: "user", content: "And now?" }),
+      createdAt: "2026-10-17T10:00:04Z",
+    }
+    expect(
+      nextRunAhead(limit, [went, message], settled + minute)
+    ).toBeUndefined()
+    expect(nextRunAhead(limit, [job], settled + minute)).toBeUndefined()
+    expect(nextRunAhead(limit, [], settled + minute)).toBeUndefined()
+  })
+
+  it("says when the next run comes", () => {
+    const now = Date.parse("2026-10-17T10:00:00Z")
+    const at = (soon: boolean, wait: number) =>
+      nextRunComing(
+        { soon, due: now + wait * 1000, until: now + wait * 1000 + 300_000 },
+        now
+      )
+    expect(at(true, 0)).toBe("Starting the next run…")
+    expect(at(false, 0)).toBe("The next run starts within a few minutes.")
+    expect(at(false, 90)).toBe("The next run starts within a few minutes.")
+    expect(at(false, 1190)).toBe(
+      "The provider asked for a wait. The next run starts in about 20 minutes."
+    )
   })
 
   it("reads a stored allowance refusal consistently in the chat and the agent's failure groups", () => {

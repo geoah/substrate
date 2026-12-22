@@ -372,7 +372,9 @@ var featureTable = []feature{
 	// Revision 17 lets the owner close an idle workspace draft by task version.
 	// Revision 18 lets an agent open the sandbox a person's chat needs, and
 	// starts its new chats with the review its override names (decision 0345).
-	{name: "agents", stability: substrate.StabilityExperimental, revision: 18, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 19: a run of planned work that ended before the work did goes on
+	// by itself, and its result says so, `continues` (decision 0346).
+	{name: "agents", stability: substrate.StabilityExperimental, revision: 19, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
 		"GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",

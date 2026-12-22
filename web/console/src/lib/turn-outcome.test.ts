@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest"
 import golden from "@/lib/api/agentcauses.golden.json"
 import {
   hasUnansweredMessage,
+  nextRunWords,
   turnOutcome,
   unansweredOutcome,
   unreadMessageNote,
@@ -312,6 +313,28 @@ describe("a message no turn answered", () => {
     )
     expect(unreadMessageNote({ kind: "new-chat", label: "New chat" })).toBe(
       "It hasn’t read your last message."
+    )
+  })
+})
+
+describe("work that goes on by itself", () => {
+  it("says what ended the run and how much is left", () => {
+    expect(nextRunWords({ reason: "turn_limit", openSteps: 3 }, "Moss")).toBe(
+      "This run reached its limit. Moss goes on by itself with 3 steps left."
+    )
+    expect(nextRunWords({ reason: "shutdown", openSteps: 1 }, "Moss")).toBe(
+      "The server restarted during this run. Moss goes on by itself with 1 step left."
+    )
+    expect(
+      nextRunWords({ reason: "provider_overloaded", openSteps: 2 }, "Moss")
+    ).toBe(
+      "The provider had trouble during this run. Moss goes on by itself with 2 steps left."
+    )
+  })
+
+  it("stays a sentence for a cause and a count it does not know", () => {
+    expect(nextRunWords({ reason: "new_cause", openSteps: 0 }, "Moss")).toBe(
+      "This run ended before the work did. Moss goes on by itself."
     )
   })
 })

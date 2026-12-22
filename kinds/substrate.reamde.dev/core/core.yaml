@@ -140,7 +140,8 @@ data:
   # version 71: add the threadtask host function for work across turns.
   # version 72: let threadtask publish a conversation plan.
   # version 73: load an active skill by id with threadtask.
-  version: 73
+  # version 74: threadtask's card says a chat's planned work goes on past a run.
+  version: 74
   # `run` became `triggerrun` (2026-09-12). The old name is NOT retired here:
   # the boot upgrade never prunes, so a header retiring a kind an existing
   # repository still declares is refused whole and `triggerrun` never lands

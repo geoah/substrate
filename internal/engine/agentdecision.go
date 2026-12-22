@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/geoah/substrate/internal/substrate"
@@ -379,14 +380,20 @@ func (t *txn) storedNextTurn(threadID string) (int64, error) {
 // next turn is its reaction. The invocation carries NO user message — the
 // resolution row is the turn — and runs under the thread's own lease
 // (claimThread), so a thread that is mid-turn refuses cleanly; the loop's
-// settle-time re-check is what then picks the resolution up.
-func (ds *dataset) resumeNotifiedThread(threadID string, decider substrate.Actor, row string) {
-	ds.spawn("resume notified thread", func(ctx context.Context) {
-		if !ds.admitResume(ctx, threadID, decider) {
-			return
+// settle-time re-check is what then picks the resolution up. The channel it
+// answers closes once the turn holds the thread, or will not for now.
+func (ds *dataset) resumeNotifiedThread(threadID string, decider substrate.Actor, row string) <-chan struct{} {
+	opened := make(chan struct{})
+	signal := sync.OnceFunc(func() { close(opened) })
+	if !ds.spawn("resume notified thread", func(ctx context.Context) {
+		defer signal()
+		if ds.admitResume(ctx, threadID, decider) {
+			ds.continueThreadFrom(ctx, deferredResume{thread: threadID, resolution: row}, signal)
 		}
-		ds.continueThread(ctx, threadID, row)
-	})
+	}) {
+		signal()
+	}
+	return opened
 }
 
 // admitResume applies the resume bounds: the agent's own `resume: never`,
@@ -406,8 +413,9 @@ func (ds *dataset) admitResume(ctx context.Context, threadID string, decider sub
 		return false
 	}
 	// A stopped thread holds until its owner writes again, whoever resolved
-	// what: the owner's next message replays the resolution rows.
-	if status, _ := row.Props["status"].(string); status == threadStopped {
+	// what: the owner's next message replays the resolution rows. One the
+	// server's shutdown stopped holds for nobody.
+	if status, _ := row.Props["status"].(string); status == threadStopped && !stoppedByShutdown(row) {
 		return false
 	}
 	agentID := referenceID(row.Props["agent"])
@@ -632,45 +640,36 @@ func (ds *dataset) SweepResolutions(ctx context.Context) (int, error) {
 	}
 	resumed := started
 	for _, id := range threads {
-		if !ds.admitResume(ctx, id, "") {
+		row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: id})
+		if err != nil || row == nil || row.DeletedAt != nil {
+			ds.svc.log.Warn("substrate: resume: thread does not resolve", "thread", id, "error", err)
 			continue
 		}
-		first, err := ds.firstUnconsumedResolution(ctx, id)
+		first, err := ds.dueResolution(ctx, row)
 		if err != nil {
 			ds.svc.log.Warn("substrate: resume: the thread's resolutions were not read", "thread", id, "error", err)
 			continue
 		}
-		if first == "" {
+		if first == "" || !ds.admitResume(ctx, id, "") {
 			continue
 		}
-		ds.continueThread(ctx, id, first)
 		resumed++
+		if propString(row, "mode") != agentModeChat {
+			ds.continueThread(ctx, id, first)
+			continue
+		}
+		// A chat's turn may be long work, and its person's slots bound how
+		// many run: the sweep goes on once this one holds its thread.
+		select {
+		case <-ds.resumeNotifiedThread(id, "", first):
+		case <-time.After(queuedTurnOpenWait):
+		}
 	}
 	// The resumes that wait for a slot are tried again here too: the give
 	// that would start them comes only when one of their person's turns
 	// settles, and a slot can also free by a limit that was raised.
 	ds.resumeWaiting(ds.chatTurns.drainWaiting())
 	return resumed, nil
-}
-
-// firstUnconsumedResolution is the oldest live system row of a settled
-// thread written after it settled: the record the sweep's continuation
-// starts from, "" when there is none.
-func (ds *dataset) firstUnconsumedResolution(ctx context.Context, threadID string) (string, error) {
-	var finished string
-	if err := ds.db.QueryRowContext(ctx, `
-		SELECT COALESCE(props->>'finishedAt', '') FROM records WHERE kind = $1 AND id = $2 AND deleted_at IS NULL`,
-		typeThread, threadID).Scan(&finished); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", nil
-		}
-		return "", err
-	}
-	at, err := time.Parse(time.RFC3339Nano, finished)
-	if err != nil {
-		return "", fmt.Errorf("thread %s settled at %q: %w", threadID, finished, err)
-	}
-	return ds.firstResolution(ctx, threadID, at, nil)
 }
 
 // firstResolution is the oldest live system row of the thread written after
@@ -719,16 +718,23 @@ func (ds *dataset) firstResolution(ctx context.Context, threadID string, after t
 // While a re-derivation of the messages' `thread` refs rows is owed, only
 // the rows' own properties say where they point: the kind's system rows are
 // read once, grouped by thread, and each thread is looked up by primary key.
+//
+// A chat thread that something outside its work ended is among them for
+// nextRunWindow, and dueResolution says which are due.
 func (ds *dataset) unconsumedResolutions(ctx context.Context) ([]string, error) {
 	pending, err := refsPending(ctx, ds.db, []string{typeMessage}, msgRelThread)
 	if err != nil {
 		return nil, err
 	}
+	// $3 to $6 are bound where the query is chosen, the rest below.
+	resumable := `(t.props->>'status' IN ($3, $4) OR (
+		    t.props->>'status' IN ($7, $8) AND t.props->>'cause' = ANY($9::text[])
+		    AND t.props->>'mode' = $10 AND (t.props->>'finishedAt')::timestamptz > $11))`
 	query, args := `
 		WITH settled AS MATERIALIZED (
-		  SELECT id, (props->>'finishedAt')::timestamptz AS finished_at
-		  FROM records
-		  WHERE kind = $1 AND deleted_at IS NULL AND props->>'status' IN ($3, $4)
+		  SELECT t.id, (t.props->>'finishedAt')::timestamptz AS finished_at
+		  FROM records t
+		  WHERE t.kind = $1 AND t.deleted_at IS NULL AND `+resumable+`
 		)
 		SELECT s.id FROM settled s
 		WHERE EXISTS (
@@ -755,11 +761,13 @@ func (ds *dataset) unconsumedResolutions(ctx context.Context) ([]string, error) 
 		)
 		SELECT t.id FROM resolved r
 		JOIN records t ON t.kind = $1 AND t.id = r.id
-		WHERE t.deleted_at IS NULL AND t.props->>'status' IN ($3, $4)
+		WHERE t.deleted_at IS NULL AND `+resumable+`
 		  AND r.newest > (t.props->>'finishedAt')::timestamptz
 		ORDER BY t.id`,
 			[]any{typeThread, typeMessage, threadOK, threadOverBudget, msgRoleSystem, vocabulary.RecordPath(typeThread, "")}
 	}
+	causes := append([]string{substrate.CauseShutdown, substrate.CauseInterrupted}, outages...)
+	args = append(args, threadStopped, threadError, causes, agentModeChat, nowUTC().Add(-nextRunWindow))
 	rows, err := ds.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err

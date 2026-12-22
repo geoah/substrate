@@ -8,6 +8,7 @@
 import { threadStartedAt } from "@/lib/agent-chat"
 import { allowanceFields, allowanceMessage } from "@/lib/allowance"
 import { displayPlural, lowerFirst } from "@/lib/kind-names"
+import { nextRunNoticeOf } from "@/lib/api/transcript"
 import { readReference, type SubstrateRecord } from "@/lib/api/types"
 import { USD } from "@/lib/money"
 import { kindPatternWords } from "@/lib/tools"
@@ -92,6 +93,68 @@ export function unfinishedTurn(
   now: number = Date.now()
 ): UnfinishedTurn | undefined {
   return turnOutcome(settledRun(thread), name, now)
+}
+
+/** How long past the moment a next run is due a chat still counts on it. The
+ * server looks for work to start every two minutes, and a restart takes a
+ * few. A run that has not started by then may never (a spend cap refused
+ * it), so the chat offers to continue, which the server takes either way. */
+const NEXT_RUN_GRACE_MS = 5 * 60_000
+
+/** A run that a chat's work goes on in and that has not started. */
+export interface NextRunAhead {
+  /** It starts at once: the last run reached a limit. */
+  soon: boolean
+  /** When it may start: after the wait the provider asked for. */
+  due: number
+  /** When the chat stops counting on it. */
+  until: number
+}
+
+/** The run a settled chat's work goes on in, from the thread's record and its
+ * stored rows in loop order. The server starts one for a row written once the
+ * thread had settled, so a thread that settled again since (a stop, a run
+ * that failed) awaits none. */
+export function nextRunAhead(
+  thread: SubstrateRecord,
+  rows: SubstrateRecord[],
+  now: number
+): NextRunAhead | undefined {
+  const status = runStatus(thread)
+  const { cause, finishedAt, retryAfter } = thread.properties
+  if (status === "running") return undefined
+  if (status === "stopped" && cause !== "shutdown") return undefined
+  const settled =
+    typeof finishedAt === "string" ? Date.parse(finishedAt) : Number.NaN
+  // Others may follow the row that starts it: a job's end, an approval's
+  // outcome. The row and the settle differ by a microsecond, which a Date
+  // does not hold.
+  const told = rows.slice(
+    rows.findLastIndex(
+      (row) =>
+        row.properties.role !== "system" ||
+        !(Date.parse(row.createdAt) >= settled)
+    ) + 1
+  )
+  const starts = told.some(
+    ({ properties: { role, content } }) =>
+      role === "system" &&
+      typeof content === "string" &&
+      nextRunNoticeOf({ role, content })
+  )
+  if (!starts) return undefined
+  const due = settled + (typeof retryAfter === "number" ? retryAfter : 0) * 1000
+  const until = due + NEXT_RUN_GRACE_MS
+  return now < until ? { soon: status === "overbudget", due, until } : undefined
+}
+
+/** What a chat says while its next run is awaited. */
+export function nextRunComing(ahead: NextRunAhead, now: number): string {
+  if (ahead.soon) return "Starting the next run…"
+  const minutes = Math.ceil((ahead.due - now) / 60_000)
+  return minutes > 2
+    ? `The provider asked for a wait. The next run starts in about ${minutes} minutes.`
+    : "The next run starts within a few minutes."
 }
 
 /** The seconds of a provider's wait a thread's last turn still has to go at

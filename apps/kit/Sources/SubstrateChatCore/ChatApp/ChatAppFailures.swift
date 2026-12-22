@@ -57,7 +57,9 @@ extension ChatApp {
     /// - Parameter all: the chat's turns as one list, the rows' and what the
     ///   stream has said since (`TurnFold`). Only a stored row says how it
     ///   was cut, or went unanswered.
-    func failures(_ state: State, live: ConversationLive, row: ChatThread?, all: [Turn], turns: [TurnPresentation]) -> ScreenFailures {
+    func failures(
+        _ state: State, live: ConversationLive, row: ChatThread?, all: [Turn], turns: [TurnPresentation], pace: TurnPresenter.Pace? = nil
+    ) -> ScreenFailures {
         var out = ScreenFailures(reconnecting: live.failures.reconnecting)
         var context = failureContext(state, agent: live.agent, thread: live.thread)
         context.blocked = live.blocked
@@ -94,7 +96,11 @@ extension ChatApp {
             context.busy = resuming
             context.kept = all.last.map { $0.role == .assistant && !$0.content.isEmpty } ?? false
             context.unread = live.unread
-            if let failure = Self.turnFailure(row: row, live: live.failures.turn) {
+            if let until = nextRunAwaited(row, turns: all), (pace?.now ?? .distantPast) < until {
+                // The work goes on by itself, as one of its last turns says:
+                // there is nothing to continue while its next run is due.
+                pace?.wait(until: until)
+            } else if let failure = Self.turnFailure(row: row, live: live.failures.turn) {
                 out.turns[last.id] = FailurePresenter.present(failure, context)
                 out.spoken = out.turns[last.id]?.spoken
             } else if let turn = all.last, turn.role == .assistant, turn.cutBy == CutBy.length.rawValue || turn.cutBy == CutBy.filter.rawValue {

@@ -80,7 +80,9 @@ func TestChatReservesAnAnswerAfterTools(t *testing.T) {
 		t.Fatal("expected tools through turn three and replay with tool choice disabled on turn four")
 	}
 	wantConversation(t, "warning", reqs[2], "user:Find it", "assistant", "tool", "assistant", "tool", "user:"+chatBudgetNudge)
-	wantConversation(t, "answer", reqs[3], "user:Find it", "assistant", "tool", "assistant", "tool", "assistant", "tool", "user:"+chatAnswerNudge)
+	// The warning stays where the turn after it read it: a provider refuses
+	// signed thinking whose earlier messages changed.
+	wantConversation(t, "answer", reqs[3], "user:Find it", "assistant", "tool", "assistant", "tool", "user:"+chatBudgetNudge, "assistant", "tool", "user:"+chatAnswerNudge)
 	if rows := rolesByTurn(t, ds, res.Thread); len(rows) != 8 {
 		t.Fatalf("budget notices leaked into history: %v", rows)
 	}

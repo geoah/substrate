@@ -153,6 +153,11 @@ func (vs *voiceSession) runAskMoss(ctx context.Context, call live.ToolCall) map[
 		if res.Reason != "" {
 			out["reason"] = res.Reason
 		}
+		if res.Continues {
+			status = threadRunning
+			out["status"] = threadRunning
+			out["reason"] = "The work is not finished. It goes on by itself in this chat, which will show the answer."
+		}
 	}
 	vs.emitClientJSON(map[string]any{
 		"type":     "moss.done",

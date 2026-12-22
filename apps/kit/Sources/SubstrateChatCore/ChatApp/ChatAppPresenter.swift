@@ -599,7 +599,7 @@ extension ChatApp {
             picker: live.thread == nil && live.called == nil ? Self.picker(live.agent) : nil,
             older: Self.olderRows(held, reading: live.thread.map(state.olderReading.contains) ?? false, seeking: seeks),
             turns: folded, newLine: newLine, typing: live.awaitingFirstEvent, status: status,
-            failures: failures(state, live: live, row: row, all: all, turns: folded), technical: technical,
+            failures: failures(state, live: live, row: row, all: all, turns: folded, pace: pace), technical: technical,
             cards: shown, approvals: asked, titles: titles,
             composer: ComposerPresentation(
                 draft: live.draft, draftRevision: live.draftRevision, draftReplaced: live.draftReplaced, draftBefore: live.draftBefore,

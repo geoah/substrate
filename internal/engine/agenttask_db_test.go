@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,6 +12,13 @@ import (
 func openThreadTaskDataset(t *testing.T) (*dataset, *fakeLLM) {
 	t.Helper()
 	ds := openInternalDataset(t)
+	return ds, provisionThreadTasks(t, ds)
+}
+
+// provisionThreadTasks is openThreadTaskDataset's fixture on a dataset the
+// caller opened.
+func provisionThreadTasks(t *testing.T, ds *dataset) *fakeLLM {
+	t.Helper()
 	fake := newFakeLLM(t)
 	ds.mu.Lock()
 	ds.skipThreadTitles = true
@@ -28,7 +36,7 @@ func openThreadTaskDataset(t *testing.T) (*dataset, *fakeLLM) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return ds, fake
+	return fake
 }
 
 func TestThreadTasksWithoutEnvironment(t *testing.T) {
@@ -180,16 +188,18 @@ func TestThreadTaskPlanLifecycle(t *testing.T) {
 		}
 	}
 	turn(thread, "read", list)
-	// Each invocation receives the current plan snapshot in its system
-	// context, so a continuation does not depend on a stale tool result.
+	// The system prompt says how to keep a plan and holds none: a plan moves
+	// in every run, and the prompt is the prefix a provider caches. The
+	// conversation still holds the last save, so it is not repeated either.
 	reqs := fake.requestsOf("cbuyer")
 	system := reqs[len(reqs)-1]["messages"].([]any)[0].(map[string]any)
-	if got, _ := system["content"].(string); system["role"] != "system" || !strings.Contains(got, "<current_conversation_plans>\n") ||
-		!strings.Contains(got, "Leaves at noon") || !strings.Contains(got, "Need dietary requirements") ||
-		!strings.Contains(got, "After an approval outcome") {
-		t.Fatalf("current plan guidance missing from system prompt: %s", got)
+	if got, _ := system["content"].(string); system["role"] != "system" || !strings.Contains(got, "After an approval outcome") || strings.Contains(got, "Leaves at noon") {
+		t.Fatalf("wrong plan guidance in the system prompt: %s", got)
 	}
 	messages := toolJSON(lastRequestMessages(t, fake, "cbuyer"))
+	if at := planBlocks(reqs[len(reqs)-1]); len(at) != 0 {
+		t.Fatalf("a plan the conversation shows was sent again, at %v", at)
+	}
 	if !strings.Contains(messages, "Leaves at noon") || !strings.Contains(messages, "Keep the timetable") {
 		t.Fatal(messages)
 	}
@@ -400,12 +410,27 @@ func TestPlanAcrossTwoApprovalResumes(t *testing.T) {
 	if len(reqs) != 5 || !requestCarries(reqs[2], eventApprovalDecided) || !requestCarries(reqs[4], eventApprovalDecided) {
 		t.Fatalf("missing approval outcomes in %d requests", len(reqs))
 	}
-	system := func(i int) string {
-		msg := reqs[i]["messages"].([]any)[0].(map[string]any)
-		content, _ := msg["content"].(string)
-		return content
+	// A resumed run reads its plan after its history, and the calls after its
+	// first extend what that one sent.
+	shown := []int{len(requestMessages(reqs[2])) - 1}
+	for i, want := range [][]int{nil, nil, shown, shown, nil} {
+		if got := planBlocks(reqs[i]); !slices.Equal(got, want) {
+			t.Fatalf("call %d shows a plan at %v, want %v", i, got, want)
+		}
 	}
-	if !strings.Contains(system(2), "<current_conversation_plans>\n") || !strings.Contains(system(2), "Look at the pantry") || strings.Contains(system(4), "<current_conversation_plans>\n") {
+	if !requestCarries(reqs[2], "Look at the pantry") {
 		t.Fatal("wrong active plan snapshot on resume")
 	}
+}
+
+// planBlocks are the positions of a model call's messages that hold the
+// engine's own account of the thread's plans.
+func planBlocks(req map[string]any) []int {
+	var at []int
+	for i, m := range requestMessages(req) {
+		if strings.Contains(strings.Join(messageParts(m), "\n"), "<current_conversation_plans>\n") {
+			at = append(at, i)
+		}
+	}
+	return at
 }

@@ -2159,6 +2159,129 @@ describe("a stream joined twice", () => {
   })
 })
 
+describe("work that goes on by itself", () => {
+  const went = JSON.stringify({
+    event: "workContinued",
+    reason: "turn_limit",
+    next: "Do the open steps of the plan.",
+    openSteps: 2,
+  })
+  const rows = () => [
+    message("w1", 2, "system", went),
+    message("m1", 1, "assistant", "half of it"),
+    message("m0", 0, "user", "question"),
+  ]
+  function settledThread(id: string, properties: Record<string, unknown>) {
+    const thread = runningThread(id)
+    thread.properties = { finishedAt: "2026-10-17T10:00:00Z", ...properties }
+    return thread
+  }
+
+  it("follows a run to the one its work goes on in", async () => {
+    stubRows([message("m0", 0, "user", "question")])
+    mount("t-60", { threadRecord: runningThread("t-60") })
+    await waitFor(() => expect(attaches).toHaveLength(1))
+    act(() => {
+      attaches[0].onEvent({ kind: "delta", text: "half of it", turn: 1, at: 0 })
+      attaches[0].onEvent({
+        kind: "done",
+        result: {
+          ...settled,
+          thread: "t-60",
+          status: "overbudget",
+          cause: "turn_limit",
+          continues: true,
+        },
+      })
+      attaches[0].onDone?.()
+    })
+    await waitFor(() => expect(attaches).toHaveLength(2))
+    expect(attaches[1].thread).toBe("t-60")
+    act(() => {
+      attaches[1].onEvent({ kind: "thread", thread: "t-60" })
+      attaches[1].onEvent({ kind: "delta", text: "the rest", turn: 3, at: 0 })
+    })
+    expect(screen.getByText("the rest")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull()
+  })
+
+  it("offers no Continue while the next run is awaited, and stops it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(new Date("2026-10-17T10:01:00Z"))
+    stubRows(rows())
+    mount("t-61", {
+      threadRecord: settledThread("t-61", {
+        status: "overbudget",
+        cause: "turn_limit",
+      }),
+    })
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          "This run reached its limit. Helper goes on by itself with 2 steps left."
+        )
+      ).toBeTruthy()
+    )
+    expect(screen.getByText("Starting the next run…")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull()
+    expect(screen.queryByText(/ran out of room/)).toBeNull()
+    // Nothing runs, so a message can be sent as well as the stop.
+    expect(screen.getByRole("button", { name: "Send" })).toBeTruthy()
+
+    let answered: (value: unknown) => void = () => {}
+    stopAnswer = () => new Promise((resolve) => (answered = resolve))
+    const reads = vi.mocked(fetch).mock.calls.length
+    fireEvent.click(screen.getAllByRole("button", { name: "Stop" })[0])
+    expect(stops).toEqual(["t-61"])
+    await act(async () => answered({}))
+    // Nothing streamed, so the stop's own answer has the rows read again.
+    await waitFor(() =>
+      expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(reads)
+    )
+    expect(screen.queryByText("Stopping…")).toBeNull()
+  })
+
+  it("shows no failure for an outage the work goes on after", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(new Date("2026-10-17T10:01:00Z"))
+    stubRows(rows())
+    mount("t-62", {
+      threadRecord: settledThread("t-62", {
+        status: "error",
+        cause: "provider_overloaded",
+      }),
+    })
+    await waitFor(() =>
+      expect(
+        screen.getByText("The next run starts within a few minutes.")
+      ).toBeTruthy()
+    )
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull()
+    // The run may never start (a spend cap refuses it), and nothing tells the
+    // page: past the time it takes, the chat offers to go on.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+    })
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy()
+    expect(
+      screen.queryByText("The next run starts within a few minutes.")
+    ).toBeNull()
+  })
+
+  it("offers Continue once the work was stopped between its runs", async () => {
+    stubRows(rows())
+    mount("t-63", {
+      threadRecord: settledThread("t-63", {
+        status: "stopped",
+        cause: "requested",
+        finishedAt: "2026-10-17T10:00:09Z",
+      }),
+    })
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }))
+    expect(continues.map((c) => c.thread)).toEqual(["t-63"])
+  })
+})
+
 describe("a server from before a message could name its id", () => {
   beforeEach(() => {
     agentsRevision = 2

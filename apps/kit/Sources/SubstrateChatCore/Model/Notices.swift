@@ -49,6 +49,16 @@ struct ApprovalNotice: Hashable, Sendable {
     var error: String?
 }
 
+/// The system turn a chat's work goes on from by itself, once its run ended
+/// before the work did (internal/engine/agentnextrun.go). The turn's `next`
+/// is the server's words to the model and is never drawn.
+struct NextRunNotice: Hashable, Sendable {
+    /// The cause the run before settled with.
+    var reason: String
+    /// The steps of the plan that were neither done nor skipped.
+    var openSteps: Int
+}
+
 /// A triggered thread's opening message: the delivery envelope a trigger
 /// wrote as its first user turn.
 struct DeliveryNotice: Hashable, Sendable {
@@ -103,6 +113,11 @@ func approvalNotice(_ turn: Turn) -> ApprovalNotice? {
     return ApprovalNotice(
         approvalID: id, approved: decision == "approved", tool: env["tool"]?.text ?? "", agent: env["agent"]?.text,
         ok: env["ok"]?.bool, error: env["error"]?.text)
+}
+
+func nextRunNotice(_ turn: Turn) -> NextRunNotice? {
+    guard let env = envelope(turn, role: .system), env["event"]?.string == "workContinued" else { return nil }
+    return NextRunNotice(reason: env["reason"]?.text ?? "", openSteps: env["openSteps"]?.int ?? 0)
 }
 
 func deliveryNotice(_ turn: Turn) -> DeliveryNotice? {

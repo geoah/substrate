@@ -45,6 +45,10 @@ type AgentResult struct {
 	// RetryAfter is the whole seconds a provider asked to wait, where the
 	// cause is one that names a wait.
 	RetryAfter int `json:"retryAfter,omitempty"`
+	// Continues says the run ended before its work did and the work goes on by
+	// itself: the thread's next run starts without a message or a continue
+	// (decision 0346).
+	Continues bool `json:"continues,omitempty"`
 	// Effects counts the writes the run applied, tool calls included;
 	// EffectsByAction breaks the count down for the run ledger (root only).
 	Effects         int            `json:"effects"`

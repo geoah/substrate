@@ -548,7 +548,7 @@ func TestContinueGivesAnOverBudgetRunAFreshBudget(t *testing.T) {
 	// answer-only notice must not carry over to the continuation.
 	req := fake.requestsOf("budget")[2]
 	wantConversation(t, "continuation", req,
-		"user:annotate twice", "assistant", "tool", "assistant", "tool", "user:"+chatBudgetNudge)
+		"user:annotate twice", "assistant", "tool", "assistant", "tool", "user:"+chatBudgetNudge+" "+savePlanNudge)
 	if req["tool_choice"] != nil {
 		t.Fatal("continuation still has tools disabled")
 	}
