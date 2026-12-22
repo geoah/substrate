@@ -418,6 +418,10 @@ func (a *assistantDataset) StartMCPOAuth(context.Context, substrate.Actor, strin
 	return substrate.MCPOAuthStart{}, errAssistant("connecting an MCP server: the owner connects it in the console")
 }
 
+func (a *assistantDataset) VerifyLLMProvider(context.Context, substrate.Actor, string, substrate.LLMProviderVerifyInput) (substrate.LLMProviderVerify, error) {
+	return substrate.LLMProviderVerify{}, errAssistant("verifying an LLM provider: the owner manages providers in the console")
+}
+
 func (a *assistantDataset) ProcessScheduledActions(context.Context) (int, error) {
 	return 0, errAssistant("the scheduled action dispatcher")
 }

@@ -1294,6 +1294,13 @@ you deleted is an **Add** card, which writes it back with the fields it was
 seeded with and no key. `?model=<row id>` scrolls to one card
 and opens its key form where it has no key.
 
+**Add Claude credits**, on the **AI models** heading, adds a row that runs on
+the [monthly credits of a Claude plan](agents.md#a-claude-plans-credits). It
+asks for a Console organization's API key and a ceiling, and refuses an id a
+row already has. The row's card says "Using _Organization_'s plan credits" and
+lists its ceiling. **Verify key** there checks the key and says what
+Substrate counts as used.
+
 Where the operator pays for any of them, the **AI models** heading carries
 today's allowance: what it has spent of the day's limit, split by what spent
 it (chat, search by meaning, tools, sign-in), and when it resets, in your own

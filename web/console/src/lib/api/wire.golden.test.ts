@@ -161,6 +161,9 @@ import type {
   MCPServerInfo,
   MCPDiscoveredTool,
   MCPServerRefresh,
+  LLMProviderDiscoveredModel,
+  LLMProviderVerify,
+  LLMProviderVerifyInput,
   OAuthStarted,
   OAuthConsent,
   OccurrenceProblem,
@@ -1194,6 +1197,8 @@ const agentResult: Shape<AgentResult> = {
   completionTokens: true,
   totalTokens: true,
   costUSD: true,
+  billingMode: false,
+  planCreditCostUSD: false,
   mentions: false,
 }
 
@@ -1832,6 +1837,27 @@ const mirrors: Record<string, Record<string, boolean>> = {
   MCPServerInfo: mcpServerInfo,
   MCPDiscoveredTool: mcpDiscoveredTool,
   MCPServerRefresh: mcpServerRefresh,
+  LLMProviderDiscoveredModel: {
+    id: true,
+    displayName: false,
+    recordId: false,
+  } satisfies Shape<LLMProviderDiscoveredModel>,
+  LLMProviderVerifyInput: {
+    syncModels: false,
+  } satisfies Shape<LLMProviderVerifyInput>,
+  LLMProviderVerify: {
+    id: true,
+    ok: true,
+    billingMode: true,
+    status: true,
+    verifiedAt: false,
+    usedCreditCents: true,
+    creditCeilingCents: false,
+    creditWindowDays: false,
+    warnings: false,
+    models: false,
+    error: false,
+  } satisfies Shape<LLMProviderVerify>,
 }
 
 /** The interfaces the modules in this directory export that mirror no Go

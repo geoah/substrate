@@ -146,13 +146,13 @@ func (ds *dataset) llmDefault(ctx context.Context, row *erow, failing string) su
 	item := substrate.OperatorDefault{
 		ID: "llm/" + row.ID, Slot: substrate.SlotLLM, Label: propString(row, "label"),
 		Target:         vocabulary.RecordPath(typeProvider, row.ID),
-		OperatorOffers: ds.operatorOffersLLM(row.ID),
+		OperatorOffers: ds.operatorOffersLLM(row.ID) && !planBilled(providerBillingMode(row)),
 	}
 	if item.Label == "" {
 		item.Label = row.ID
 	}
 	storedKey, _ := row.Props["apiKey"].(string)
-	switch entry := ds.operatorEntryFor(row.ID, storedKey); {
+	switch entry := ds.operatorEntryForRow(row); {
 	case entry != nil:
 		item.Source, item.Readiness, item.Models = substrate.SourceOperator, substrate.ReadinessReady, entry.ModelIDs()
 		if status := ds.keyStatus(operatorKeyID(entry.ID)); status != 0 {
@@ -167,7 +167,11 @@ func (ds *dataset) llmDefault(ctx context.Context, row *erow, failing string) su
 		}
 	default:
 		item.Source, item.Readiness = substrate.SourceNone, substrate.ReadinessNotSetUp
-		item.Message = "no apiKey: add your own key to the row to use it"
+		if providerBillingMode(row) == billingModePlanCredits {
+			item.Message = "no apiKey: add your Console organization API key to use plan credits"
+		} else {
+			item.Message = "no apiKey: add your own key to the row to use it"
+		}
 	}
 	if item.Readiness == substrate.ReadinessReady && failing != "" {
 		item.Readiness, item.Message = substrate.ReadinessFailing, failing

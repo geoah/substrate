@@ -2648,3 +2648,27 @@ export interface MCPServerRefresh {
   lastError?: string
   tools?: MCPDiscoveredTool[]
 }
+
+export interface LLMProviderDiscoveredModel {
+  id: string
+  displayName?: string
+  recordId?: string
+}
+
+export interface LLMProviderVerifyInput {
+  syncModels?: boolean
+}
+
+export interface LLMProviderVerify {
+  id: string
+  ok: boolean
+  billingMode: string
+  status: string
+  verifiedAt?: string
+  usedCreditCents: number
+  creditCeilingCents?: number
+  creditWindowDays?: number
+  warnings?: string[]
+  models?: LLMProviderDiscoveredModel[]
+  error?: string
+}

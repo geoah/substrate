@@ -666,6 +666,9 @@ func checkEmbedModel(id, model string) error {
 // that names no embedModel is an ordinary completions row and passes
 // untouched.
 func (t *txn) admitProviderRow(id string, props map[string]any) error {
+	if err := t.admitProviderBilling(id, props); err != nil {
+		return err
+	}
 	model, _ := props[propEmbedModel].(string)
 	model = strings.TrimSpace(model)
 	if model == "" {

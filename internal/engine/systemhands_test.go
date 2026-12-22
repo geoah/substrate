@@ -143,6 +143,8 @@ var systemHands = map[string]string{
 	"agentschedule.go:dispatchScheduleCancel":                                                             "decides: agent cancellation of a scheduled action created by the calling agent or thread through core/schedule",
 	"agentschedule.go:dispatchScheduleCreate":                                                             "carries: a validated scheduledaction payload into system-owned properties; held to the calling agent's writes, non-control target, policy check, and heldTo",
 	"mcp.go:patchMCPServerSystem":                                                                         "decides: cached MCP tool discovery state, server metadata, and lastError on llm/mcpserver",
+	"llmverify.go:VerifyLLMProvider":                                                                      "decides: verifiedAt and verificationNote on llm/provider, for a request that may write the row",
+	"llmverify.go:upsertDiscoveredModel":                                                                  "decides: a missing llm/model record of a model the row's key can call, for a request that may write the row",
 	"mcp_oauth.go:patchMCPOAuthSystem":                                                                    "decides: MCP server OAuth session metadata, DCR client secret, and tokens on llm/mcpserver",
 	"scheduledactions.go:claimScheduledAction":                                                            "decides: scheduled action CAS claim to running state",
 	"scheduledactions.go:recoverStaleScheduledActions":                                                    "decides: interrupted scheduled actions settled failed on open",

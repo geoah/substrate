@@ -35,7 +35,9 @@ data:
   # Version 28 binds a session to its reviewed sandbox destination.
   # Version 29 marks a sandbox the agent opened itself.
   # Version 30 keeps the write limit a run was started under.
-  version: 30
+  # Version 31 says what a thread used of a plan's credits, apart from what
+  # it cost on a key.
+  version: 31
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -261,6 +263,18 @@ data:
       description: the estimated cost in US dollars, the provider row's rates
         applied to the uncached, cached, written and completion tallies; 0
         when unpriced
+    billingMode:
+      type: enum
+      values:
+        - value: plancredits
+          label: Plan credits
+      description: the plan this thread runs on and stays on; absent for one
+        paid by a key
+    planCreditCostUSD:
+      type: float
+      min: 0
+      description: what this thread's own calls used of a plan's credits,
+        estimated in US dollars; a sub-agent's are on its own thread
     startedAt:
       type: datetime
       required: true

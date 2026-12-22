@@ -539,6 +539,8 @@ export interface AgentResult extends AllowanceLimit {
   completionTokens: number
   totalTokens: number
   costUSD: number
+  billingMode?: string
+  planCreditCostUSD?: number
   /** The records the final reply links, as its row stores them. */
   mentions?: AgentMention[]
 }

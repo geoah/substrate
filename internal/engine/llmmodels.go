@@ -261,6 +261,9 @@ func (ds *dataset) chooseRunsOn(ctx context.Context, ag *vocabulary.Agent, threa
 			choice.repositoryDefault = true
 			return choice, nil
 		}
+		if err := ds.planEntryUnavailable(ctx, choice.provider, reason); err != nil {
+			return agentChoice{}, err
+		}
 	}
 	reasons := make([]string, 0, len(ag.RunsOn))
 	for _, id := range ag.RunsOn {
@@ -270,6 +273,9 @@ func (ds *dataset) chooseRunsOn(ctx context.Context, ag *vocabulary.Agent, threa
 		}
 		if reason == "" {
 			return choice, nil
+		}
+		if err := ds.planEntryUnavailable(ctx, choice.provider, reason); err != nil {
+			return agentChoice{}, err
 		}
 		reasons = append(reasons, reason)
 	}
@@ -367,19 +373,18 @@ func (ds *dataset) modelAvailable(ctx context.Context, id, model string) (string
 	if row == nil || row.DeletedAt != nil || row.Kind != typeProvider {
 		return fmt.Sprintf("llm/provider row %q does not resolve", id), nil
 	}
+	if entry := ds.operatorEntryForRow(row); entry != nil {
+		if _, ok := entry.Model(model); !ok {
+			return fmt.Sprintf("llm/provider row %q runs on %s's key, which serves only %s",
+				id, ds.siteName(), strings.Join(entry.ModelIDs(), ", ")), nil
+		}
+		return "", nil
+	}
 	key, _ := row.Props["apiKey"].(string)
 	if key != "" {
 		return "", nil
 	}
-	entry := ds.operatorEntryFor(id, key)
-	if entry == nil {
-		return fmt.Sprintf("llm/provider row %q has no key", id), nil
-	}
-	if _, ok := entry.Model(model); !ok {
-		return fmt.Sprintf("llm/provider row %q runs on %s's key, which serves only %s",
-			id, ds.siteName(), strings.Join(entry.ModelIDs(), ", ")), nil
-	}
-	return "", nil
+	return fmt.Sprintf("llm/provider row %q has no key", id), nil
 }
 
 // --- what each row offers -----------------------------------------------------------
@@ -422,8 +427,7 @@ func (ds *dataset) ModelOffers(ctx context.Context) (map[string][]string, error)
 	}
 	out := map[string][]string{}
 	for _, row := range providers {
-		key, _ := row.Props["apiKey"].(string)
-		if entry := ds.operatorEntryFor(row.ID, key); entry != nil {
+		if entry := ds.operatorEntryForRow(row); entry != nil {
 			out[row.ID] = slices.Sorted(slices.Values(entry.ModelIDs()))
 			continue
 		}

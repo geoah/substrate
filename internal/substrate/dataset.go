@@ -282,6 +282,9 @@ type Dataset interface {
 	RefreshMCPServer(ctx context.Context, actor Actor, id string) (*MCPServerRefresh, error)
 	RefreshMCPServers(ctx context.Context) (int, error)
 	StartMCPOAuth(ctx context.Context, actor Actor, id string) (MCPOAuthStart, error)
+	// VerifyLLMProvider asks the vendor what a plan-credit row's key can call
+	// and records the answer on the row.
+	VerifyLLMProvider(ctx context.Context, actor Actor, id string, in LLMProviderVerifyInput) (LLMProviderVerify, error)
 	// ProcessScheduledActions runs one pass executing due scheduledaction records.
 	ProcessScheduledActions(ctx context.Context) (int, error)
 	// CloseAgentWorkspace discards one idle draft at the task version the

@@ -2323,6 +2323,61 @@ deleted one brings it back. Key one, or write another row yourself as the docume
 below. There are no `cheap`/`mid`/`strong` rows: a tier was a model id hiding
 behind a name, and the model is the agent's own word now.
 
+### A Claude plan's credits
+
+Some Claude plans include
+[monthly API credits](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans),
+which go to an organization in the Anthropic Console. A row with
+`billingMode: plancredits` runs on them, with an API key of that
+organization. Anthropic does not let other products sign in with a Claude
+login ([its terms](https://code.claude.com/docs/en/legal-and-compliance)), so
+there is no sign-in. The console adds such a row with **Add Claude
+credits** on [Providers](console.md#providers).
+
+```yaml
+kind: substrate.reamde.dev/llm/provider
+metadata:
+  id: claude-work
+data:
+  properties:
+    label: Claude Work
+    wire: anthropic
+    billingMode: plancredits
+    organization: Acme
+    apiKey: sk-ant-...
+    creditCeilingCents: 2500
+    creditWindowDays: 30
+```
+
+- **The ceiling stops the row.** `creditCeilingCents` is what the row may
+  use in the last `creditWindowDays` days, 30 where absent. No call is sent
+  once the count reaches it. Anthropic publishes no balance, so the count is
+  an estimate from the prices of the row's [models](#models), and one call can
+  pass it. A model with no price cannot be counted, so it is refused on a row
+  with a ceiling.
+- **Anthropic can still charge you.** Once the credits are spent, it charges
+  credit the organization bought. Turn auto-reload off in the Anthropic
+  Console. A row without a ceiling is refused unless it says
+  `allowExtraUsage: true`, which accepts that charge.
+- **Work on the credits never moves to a key.** That holds for a sub-agent, a
+  title, a summary and a continued chat. Where the row cannot run, the run
+  stops and says so: an agent on [`runsOn`](#runs-on) does not go on to the
+  next entry, and the operator's key never serves the row.
+- **Credits are counted apart from cost.** A thread on the credits says
+  `billingMode: plancredits` and `planCreditCostUSD`, its own calls alone, and
+  its `costUSD` stays 0. The [spend caps](#the-daily-spend-cap) count neither.
+- The row speaks the `anthropic` wire and carries no live voice, because the
+  ceiling counts messages alone.
+
+`POST /api/v1/llm/providers/{id}/verify`, **Verify key** on the card, asks
+Anthropic which models the key can call, which costs nothing. The answer is
+kept on the row as `verifiedAt` and `verificationNote`. With `syncModels:
+true` it also writes the model records the row lacks, priced where the binary
+ships a price for the model.
+
+A server older than this feature reads the row as an ordinary key and runs it
+without the ceiling. Delete these rows before you go back to one.
+
 ### Models
 
 **The models a row offers are `substrate.reamde.dev/llm/model` records**
@@ -2385,9 +2440,10 @@ apps' tokens, can.
 runs on the first one available before anything is sent: its record and its
 row are live, and the row has a key of its own, or the operator serves the
 row and lists the model. Those are the only reasons an entry is passed
-over. A vendor's answer, a key the vendor refused, an allowance or spend
-cap, and a failed read stop the run instead, and when no entry is available
-the refusal names each one and why.
+over, and an entry on a [plan's credits](#a-claude-plans-credits) is never
+passed over. A vendor's answer, a key the vendor refused, an allowance or
+spend cap, and a failed read stop the run instead, and when no entry is
+available the refusal names each one and why.
 
 The first open after upgrading to llm 19 combines the old `agentbudget`,
 `agentvoice` and `agentmodel` records into one `agentoverride` per agent.

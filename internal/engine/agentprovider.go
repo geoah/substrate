@@ -14,6 +14,9 @@ import (
 // the model it sends. threadID is the thread the run continues, "" for a new
 // one: an agent on runsOn keeps a continued thread on its own model.
 func (ds *dataset) resolveAgentProvider(ctx context.Context, ag *vocabulary.Agent, threadID string) (*providerConfig, string, error) {
+	if pin := billingPinFrom(ctx); pin.provider != "" {
+		return ds.resolvePinned(ctx, pin)
+	}
 	if recID, err := ds.effectiveModelRecord(ctx, threadID); err != nil {
 		return nil, "", err
 	} else if recID != "" {

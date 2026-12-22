@@ -694,4 +694,21 @@ describe("the words", () => {
     )
     expect(windowWords(1048576)).toBe("1M tokens")
   })
+
+  it("stops at a plan that cannot run rather than charge the key after it", () => {
+    const choice = chooseRunsOn(["plan", "key"], {
+      models: [
+        model("plan", "claude-work", "claude-sonnet-5-5"),
+        model("key", "openai", "gpt-5"),
+      ],
+      rows: [
+        row("claude-work", { billingMode: "plancredits" }),
+        row("openai", { apiKey: "<redacted>" }),
+      ],
+      keyOf: () => ({ source: "none" }),
+    })
+    expect(choice.chosen).toBeUndefined()
+    expect(choice.canStart).toBe(false)
+    expect(choice.keyRow).toBe("claude-work")
+  })
 })

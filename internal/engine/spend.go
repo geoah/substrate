@@ -515,7 +515,17 @@ func (ds *dataset) spendOf(ctx context.Context, ag *vocabulary.Agent) (agentUSD,
 }
 
 // The owner's rolling caps take precedence over an operator allowance.
+// A run on a plan's credits spends neither: the row's own ceiling holds it
+// (creditceiling.go).
 func (ds *dataset) spendHold(ctx context.Context, ag *vocabulary.Agent, threadID string) (spendHold, error) {
+	row, err := ds.planRowOf(ctx, ag, threadID)
+	if err != nil {
+		return spendHold{}, err
+	}
+	if row != nil {
+		text, err := ds.creditCeilingHold(ctx, row)
+		return spendHold{text: text, billing: text != ""}, err
+	}
 	text, err := ds.personSpendHold(ctx, ag)
 	if err != nil || text != "" {
 		return spendHold{text: text}, err

@@ -195,6 +195,11 @@ import {
   rowName,
   threadRuns,
 } from "@/lib/llm-models"
+import {
+  billingModeLabel,
+  providerAccountLabel,
+  providerBillingMode,
+} from "@/lib/operator-defaults"
 import { splitRecordPath } from "@/lib/record-path"
 import { refId } from "@/lib/tools"
 import { cn } from "@/lib/utils"
@@ -882,10 +887,15 @@ export function Conversation({
       .map((r) => {
         const facts = modelFacts(r)
         const avail = modelAvailable(facts.row, facts.model, sessionRunCtx)
+        const provRow = keys.rows?.find((p) => p.id === facts.row)
+        const bm = provRow ? providerBillingMode(provRow) : undefined
         return {
           id: r.id,
           label: facts.label || facts.model,
           providerLabel: rowName(keys.rows, facts.row),
+          billingLabel:
+            bm && bm !== "apikey" ? billingModeLabel(bm) : undefined,
+          accountLabel: provRow ? providerAccountLabel(provRow) : undefined,
           available: avail.available,
         }
       })
@@ -2546,8 +2556,17 @@ export function Conversation({
                 : []
               const pinnedHandoffFrom =
                 refId(threadRecord?.properties.handedOffFrom) ?? ""
+              const threadBilling =
+                typeof threadRecord?.properties.billingMode === "string"
+                  ? threadRecord.properties.billingMode
+                  : ""
+              const threadBillingLabel =
+                threadBilling === "plancredits"
+                  ? billingModeLabel(threadBilling)
+                  : ""
               if (
                 !pinnedModelLabel &&
+                !threadBillingLabel &&
                 !pinnedEnvLabel &&
                 pinnedAccounts.length === 0 &&
                 !pinnedHandoffFrom
@@ -2556,8 +2575,12 @@ export function Conversation({
               }
               return (
                 <div className="hidden min-w-0 items-center gap-1 md:flex">
-                  {pinnedModelLabel && (
-                    <Pill tone="neutral">{pinnedModelLabel}</Pill>
+                  {(pinnedModelLabel || threadBillingLabel) && (
+                    <Pill tone="neutral">
+                      {[pinnedModelLabel, threadBillingLabel]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Pill>
                   )}
                   {pinnedEnvLabel && (
                     <Pill tone="neutral">{pinnedEnvLabel}</Pill>

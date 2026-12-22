@@ -505,6 +505,7 @@ func (h *handler) mountResources(r chi.Router) {
 			r.Post("/oauth/start", h.postOAuthStart)
 			r.Post("/oauth/consent", h.postOAuthConsent)
 			r.Post("/mcp/servers/{id}/oauth/start", h.postMCPOAuthStart)
+			r.Post("/llm/providers/{id}/verify", h.postLLMProviderVerify)
 			// A live speech session: its answer is the vendor's credential
 			// (speech.go).
 			r.Post(speechSessionsRoute, h.postSpeechSession)

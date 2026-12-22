@@ -144,13 +144,18 @@ func (l *agentLoop) titleThread(ctx context.Context, asked, reply string) {
 
 	// The call is a spend operation of its own on the thread, counted the
 	// way a turn is (spend.go): a charge from its return, the row's lifetime
-	// once the patch commits, and a lost charge when no patch does.
-	base := 0.0
-	if row, err := l.ds.loadRowDB(ctx, eref{Kind: typeThread, ID: l.threadID}); err == nil && row != nil {
-		base, _ = anyFloat(row.Props["costUSD"])
+	// once the patch commits, and a lost charge when no patch does. On a
+	// plan's credits it is counted against the row's ceiling instead.
+	onPlan := l.provider.planPaid() != ""
+	var run *spendRun
+	if !onPlan {
+		base := 0.0
+		if row, err := l.ds.loadRowDB(ctx, eref{Kind: typeThread, ID: l.threadID}); err == nil && row != nil {
+			base, _ = anyFloat(row.Props["costUSD"])
+		}
+		run = l.ds.spend.open(l.ag.Identity(), l.threadID, base)
+		defer l.ds.spend.finish(run)
 	}
-	run := l.ds.spend.open(l.ag.Identity(), l.threadID, base)
-	defer l.ds.spend.finish(run)
 
 	cctx, cancel := context.WithTimeout(ctx, titleAllowance)
 	defer cancel()
@@ -181,28 +186,36 @@ func (l *agentLoop) titleThread(ctx context.Context, asked, reply string) {
 		usage = &llm.Usage{}
 	}
 	cost := l.provider.pricing[model].cost(usage)
-	l.ds.spend.charge(run, cost)
+	if run != nil {
+		l.ds.spend.charge(run, cost)
+	}
 	if title == "" && usage.PromptTokens+usage.CompletionTokens == 0 {
 		return
 	}
-	lifetime, finished, patched, err := l.writeTitle(ctx, title, usage, cost)
+	lifetime, finished, patched, err := l.writeTitle(ctx, title, onPlan, usage, cost)
 	if err != nil {
 		l.ds.svc.log.Warn("substrate: thread title not written", "thread", l.threadID, "error", err)
 		return
 	}
 	if patched {
-		l.ds.spend.commit(run, lifetime, finished)
+		if run != nil {
+			l.ds.spend.commit(run, lifetime, finished)
+		}
+		if onPlan {
+			l.ds.creditSpend.settle(l.provider.id, cost)
+		}
 	}
 }
 
 // writeTitle patches the generated subject and adds the call's usage onto
-// the thread's tallies, so costUSD stays the thread's whole cost. The usage
-// is billed whether or not the subject lands; the subject lands only while
-// the agent still manages it. It reports the costUSD the patch wrote, whether
+// the thread's tallies, so costUSD stays the thread's whole cost, or
+// planCreditCostUSD its whole credit use where a plan pays. The usage is
+// billed whether or not the subject lands; the subject lands only while
+// the agent still manages it. It reports the costUSD the patch left, whether
 // the row carries the first turn's `finishedAt` (a turn that lost its lease
 // wrote none, so no snapshot holds the row yet), and whether a patch was
 // made at all: a deleted thread takes none.
-func (l *agentLoop) writeTitle(ctx context.Context, title string, usage *llm.Usage, cost float64) (lifetime float64, finished, patched bool, err error) {
+func (l *agentLoop) writeTitle(ctx context.Context, title string, onPlan bool, usage *llm.Usage, cost float64) (lifetime float64, finished, patched bool, err error) {
 	err = l.ds.runRecordTx(ctx, l.actor, exemptConversation, func(t *txn) error {
 		patched, finished = false, false
 		t.causedBy = l.in.causedBy
@@ -231,7 +244,13 @@ func (l *agentLoop) writeTitle(ctx context.Context, title string, usage *llm.Usa
 			"totalTokens":      int(num("totalTokens")) + usage.PromptTokens + usage.CompletionTokens,
 			"cacheReadTokens":  int(num("cacheReadTokens")) + usage.CacheReadTokens,
 			"cacheWriteTokens": int(num("cacheWriteTokens")) + usage.CacheWriteTokens,
-			"costUSD":          num("costUSD") + cost,
+		}
+		lifetime = num("costUSD")
+		if onPlan {
+			props["planCreditCostUSD"] = num("planCreditCostUSD") + cost
+		} else {
+			lifetime += cost
+			props["costUSD"] = lifetime
 		}
 		if title != "" {
 			marks, err := t.marksOf(ref)
@@ -245,7 +264,7 @@ func (l *agentLoop) writeTitle(ctx context.Context, title string, usage *llm.Usa
 		if _, err := t.patch(ref, substrate.PatchInput{Properties: props}); err != nil {
 			return err
 		}
-		patched, lifetime = true, num("costUSD")+cost
+		patched = true
 		finished = row.Props["finishedAt"] != nil
 		return nil
 	})

@@ -209,14 +209,26 @@ export function runCost(thread: SubstrateRecord): number | undefined {
   return num(thread.properties.costUSD)
 }
 
+export function runBillingMode(thread: SubstrateRecord): string | undefined {
+  return typeof thread.properties.billingMode === "string"
+    ? thread.properties.billingMode
+    : undefined
+}
+
+export function runPlanCreditCost(thread: SubstrateRecord): number | undefined {
+  return num(thread.properties.planCreditCostUSD)
+}
+
 /** Whether a run spent tokens and recorded no cost for them. The loop prices
  * a run by its provider row as the row stood then and writes `costUSD: 0`
  * for a model the row had no price for, so "US$0" beside tokens would read as
  * free. The thread row alone decides: today's pricing and today's sub-agents
  * cannot say what an old run was priced at. Every cost on the agent page is
  * the cost a run RECORDED, a root run's included, which records each
- * sub-agent's spend as that sub-agent's row priced it. */
+ * sub-agent's spend as that sub-agent's row priced it. A run on a plan's
+ * credits costs no key anything, and says so in `planCreditCostUSD`. */
 export function runUnpriced(thread: SubstrateRecord): boolean {
+  if (runBillingMode(thread) === "plancredits") return false
   return (runTokens(thread) ?? 0) > 0 && !((runCost(thread) ?? 0) > 0)
 }
 

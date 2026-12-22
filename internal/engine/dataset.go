@@ -242,6 +242,7 @@ type dataset struct {
 
 	mcpOAuthMu       sync.Mutex
 	mcpOAuthLocks    map[string]*sync.Mutex
+	creditSpend      creditSpendLedger
 	runningScheduled sync.Map
 
 	mu  sync.RWMutex

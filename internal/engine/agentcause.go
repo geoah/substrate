@@ -82,6 +82,9 @@ func (l *agentLoop) modelFailure(err error) (turnFailure, string) {
 		}
 		return turnFailure{cause: substrate.CauseAllowanceSpent}, err.Error()
 	}
+	if fail, reason, ok := planFailure(err); ok {
+		return fail, reason
+	}
 	class, wait := llm.FailureOf(err)
 	fail := turnFailure{cause: failureCauses[class]}
 	if fail.cause == "" {

@@ -50,6 +50,7 @@ var routeList = map[string]access{
 	"GET /api/v1/changes":                                                    accessRules,
 	"GET /api/v1/export":                                                     accessAdmin,
 	"GET /api/v1/images":                                                     accessAdmin,
+	"POST /api/v1/llm/providers/{id}/verify":                                 accessAdmin,
 	"GET /api/v1/mcp/presets":                                                accessAdmin,
 	"POST /api/v1/mcp/servers/{id}/oauth/start":                              accessAdmin,
 	"POST /api/v1/mcp/servers/{id}/refresh":                                  accessAdmin,

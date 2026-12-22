@@ -175,6 +175,8 @@ function ModelMenu({
     id: string
     label: string
     providerLabel: string
+    billingLabel?: string
+    accountLabel?: string
     available?: boolean
   }>
   onPick: (id: string | undefined) => void
@@ -221,6 +223,8 @@ function ModelMenu({
                 <span className="block truncate">{m.label}</span>
                 <span className="block text-xs text-muted-foreground">
                   {m.providerLabel}
+                  {m.accountLabel ? ` · ${m.accountLabel}` : ""}
+                  {m.billingLabel ? ` · ${m.billingLabel}` : ""}
                   {m.available === false ? " · no key" : ""}
                 </span>
               </span>
@@ -506,6 +510,8 @@ export function Composer({
     id: string
     label: string
     providerLabel: string
+    billingLabel?: string
+    accountLabel?: string
     available?: boolean
   }>
   onPickModel?: (value: string | undefined) => void

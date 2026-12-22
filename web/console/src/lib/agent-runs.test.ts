@@ -20,8 +20,10 @@ import {
   policySentence,
   reachedCap,
   repositorySpendCap,
+  runBillingMode,
   runOutlastsInvocation,
   runDurationMs,
+  runPlanCreditCost,
   runStartWords,
   runStats,
   runUnpriced,
@@ -64,6 +66,16 @@ describe("agent runs", () => {
     expect(runUnpriced(rec({ totalTokens: 50, costUSD: 0 }))).toBe(true)
     expect(runUnpriced(rec({ totalTokens: 0, costUSD: 0 }))).toBe(false)
     expect(runUnpriced(rec({ totalTokens: 50, costUSD: 0.001 }))).toBe(false)
+    // A run on a plan's credits cost no key anything, and is not unpriced.
+    const creditRun = rec({
+      billingMode: "plancredits",
+      totalTokens: 300,
+      planCreditCostUSD: 0.12,
+      costUSD: 0,
+    })
+    expect(runBillingMode(creditRun)).toBe("plancredits")
+    expect(runPlanCreditCost(creditRun)).toBe(0.12)
+    expect(runUnpriced(creditRun)).toBe(false)
   })
 
   it("says what started a run, and which ones are conversations", () => {

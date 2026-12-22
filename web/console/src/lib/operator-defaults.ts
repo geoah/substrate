@@ -26,6 +26,27 @@ import { andList } from "@/lib/providers"
 /** The kind every AI model card's row is a record of. */
 export const LLM_PROVIDER_KIND = `${LLM_PACKAGE}/provider`
 
+export type ProviderBillingMode = "plancredits" | "apikey"
+
+/** What pays for a row's calls: a Claude plan's monthly credits, or its key. */
+export function providerBillingMode(
+  row: Pick<SubstrateRecord, "properties">
+): ProviderBillingMode {
+  return row.properties.billingMode === "plancredits" ? "plancredits" : "apikey"
+}
+
+export function billingModeLabel(mode: string | undefined): string {
+  return mode === "plancredits" ? "Plan credits" : "API key"
+}
+
+/** The organization a plan-credit row says its credits go to. */
+export function providerAccountLabel(
+  row: Pick<SubstrateRecord, "properties">
+): string {
+  const name = row.properties.organization
+  return typeof name === "string" ? name.trim() : ""
+}
+
 /** How the page names the operator: by its `site.yaml` name, or as "this
  * server" where the deployment has none. */
 export interface OperatorWords {
@@ -183,9 +204,14 @@ export function stateResolves(state: ModelState): boolean | undefined {
  * nothing where no key resolves or nobody can say whose it is. */
 export function modelWhoseKey(
   key: Pick<ModelKey, "source" | "state" | "models">,
-  words: OperatorWords
+  words: OperatorWords,
+  row?: Pick<SubstrateRecord, "properties">
 ): string | undefined {
   if (key.state === "setup") return undefined
+  if (row && providerBillingMode(row) === "plancredits") {
+    const whose = providerAccountLabel(row)
+    return whose ? `Using ${whose}’s plan credits` : "Using plan credits"
+  }
   if (key.source === "operator")
     return key.models?.length
       ? `Using ${words.possessive} key, for ${andList(key.models)}.`

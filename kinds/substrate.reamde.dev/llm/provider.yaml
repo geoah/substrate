@@ -38,7 +38,8 @@ data:
   # (decision record 0242).
   # 17: `liveWire` and `liveBaseURL` for live bidirectional voice models.
   # 18: add `sonioxomnio` to `liveWire`.
-  version: 18
+  # 19: a row may run on a Claude plan's monthly credits, up to a ceiling.
+  version: 19
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -93,6 +94,44 @@ data:
       type: secret
       description: the key the endpoint is called with; every row carries
         its own, because the substrate has no shared key to fall back to
+    billingMode:
+      type: enum
+      values:
+        - value: plancredits
+          label: Plan credits
+        - value: apikey
+          label: API key
+      description: what pays for this row's calls, the monthly API credits
+        a Claude plan includes or the key itself; absent reads as apikey
+    organization:
+      type: string
+      description: the Console organization the plan's credits go to, as a
+        label
+    creditCeilingCents:
+      type: int
+      min: 0
+      max: 9007199254740991
+      description: what a plancredits row may spend in the window, in US cents,
+        estimated from the row's prices; a run that meets it stops, and 0
+        holds every run
+    creditWindowDays:
+      type: int
+      min: 1
+      max: 365
+      description: rolling window in days for creditCeilingCents; absent defaults
+        to 30
+    allowExtraUsage:
+      type: bool
+      description: accepts that a plancredits row without a ceiling goes on
+        to credit the organization bought, once the plan's is spent
+    verifiedAt:
+      type: datetime
+      writer: system
+      description: when the row's key was last asked what it can call
+    verificationNote:
+      type: text
+      writer: system
+      description: what the last check of the key answered
     # Naming a model here is what makes this row the repository's embeddings
     # provider — there is no agent to name one, so the declaration IS the
     # selection. One row per repository may carry it; a second refuses at the

@@ -380,7 +380,9 @@ var featureTable = []feature{
 	// Revision 20: a pull request an agent publishes is followed until it is
 	// merged or closed, and a system row tells its thread what changed
 	// (decision 0347).
-	{name: "agents", stability: substrate.StabilityExperimental, revision: 20, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 21 adds billingMode and planCreditCostUSD on the result, absent
+	// for a run on a key.
+	{name: "agents", stability: substrate.StabilityExperimental, revision: 21, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
 		"GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",
@@ -466,6 +468,10 @@ var featureTable = []feature{
 		"POST /api/v1/voice/tickets",
 		"GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice",
 		"GET /api/v1/voice/control",
+	}},
+	// What a provider row's key can call, asked of the vendor.
+	{name: "llmProviders", stability: substrate.StabilityExperimental, revision: 1, surfaces: []string{surfaceREST}, routes: []string{
+		"POST /api/v1/llm/providers/{id}/verify",
 	}},
 }
 

@@ -48,6 +48,7 @@
     "unread": false
   },
   "AgentResult": {
+    "billingMode": false,
     "cause": false,
     "completionTokens": true,
     "continues": false,
@@ -57,6 +58,7 @@
     "effectsByAction": false,
     "limitKind": false,
     "mentions": false,
+    "planCreditCostUSD": false,
     "promptTokens": true,
     "reason": false,
     "reply": true,
@@ -795,6 +797,27 @@
     "kind": true,
     "override": false,
     "overrideId": false
+  },
+  "LLMProviderDiscoveredModel": {
+    "displayName": false,
+    "id": true,
+    "recordId": false
+  },
+  "LLMProviderVerify": {
+    "billingMode": true,
+    "creditCeilingCents": false,
+    "creditWindowDays": false,
+    "error": false,
+    "id": true,
+    "models": false,
+    "ok": true,
+    "status": true,
+    "usedCreditCents": true,
+    "verifiedAt": false,
+    "warnings": false
+  },
+  "LLMProviderVerifyInput": {
+    "syncModels": false
   },
   "LinkedRecord": {
     "kind": true,

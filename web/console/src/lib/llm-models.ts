@@ -27,6 +27,7 @@ import { readReference, type SubstrateRecord } from "@/lib/api/types"
 import { AGENT_KIND, LLM_MODEL_KIND, LLM_PACKAGE } from "@/lib/core-kinds"
 import {
   modelName,
+  providerBillingMode,
   type ModelKey,
   type OperatorWords,
 } from "@/lib/operator-defaults"
@@ -418,13 +419,22 @@ export function chooseRunsOn(
   ctx: RunsOnContext
 ): RunsOnChoice {
   const entries = ids.map((id) => entryOf(id, ctx))
-  const chosen = entries.find((e) => e.available !== false)
+  // A plan that cannot take the thread ends the search: the server does not
+  // pass over it to an entry somebody pays for by the call.
+  const spent = entries.findIndex((e) => {
+    const row = ctx.rows?.find((r) => r.id === e.facts?.row && !r.deletedAt)
+    return (
+      e.available === false && !!row && providerBillingMode(row) !== "apikey"
+    )
+  })
+  const reached = spent < 0 ? entries : entries.slice(0, spent + 1)
+  const chosen = reached.find((e) => e.available !== false)
   const choice: RunsOnChoice = { entries }
   if (chosen) choice.chosen = chosen
-  if (entries.some((e) => e.available === true)) choice.canStart = true
-  else if (entries.every((e) => e.available === false)) {
+  if (reached.some((e) => e.available === true)) choice.canStart = true
+  else if (reached.every((e) => e.available === false)) {
     choice.canStart = false
-    const keyable = entries.find(
+    const keyable = reached.find(
       (e) => e.refusal?.code === "no-key" || e.refusal?.code === "not-served"
     )
     if (keyable?.facts) choice.keyRow = keyable.facts.row

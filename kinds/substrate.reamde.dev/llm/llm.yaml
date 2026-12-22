@@ -69,7 +69,9 @@ data:
   # Version 22 adds the tool review an agent's new chats start with.
   # Version 23 counts a watch's failed polls and follows a pull request to its
   # end.
-  version: 23
+  # Version 24 lets `llm/provider` run on a Claude plan's credits up to a
+  # ceiling, and `llm/thread` say what it used of them.
+  version: 24
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not

@@ -1377,3 +1377,88 @@ func anthropicStop(reason string) string {
 		return StopOther
 	}
 }
+
+// DiscoveredModel is one model an endpoint lists for a key.
+type DiscoveredModel struct {
+	ID          string
+	DisplayName string
+}
+
+// VerifyAnthropicKey calls GET {base}/v1/models through the egress-gated,
+// redirect-refusing client to verify an Anthropic API key (and any claimed
+// plan credits organization behind it) and list offered models.
+func VerifyAnthropicKey(ctx context.Context, cfg Config) ([]DiscoveredModel, error) {
+	base := cfg.BaseURL
+	if base == "" {
+		base = anthropicDefaultBaseURL
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return nil, egress.Unprocessed(fmt.Errorf("anthropic: base URL: %w", err))
+	}
+	if u.Path != "" && !strings.HasSuffix(u.Path, "/") {
+		u.Path += "/"
+	}
+	endpointURL, err := u.Parse("v1/models")
+	if err != nil {
+		return nil, egress.Unprocessed(fmt.Errorf("anthropic: base URL: %w", err))
+	}
+	endpoint := endpointURL.String()
+	c := newAnthropic(cfg)
+	c.endpoint = endpoint
+	ctx, watch := egress.WatchSends(ctx)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, egress.Unprocessed(c.scrubbed(err))
+	}
+	req.Header.Set("X-Api-Key", cfg.APIKey)
+	req.Header.Set("Anthropic-Version", anthropicVersion)
+	req.Header.Set("Accept", "application/json")
+	res, err := c.doer.Do(req)
+	if err != nil {
+		out := c.scrubbed(err)
+		if !watch.Sent() {
+			out = egress.Unprocessed(out)
+		}
+		return nil, out
+	}
+	defer func() { _ = res.Body.Close() }()
+	limit := int64(anthropicMaxMessage) + 1
+	if res.StatusCode >= http.StatusBadRequest {
+		limit = anthropicMaxErrorBody + int64(max(1, len(c.apiKey)))
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, limit))
+	if err != nil {
+		return nil, c.scrubbed(fmt.Errorf("anthropic: read models response: %w", err))
+	}
+	if res.StatusCode >= http.StatusBadRequest {
+		err := c.scrubbed(c.statusError(res, body))
+		if egress.RefusedStatus(res.StatusCode) {
+			err = egress.Unprocessed(err)
+		}
+		return nil, err
+	}
+	if len(body) > anthropicMaxMessage {
+		return nil, fmt.Errorf("anthropic: models response exceeds %d bytes", anthropicMaxMessage)
+	}
+	var doc struct {
+		Data []struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, c.scrubbed(fmt.Errorf("anthropic: decode models response: %w", err))
+	}
+	out := make([]DiscoveredModel, 0, len(doc.Data))
+	for _, m := range doc.Data {
+		if m.ID == "" {
+			continue
+		}
+		out = append(out, DiscoveredModel{
+			ID:          m.ID,
+			DisplayName: m.DisplayName,
+		})
+	}
+	return out, nil
+}

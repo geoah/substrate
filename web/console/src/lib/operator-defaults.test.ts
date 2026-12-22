@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest"
 import type { OperatorDefault, SubstrateRecord } from "@/lib/api/types"
 
 import {
+  billingModeLabel,
   cardState,
   modelKey,
   modelName,
@@ -15,6 +16,7 @@ import {
   operatorWords,
   packageWhoseKey,
   percentOf,
+  providerBillingMode,
   resetWords,
   searchFailure,
   spendSplit,
@@ -350,5 +352,26 @@ describe("welcomeFacts", () => {
       "web search",
       "tools for your agents",
     ])
+  })
+})
+
+describe("a row on a plan's credits", () => {
+  it("says what pays for it", () => {
+    const credits = row("claude-team", { billingMode: "plancredits" })
+    expect(providerBillingMode(credits)).toBe("plancredits")
+    expect(providerBillingMode(row("anthropic", {}))).toBe("apikey")
+    expect(billingModeLabel("plancredits")).toBe("Plan credits")
+    const on = { state: "on", source: "own" } as const
+    expect(modelWhoseKey(on, CRANE, credits)).toBe("Using plan credits")
+    expect(
+      modelWhoseKey(
+        on,
+        CRANE,
+        row("claude-work", { billingMode: "plancredits", organization: "Acme" })
+      )
+    ).toBe("Using Acme’s plan credits")
+    expect(modelWhoseKey(on, CRANE, row("anthropic", {}))).toBe(
+      modelWhoseKey(on, CRANE)
+    )
   })
 })

@@ -25,7 +25,7 @@
 import { useEffect, useRef, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { ChevronRightIcon, KeyRoundIcon } from "lucide-react"
+import { ChevronRightIcon, KeyRoundIcon, ShieldCheckIcon } from "lucide-react"
 
 import { IdText } from "@/components/identity/id-text"
 import { Pill, type PillTone } from "@/components/identity/pill"
@@ -43,12 +43,14 @@ import {
 } from "@/components/ui/collapsible"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Spinner } from "@/components/ui/spinner"
+import { toast } from "@/components/ui/toast"
 import { providerInfo } from "@/lib/actor-identity"
 import { scrollIntoPage } from "@/hooks/use-page-scroll"
 import { CORE_AUTHORITY, LLM_PACKAGE_NAME } from "@/lib/api/http"
+import { verifyLLMProvider } from "@/lib/api/llm-providers"
 import { operatorDefaultsQueryOptions } from "@/lib/api/operator"
 import { patchRecord, putRecord, recordWriteReaches } from "@/lib/api/records"
-import type { SubstrateRecord } from "@/lib/api/types"
+import type { LLMProviderVerify, SubstrateRecord } from "@/lib/api/types"
 import {
   PRICE_SOURCE_WORDS,
   modelTitle,
@@ -63,10 +65,12 @@ import {
   cardState,
   modelName,
   modelWhoseKey,
+  providerBillingMode,
   type ModelKey,
   type ModelState,
   type OperatorWords,
 } from "@/lib/operator-defaults"
+import { USD } from "@/lib/money"
 import { cn } from "@/lib/utils"
 
 const STATE: Record<ModelState, { word: string; tone: PillTone }> = {
@@ -277,7 +281,9 @@ function Offer({
           <dd className="min-w-0">
             {offer.price
               ? priceWords(offer.price)
-              : "Not priced: a spend cap doesn’t count its runs, and an app’s approval doesn’t offer it"}
+              : providerBillingMode(row) === "plancredits"
+                ? "Not priced: the credit ceiling can’t count it, so it runs only on a row without one"
+                : "Not priced: a spend cap doesn’t count its runs, and an app’s approval doesn’t offer it"}
           </dd>
           <dt className="text-muted-foreground">Context window</dt>
           <dd className="min-w-0">
@@ -395,11 +401,33 @@ export function ModelCard({
    * has no key. */
   focused?: boolean
 }) {
+  const client = useQueryClient()
   const name = modelName(row)
+  const isPlanCredits = providerBillingMode(row) === "plancredits"
+  const creditCeilingCents =
+    typeof row.properties.creditCeilingCents === "number"
+      ? row.properties.creditCeilingCents
+      : undefined
+  const creditWindowDays =
+    typeof row.properties.creditWindowDays === "number"
+      ? row.properties.creditWindowDays
+      : 30
+  const verifiedAt =
+    typeof row.properties.verifiedAt === "string"
+      ? row.properties.verifiedAt
+      : undefined
+  const verificationNote =
+    typeof row.properties.verificationNote === "string"
+      ? row.properties.verificationNote
+      : undefined
+
   const [expanded, setExpanded] = useState(Boolean(focused))
   const [editing, setEditing] = useState(
     Boolean(focused) && key.state === "setup"
   )
+  const [verifyFeedback, setVerifyFeedback] =
+    useState<LLMProviderVerify | null>(null)
+
   // A card an agent's link names opens its form once it is known to have no
   // key; a card still checking learns that after it mounts.
   const [checked, setChecked] = useState(key.state !== "checking")
@@ -410,8 +438,25 @@ export function ModelCard({
       setEditing(true)
     }
   }
+
+  const verify = useMutation({
+    mutationFn: () => verifyLLMProvider(row.id, { syncModels: true }),
+    onSuccess: async (res) => {
+      setVerifyFeedback(res)
+      await invalidates(client, row.id)
+      await client.invalidateQueries({ queryKey: ["records"] })
+    },
+    onError: (err) => {
+      toast.add({
+        type: "error",
+        title: "Verification failed",
+        description: writeError(err),
+      })
+    },
+  })
+
   const state = STATE[cardState(key, searchFailed)]
-  const whose = modelWhoseKey(key, words)
+  const whose = modelWhoseKey(key, words, row)
   const action = keyAction(key)
   const modelsSummary = offers
     ? offers.length === 1
@@ -495,8 +540,80 @@ export function ModelCard({
               >
                 <KeyRoundIcon /> {action.label}
               </Button>
-              {key.source === "own" && key.operatorOffers && (
+              {isPlanCredits && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={verify.isPending}
+                  onClick={() => verify.mutate()}
+                >
+                  {verify.isPending ? (
+                    <Spinner className="size-3" />
+                  ) : (
+                    <ShieldCheckIcon className="size-3.5" />
+                  )}
+                  Verify key
+                </Button>
+              )}
+              {key.source === "own" && key.operatorOffers && !isPlanCredits && (
                 <UseOperatorAgain row={row} name={name} words={words} />
+              )}
+            </div>
+          )}
+          {isPlanCredits && (
+            <div className="flex flex-col gap-1.5 text-[12.5px]">
+              <dl className={OFFER_FACTS}>
+                {typeof row.properties.organization === "string" &&
+                  row.properties.organization && (
+                    <>
+                      <dt className="text-muted-foreground">Organization</dt>
+                      <dd className="min-w-0">{row.properties.organization}</dd>
+                    </>
+                  )}
+                <dt className="text-muted-foreground">Credit ceiling</dt>
+                <dd className="min-w-0">
+                  {creditCeilingCents !== undefined
+                    ? `${USD}${(creditCeilingCents / 100).toFixed(2)} per ${creditWindowDays} days`
+                    : "Not set"}
+                </dd>
+                {verifiedAt && (
+                  <>
+                    <dt className="text-muted-foreground">Last check</dt>
+                    <dd className="min-w-0">
+                      {new Date(verifiedAt).toLocaleString()}
+                      {verificationNote ? ` · ${verificationNote}` : ""}
+                    </dd>
+                  </>
+                )}
+              </dl>
+              {creditCeilingCents === undefined && (
+                <p className="rounded-md bg-warn-soft px-2.5 py-1.5 text-[12px]">
+                  Without a ceiling, credit the organization bought is charged
+                  once the plan&rsquo;s credits are spent.
+                </p>
+              )}
+              {verifyFeedback && (
+                <div
+                  className={
+                    verifyFeedback.ok
+                      ? "rounded-md border bg-background px-2.5 py-1.5 text-[12px]"
+                      : "rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[12px] text-destructive"
+                  }
+                >
+                  <p className="font-medium">
+                    {verifyFeedback.ok
+                      ? `Verified${verifyFeedback.models?.length ? ` (${verifyFeedback.models.length} models)` : ""}`
+                      : `Verification failed: ${verifyFeedback.error ?? "unknown error"}`}
+                  </p>
+                  <p className="mt-0.5 text-foreground">
+                    {`Used in the last ${verifyFeedback.creditWindowDays ?? creditWindowDays} days: ${USD}${(verifyFeedback.usedCreditCents / 100).toFixed(2)}, as Substrate counts it.`}
+                  </p>
+                  {verifyFeedback.warnings?.map((w, i) => (
+                    <p key={i} className="mt-0.5 text-muted-foreground">
+                      {w}
+                    </p>
+                  ))}
+                </div>
               )}
             </div>
           )}

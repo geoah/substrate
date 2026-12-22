@@ -1679,3 +1679,57 @@ describe("adding a custom provider", () => {
     })
   })
 })
+
+describe("a row on a Claude plan's credits", () => {
+  it("says what pays for it, checks it, and is added from the heading", async () => {
+    rows = [
+      row("claude-work", {
+        label: "Claude Work",
+        wire: "anthropic",
+        billingMode: "plancredits",
+        organization: "Acme",
+        apiKey: "<redacted>",
+        creditCeilingCents: 2500,
+        creditWindowDays: 30,
+      }),
+    ]
+    answer = { items: [] }
+    renderPage()
+
+    const card = await modelCard("Claude Work")
+    expect(within(card).getByText("Using Acme’s plan credits")).toBeTruthy()
+    fireEvent.click(within(card).getByRole("button", { name: "Claude Work" }))
+    expect(
+      await within(card).findByRole("button", { name: "Verify key" })
+    ).toBeTruthy()
+    expect(within(card).getByText("US$25.00 per 30 days")).toBeTruthy()
+
+    // Nothing here offers what this server cannot do.
+    expect(document.body.textContent).not.toMatch(
+      /ChatGPT|Connect subscription/
+    )
+
+    fireEvent.click(screen.getByRole("button", { name: "Add Claude credits" }))
+    const dialog = await screen.findByRole("dialog")
+    fireEvent.change(
+      within(dialog).getByLabelText("Console organization API key"),
+      { target: { value: "sk-ant-x" } }
+    )
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Save and verify" })
+    )
+    expect((await within(dialog).findByRole("alert")).textContent).toMatch(
+      /Set a credit ceiling/
+    )
+    // Saving over a row would replace its key.
+    fireEvent.change(within(dialog).getByLabelText("Provider id"), {
+      target: { value: "claude-work" },
+    })
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Save and verify" })
+    )
+    expect((await within(dialog).findByRole("alert")).textContent).toMatch(
+      /already have a provider with the id claude-work/
+    )
+  })
+})

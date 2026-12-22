@@ -319,13 +319,14 @@ type agentInvocation struct {
 // field but spend: sub-agents that run concurrently charge it from their own
 // goroutines.
 type agentTally struct {
-	mu         sync.Mutex
-	prompt     int
-	completion int
-	cacheRead  int
-	cacheWrite int
-	cost       float64
-	effects    map[string]int
+	mu                sync.Mutex
+	prompt            int
+	completion        int
+	cacheRead         int
+	cacheWrite        int
+	cost              float64
+	planCreditCostUSD float64
+	effects           map[string]int
 	// spend is the root run's spend, keyed by the root thread (spend.go):
 	// every charge on the chain counts against the root agent's cap while
 	// the chain runs. nil until the root's thread opens.
@@ -382,6 +383,12 @@ func (t *agentTally) usage() (prompt, completion, cacheRead, cacheWrite int, cos
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.prompt, t.completion, t.cacheRead, t.cacheWrite, t.cost
+}
+
+func (t *agentTally) planCredit() float64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.planCreditCostUSD
 }
 
 // subagentWritesKinds caps the kinds a `subagentWrites` summary lists: the
@@ -453,6 +460,11 @@ type providerConfig struct {
 	key keyID
 	// name is the row's vendor as a refusal names it (vendorName).
 	name string
+	// What pays for the calls, and what holds a plan's credits (billing.go,
+	// creditceiling.go).
+	billingMode        string
+	creditCeilingCents *int64
+	creditWindowDays   int
 	// Live audio wire/endpoint fields (inferable when absent on gemini/openai).
 	liveWire       string
 	liveBaseURL    string
@@ -573,7 +585,7 @@ func (ds *dataset) resolveProvider(ctx context.Context, id string) (*providerCon
 	// nothing else on the row is read (decision 0235).
 	storedKey, _ := row.Props["apiKey"].(string)
 	name := vendorName(propString(row, "label"), id)
-	if entry := ds.operatorEntryFor(id, storedKey); entry != nil {
+	if entry := ds.operatorEntryForRow(row); entry != nil {
 		pc := operatorProviderConfig(entry)
 		pc.name = name
 		return pc, nil
@@ -581,9 +593,13 @@ func (ds *dataset) resolveProvider(ctx context.Context, id string) (*providerCon
 	// The key is named by the very value this read returned, so what the
 	// vendor answers is recorded against the key the calls carry, whatever
 	// the row stores by then (keyrefusals.go).
+	ceiling, windowDays := providerCreditCeiling(row)
 	pc := &providerConfig{
 		id: id, pricing: map[string]modelPrice{},
 		key: ownKeyID(ds.info.ID, id, storedKey), name: name,
+		billingMode:        providerBillingMode(row),
+		creditCeilingCents: ceiling,
+		creditWindowDays:   windowDays,
 	}
 	wire, _ := row.Props["wire"].(string)
 	pc.wire = llm.Wire(wire)
@@ -891,13 +907,14 @@ type agentLoop struct {
 	reasoning turnReasoning
 
 	// own counters (the thread row's); the tally aggregates across the chain
-	turns      int
-	toolCalls  int
-	prompt     int
-	completion int
-	cacheRead  int
-	cacheWrite int
-	cost       float64
+	turns             int
+	toolCalls         int
+	prompt            int
+	completion        int
+	cacheRead         int
+	cacheWrite        int
+	cost              float64
+	planCreditCostUSD float64
 	// readCalls is spent in call order, before a `query` call launches.
 	// readRows is what finished `query` calls read, and readReserved what the
 	// ones still running may read: readMu guards both, because concurrent
@@ -989,6 +1006,9 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 		if in.reasoningEffort == "" {
 			in.reasoningEffort = storedReasoning
 		}
+		// A thread that ran on a plan stays on it, whatever its agent or its
+		// model record names now.
+		ctx = withBillingPin(ctx, threadBillingPin(threadRow))
 		in.environment = storedEnv
 		if stored := propString(threadRow, "environmentBinding"); stored != "" {
 			if in.environmentBinding != "" && in.environmentBinding != stored {
@@ -1039,6 +1059,11 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 		}
 		params.ReasoningEffort = in.reasoningEffort
 	}
+	// Everything this run starts, an agent it calls through a function or a
+	// judge included, runs on the plan the run is on.
+	if mode := provider.planPaid(); mode != "" {
+		ctx = withBillingPin(ctx, billingPin{provider: provider.id, model: model, mode: mode})
+	}
 	client, err := llm.New(provider.wire, provider.cfg)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: agent %s: %w", substrate.ErrValidation, ag.Identity(), err)
@@ -1055,6 +1080,9 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 	if provider.operator != nil {
 		// Every admitted call reserves before reaching the provider.
 		client = newOperatorLLMClient(ds, provider, client)
+	}
+	if provider.planPaid() == billingModePlanCredits {
+		client = &creditCeilingClient{ds: ds, provider: provider, inner: client}
 	}
 	if ds.svc.tokenMaxAge > 0 {
 		client = tokenCheckedClient{ds: ds, inner: client}
@@ -1551,15 +1579,18 @@ loop:
 		Reply: reply, CutBy: cutBy, Thread: l.threadID, Status: status, Reason: reason,
 		Turns: l.turns, ToolCalls: l.toolCalls,
 		Effects: l.in.tally.effectsTotal(), Mentions: l.mentions,
+		BillingMode: l.provider.planPaid(),
 	}
 	// The result's tally is the ROOT roll-up when this loop is the root, its
 	// own spend when it is a sub-agent (the parent keeps rolling).
 	if l.in.parent == "" && l.in.mode != agentModeSubagent {
 		res.PromptTokens, res.CompletionTokens, _, _, res.CostUSD = l.in.tally.usage()
+		res.PlanCreditCostUSD = l.in.tally.planCredit()
 		res.EffectsByAction = l.in.tally.effects
 	} else {
 		res.PromptTokens, res.CompletionTokens = l.prompt, l.completion
 		res.CostUSD = l.cost
+		res.PlanCreditCostUSD = l.planCreditCostUSD
 	}
 	res.TotalTokens = res.PromptTokens + res.CompletionTokens
 	// The delivery's completion rides the thread's settling transaction.
@@ -1929,11 +1960,16 @@ func (l *agentLoop) charge(usage *llm.Usage) {
 		return
 	}
 	turnCost := l.provider.pricing[l.model].forTTL(l.cache().TTL).cost(usage)
+	credit, onPlan := 0.0, l.provider.planPaid() != ""
+	if onPlan {
+		credit, turnCost = turnCost, 0
+	}
 	l.prompt += usage.PromptTokens
 	l.completion += usage.CompletionTokens
 	l.cacheRead += usage.CacheReadTokens
 	l.cacheWrite += usage.CacheWriteTokens
 	l.cost += turnCost
+	l.planCreditCostUSD += credit
 	l.countUsage(usage, turnCost)
 	t := l.in.tally
 	t.mu.Lock()
@@ -1942,8 +1978,11 @@ func (l *agentLoop) charge(usage *llm.Usage) {
 	t.cacheRead += usage.CacheReadTokens
 	t.cacheWrite += usage.CacheWriteTokens
 	t.cost += turnCost
+	t.planCreditCostUSD += credit
 	t.mu.Unlock()
-	l.ds.spend.charge(l.in.tally.spend, turnCost)
+	if !onPlan {
+		l.ds.spend.charge(l.in.tally.spend, turnCost)
+	}
 }
 
 func (l *agentLoop) event(ev substrate.AgentEvent) {
@@ -2045,6 +2084,9 @@ func (l *agentLoop) openThread(ctx context.Context) ([]llm.Message, error) {
 			"status": threadRunning, "agentDepth": l.in.depth,
 			"startedAt":  nowUTC().Format(time.RFC3339Nano),
 			"leaseUntil": l.leaseAt.Format(time.RFC3339Nano),
+		}
+		if mode := l.provider.planPaid(); mode != "" {
+			props["billingMode"] = mode
 		}
 		if l.in.parent == "" {
 			l.in.autonomy = l.in.turnContext.autonomy
@@ -2327,6 +2369,11 @@ func (l *agentLoop) claimThread(ctx context.Context) error {
 		} else if stored == "" && l.in.environmentBinding != "" {
 			props["environmentBinding"] = l.in.environmentBinding
 		}
+		// A thread whose agent was moved onto a plan says which plan it is on
+		// from here, and is pinned to it (threadBillingPin).
+		if mode := l.provider.planPaid(); mode != "" && mode != propString(row, "billingMode") {
+			props["billingMode"], props["provider"], props["model"] = mode, l.provider.id, l.model
+		}
 		if l.in.reasoningEffort != "" && l.in.reasoningEffort != propString(row, "reasoningEffort") {
 			props["reasoningEffort"] = l.in.reasoningEffort
 		}
@@ -2540,6 +2587,10 @@ func lastReplyOf(reply string) string {
 func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, then func(t *txn, status, reason string, cause turnFailure) error) (held bool, err error) {
 	prompt, completion, cost := l.prompt, l.completion, l.cost
 	cacheRead, cacheWrite := l.cacheRead, l.cacheWrite
+	// The credits a thread stores are the ones its own calls used: the ceiling
+	// sums every thread of the row, a sub-agent's among them, and the root's
+	// chain may have run on several rows.
+	planCreditCost := l.planCreditCostUSD
 	if l.in.parent == "" && l.in.mode != agentModeSubagent {
 		prompt, completion, cacheRead, cacheWrite, cost = l.in.tally.usage()
 	}
@@ -2590,10 +2641,14 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 			v, _ := anyFloat(row.Props[key])
 			return int(v)
 		}
-		baseCost := 0.0
-		if row != nil {
-			baseCost, _ = anyFloat(row.Props["costUSD"])
+		baseFloat := func(key string) float64 {
+			if row == nil {
+				return 0
+			}
+			v, _ := anyFloat(row.Props[key])
+			return v
 		}
+		baseCost := baseFloat("costUSD")
 		cause = settledCause(status, reason, l.failure)
 		props := map[string]any{
 			"turns":        base("turns") + l.turns,
@@ -2602,6 +2657,9 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 			"totalTokens":     base("totalTokens") + prompt + completion,
 			"cacheReadTokens": base("cacheReadTokens") + cacheRead, "cacheWriteTokens": base("cacheWriteTokens") + cacheWrite,
 			"costUSD": baseCost + cost,
+		}
+		if planCreditCost > 0 || baseFloat("planCreditCostUSD") > 0 {
+			props["planCreditCostUSD"] = baseFloat("planCreditCostUSD") + planCreditCost
 		}
 		switch {
 		case row == nil || row.DeletedAt != nil:
@@ -2668,6 +2726,7 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 		// A settle that lost its lease wrote no `finishedAt`, so no snapshot
 		// holds its cost until the run that claimed the thread settles.
 		l.ds.spend.commit(l.spend, lifetime, held)
+		l.ds.creditSpend.settle(l.provider.id, l.planCreditCostUSD)
 	}
 	if err == nil {
 		l.settledStatus, l.settledReason, l.settledCause, l.goingOn = status, reason, cause, goingOn

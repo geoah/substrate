@@ -83,13 +83,17 @@ type operatorReservation struct {
 // A spendHold keeps the human explanation beside its classification until
 // dispatch decides whether to wait or return the refusal to a caller.
 type spendHold struct {
-	text  string
-	limit substrate.AllowanceLimit
+	text    string
+	billing bool
+	limit   substrate.AllowanceLimit
 }
 
 func (h spendHold) refusal() error {
 	if h.text == "" {
 		return nil
+	}
+	if h.billing {
+		return creditCeilingRefusal(h.text)
 	}
 	if h.limit.LimitKind == "" {
 		return spendRefusal(h.text)

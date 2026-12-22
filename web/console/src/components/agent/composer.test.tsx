@@ -195,3 +195,37 @@ it("switches between chat and live voice without sending the draft", () => {
   expect(onChange).not.toHaveBeenCalled()
   expect(document.activeElement).toBe(screen.getByRole("textbox"))
 })
+
+it("says whose plan a model runs on", () => {
+  render(
+    <Composer
+      value="Hi"
+      onChange={vi.fn()}
+      busy={false}
+      onSend={vi.fn()}
+      agentId="substrate.reamde.dev/assistant/coder"
+      models={[
+        {
+          id: "credits",
+          label: "Claude Sonnet",
+          providerLabel: "Claude Work",
+          accountLabel: "Acme",
+          billingLabel: "Plan credits",
+          available: true,
+        },
+        {
+          id: "keyless",
+          label: "GPT-5",
+          providerLabel: "OpenAI",
+          available: false,
+        },
+      ]}
+      onPickModel={vi.fn()}
+    />
+  )
+  fireEvent.click(
+    screen.getByRole("button", { name: /Model for this session/i })
+  )
+  expect(screen.getByText("Claude Work · Acme · Plan credits")).toBeTruthy()
+  expect(screen.getByText("OpenAI · no key")).toBeTruthy()
+})

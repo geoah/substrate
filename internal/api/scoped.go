@@ -1613,6 +1613,10 @@ func (s *scopedDataset) StartMCPOAuth(context.Context, substrate.Actor, string) 
 	return substrate.MCPOAuthStart{}, errScope("MCP servers")
 }
 
+func (s *scopedDataset) VerifyLLMProvider(context.Context, substrate.Actor, string, substrate.LLMProviderVerifyInput) (substrate.LLMProviderVerify, error) {
+	return substrate.LLMProviderVerify{}, errScope("LLM providers")
+}
+
 func (s *scopedDataset) ProcessScheduledActions(context.Context) (int, error) {
 	return 0, errScope("scheduled actions")
 }
