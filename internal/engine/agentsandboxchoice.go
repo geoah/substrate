@@ -3,6 +3,7 @@ package engine
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
@@ -24,6 +25,10 @@ const (
 	chooseSandboxBuiltin = "choose_sandbox"
 	// The card costs every turn of a conversation that has not chosen.
 	maxSandboxOptions = 16
+	// propSandboxByAgent marks a thread whose sandbox the agent opened. The
+	// message that started it named none, and a repeat of that message must
+	// still be recognized.
+	propSandboxByAgent = "sandboxByAgent"
 )
 
 // sandboxOption is one environment as the card names it.
@@ -51,11 +56,19 @@ func (l *agentLoop) addSandboxChoice(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	inUse, err := l.sandboxesInUse(ctx, l.in.threadID)
+	if err != nil {
+		return err
+	}
 	// One order for one set of environments keeps the cached prefix.
 	slices.SortFunc(rows, func(a, b *erow) int { return cmp.Compare(a.ID, b.ID) })
 	access := &connectionCatalog{grants: make(map[bool][]*erow)}
 	var options, ids []any
+	cut := false
 	for _, env := range rows {
+		if keepsAnotherSandbox(inUse, env.ID) {
+			continue
+		}
 		_, tools, err := l.admitSandbox(ctx, env.ID, access)
 		if errors.Is(err, substrate.ErrValidation) || errors.Is(err, substrate.ErrForbidden) || errors.Is(err, substrate.ErrNotFound) {
 			continue
@@ -67,7 +80,7 @@ func (l *agentLoop) addSandboxChoice(ctx context.Context) error {
 			continue
 		}
 		if len(options) == maxSandboxOptions {
-			l.ds.svc.log.Warn("substrate: an agent's sandbox choice was cut short", "agent", l.ag.Identity(), "max", maxSandboxOptions)
+			cut = true
 			break
 		}
 		options = append(options, describeSandbox(env, tools))
@@ -76,9 +89,12 @@ func (l *agentLoop) addSandboxChoice(ctx context.Context) error {
 	if len(options) == 0 {
 		return nil
 	}
-	lines := make([]string, len(options))
+	lines := make([]string, len(options), len(options)+1)
 	for i, option := range options {
 		lines[i] = toolJSON(option)
+	}
+	if cut {
+		lines = append(lines, "There are more. For a repository missing here, ask the owner to choose its sandbox when starting a chat.")
 	}
 	taken := make(map[string]bool, len(l.byName))
 	for name := range l.byName {
@@ -89,7 +105,8 @@ func (l *agentLoop) addSandboxChoice(ctx context.Context) error {
 	l.defs = append(l.defs, llm.Tool{
 		Name: name,
 		Description: "Open the sandbox this conversation works in when a request needs one: to change a repository, " +
-			"run its commands or tests, or open a pull request. Its tools become callable on your next turn. " +
+			"run its commands or tests, or open a pull request. Do this before opening a draft, also when you hold " +
+			"workspace tools that serve another repository or directory. Its tools become callable on your next turn. " +
 			"A conversation keeps one sandbox, so match the repository and check that directory covers the change. " +
 			"Do not open one to answer a question your other tools answer. Sandboxes:\n" + strings.Join(lines, "\n"),
 		Parameters: map[string]any{
@@ -101,6 +118,58 @@ func (l *agentLoop) addSandboxChoice(ctx context.Context) error {
 		},
 	})
 	return nil
+}
+
+// sandboxesInUse are the sandboxes an unbound conversation has unfinished work
+// in: a draft, or a call that waits for approval or still runs. A conversation
+// bound to another sandbox can reach neither.
+func (l *agentLoop) sandboxesInUse(ctx context.Context, thread string) ([]string, error) {
+	if thread == "" {
+		return nil, nil
+	}
+	b := &builder{}
+	workspaces, err := threadRecordsWhere(ctx, l.ds.db, b, "w", []string{vocabulary.KindLLMWorkspace}, thread)
+	if err != nil {
+		return nil, err
+	}
+	approvals, err := threadRecordsWhere(ctx, l.ds.db, b, "a", []string{vocabulary.KindLLMApproval}, thread)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := l.ds.db.QueryContext(ctx, `
+		SELECT `+referencePathSQL("w.props", "environment")+` FROM records w
+		JOIN records t ON t.kind = `+b.arg(vocabulary.KindLLMTask)+` AND t.deleted_at IS NULL
+			AND `+referencePathSQL("t.props", "workspace")+` = w.kind || '/' || w.id
+			AND t.props->>'operation' = 'workspace_open' AND t.props->>'phase' <> 'closed'
+			AND coalesce((t.props->>'expiresAt')::timestamptz > `+b.arg(nowUTC())+`, true)
+		WHERE w.kind = `+b.arg(vocabulary.KindLLMWorkspace)+` AND w.deleted_at IS NULL AND `+workspaces+`
+		UNION
+		SELECT `+referencePathSQL("(a.props->'mcp')", "server")+` FROM records a
+		WHERE a.kind = `+b.arg(vocabulary.KindLLMApproval)+` AND a.deleted_at IS NULL AND `+approvals+`
+			AND a.props->'mcp'->>'sandbox' = 'true'
+			AND a.states->>'`+propApprovalState+`' = ANY(`+b.textArray([]string{approvalPending, approvalApproved, approvalRunning})+`)
+		ORDER BY 1`, b.args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var path sql.NullString
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		if _, id, ok := vocabulary.SplitRecordPath(path.String); ok && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, rows.Err()
+}
+
+// keepsAnotherSandbox reports whether binding the conversation to id would
+// leave work behind in another sandbox.
+func keepsAnotherSandbox(inUse []string, id string) bool {
+	return slices.ContainsFunc(inUse, func(other string) bool { return other != id })
 }
 
 func describeSandbox(env *erow, tools []*resolvedMCPTool) sandboxOption {
@@ -156,6 +225,14 @@ func (l *agentLoop) chooseSandbox(ctx context.Context, args map[string]any) (str
 	if !vocabulary.ValidID(id) {
 		return toolError("name one of the sandboxes this tool lists"), false
 	}
+	inUse, err := l.sandboxesInUse(ctx, l.threadID)
+	if err != nil {
+		return toolError(err.Error()), false
+	}
+	if keepsAnotherSandbox(inUse, id) {
+		return toolError("this conversation has an open draft or a call waiting for approval in sandbox " + strings.Join(inUse, " and ") +
+			" and could not reach it from another sandbox. Finish or close it first, or ask the owner to start a new chat"), false
+	}
 	binding, tools, err := l.admitSandbox(ctx, id, nil)
 	if err != nil {
 		return toolError(err.Error()), false
@@ -172,25 +249,52 @@ func (l *agentLoop) chooseSandbox(ctx context.Context, args map[string]any) (str
 	}
 	block := l.pinnedBlock
 	l.in.environment, l.in.environmentBinding = id, binding
-	props := map[string]any{"environmentBinding": binding}
+	props := map[string]any{"environmentBinding": binding, propSandboxByAgent: true}
 	pinEnvironment(props, id)
 	// The owner's instructions for this sandbox and its checkout notes
 	// belong to the conversation from here on. A snapshot that could not be
 	// taken whole is cleared, and the next run takes it again.
 	props[propThreadPinned] = l.openPinned(ctx)
-	if err := l.ds.runRecordTx(ctx, l.actor, exemptConversation, func(t *txn) error {
-		t.causedBy = l.in.causedBy
-		_, err := t.patch(eref{Kind: typeThread, ID: l.threadID}, substrate.PatchInput{Properties: props})
-		return err
-	}); err != nil {
-		l.in.environment, l.in.environmentBinding, l.pinnedBlock = "", "", block
-		return toolError(err.Error()), false
+	if err := l.storeSandboxChoice(ctx, props); err != nil {
+		// The answer to a write that landed can be lost.
+		row, rerr := l.ds.loadRowDB(ctx, eref{Kind: typeThread, ID: l.threadID})
+		if rerr != nil || row == nil || threadEnvironment(row) != id || propString(row, "environmentBinding") != binding {
+			l.in.environment, l.in.environmentBinding, l.pinnedBlock = "", "", block
+			return toolError(err.Error()), false
+		}
 	}
 	l.sandboxChosen = true
 	return toolJSON(map[string]any{
 		"opened": describeSandbox(env, tools),
 		"next":   "Its tools are callable from your next turn, and the owner's notes for it are in your instructions.",
 	}), true
+}
+
+// storeSandboxChoice binds the thread under its row lock, so a second write
+// can never move a conversation that already has its sandbox.
+func (l *agentLoop) storeSandboxChoice(ctx context.Context, props map[string]any) error {
+	ref := eref{Kind: typeThread, ID: l.threadID}
+	return l.ds.runRecordTx(ctx, l.actor, exemptConversation, func(t *txn) error {
+		t.causedBy = l.in.causedBy
+		if err := t.lockRegistryDepShared(); err != nil {
+			return err
+		}
+		if err := t.lockRecord(ref); err != nil {
+			return err
+		}
+		row, err := t.loadRow(ref, true)
+		if err != nil {
+			return err
+		}
+		if row == nil || row.DeletedAt != nil {
+			return fmt.Errorf("%w: thread %s", substrate.ErrNotFound, l.threadID)
+		}
+		if stored := threadEnvironment(row); stored != "" {
+			return fmt.Errorf("%w: this conversation already works in sandbox %s and keeps it", substrate.ErrConflict, stored)
+		}
+		_, err = t.patch(ref, substrate.PatchInput{Properties: props})
+		return err
+	})
 }
 
 // publishSandboxChoice swaps the connected tools for the ones the chosen

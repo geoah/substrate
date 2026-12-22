@@ -2588,16 +2588,19 @@ with agent** to hand context off into a new session.
 Starting at `agents` revision 16, `environment: "@none"` excludes sandbox
 tools for the entire chat. From revision 18, omission leaves the sandbox
 to the agent. It holds the tools of granted sandboxes that need no
-selection, and a `choose_sandbox` tool that lists each environment it may open: the
-repository, base, editable directory and whether it can open pull requests
-there. One call binds the thread as naming the `environment` would, for its
-lifetime and under the same model, destination and grant checks
+selection, and a `choose_sandbox` tool that lists each environment it may
+open, up to 16: the repository, base, editable directory and whether it can
+open pull requests there. One call binds the thread as naming the
+`environment` would, for its lifetime and under the same model, destination
+and grant checks
 ([0345](decisions/0345-an-agent-opens-the-sandbox-a-request-needs.md)). The
 tools and the owner's instructions for that environment reach the model on
-its next turn. Only a person's own chat has the tool. A chat an app opened,
-a trigger, a sub-agent and a chat that only plans do not. Choosing runs
-nothing, so it asks for no review even under **Ask every time**. Each call
-in the sandbox keeps the review it has.
+its next turn. While the chat has an open draft or a call waiting for
+approval in one environment, it can open no other. Only a turn a person
+started has the tool. A turn an app started for them, a trigger, a
+sub-agent and a chat that only plans do not. Choosing runs nothing, so it
+asks for no review even under **Ask every time**. Each call in the sandbox
+keeps the review it has.
 The console offers these choices in **Advanced → Environment**. The same
 selection applies when starting in Voice. Returning to Chat keeps the thread.
 The account allowlist remains available through the API. It limits the

@@ -42,10 +42,14 @@ hold.
   lifetime. The checks run again at the call and at every model call and
   tool call after it. So the reason a restricted environment needed a
   selection still holds: nothing of it reaches a model it does not permit.
-- **Whose chat.** Only a person's own. An app acting for them, a trigger, a
-  sub-agent and a chat that only plans have no such tool. A person who chose
-  an environment, or **No sandbox**, has decided, and the agent cannot
-  change it.
+- **Work in progress.** Some environments need no choice, and a chat can
+  open a draft in one before it chooses. Bound to another environment it
+  could reach neither that draft nor a call there that waits for approval.
+  So while it has either, no other environment can be chosen.
+- **Whose turn.** Only one a person started. An app acting for them, a
+  trigger, a sub-agent and a chat that only plans have no such tool. A
+  person who chose an environment, or **No sandbox**, has decided, and the
+  agent cannot change it.
 - **Review.** Choosing runs nothing, contacts no worker and is not reviewed.
   Opening a draft, a command, a check and a publication each keep the review
   the person set for them.
@@ -56,20 +60,20 @@ hold.
 An agent that works this way stops at the first review unless the person
 picks **Auto** in every chat. So the owner may set the review an agent's new
 chats start with (`autonomy` on its `llm/agentoverride`). Only a person
-writes it, a message that names a review wins, and a chat an app opens never
-starts with `auto`.
+writes it, moves it to another agent, deletes or restores it. A message that
+names a review wins, and a chat an app opens never starts with `auto`.
 
 ### Consequences
 
 - Good, because a request names the work and not the machine it runs on.
-- Good, because one admission path serves the person's choice and the
-  agent's, so a rule added to it holds for both.
+- Good, because every run checks its environment in one place, whoever
+  chose it, so a rule added there holds for both.
 - Bad, because an agent can bind a conversation to the wrong repository, and
   the binding lasts. The person then starts a new chat.
 - Bad, because the change of tools between two calls costs the prompt cache
   of that conversation once.
-- Bad, because a chat that never needs a sandbox carries the list of them,
-  at most 16.
+- Bad, because a chat that never needs a sandbox carries the list of them.
+  It ends at 16, and says when there are more.
 
 ### Confirmation
 

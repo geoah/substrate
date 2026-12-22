@@ -22,7 +22,8 @@ export function ReviewChoices({
   /** When the choice takes effect. */
   note: string
   options?: readonly (typeof REVIEW)[number][]
-  value: ReviewValue
+  /** Undefined marks none: the choice in force is not known yet. */
+  value: ReviewValue | undefined
   onPick: (value: ReviewValue) => void
   /** Close the menu with the pick, where it saves at once. */
   closeOnClick?: boolean
@@ -30,7 +31,7 @@ export function ReviewChoices({
   return (
     <>
       <DropdownMenuRadioGroup
-        value={value}
+        value={value ?? ""}
         onValueChange={(next) => {
           const option = options.find((item) => item.value === next)
           if (option) onPick(option.value)

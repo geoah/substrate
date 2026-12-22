@@ -137,9 +137,10 @@ it("keeps the model visible and puts reasoning and sandbox choices under Advance
 })
 
 it.each([
-  [false, "Any granted"],
-  [true, "Agent chooses"],
-])("names who picks the sandbox (%s)", (agentChooses, label) => {
+  [false, [{ id: "env-a", label: "Worker A" }], "Any granted"],
+  [true, [{ id: "env-a", label: "Worker A" }], "Agent chooses"],
+  [true, [], "Any granted"],
+])("names who picks the sandbox (%s, %o)", (agentChooses, envs, label) => {
   render(
     <Composer
       value=""
@@ -147,7 +148,7 @@ it.each([
       busy={false}
       onSend={vi.fn()}
       agentId="moss"
-      environments={[{ id: "env-a", label: "Worker A" }]}
+      environments={envs}
       onPickEnvironment={vi.fn()}
       agentChoosesSandbox={agentChooses}
     />

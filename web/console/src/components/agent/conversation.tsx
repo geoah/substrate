@@ -840,16 +840,20 @@ export function Conversation({
     ...agentOverrideQueryOptions(),
     enabled: canConfigureSession,
   })
-  // A new chat shows the review its agent starts with. The server applies it
-  // to a first message that names none.
+  // A new chat shows the review its agent starts with, which the server
+  // applies to a first message that names none. Until that is read, or when it
+  // cannot be, the chat names none itself.
+  const startingReviewKnown = agentOverrides.isSuccess || !agentChoosesSandbox
   const review =
     reviewChange ??
-    reviewOption(
-      (current
-        ? threadRecord
-        : heldAgentOverride(agentOverrides.data ?? [], agentId)
-      )?.properties.autonomy
-    ).value
+    (current || startingReviewKnown
+      ? reviewOption(
+          (current
+            ? threadRecord
+            : heldAgentOverride(agentOverrides.data ?? [], agentId)
+          )?.properties.autonomy
+        ).value
+      : undefined)
   const sessionRunCtx = useMemo(
     () => ({
       models: modelsQuery.data?.records,

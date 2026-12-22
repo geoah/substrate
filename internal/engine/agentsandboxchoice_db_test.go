@@ -268,10 +268,13 @@ func TestSandboxChoiceThatCannotBeStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := &agentLoop{
-		ds: ds, ag: ag, actor: substrate.Actor(ag.Actor()), threadID: res.Thread, model: leadModel,
-		provider: &providerConfig{id: "alpha"}, in: agentInvocation{mode: agentModeChat},
+	run := func() *agentLoop {
+		return &agentLoop{
+			ds: ds, ag: ag, actor: substrate.Actor(ag.Actor()), threadID: res.Thread, model: leadModel,
+			provider: &providerConfig{id: "alpha"}, in: agentInvocation{mode: agentModeChat},
+		}
 	}
+	l := run()
 	ctx, cancel := context.WithCancel(person)
 	ds.afterPinnedRead = cancel
 	out, ok := l.chooseSandbox(ctx, map[string]any{"sandbox": "env-a"})
@@ -285,6 +288,182 @@ func TestSandboxChoiceThatCannotBeStored(t *testing.T) {
 	}
 	if out, ok := l.chooseSandbox(person, map[string]any{"sandbox": "env-a"}); !ok {
 		t.Fatalf("a second try: %s", out)
+	}
+
+	// A run that never learned its write landed neither moves the
+	// conversation nor fails to continue in the sandbox it holds.
+	unaware := run()
+	if out, ok := unaware.chooseSandbox(person, map[string]any{"sandbox": "env-b"}); ok || !strings.Contains(out, "already works in sandbox env-a") || unaware.in.environment != "" {
+		t.Fatalf("moved to another sandbox: %v %s %+v", ok, out, unaware.in)
+	}
+	if out, ok := unaware.chooseSandbox(person, map[string]any{"sandbox": "env-a"}); !ok || unaware.in.environment != "env-a" || !unaware.sandboxChosen {
+		t.Fatalf("the sandbox it holds: %v %s %+v", ok, out, unaware.in)
+	}
+	if row, err = ds.loadRowDB(person, eref{Kind: typeThread, ID: res.Thread}); err != nil || threadEnvironment(row) != "env-a" {
+		t.Fatalf("thread keeps %q, %v", threadEnvironment(row), err)
+	}
+}
+
+// A conversation keeps reaching what it left open before it chose.
+func TestSandboxChoiceLeavesNoWorkBehind(t *testing.T) {
+	fake := newFakeLLM(t)
+	ds := setupSessionSandboxes(t, fake)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	offered := func(thread string, turns ...fakeTurn) ([]string, string) {
+		t.Helper()
+		before := len(fake.requestsOf(leadModel))
+		fake.script(leadModel, append(turns, fakeTurn{content: "Done."})...)
+		if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, leadAgent, substrate.ChatInput{Thread: thread, Message: "Fix the parser"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		reqs := fake.requestsOf(leadModel)
+		ids, _ := sandboxesOffered(t, reqs[before])
+		return ids, lastSent(reqs[len(reqs)-1])
+	}
+	draft := func(thread, env, phase string, expires time.Time) {
+		t.Helper()
+		if err := ds.runRecordTx(ctx, substrate.ActorSystem, exemptConversation, func(tx *txn) error {
+			wid := workerWorkspaceID(thread + env)
+			if _, err := tx.put(substrate.PutInput{Kind: vocabulary.KindLLMWorkspace, ID: wid, Properties: map[string]any{
+				"thread": thread, "agent": leadAgent, "environment": env,
+			}}); err != nil {
+				return err
+			}
+			_, err := tx.put(substrate.PutInput{Kind: vocabulary.KindLLMTask, ID: workerTaskID(wid, "draft"), Properties: map[string]any{
+				"thread": thread, "agent": leadAgent, "workspace": wid, "goal": "Fix", "operation": "workspace_open", "phase": phase,
+				"revision": 1, "remoteId": strings.Repeat("a", 32), "expiresAt": expires.Format(time.RFC3339),
+			}})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	both := []string{"env-a", "env-b"}
+
+	fake.script(leadModel, fakeTurn{content: "Hello."})
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, leadAgent, substrate.ChatInput{Message: "Hi"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := nowUTC().Add(time.Hour)
+	draft(res.Thread, "env-b", "opened", nowUTC().Add(-time.Hour))
+	if ids, _ := offered(res.Thread); !slices.Equal(ids, both) {
+		t.Fatalf("beside an expired draft: %v", ids)
+	}
+	draft(res.Thread, "env-b", "opened", later)
+	if ids, answer := offered(res.Thread, chooseTurn("env-a")); !slices.Equal(ids, []string{"env-b"}) || !strings.Contains(answer, "in sandbox env-b") {
+		t.Fatalf("beside an open draft: %v, %s", ids, answer)
+	}
+	draft(res.Thread, "env-a", "checked", later)
+	if ids, _ := offered(res.Thread); ids != nil {
+		t.Fatalf("beside drafts in both: %v", ids)
+	}
+	draft(res.Thread, "env-a", "closed", later)
+	draft(res.Thread, "env-b", "closed", later)
+	if ids, _ := offered(res.Thread); !slices.Equal(ids, both) {
+		t.Fatalf("after both drafts closed: %v", ids)
+	}
+
+	// A call that waits for approval holds its sandbox the same way.
+	fake.script(leadModel, fakeTurn{calls: []fakeCall{{envBTool, `{}`}}}, fakeTurn{content: "It waits for you."})
+	res, err = ds.ChatAgent(ctx, substrate.ActorPerson, leadAgent, substrate.ChatInput{Message: "Look around", Autonomy: autonomyAsk}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := approvalsOf(t, ds, res.Thread)
+	if len(waiting) != 1 {
+		t.Fatalf("%d approvals", len(waiting))
+	}
+	if ids, _ := offered(res.Thread); !slices.Equal(ids, []string{"env-b"}) {
+		t.Fatalf("beside a call that waits: %v", ids)
+	}
+}
+
+// The message that opened a chat named no sandbox, so its repeat names none
+// either after the agent opened one.
+func TestRepeatOfTheMessageBeforeASandboxChoice(t *testing.T) {
+	fake := newFakeLLM(t)
+	ds := setupSessionSandboxes(t, fake)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	send := func(id, env string) (*substrate.AgentResult, error) {
+		return ds.ChatAgent(ctx, substrate.ActorPerson, leadAgent, substrate.ChatInput{Message: "Fix it", MessageID: id, Environment: env}, nil)
+	}
+	fake.script(leadModel, chooseTurn("env-a"), fakeTurn{content: "Fixed."})
+	first, err := send("agent-chose", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := len(fake.requestsOf(leadModel))
+	if _, err := send("agent-chose", ""); err != nil {
+		t.Fatalf("the same message again: %v", err)
+	}
+	if _, err := send("agent-chose", "env-a"); !errors.Is(err, substrate.ErrConflict) {
+		t.Fatalf("the same id for another request: %v", err)
+	}
+	if got := len(fake.requestsOf(leadModel)); got != sent {
+		t.Fatalf("a repeat ran the agent: %d requests, then %d", sent, got)
+	}
+	fake.script(leadModel, fakeTurn{content: "Fixed."})
+	if _, err := send("person-chose", "env-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := send("person-chose", ""); !errors.Is(err, substrate.ErrConflict) {
+		t.Fatalf("a repeat without the sandbox its person chose: %v", err)
+	}
+	// Whether the agent chose is the loop's word alone.
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, typeThread, first.Thread, substrate.PatchInput{Properties: map[string]any{propSandboxByAgent: false}}); !errors.Is(err, substrate.ErrForbidden) {
+		t.Fatalf("a hand rewrote who chose the sandbox: %v", err)
+	}
+}
+
+func TestSandboxChoiceSaysWhenItsListIsCut(t *testing.T) {
+	fake := newFakeLLM(t)
+	ds := setupSessionSandboxes(t, fake)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	put := func(kind, id string, props map[string]any) {
+		t.Helper()
+		if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: kind, ID: id, Properties: props}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	offered := func() ([]string, string) {
+		t.Helper()
+		fake.script(leadModel, fakeTurn{content: "Done."})
+		if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, leadAgent, substrate.ChatInput{Message: "Fix it"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		reqs := fake.requestsOf(leadModel)
+		return sandboxesOffered(t, reqs[len(reqs)-1])
+	}
+	for i := 2; i <= maxSandboxOptions; i++ {
+		if i == maxSandboxOptions {
+			if ids, words := offered(); len(ids) != maxSandboxOptions || strings.Contains(words, "There are more") {
+				t.Fatalf("a full list: %d, %s", len(ids), words)
+			}
+		}
+		id := fmt.Sprintf("env-more-%02d", i)
+		put(vocabulary.KindLLMMCPServer, id, map[string]any{
+			"label": id, "preset": "sandbox", "enabled": true, "transport": "streamablehttp", "url": "https://" + id + ".example.test/mcp",
+			"toolPrefix": strings.ReplaceAll(id, "-", "_"), "auth": map[string]any{"type": "none"},
+			"policy": map[string]any{"mode": "readwrite", "trustReadOnlyHint": true},
+		})
+		if _, err := ds.RefreshMCPServer(ctx, substrate.ActorPerson, id); err != nil {
+			t.Fatal(err)
+		}
+		put(vocabulary.KindLLMEnvironment, id, map[string]any{
+			"label": id, "provider": id, "lifecycle": "ondemand", "enabled": true,
+			"repository": "team/" + id, "base": "main", "directory": ".", "runtime": "docker",
+		})
+		row, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		put(vocabulary.KindLLMGrant, id, map[string]any{
+			"binding": propString(row, "grantBinding"), "provider": id, "agent": leadAgent, "tools": []any{"workspace_status"},
+		})
+	}
+	if ids, words := offered(); len(ids) != maxSandboxOptions || !strings.Contains(words, "There are more") {
+		t.Fatalf("a cut list: %d, %s", len(ids), words)
 	}
 }
 

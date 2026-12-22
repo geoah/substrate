@@ -2796,8 +2796,45 @@ describe("session configuration (revision 12)", () => {
     })
   }
 
+  it("names no review for a new chat whose agent's own cannot be read", async () => {
+    agentsRevision = 18
+    stubSessionApis()
+    const inner = globalThis.fetch
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) =>
+      decodeURIComponent(String(input)).includes("/llm/agentoverride")
+        ? Response.json(
+            { error: { code: "internal", message: "Try later" } },
+            { status: 500 }
+          )
+        : inner(input)
+    )
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <Harness initialDraft="Fix the parser" />
+      </QueryClientProvider>
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Tool review for this chat, Agent’s setting",
+      })
+    )
+    const choices = await screen.findAllByRole("menuitemradio")
+    expect(
+      choices.filter((el) => el.getAttribute("aria-checked") === "true")
+    ).toEqual([])
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Default/ }))
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0].autonomy).toBe("default")
+  })
+
   it("shows the review the agent's new chats start with, and sends none for it", async () => {
-    agentsRevision = 17
+    agentsRevision = 18
     stubSessionApis()
     const inner = globalThis.fetch
     vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {

@@ -3333,6 +3333,9 @@ func (t *txn) softDeleteIf(ref eref, ifVersion *int64) (*substrate.Record, error
 	if err := t.guardDeviceOwner(ty.Identity, row, "delete"); err != nil {
 		return nil, err
 	}
+	if err := t.guardAgentOverrideDelete(ty.Identity, row); err != nil {
+		return nil, err
+	}
 	// Bundle lifecycle holds deletes too: read-only when uninstalled, frozen
 	// config/accounts when disabled (engine/bundles.go); purge is internal.
 	if err := t.checkBundleDelete(ty); err != nil {

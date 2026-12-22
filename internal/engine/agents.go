@@ -611,7 +611,11 @@ func (ds *dataset) sentMessage(ctx context.Context, actor substrate.Actor, ag *v
 		if in.Model != propString(trow, "modelRecord") {
 			return taken("was sent with another model")
 		}
-		if in.Environment != threadEnvironment(trow) {
+		asked := threadEnvironment(trow)
+		if trow.Props[propSandboxByAgent] == true {
+			asked = ""
+		}
+		if in.Environment != asked {
 			return taken("was sent with another environment")
 		}
 		if !slices.Equal(normalizeAccounts(in.Accounts), normalizeAccounts(anyStrings(trow.Props["accounts"]))) {

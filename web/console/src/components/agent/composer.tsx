@@ -74,11 +74,13 @@ function ReviewMenu({
   choice: ChatRequest["autonomy"]
   onPick: (choice: ChatRequest["autonomy"]) => void
 }) {
-  const selected = reviewOption(choice)
+  // No choice is the agent's own, before it was read.
+  const selected = choice && reviewOption(choice)
+  const label = selected ? selected.label : "Agent’s setting"
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label={`Tool review for this chat, ${selected.label}`}
+        aria-label={`Tool review for this chat, ${label}`}
         className={cn(
           buttonVariants({ variant: "ghost", size: "sm" }),
           "h-9 w-full justify-start gap-2 text-[13px]"
@@ -87,7 +89,7 @@ function ReviewMenu({
         <ShieldCheckIcon className="text-muted-foreground" />
         Tool review
         <span className="ml-auto max-w-32 truncate font-normal text-muted-foreground">
-          {selected.label}
+          {label}
         </span>
         <ChevronDownIcon className="text-muted-foreground" />
       </DropdownMenuTrigger>
@@ -95,7 +97,7 @@ function ReviewMenu({
         <ReviewChoices
           title="Tool review for this chat"
           note="Applies when you send your next message."
-          value={selected.value}
+          value={selected?.value}
           onPick={onPick}
         />
       </DropdownMenuContent>
@@ -785,7 +787,9 @@ export function Composer({
                     environment={environment}
                     environments={environments ?? []}
                     canDisableSandbox={canDisableSandbox}
-                    agentChooses={agentChoosesSandbox}
+                    agentChooses={
+                      agentChoosesSandbox && Boolean(environments?.length)
+                    }
                     onPick={onPickEnvironment}
                   />
                 )}

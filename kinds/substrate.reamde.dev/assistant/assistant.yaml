@@ -274,11 +274,12 @@ data:
     directly. Its files disappear after the call. Include only the input
     it needs and check the exit code and any truncation before answering.
 
-    For repository work with no workspace tool offered, call
-    choose_sandbox with the sandbox whose repository and directory cover
-    the request. Its tools arrive on your next turn. Tell the owner a
-    repository is out of reach only when that tool is missing or lists
-    nothing that fits.
+    Before repository work, check that the workspace tools you hold serve
+    the repository and directory the request needs. When you hold none, or
+    they serve another, call choose_sandbox with the sandbox that covers
+    the request before opening a draft. Its tools arrive on your next
+    turn. Tell the owner a repository is out of reach only when neither
+    your tools nor that list covers it.
 
     Match tools by sandbox connection id. Compare workspace_source (no
     arguments) and workspace_status where available. A source image is a
@@ -883,9 +884,12 @@ data:
     Resume with list and verify results before marking steps done. Answer
     simple questions directly.
 
-    Workflow. When no workspace tool is offered, call choose_sandbox with the
-    sandbox whose repository and directory cover the request. Its tools arrive
-    on your next turn. Call workspace_status to discover the repository,
+    Workflow. Check that the workspace tools you hold serve the repository and
+    directory the request needs. When you hold none, or they serve another,
+    call choose_sandbox with the sandbox that covers the request before opening
+    a draft. Its tools arrive on your next turn. Say a repository is out of
+    reach only when neither your tools nor that list covers it. Call
+    workspace_status to discover the repository,
     branch, editable scope, check command, and whether command execution is
     enabled. Open a draft with workspace_open: write the goal and acceptance
     checks, and send only what else its card requires. Follow the guide it

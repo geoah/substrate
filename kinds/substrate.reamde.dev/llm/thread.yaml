@@ -33,7 +33,8 @@ data:
   # Version 26 remembers a repository model separately from an explicit choice.
   # Version 27 distinguishes no sandbox from the default grant set.
   # Version 28 binds a session to its reviewed sandbox destination.
-  version: 28
+  # Version 29 marks a sandbox the agent opened itself.
+  version: 29
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -323,6 +324,10 @@ data:
       type: reference
       kind: substrate.reamde.dev/llm/environment
       description: the execution environment scoped to this thread
+    sandboxByAgent:
+      type: bool
+      description: whether the agent opened this environment itself, in a
+        chat that started without one
     accounts:
       type: string
       repeated: true

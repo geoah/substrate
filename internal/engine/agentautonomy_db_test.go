@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/geoah/substrate/internal/llm/live"
@@ -100,7 +101,53 @@ func TestOnlyTheOwnerChoosesTheStartingReview(t *testing.T) {
 	if err := patch(app, map[string]any{"autonomy": autonomyAsk, "spendCentsPerDay": 100}); err != nil {
 		t.Fatalf("an app cannot set a cap beside an unchanged choice: %v", err)
 	}
+
+	// Moving, deleting or restoring the record decides the review as much as
+	// writing it does.
+	other := id[:strings.LastIndex(id, "/")] + "/listener"
+	if _, err := ds.ApplyVocabularyDocuments(person, substrate.ActorPerson, []map[string]any{
+		vocabulary.AgentManifest(id[:strings.LastIndex(id, "/")], "listener", map[string]any{"description": "Listens.", "prompt": "Listen.", "runsOn": []any{"first:m1"}}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	moved := map[string]any{"agent": map[string]any{"ref": vocabulary.RecordPath(kindAgent, other)}}
+	remove := func(ctx context.Context) error {
+		_, err := ds.Delete(ctx, substrate.ActorPerson, vocabulary.KindLLMAgentOverride, "review", substrate.DeleteInput{})
+		return err
+	}
+	restore := func(ctx context.Context) error {
+		_, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMAgentOverride, ID: "review", Properties: map[string]any{"agent": agent}})
+		return err
+	}
+	if err := patch(app, moved); !errors.Is(err, substrate.ErrForbidden) {
+		t.Fatalf("an app moved the choice to another agent: %v", err)
+	}
+	if err := remove(app); !errors.Is(err, substrate.ErrForbidden) {
+		t.Fatalf("an app deleted the choice: %v", err)
+	}
+	if err := patch(person, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := patch(person, map[string]any{"agent": agent}); err != nil {
+		t.Fatal(err)
+	}
+	if err := remove(person); err != nil {
+		t.Fatal(err)
+	}
+	if err := restore(app); !errors.Is(err, substrate.ErrForbidden) {
+		t.Fatalf("an app brought the choice back: %v", err)
+	}
+	if err := restore(person); err != nil {
+		t.Fatal(err)
+	}
 	if err := patch(person, map[string]any{"autonomy": nil}); err != nil {
+		t.Fatal(err)
+	}
+	// Without a review the record is an app's to move and delete again.
+	if err := patch(app, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := remove(app); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -112,13 +159,33 @@ func TestVoiceChatStartsWithTheReviewItsOwnerChose(t *testing.T) {
 	if _, err := ds.Patch(t.Context(), substrate.ActorPerson, typeProvider, "gemini", substrate.PatchInput{Properties: map[string]any{"apiKey": "owner-gemini-key"}}); err != nil {
 		t.Fatal(err)
 	}
-	chooseStartingReview(t, ds, "substrate.reamde.dev/assistant/moss", autonomyRead)
-	sess, err := ds.OpenVoiceSession(t.Context(), substrate.ActorPerson, "substrate.reamde.dev/assistant/moss", substrate.VoiceSessionRequest{NewThread: true})
+	const moss = "substrate.reamde.dev/assistant/moss"
+	person := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	token, _, err := ds.MintToken(person, substrate.MintTokenInput{Label: "client", ClientID: "https://client.example.test/app", ClientName: "client"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = sess.Close() }()
-	if got := threadProps(t, ds, sess.Ready().ThreadID)["autonomy"]; got != autonomyRead {
-		t.Fatalf("a voice chat reviews %v", got)
+	for _, tc := range []struct {
+		name   string
+		ctx    context.Context
+		review string
+		want   any
+	}{
+		{"a person's", person, autonomyRead, autonomyRead},
+		{"a person's", person, autonomyAuto, autonomyAuto},
+		{"an app's", substrate.WithPrincipal(person, token.ID), autonomyAuto, nil},
+	} {
+		chooseStartingReview(t, ds, moss, tc.review)
+		sess, err := ds.OpenVoiceSession(tc.ctx, substrate.ActorPerson, moss, substrate.VoiceSessionRequest{NewThread: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := threadProps(t, ds, sess.Ready().ThreadID)["autonomy"]
+		if err := sess.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if got != tc.want {
+			t.Fatalf("%s voice chat under %s reviews %v", tc.name, tc.review, got)
+		}
 	}
 }

@@ -34,10 +34,8 @@ func (t *txn) guardAgentOverrideWrite(sp *applySpec) error {
 	default:
 		return nil
 	}
-	if review, ok := sp.props["autonomy"]; ok && !t.personalAgentDecision() {
-		if sp.existing == nil && review != nil || sp.existing != nil && !jsonEqual(review, sp.existing.Props["autonomy"]) {
-			return fmt.Errorf("%w: only the owner chooses the tool review an agent's chats start with", substrate.ErrForbidden)
-		}
+	if t.decidesStartingReview(sp) && !t.personalAgentDecision() {
+		return errOwnersReview
 	}
 	path := referencePathOf(sp.props[propOverrideAgent])
 	if _, named := sp.props[propOverrideAgent]; !named && sp.existing != nil {
@@ -60,6 +58,39 @@ func (t *txn) guardAgentOverrideWrite(sp *applySpec) error {
 		return err
 	}
 	return nil
+}
+
+var errOwnersReview = fmt.Errorf("%w: only the owner chooses the tool review an agent's chats start with", substrate.ErrForbidden)
+
+// decidesStartingReview reports whether a write changes the review some
+// agent's new chats start with: the review itself, the agent a stored one is
+// for, or a deleted one coming back.
+func (t *txn) decidesStartingReview(sp *applySpec) bool {
+	var was any
+	if sp.existing != nil {
+		was = sp.existing.Props["autonomy"]
+	}
+	review, named := sp.props["autonomy"]
+	if !named {
+		review = was
+	}
+	if sp.existing == nil || sp.existing.DeletedAt != nil {
+		return review != nil
+	}
+	if !jsonEqual(review, was) {
+		return true
+	}
+	agent, named := sp.props[propOverrideAgent]
+	return review != nil && named && referencePathOf(agent) != referencePathOf(sp.existing.Props[propOverrideAgent])
+}
+
+// guardAgentOverrideDelete keeps an agent's chats from falling back to a
+// weaker review than the one their owner chose.
+func (t *txn) guardAgentOverrideDelete(kind string, row *erow) error {
+	if kind != vocabulary.KindLLMAgentOverride || t.internal || row.DeletedAt != nil || row.Props["autonomy"] == nil || t.personalAgentDecision() {
+		return nil
+	}
+	return errOwnersReview
 }
 
 func (ds *dataset) loadAgentVoiceOverride(ctx context.Context, agentIdentity string) (agentVoiceOverride, error) {
