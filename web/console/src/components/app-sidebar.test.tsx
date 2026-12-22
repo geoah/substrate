@@ -243,6 +243,30 @@ it("selects only the owning sandbox section on an edit page", async () => {
   ).toBe(false)
 })
 
+it.each([
+  ["Settings", "/settings", "General"],
+  ["Settings", "/settings/sessions", "Sessions"],
+  ["Sandboxes", "/sandboxes", "Activity"],
+  ["Sandboxes", "/sandboxes/repositories", "Code repositories"],
+])(
+  "folds %s from its whole row at %s and lights one row",
+  async (label, path, page) => {
+    renderGroups(GROUP_KINDS, path)
+    const group = await screen.findByRole("group", { name: label })
+    const current = within(group).getAllByRole("link", { current: "page" })
+    expect(current.map((link) => link.textContent)).toEqual([page])
+    const row = screen.getByRole("button", { name: new RegExp(`^${label}`) })
+    const lit = () => row.className.split(" ").includes("bg-hover")
+    expect(row.getAttribute("aria-expanded")).toBe("true")
+    expect(lit()).toBe(false)
+
+    fireEvent.click(row)
+    expect(row.getAttribute("aria-expanded")).toBe("false")
+    expect(screen.queryByRole("group", { name: label })).toBeNull()
+    expect(lit()).toBe(true)
+  }
+)
+
 describe("everyday groups", () => {
   it("opens the built-in kinds independently of the internal kinds preference in All data", async () => {
     const kinds = [
@@ -522,17 +546,10 @@ describe("the sidebar navigation structure", () => {
       within(manage).getByRole("link", { name: "History" }).getAttribute("href")
     ).toBe("/history")
     expect(
-      within(manage)
-        .getByRole("link", { name: "Settings" })
-        .getAttribute("href")
-    ).toBe("/settings")
-    expect(
       screen.queryByRole("switch", { name: "Show technical details" })
     ).toBeNull()
 
-    fireEvent.click(
-      within(manage).getByRole("button", { name: "Toggle settings sections" })
-    )
+    fireEvent.click(within(manage).getByRole("button", { name: "Settings" }))
     expect(
       within(manage).getByRole("link", { name: "General" }).getAttribute("href")
     ).toBe("/settings")
