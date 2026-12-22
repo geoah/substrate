@@ -870,17 +870,16 @@ section of its own. Then come its
   request's `confirm` property. Under the box, the newest ten requests
   written here, by you or by an agent no rule held, each with what it
   asked, its `state`, why it failed (`error`), when it was asked and who
-  asked (the writer of its `verb`, read off each request's own
-  `propertyMeta`; an agent's request you added from **Waiting for you** is
-  yours): **Cancel** stamps its `cancel` time
-  where its state is one of `cancelIn`, and **Send again** writes a new
-  request with the same values where its state is one of `retryIn`, asking
-  first and saying, for one whose outcome is not known, that it may
-  already have been sent. Above them, **Waiting for you** lists the change
+  asked (the hand that set its `verb`, read off that property's mark; an
+  agent's request you added from **Waiting for you** is yours): **Cancel**
+  stamps its `cancel` time where its state is one of `cancelIn`, and **Send
+  again** writes a new request with the same values where its state is one
+  of `retryIn`, asking first and saying, for one whose outcome is not known,
+  that it may already have been sent. Above them, **Waiting for you** lists the change
   requests a gate holds that would create a request here: an agent's, of
   whichever kinds of request the rule holds (a request a rule lets an
   agent make unasked lands in the list below instead), each with who asked
-  (the agent and its full actor reference), what it would do and why, and
+  (the agent and its full reference), what it would do and why, and
   **Add it**, **Review** and **Dismiss**.
 - **request**: one button, worded by its `label`, that stamps the record's
   own datetime `property` with now once you confirm, the confirmation
@@ -1409,11 +1408,11 @@ back to it:
   tab. After approval, review the repository, account and permissions in
   that tab. **Confirm connection** activates the grant. In a native app,
   first pair the system browser by signing in as the same person to the
-  same repository and choosing **Pair and continue**. A
-  provider whose account kind requires a property only its connector writes
-  (a login id its own program reports) adds its accounts itself: the step
-  says each one you sign in to through it shows up here, and offers no form
-  and no **Add another**, since the server refuses such a create from you.
+  same repository and choosing **Pair and continue**. A provider whose
+  account kind requires a property only its connector writes (a login id its
+  own program reports) adds its accounts itself: the step says each one you
+  sign in to through it shows up here, and offers no form and no **Add
+  another**, since the server refuses such a create from you.
 - **Accounts**: one row per account, its name linking to the account's own
   page, with how its sync is doing in plain words, when it last synced and
   how often it does, and the verbs an account takes: **Connect** or

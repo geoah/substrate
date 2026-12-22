@@ -124,7 +124,11 @@ describe("ownerCreatesAccounts", () => {
       ownerCreatesAccounts(
         kind(["accountconfig"], {
           ...GOOGLE_LIKE,
-          loginId: { type: "string", required: true, writer: ["function", "agent"] },
+          loginId: {
+            type: "string",
+            required: true,
+            writer: ["function", "agent"],
+          },
         })
       )
     ).toBe(false)

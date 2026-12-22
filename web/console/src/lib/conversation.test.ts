@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from "vitest"
 
+import { actorLink } from "@/lib/actors.test-fixtures"
 import type { SubstrateRecord } from "@/lib/api/types"
 import { RECORD_PATCH_REQUEST_KIND } from "@/lib/agent-grants"
 import {
@@ -374,9 +375,11 @@ describe("what the composer writes", () => {
       "a1",
       { action: "react" },
       {
-        propertyMeta: {
-          action: { manager: "agent:substrate.reamde.dev:assistant:moss" },
-          state: { manager: "function:ada.example.com:chat:events" },
+        marks: {
+          action: {
+            setBy: actorLink("agent:substrate.reamde.dev:assistant:moss"),
+          },
+          state: { setBy: actorLink("function:ada.example.com:chat:events") },
         },
       }
     )

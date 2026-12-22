@@ -172,7 +172,11 @@ const BRIDGE_KINDS: KindInfo[] = KINDS.map((k) =>
           ...k.definition,
           properties: {
             ...(k.definition.properties as Record<string, unknown>),
-            loginId: { type: "string", required: true, writer: ["function", "agent"] },
+            loginId: {
+              type: "string",
+              required: true,
+              writer: ["function", "agent"],
+            },
             network: { type: "string", writer: ["function", "agent"] },
             unlinkRequestedAt: {
               type: "datetime",

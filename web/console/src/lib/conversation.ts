@@ -5,11 +5,12 @@
  * message or request kind here: every kind and property comes from the
  * view, so a chat of any provider that ships one reads the same way. */
 
-import type { ListParams } from "@/lib/api/records"
+import type { FirstPageParams, ListParams } from "@/lib/api/records"
 import { readReference, type Cond, type SubstrateRecord } from "@/lib/api/types"
 import { RECORD_PATCH_REQUEST_KIND } from "@/lib/agent-grants"
 import { proposedDiff } from "@/lib/changerequests"
 import { lowerFirst } from "@/lib/kind-names"
+import { setByOf } from "@/lib/provenance"
 import type { PropSpec } from "@/lib/record-schema"
 import type { ComposeSpec, ConversationBlock } from "@/lib/record-view"
 
@@ -73,7 +74,7 @@ export function messagesParams(
 export function attachmentsParams(
   block: ConversationBlock,
   messages: readonly string[]
-): ListParams | undefined {
+): FirstPageParams | undefined {
   if (!block.attachments || !block.attachmentVia || !messages.length) {
     return undefined
   }
@@ -89,7 +90,7 @@ export function attachmentsParams(
 export function requestsParams(
   compose: ComposeSpec,
   record: Pick<SubstrateRecord, "kind" | "id">
-): ListParams {
+): FirstPageParams {
   return {
     kinds: [compose.kind],
     first: REQUESTS_SHOWN,
@@ -101,7 +102,7 @@ export function requestsParams(
 /** The change requests a gate holds that would create a request of the
  * composer's kind. Which record each is for is inside its diff, which no
  * filter reaches, so `heldFor` narrows them. */
-export function heldParams(compose: ComposeSpec): ListParams {
+export function heldParams(compose: ComposeSpec): FirstPageParams {
   return {
     kinds: [RECORD_PATCH_REQUEST_KIND],
     first: HELD_READ,
@@ -365,13 +366,13 @@ export function askAgain(
 
 /** Who asked for a request: the actor that wrote its verb, which nothing
  * but its writer sets. An agent's request a rule held and the owner then
- * added was written by the owner. Read off `propertyMeta`, which only a
- * single record's read carries. */
+ * added was written by the owner. Read off the property's mark, which
+ * only a single record's read carries. */
 export function requesterOf(
   compose: ComposeSpec,
   request: SubstrateRecord
 ): string | undefined {
-  return request.propertyMeta?.[compose.verb]?.manager
+  return setByOf(request.marks?.[compose.verb])
 }
 
 /** The request's state, as stored. */

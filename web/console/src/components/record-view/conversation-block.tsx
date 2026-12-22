@@ -13,6 +13,7 @@
 
 import { Fragment, useMemo, useState, type ReactNode } from "react"
 import {
+  infiniteQueryOptions,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -56,11 +57,11 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
-import { useTechnicalDetails } from "@/hooks/use-console-preferences"
 import { useLiveRecords } from "@/hooks/use-live-records"
 import { useReferenceTitles } from "@/hooks/use-reference-titles"
 import { RECORD_PATCH_REQUEST_KIND } from "@/lib/agent-grants"
-import { agentActor, requestThreadId, threadAgentId } from "@/lib/agent-chat"
+import { actorIdentity } from "@/lib/actor-identity"
+import { requestThreadId, threadAgentId } from "@/lib/agent-chat"
 import { changeRequestQueryOptions } from "@/lib/api/changerequests"
 import {
   CORE_AUTHORITY,
@@ -233,13 +234,15 @@ function Conversation({
     live.map((k) => ["records", [k]])
   )
 
-  const pages = useInfiniteQuery({
-    queryKey: messagesKey(block, record),
-    queryFn: ({ pageParam, signal }) =>
-      fetchRecordsPage(messagesParams(block, record, pageParam), signal),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last: Page) => last.cursor || undefined,
-  })
+  const pages = useInfiniteQuery(
+    infiniteQueryOptions({
+      queryKey: messagesKey(block, record),
+      queryFn: ({ pageParam, signal }) =>
+        fetchRecordsPage(messagesParams(block, record, pageParam), signal),
+      initialPageParam: undefined as string | undefined,
+      getNextPageParam: (last: Page) => last.cursor || undefined,
+    })
+  )
   const messages = useMemo(
     () =>
       conversationOrder(
@@ -1041,7 +1044,6 @@ function Requests({
   block: ConversationBlock
   asker: Asker
 }) {
-  const [technical] = useTechnicalDetails()
   const page = useQuery(recordsQueryOptions(requestsParams(compose, record)))
   const stateSpec = specOf(requestKind, compose.state)
   const errorSpec = specOf(requestKind, compose.error)
@@ -1129,7 +1131,6 @@ function Requests({
                       {error}
                     </span>
                   )}
-                  {technical && <IdText value={pathOf(r)} copy />}
                 </div>
                 <div className="flex items-center gap-1">
                   {canCancel(compose, r) && (
@@ -1250,7 +1251,7 @@ function HeldRow({
   messages: ReadonlyMap<string, SubstrateRecord>
   block: ConversationBlock
 }) {
-  // The single read carries propertyMeta, which names who proposed it.
+  // The single read carries the marks, which name who proposed it.
   const single = useQuery(changeRequestQueryOptions(request.id))
   const current = single.data ?? request
   const threadId = requestThreadId(current)
@@ -1265,7 +1266,8 @@ function HeldRow({
   })
   const agent = thread.data ? threadAgentId(thread.data) : undefined
   const proposer = proposerOf(current)
-  const actor = agent ? agentActor(agent) : proposer
+  // The hand's declaration in full: an actor record's own id is opaque.
+  const who = agent ?? (proposer && actorIdentity(proposer).record?.id)
   const rationale = rationaleOf(current)
   return (
     <li
@@ -1291,10 +1293,10 @@ function HeldRow({
           block={block}
         />
       </span>
-      {actor && (
+      {who && (
         <span className="text-[12px] text-faint">
           <span>Who: </span>
-          <IdText value={actor} />
+          <IdText value={who} />
         </span>
       )}
       {rationale && (

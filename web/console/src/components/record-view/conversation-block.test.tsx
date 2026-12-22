@@ -19,8 +19,10 @@ import {
   within,
 } from "@testing-library/react"
 import type { ReactNode } from "react"
-import { afterEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
+import type { ActorInfo } from "@/lib/api/actors"
+import { ACTORS, actorLink, seedActors } from "@/lib/actors.test-fixtures"
 import type { KindInfo, RecordFilter, SubstrateRecord } from "@/lib/api/types"
 import { RECORD_VIEW_KIND, viewsOf } from "@/lib/record-view"
 
@@ -33,6 +35,8 @@ import { ShippedUnits } from "@/components/units-provider.test-fixtures"
 
 const render = (ui: Parameters<typeof renderUI>[0]) =>
   renderUI(ui, { wrapper: ShippedUnits })
+
+beforeEach(() => seedActors(MOSS))
 
 afterEach(() => {
   cleanup()
@@ -261,8 +265,15 @@ const THREAD = record("substrate.reamde.dev/llm/thread", "t1", {
 
 /** Who wrote each request: the owner through this console, and the
  * reaction an agent added unasked. */
+const MOSS: ActorInfo = {
+  id: "act-agent-assistant-moss",
+  type: "agent",
+  name: "Moss",
+  disabled: false,
+  link: "substrate.reamde.dev/assistant/moss",
+}
 const REQUESTERS: Record<string, string> = {
-  r1: "agent:substrate.reamde.dev:assistant:moss",
+  r1: MOSS.id,
 }
 
 const declaration = (k: KindInfo) => ({ ref: `${DECLARATION}/${k.identity}` })
@@ -355,8 +366,8 @@ function mount({
         const found = requests.find((r) => r.id === id)
         return ok({
           ...found,
-          propertyMeta: {
-            action: { manager: REQUESTERS[id] ?? "console" },
+          marks: {
+            action: { setBy: actorLink(REQUESTERS[id] ?? ACTORS.person.id) },
           },
         })
       }
@@ -660,9 +671,7 @@ it("shows what a gate holds for this chat alone, with the agent that asked, to a
     "Ada asked whether you are still coming."
   )
   expect(
-    await within(rows[0]).findByText(
-      "agent:substrate.reamde.dev:assistant:moss"
-    )
+    await within(rows[0]).findByText("substrate.reamde.dev/assistant/moss")
   ).toBeTruthy()
   expect(within(rows[0]).getByRole("button", { name: "Add it" })).toBeTruthy()
   expect(within(rows[0]).getByRole("button", { name: "Dismiss" })).toBeTruthy()

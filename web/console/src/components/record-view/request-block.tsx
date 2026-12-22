@@ -16,7 +16,7 @@ import { ago } from "@/components/property-sheet/dates"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { serverNow } from "@/lib/api/http"
-import { ownerWritable, propSpecs } from "@/lib/record-schema"
+import { personWritable, propSpecs } from "@/lib/record-schema"
 import type { RequestBlock } from "@/lib/record-view"
 
 export function RequestBlockView({
@@ -29,7 +29,7 @@ export function RequestBlockView({
   const spec = ctx.kind
     ? propSpecs(ctx.kind).find((s) => s.name === block.property)
     : undefined
-  if (!spec || spec.kind !== "datetime" || !ownerWritable(spec)) {
+  if (!spec || spec.kind !== "datetime" || !personWritable(spec)) {
     return (
       <Notice>
         This request block stamps {block.property}, which is no date and time

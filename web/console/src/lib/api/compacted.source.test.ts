@@ -82,6 +82,14 @@ const READERS: Record<string, Partial<Record<Used, Use[]>>> = {
   "src/components/changelog/changelog-table.tsx": {
     watchChanges: [{ by: "watchChanges", why: "the History table's tail" }],
   },
+  "src/components/record-view/conversation-block.tsx": {
+    fetchRecordsPage: [
+      { by: "restartRefusedWalks", why: "a chat's messages, a page at a time" },
+    ],
+    getNextPageParam: [
+      { by: "restartRefusedWalks", why: "a chat's Show earlier" },
+    ],
+  },
   "src/components/record-view/observed-blocks.tsx": {
     fetchRecordsPage: [
       {
