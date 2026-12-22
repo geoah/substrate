@@ -1059,13 +1059,15 @@ func readTurn(stream []byte) (map[string]any, error) {
 			Tool   string `json:"tool"`
 			OK     *bool  `json:"ok"`
 			Error  string `json:"error"`
-			Result *struct {
-				Reply  string `json:"reply"`
-				Thread string `json:"thread"`
-				CutBy  string `json:"cutBy"`
-				Reason string `json:"reason"`
-				// Continues is work whose next run starts by itself.
-				Continues bool `json:"continues"`
+			// Continues, here and on the result, is work whose next run
+			// starts by itself.
+			Continues bool `json:"continues"`
+			Result    *struct {
+				Reply     string `json:"reply"`
+				Thread    string `json:"thread"`
+				CutBy     string `json:"cutBy"`
+				Reason    string `json:"reason"`
+				Continues bool   `json:"continues"`
 			} `json:"result"`
 		}
 		if json.Unmarshal(sc.Bytes(), &ev) != nil {
@@ -1084,7 +1086,9 @@ func readTurn(stream []byte) (map[string]any, error) {
 			}
 			tools = append(tools, t)
 		case "error":
-			failure = ev.Error
+			if !ev.Continues {
+				failure = ev.Error
+			}
 		case "done":
 			done = ev.Result == nil || !ev.Result.Continues
 			if ev.Result != nil {

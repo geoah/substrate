@@ -373,7 +373,8 @@ var featureTable = []feature{
 	// Revision 18 lets an agent open the sandbox a person's chat needs, and
 	// starts its new chats with the review its override names (decision 0345).
 	// Revision 19: a run of planned work that ended before the work did goes on
-	// by itself, and its result says so, `continues` (decision 0346).
+	// by itself, and its result or its error event says so, `continues`
+	// (decision 0346).
 	{name: "agents", stability: substrate.StabilityExperimental, revision: 19, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",

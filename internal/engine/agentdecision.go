@@ -466,7 +466,8 @@ func (ds *dataset) systemRowsInLastHour(ctx context.Context, threadID string) (i
 // the stored rows are the whole context. Fire-and-forget by design — a
 // refusal (mid-turn lease, disabled bundle) is logged, and the settle-time
 // re-check or the sweep is the retry. The continuation is held to whom the
-// resolution row (resolution) that starts the turn names in its `heldTo`.
+// resolution row (resolution) that starts the turn names in its `heldTo`,
+// and to those the other rows it is the first to read name (heldToWaiting).
 //
 // A chat thread's continuation runs as a detached chat turn does (decision
 // 0317, resumeChatTurn): it streams into a hub, so an attach shows it and a
@@ -490,14 +491,18 @@ func (ds *dataset) continueThreadFrom(ctx context.Context, r deferredResume, ope
 	if err != nil || row == nil || row.DeletedAt != nil {
 		return
 	}
+	// The turn reads every message and every report that waits, so it is held
+	// to each one's holders, from before its first read (its pinned context)
+	// on.
 	var startsFrom []string
 	if r.sent {
-		// The turn reads every message that waits, so it is held to each of
-		// their senders, from before its first read (its pinned context) on.
-		if ctx, startsFrom, err = ds.heldToUnanswered(ctx, threadID); err != nil {
-			ds.svc.log.Warn("substrate: resume: whom the waiting messages act for was not read", "thread", threadID, "error", err)
-			return
-		}
+		ctx, startsFrom, err = ds.heldToUnanswered(ctx, threadID)
+	} else {
+		ctx, err = ds.heldToWaiting(ctx, row, r.resolution)
+	}
+	if err != nil {
+		ds.svc.log.Warn("substrate: resume: whom the waiting rows act for was not read", "thread", threadID, "error", err)
+		return
 	}
 	agentID := referenceID(row.Props["agent"])
 	ag, err := ds.registry().ResolveAgent(agentID)
@@ -719,8 +724,9 @@ func (ds *dataset) firstResolution(ctx context.Context, threadID string, after t
 // the rows' own properties say where they point: the kind's system rows are
 // read once, grouped by thread, and each thread is looked up by primary key.
 //
-// A chat thread that something outside its work ended is among them for
-// nextRunWindow, and dueResolution says which are due.
+// A chat thread that something outside its work ended is among them for the
+// longest wait a provider may ask for and nextRunWindow after it, and
+// dueResolution says which are due.
 func (ds *dataset) unconsumedResolutions(ctx context.Context) ([]string, error) {
 	pending, err := refsPending(ctx, ds.db, []string{typeMessage}, msgRelThread)
 	if err != nil {
@@ -767,7 +773,7 @@ func (ds *dataset) unconsumedResolutions(ctx context.Context) ([]string, error) 
 			[]any{typeThread, typeMessage, threadOK, threadOverBudget, msgRoleSystem, vocabulary.RecordPath(typeThread, "")}
 	}
 	causes := append([]string{substrate.CauseShutdown, substrate.CauseInterrupted}, outages...)
-	args = append(args, threadStopped, threadError, causes, agentModeChat, nowUTC().Add(-nextRunWindow))
+	args = append(args, threadStopped, threadError, causes, agentModeChat, nowUTC().Add(-2*nextRunWindow))
 	rows, err := ds.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err

@@ -28,6 +28,9 @@ public struct ConversationLive: Codable, Equatable, Sendable {
     var sends: Int
     var phase: ConversationState.Phase
     var stopping: Bool
+    /// The run that ended has a next one coming, looked for in the rows
+    /// that are being read.
+    var follows = false
     var failures: ConversationFailures
     var deleted: Bool
     var listenOnOpen: Bool
@@ -81,7 +84,7 @@ extension Conversation {
             liveKey: streaming ? state.provisional.writing?.id : nil,
             awaitingFirstEvent: streaming && awaits(state),
             connected: state.connected, sends: state.sends,
-            phase: state.phase, stopping: state.stopping, failures: failures(state),
+            phase: state.phase, stopping: state.stopping, follows: state.phase == .handingOver && state.follows, failures: failures(state),
             deleted: state.deleted, listenOnOpen: state.listenOnOpen, blocked: blockedReason(state),
             unsent: unsent, resendBlocked: unsent == nil ? nil : resendBlocked(state), keyless: keyless, online: online,
             queued: state.hears ? state.queued.map(\.id) : [], unread: state.unread, queues: queues, linksWords: linksWords, answering: state.answering,

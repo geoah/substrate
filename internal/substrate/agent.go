@@ -136,13 +136,15 @@ var AgentCauses = []string{
 }
 
 // AgentFailure is a run that failed after its thread opened: the error, with
-// the cause the thread settled with and the wait a provider named. The
-// sentinels the engine classified it under (ErrKeyRefused, ErrAllowance)
-// still match through it, and the API reads the cause off it for the stream's
-// error event and for the call route's refusal.
+// the cause the thread settled with, the wait a provider named, and whether
+// the run's work goes on in a next one by itself. The sentinels the engine
+// classified it under (ErrKeyRefused, ErrAllowance) still match through it,
+// and the API reads the cause off it for the stream's error event and for the
+// call route's refusal.
 type AgentFailure struct {
 	Cause      string
 	RetryAfter int
+	Continues  bool
 	Err        error
 }
 
@@ -254,9 +256,12 @@ type AgentEvent struct {
 	// own end (a token that no longer stands, roles that changed, a fault of
 	// the server), and says nothing about the turn. RetryAfter is
 	// the whole seconds a provider asked to wait, beside a cause that names
-	// a wait.
+	// a wait. Continues says that the turn's work goes on in a next run by
+	// itself, as AgentResult.Continues does of a turn that ended with a
+	// result.
 	Cause      string `json:"cause,omitempty"`
 	RetryAfter int    `json:"retryAfter,omitempty"`
+	Continues  bool   `json:"continues,omitempty"`
 	// TokensBefore and Covered ride the compacted event: the context size in
 	// tokens that triggered the compaction, and the number of message rows
 	// the new summary row covers.

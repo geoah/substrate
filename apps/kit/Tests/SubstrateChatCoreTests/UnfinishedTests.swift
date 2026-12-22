@@ -133,10 +133,7 @@ struct UnfinishedTurns {
     /// `wait` is what the provider asked for, `job` when a job of the chat
     /// ended since.
     private func goesOn(_ status: String, _ cause: String, settled: String, wrote: String, wait: Int = 0, job: String? = nil) -> ChatRig {
-        let thread = ended("t1", "Reading list", status)
-            .replacingOccurrences(
-                of: #""finishedAt":"2026-10-31T10:00:05Z""#,
-                with: #""finishedAt":"\#(settled)","cause":"\#(cause)","retryAfter":\#(wait)"#)
+        let thread = thread(status, cause, settled: settled, wait: wait)
         let row = #"{"event":"workContinued","reason":"\#(cause)","next":"Do the open steps of the plan.","openSteps":2}"#
         let rows = page(
             [
@@ -148,6 +145,14 @@ struct UnfinishedTurns {
                 .init(method: "GET", path: "/llm/thread/t1", answer: .json(200, thread)),
                 .init(method: "GET", path: "/api/v1/records", query: "llm/message", answer: .json(200, rows)),
             ] + baseRoutes(threads: page(thread), status: status))
+    }
+
+    /// That chat's thread, as its row says it settled.
+    private func thread(_ status: String, _ cause: String, settled: String, wait: Int = 0) -> String {
+        ended("t1", "Reading list", status)
+            .replacingOccurrences(
+                of: #""finishedAt":"2026-10-31T10:00:05Z""#,
+                with: #""finishedAt":"\#(settled)","cause":"\#(cause)","retryAfter":\#(wait)"#)
     }
 
     /// The chat on screen, and the words of its system turn.
@@ -223,6 +228,75 @@ struct UnfinishedTurns {
         #expect(await rig.live(key)?.phase == .streaming)
         #expect(await rig.live(key)?.turnFailure == nil)
         #expect(await rig.card(key) == nil)
+    }
+
+    @Test func workThatGoesOnByItselfCanBeStoppedBetweenTwoRuns() async throws {
+        let rig = goesOn("overbudget", "turn_limit", settled: "2026-11-03T08:59:00Z", wrote: "2026-11-03T08:59:00.000001Z")
+        rig.server.route("POST", "/stop", .json(200, "{}"))
+        rig.server.hold("/stop")
+        let key = try await opened(rig)
+        var screen = try #require(await rig.conversation(key))
+        #expect(screen.stops && !screen.streaming && !screen.stopping && screen.composer.canSend)
+        #expect(await rig.harness.presentation.stoppable == [key])
+
+        try await rig.send(.stop, to: key)
+        try await rig.harness.until { _ in await rig.conversation(key)?.stopping == true }
+        #expect(await rig.conversation(key)?.composer.status == ComposerStatus(kind: .stopping, words: "Stopping…"))
+        try await rig.harness.until { _ in rig.server.count("/stop") == 1 }
+
+        // Nothing streams to say it: the thread says that it was stopped.
+        rig.server.route("GET", "/llm/thread/t1", .json(200, thread("stopped", "requested", settled: "2026-11-03T08:59:30Z")))
+        rig.server.letGo("/stop")
+        try await rig.harness.until { _ in await rig.card(key) != nil }
+        #expect(await rig.card(key)?.sentence == "Helper was stopped before it finished.")
+        #expect(await rig.card(key)?.button == FailureButton(title: "Continue", action: .resume))
+        screen = try #require(await rig.conversation(key))
+        #expect(!screen.stops && !screen.stopping && screen.composer.status == nil)
+        #expect(await rig.harness.presentation.stoppable.isEmpty)
+        #expect(rig.server.count("/stop") == 1)
+    }
+
+    @Test func aStopThatFailsBetweenTwoRunsSaysThatTheWorkGoesOn() async throws {
+        let rig = goesOn("overbudget", "turn_limit", settled: "2026-11-03T08:59:00Z", wrote: "2026-11-03T08:59:00.000001Z")
+        rig.server.route("POST", "/stop", .json(500, #"{"error":{"code":"internal","message":"the stop could not be written"}}"#))
+        let key = try await opened(rig)
+        try await rig.send(.stop, to: key)
+        try await rig.harness.until { _ in await rig.strip(key) != nil }
+        #expect(await rig.strip(key)?.sentence == "Couldn't stop Helper. It still goes on by itself.")
+        #expect(await rig.strip(key)?.button == FailureButton(title: "Try Again", action: .stop))
+        let screen = try #require(await rig.conversation(key))
+        #expect(screen.stops && !screen.stopping)
+        // The run had ended, and none was to come: the chat is read again.
+        rig.server.route("POST", "/stop", .json(409, #"{"error":{"code":"conflict","message":"no turn is running"}}"#))
+        rig.server.route("GET", "/llm/thread/t1", .json(200, thread("ok", "", settled: "2026-11-03T08:59:30Z")))
+        try await rig.send(.stop, to: key)
+        try await rig.harness.until { _ in await rig.conversation(key)?.stops == false }
+        #expect(await rig.strip(key) == nil)
+        #expect(await rig.card(key) == nil)
+        #expect(rig.server.count("/stop") == 2)
+    }
+
+    /// The next run can start while the stop is on its way: an attach would
+    /// take the request back, so the answer is waited for and the thread read
+    /// after it.
+    @Test func aStopIsAnsweredBeforeTheNextRunIsFollowed() throws {
+        let running = ThreadFacts(version: 5, status: "running", agent: "x.example.com/pkg/helper")
+        let conversation = Conversation(
+            key: ChildKey("c"), seed: .init(thread: "t1", agent: nil, draft: "", listen: false), facts: running, online: true, keyless: nil,
+            newestTurn: 2, visible: true, pollNudge: 0, resumeNudge: 0, continues: true, agents: 19, sendsIDs: true)
+        let record = try JSONDecoder().decode(Record.self, from: Data(threadJSON(version: 5, status: "running").utf8))
+        for phase in [ConversationState.Phase.idle, .handingOver] {
+            var state = conversation.initialState
+            state.phase = phase
+            state = try conversation.apply(.init(.stopAsked), to: state)
+            #expect(state.stopping && state.asks == [.stop(thread: "t1")], "\(phase)")
+            state = try conversation.apply(.init(phase == .idle ? .threadMoved(running) : .handedOver(thread: record, rows: [])), to: state)
+            #expect(state.stopping && state.phase == .idle && state.asks.isEmpty, "\(phase)")
+            state = try conversation.apply(.init(.stopped), to: state)
+            #expect(state.phase == .handingOver && !state.stopping && state.asks == [.handover(thread: "t1")], "\(phase)")
+            state = try conversation.apply(.init(.handedOver(thread: record, rows: [])), to: state)
+            #expect(state.phase == .streaming, "\(phase)")
+        }
     }
 
     @Test func aFailureIsSaidOnceInOnePlace() async throws {

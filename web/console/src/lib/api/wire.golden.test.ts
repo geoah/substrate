@@ -1237,6 +1237,7 @@ const agentEvent: Shape<AgentEvent> = {
   code: false,
   cause: false,
   retryAfter: false,
+  continues: false,
   limitKind: false,
   retryAt: false,
   turn: false,

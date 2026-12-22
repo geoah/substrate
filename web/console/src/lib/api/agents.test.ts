@@ -180,6 +180,21 @@ describe("streamChat post-200 failures", () => {
     expect(onDone).not.toHaveBeenCalled()
   })
 
+  it("says with the error whether the turn's work goes on by itself", async () => {
+    for (const continues of [true, undefined]) {
+      const onError = vi.fn()
+      const error = { kind: "error", cause: "provider_overloaded", continues }
+      await readAgentStream(ndjson([JSON.stringify(error)]).body!, {
+        onEvent: vi.fn(),
+        onError,
+      })
+      expect(onError.mock.calls[0][0]).toMatchObject({
+        turnCause: error.cause,
+        continues: continues === true,
+      })
+    }
+  })
+
   it("routes an error event to onError and never settles onDone", async () => {
     const r = await runStream([
       '{"kind":"thread","thread":"t-1"}',

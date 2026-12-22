@@ -14,6 +14,9 @@ public struct ScreenFailures: Codable, Equatable, Sendable {
     public var spoken: String?
     /// A stream dropped and is being opened again: a state, not a failure.
     public var reconnecting = false
+    /// The chat is between two runs of work that goes on by itself, and the
+    /// next one is due: a state too.
+    public var goesOn = false
 }
 
 extension ChatThread {
@@ -82,6 +85,13 @@ extension ChatApp {
 
         let working = live.phase != .idle
         let resuming = live.failures.turnBusy
+        // The work goes on by itself, as one of the chat's last turns says:
+        // there is nothing to continue while its next run is due.
+        let due = live.deleted ? nil : nextRunAwaited(row, turns: all).flatMap { (pace?.now ?? .distantPast) < $0 ? $0 : nil }
+        if let due {
+            pace?.wait(until: due)
+            out.goesOn = !working
+        }
         // A message that stands unsent is the newest turn, and its card is
         // its own: sending it again is what goes on from here, so the run
         // before it offers nothing.
@@ -96,10 +106,8 @@ extension ChatApp {
             context.busy = resuming
             context.kept = all.last.map { $0.role == .assistant && !$0.content.isEmpty } ?? false
             context.unread = live.unread
-            if let until = nextRunAwaited(row, turns: all), (pace?.now ?? .distantPast) < until {
-                // The work goes on by itself, as one of its last turns says:
-                // there is nothing to continue while its next run is due.
-                pace?.wait(until: until)
+            if due != nil {
+                // Nothing failed that the next run does not take up.
             } else if let failure = Self.turnFailure(row: row, live: live.failures.turn) {
                 out.turns[last.id] = FailurePresenter.present(failure, context)
                 out.spoken = out.turns[last.id]?.spoken
@@ -121,6 +129,7 @@ extension ChatApp {
             context.stands = live.unsent != nil
             out.strip = FailurePresenter.present(failure, context)
         } else if let failure = live.failures.chat {
+            context.goesOn = out.goesOn
             let dismissible = failure.attempt == .send || failure.attempt == .attach
             out.strip = FailurePresenter.present(failure, context, dismiss: dismissible ? .dismiss : nil)
         } else if let rename = state.renameFailure, rename.thread == live.thread {

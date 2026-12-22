@@ -196,7 +196,7 @@ struct ConversationView: View {
             ToolbarItem(placement: .principal) { AgentTitle(key: key, title: screen.title, picker: picker) }
         }
         #endif
-        if screen.streaming {
+        if screen.stops {
             ToolbarItem(placement: .primaryAction) {
                 // ⌘. is the Chat menu's.
                 Button("Stop", systemImage: "stop.fill") { host.send(.stop, to: key) }

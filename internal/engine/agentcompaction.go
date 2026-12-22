@@ -832,30 +832,31 @@ func planFrom(rows []threadRow, view []llm.Message, origin []int, spanAt map[int
 
 // --- the summarizer call ---------------------------------------------------------
 
-// requestHeading opens what the engine adds to a summary that covers the
-// person's last message, and requestCap bounds it in characters.
+// requestHeading opens what the engine adds to a summary that covers a
+// message of the person, and requestCap bounds it in characters.
 const (
 	requestHeading = "\n\n## The user's own messages, word for word\n"
 	requestCap     = 16000
 )
 
-// requestCovered is what the person wrote, where the range covers their last
-// message: the work they asked for still goes on, and a summary of a summary
-// wears their words down. The last message may only steer an earlier one, so
-// those before it follow while there is room for the whole of each.
-func requestCovered(rows []threadRow, plan *compactionPlan) string {
-	at := lastUserRow(rows)
-	if at < plan.fromIdx || at > plan.throughIdx {
+// requestCovered is what the person last wrote in the range, in at most room
+// characters, "" where they wrote nothing there: a summary of a summary wears
+// their words down. The work they asked for may still go on, and a message
+// after the range may only steer it. Those before the newest one follow while
+// there is room for the whole of each.
+func requestCovered(rows []threadRow, plan *compactionPlan, room int) string {
+	at := lastUserRow(rows[:plan.throughIdx+1])
+	if at < plan.fromIdx {
 		return ""
 	}
-	said, room := []string{}, requestCap
+	said := []string{}
 	for i := at; i >= plan.fromIdx; i-- {
 		if rows[i].role() != "user" {
 			continue
 		}
 		words := rows[i].content()
 		if i == at {
-			words = cutRunes(words, requestCap)
+			words = cutRunes(words, room)
 		}
 		if room -= utf8.RuneCountInString(words); room < 0 {
 			break
@@ -989,8 +990,11 @@ func (l *agentLoop) compact(ctx context.Context, plan *compactionPlan, tokensBef
 	case strings.TrimSpace(res.Content) == "":
 		return errors.New("summarizer returned no summary")
 	}
+	// As many characters as the window has tokens to use are a quarter of
+	// them: the kept tail has half, and the summary itself the rest.
+	window, reserve, _, _ := l.compactionWindow()
 	props := map[string]any{
-		"role": msgRoleSummary, "content": res.Content + requestCovered(rows, plan),
+		"role": msgRoleSummary, "content": res.Content + requestCovered(rows, plan, min(requestCap, window-reserve)),
 		"covers":       map[string]any{"from": fromID, "through": throughID},
 		"tokensBefore": tokensBefore, "model": l.model,
 		"promptTokens": 0, "completionTokens": 0,

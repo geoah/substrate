@@ -2268,6 +2268,37 @@ describe("work that goes on by itself", () => {
     ).toBeNull()
   })
 
+  it("shows no failure for a run that says its work goes on", async () => {
+    for (const continues of [true, false]) {
+      stubRows([message("m0", 0, "user", "question")])
+      const id = `t-64-${continues}`
+      attaches.length = 0
+      const view = mount(id, { threadRecord: runningThread(id) })
+      await waitFor(() => expect(attaches).toHaveLength(1))
+      act(() =>
+        attaches[0].onError?.(
+          new TurnFailedError(
+            "llm: overloaded",
+            "provider_overloaded",
+            undefined,
+            {},
+            continues
+          )
+        )
+      )
+      await waitFor(() => expect(attaches).toHaveLength(2))
+      act(() => {
+        attaches[1].onEvent({ kind: "idle", status: "error" })
+        attaches[1].onDone?.()
+      })
+      await act(() => new Promise((r) => setTimeout(r, 120)))
+      expect(
+        screen.queryAllByRole("button", { name: "Try again" })
+      ).toHaveLength(continues ? 0 : 1)
+      view.unmount()
+    }
+  })
+
   it("offers Continue once the work was stopped between its runs", async () => {
     stubRows(rows())
     mount("t-63", {

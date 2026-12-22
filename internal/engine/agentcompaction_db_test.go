@@ -156,7 +156,9 @@ func TestCompactionAtSettleWritesSummaryAndReplaysIt(t *testing.T) {
 	if intProp(s.props, "tokensBefore") != wantBefore || s.props["model"] != "compact" || intProp(s.props, "promptTokens") != 77 {
 		t.Fatalf("summary row: %+v", s.props)
 	}
-	if s.content() != "SUMMARY ONE" {
+	// What the person wrote there follows in their own words.
+	one := "SUMMARY ONE" + requestHeading + "[User]: " + q1
+	if s.content() != one {
 		t.Fatalf("summary content = %q", s.content())
 	}
 	th := agentThreadsOf(t, ds, "compactor")[0]
@@ -186,12 +188,12 @@ func TestCompactionAtSettleWritesSummaryAndReplaysIt(t *testing.T) {
 		t.Fatalf("continuation roles: %v (%v)", roles, heads)
 	}
 	framing, _ := msgs[1]["content"].(string)
-	if !strings.Contains(framing, "<summary>\nSUMMARY ONE\n</summary>") ||
+	if !strings.Contains(framing, "<summary>\n"+one+"\n</summary>") ||
 		msgText(msgs[2]) != q2 || msgText(msgs[3]) != r2 || msgText(msgs[4]) != q3 {
 		t.Fatalf("continuation messages: %v", heads)
 	}
-	if !isSummarizerRequest(reqs[4]) || !strings.Contains(requestMessages(reqs[4])[1]["content"].(string), "<previous-summary>\nSUMMARY ONE") {
-		t.Fatal("the second compaction did not fold the first summary in")
+	if !isSummarizerRequest(reqs[4]) || !strings.Contains(requestMessages(reqs[4])[1]["content"].(string), "<previous-summary>\nSUMMARY ONE\n</previous-summary>") {
+		t.Fatal("the second compaction did not fold the first summary in, without the words it repeats")
 	}
 	rows = compactionRows(t, ds, thread)
 	summaries = summaryRows(rows)
@@ -201,6 +203,9 @@ func TestCompactionAtSettleWritesSummaryAndReplaysIt(t *testing.T) {
 	covers, _ = summaries[1].props["covers"].(map[string]any)
 	if covers["from"] != rowIDWithContent(t, rows, "user", q1) || covers["through"] != rowIDWithContent(t, rows, "assistant", r2) {
 		t.Fatalf("the folded summary's covers = %v", covers)
+	}
+	if got := summaries[1].content(); got != "SUMMARY TWO"+requestHeading+"[User]: "+q1+"\n[User]: "+q2 {
+		t.Fatalf("the folded summary = %q", got)
 	}
 }
 
@@ -247,6 +252,11 @@ func TestCompactionAtOpenUsesTheEstimate(t *testing.T) {
 	covers, _ := summaries[0].props["covers"].(map[string]any)
 	if covers["from"] != rowIDWithContent(t, rows, "user", long1) {
 		t.Fatalf("covers = %v", covers)
+	}
+	// A summary has to shrink the history, so the words it repeats take at
+	// most a quarter of the 800 tokens this window leaves.
+	if got := summaries[0].content(); got != "OPEN SUMMARY"+requestHeading+"[User]: "+long1[:800] {
+		t.Fatalf("the summary repeats %d characters of the long message", len(got)-len("OPEN SUMMARY"+requestHeading+"[User]: "))
 	}
 	// The new user row was written once.
 	n := 0

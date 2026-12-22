@@ -284,7 +284,10 @@ interface TurnFailure extends AllowanceLimit {
   at: number
 }
 
-function failureOf(err: Error): TurnFailure {
+/** Null for a turn whose work goes on by itself: its next run takes up what
+ * failed. */
+function failureOf(err: Error): TurnFailure | null {
+  if (err instanceof TurnFailedError && err.continues) return null
   return err instanceof TurnFailedError
     ? {
         message: err.message,

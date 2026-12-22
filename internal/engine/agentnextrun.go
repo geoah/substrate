@@ -55,11 +55,16 @@ const (
 	nextRunAfterOutage = "The model's provider failed during the last run, and this run goes on with its work. "
 	nextRunWork        = "Do the open steps of the plan and keep it current. Do not repeat what is done. " +
 		"Reply when the request is finished, or when only the person can unblock it."
+	// nextRunReply stands for nextRunWork where the last turn left the plan
+	// no step to do and the request no reply.
+	nextRunReply = "Its plan has no step left that you can do now. " +
+		"Reply to the person: say what was done, and what still waits and for whom."
 )
 
-// nextRunWindow is how long after a run settled the sweep still starts the
-// next run of its work. Past it the thread waits for its person, whose
-// approval or answer still resumes it.
+// nextRunWindow is how long after the next run of a thread's work was due
+// the sweep still starts it. Past it the thread waits for its person, whose
+// approval or answer still resumes it. A provider that asks for a longer
+// wait than this leaves the work to its person at once.
 const nextRunWindow = time.Hour
 
 // outages are the failures of a provider that a later call may not meet.
@@ -95,7 +100,8 @@ type nextRun struct {
 	// version this run left it at.
 	plan        string
 	planVersion int64
-	// openSteps counts the steps that are neither done nor skipped.
+	// openSteps counts the steps that are neither done nor skipped, 0 for a
+	// run that only gives the reply.
 	openSteps int
 	// continuation counts how often the work went on by itself since the
 	// person's last word, this time included.
@@ -112,8 +118,13 @@ func (n *nextRun) envelope(cause string) map[string]any {
 	case slices.Contains(outages, cause):
 		next = nextRunAfterOutage
 	}
+	if n.openSteps > 0 {
+		next += nextRunWork
+	} else {
+		next += nextRunReply
+	}
 	return map[string]any{
-		"event": eventWorkContinued, "reason": cause, "next": next + nextRunWork,
+		"event": eventWorkContinued, "reason": cause, "next": next,
 		"plan": n.plan, "planVersion": n.planVersion, "openSteps": n.openSteps,
 		"continuation": n.continuation,
 	}
@@ -343,11 +354,13 @@ type waitingRow struct {
 	id string
 	// startsWork is a row that starts a run by itself.
 	startsWork bool
+	// held is the row's `heldTo`.
+	held any
 }
 
 // waitingRows lists, oldest first, the live system rows of the thread
-// written after settled.
-func (ds *dataset) waitingRows(ctx context.Context, threadID string, settled time.Time) ([]waitingRow, error) {
+// written after since.
+func (ds *dataset) waitingRows(ctx context.Context, threadID string, since time.Time) ([]waitingRow, error) {
 	b := &builder{}
 	kind := b.arg(typeMessage)
 	thread, err := threadMessagesWhere(ctx, ds.db, b, "e", threadID)
@@ -355,9 +368,9 @@ func (ds *dataset) waitingRows(ctx context.Context, threadID string, settled tim
 		return nil, err
 	}
 	rows, err := ds.db.QueryContext(ctx, `
-		SELECT e.id, coalesce(e.props->>'content', '') FROM records e
+		SELECT e.id, coalesce(e.props->>'content', ''), coalesce(e.props->'`+propHeldTo+`', 'null') FROM records e
 		WHERE e.kind = `+kind+` AND e.deleted_at IS NULL AND `+thread+`
-		  AND e.props->>'role' = `+b.arg(msgRoleSystem)+` AND e.created_at > `+b.arg(settled)+`
+		  AND e.props->>'role' = `+b.arg(msgRoleSystem)+` AND e.created_at > `+b.arg(since)+`
 		ORDER BY e.created_at, e.id`, b.args...)
 	if err != nil {
 		return nil, err
@@ -365,14 +378,49 @@ func (ds *dataset) waitingRows(ctx context.Context, threadID string, settled tim
 	defer func() { _ = rows.Close() }()
 	var out []waitingRow
 	for rows.Next() {
-		var id, content string
-		if err := rows.Scan(&id, &content); err != nil {
+		var r waitingRow
+		var content string
+		var held []byte
+		if err := rows.Scan(&r.id, &content, &held); err != nil {
 			return nil, err
 		}
-		_, works := workContinuedRow(msgRoleSystem, content)
-		out = append(out, waitingRow{id: id, startsWork: works})
+		if err := json.Unmarshal(held, &r.held); err != nil {
+			return nil, err
+		}
+		_, r.startsWork = workContinuedRow(msgRoleSystem, content)
+		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// heldToWaiting is ctx with the holders of every system row the turn is the
+// first to read added to whom it is held to: first, which starts it, those
+// after first, and those written since the thread settled. Work that goes on
+// waits as one of these rows, so a job's end or a decision that starts the
+// next run in its place holds that run to the last one's persons and apps
+// too.
+func (ds *dataset) heldToWaiting(ctx context.Context, thread *erow, first string) (context.Context, error) {
+	row, err := ds.loadRowDB(ctx, eref{Kind: typeMessage, ID: first})
+	if err != nil || row == nil {
+		return ctx, err
+	}
+	since := row.CreatedAt.Add(-time.Microsecond)
+	if settled, ok := settledAt(thread); ok && settled.Before(since) {
+		since = settled
+	}
+	rows, err := ds.waitingRows(ctx, thread.ID, since)
+	if err != nil {
+		return ctx, err
+	}
+	ctx, joiners := withRunJoiners(ctx)
+	for _, r := range rows {
+		persons, tokens, err := ds.storedHolders(ctx, r.held)
+		if err != nil {
+			return ctx, err
+		}
+		joiners.add(persons, tokens...)
+	}
+	return ctx, nil
 }
 
 // settledAt is when the thread last settled, false for one that never has.
@@ -383,9 +431,9 @@ func settledAt(row *erow) (time.Time, bool) {
 
 // dueResolution is the row the sweep starts a run of a settled thread from,
 // "" where none is due. What a person or a job reported resumes a thread at
-// any time. Work that goes on by itself does within nextRunWindow, once the
-// wait its provider asked for is over, and nothing else resumes a chat that
-// something outside its work ended.
+// any time. Work that goes on by itself is due once the wait its provider
+// asked for is over, and for nextRunWindow, and nothing else resumes a chat
+// that something outside its work ended.
 func (ds *dataset) dueResolution(ctx context.Context, row *erow) (string, error) {
 	settled, ok := settledAt(row)
 	if !ok {
@@ -403,7 +451,7 @@ func (ds *dataset) dueResolution(ctx context.Context, row *erow) (string, error)
 	}
 	wait, _ := anyFloat(row.Props[propThreadRetryAfter])
 	due := settled.Add(time.Duration(wait) * time.Second)
-	if now := nowUTC(); !slices.ContainsFunc(rows, startsWork) || now.Before(due) || now.After(settled.Add(nextRunWindow)) {
+	if now := nowUTC(); !slices.ContainsFunc(rows, startsWork) || now.Before(due) || now.After(due.Add(nextRunWindow)) {
 		return "", nil
 	}
 	return rows[0].id, nil

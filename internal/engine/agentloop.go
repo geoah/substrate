@@ -1341,6 +1341,7 @@ loop:
 			fail, words := l.modelFailure(err)
 			reply, _ = l.keepPartial(ctx, cutByFailure)
 			serr := l.settleAfterFailure(ctx, fail, words, reply)
+			fail.continues = l.goingOn
 			if isAllowance(err) {
 				// The allowance's own refusal, whose sentinel the entries
 				// answer by.

@@ -48,9 +48,8 @@ next run does not ask when it runs out, and a job would be a second loop.
   limits, and end where they did.
 - **What ended the run.** A limit starts the next run at once. After the
   server's stop or a provider's outage the sweep starts it, once the wait the
-  provider asked for is over. No run starts more than an hour after the last
-  one settled: a repository opened days later does not wake old work. This
-  amends
+  provider asked for is over. No run starts more than an hour after it was
+  due: a repository opened days later does not wake old work. This amends
   [0317](0317-streamed-text-says-where-it-belongs-and-a-resumed-chat-run-streams.md),
   where nothing resumed a thread that a shutdown had settled `stopped`.
 - **Where the plan is read.** It left the system prompt, which it changed in
@@ -61,9 +60,12 @@ next run does not ask when it runs out, and a job would be a second loop.
   against what came before.
 - **What a summary keeps.** Such work has no message of the person between its
   runs, so a compaction found no place to cut. It may now cut before one of
-  the agent's own turns, and then repeats what the person wrote word for word:
-  summaries of summaries lose the request, and a later message may only steer
-  it.
+  the agent's own turns. Every summary, in any chat, ends with the last of
+  what the person wrote in its range, word for word: summaries of summaries
+  lose the request, and a message after the range may only steer it.
+- **Whom the next run is held to.** The persons and apps the last run was held
+  to. A decision or a job's end can start the next run in place of the row, and
+  the run is held to its holders and to the row's.
 - **When nothing starts.** A run refused before it opens, at the spend cap for
   one, writes nothing. So a client counts on a next run until five minutes
   after it was due, and then offers Continue.
@@ -95,8 +97,9 @@ next run does not ask when it runs out, and a job would be a second loop.
 `TestWorkGoesOnAfterAProvidersOutage`, `TestTheSweepStartsOnlyWhatIsDue`,
 `TestARunToldToSaveItsPlanEndsOnceItHas`,
 `TestAPlanThatEndsOnTheLastTurnGetsItsReply`,
-`TestTheNextRunIsHeldToTheSamePersons` and
-`TestWorkAfterACrashIsHeldToWhoJoinedItsRun`;
+`TestTheNextRunIsHeldToTheSamePersons`,
+`TestWorkAfterACrashIsHeldToWhoJoinedItsRun` and
+`TestAReportThatStartsTheNextRunKeepsWhoTheLastOneWasHeldTo`;
 `TestCompactionCutsInsideWorkThatWentOnByItself`
 (internal/engine/agentcompaction_test.go).
 

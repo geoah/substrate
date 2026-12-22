@@ -46,6 +46,9 @@ public struct ConversationScreen: Codable, Equatable, Sendable {
     public var titles: [String: String]
     public var composer: ComposerPresentation
     public var streaming: Bool
+    /// There is something to stop: a reply being written, or the next run of
+    /// work that goes on by itself.
+    public var stops: Bool
     public var stopping: Bool
     /// A long line of code wraps (`ChatPreferences.wrapCode`).
     public var wrapsCode = false

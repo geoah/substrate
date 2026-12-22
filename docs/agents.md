@@ -999,9 +999,9 @@ that person's turns settles, or at the next sweep, whatever status its
 thread settled with. The wait is in memory, like the turns: one that is
 waiting when the server stops is found again by the sweep only where the
 thread settled `ok` or `overbudget` before the resolution landed, or where
-the server's stop or a provider's outage ended it within the last hour. A
-thread of any other mode (a triggered run, a call) resumes as it did, with
-no stream.
+the server's stop or a provider's outage ended it and its
+[next run](#work-longer-than-one-run) was due within the last hour. A thread
+of any other mode (a triggered run, a call) resumes as it did, with no stream.
 
 ### Background jobs
 
@@ -1081,8 +1081,9 @@ nor skipped, and is 0 where the last turn did the last step it could and the
 next run only gives the reply. `continuation` counts the runs that started
 this way since the person's last message. `next` is written for the model, so
 a client shows a sentence of its own. The `done` event's result carries
-`continues: true` (agents revision 19): show no failure and no **Continue**,
-and [attach](#calling-an-agent) to the thread for the next run.
+`continues: true` (agents revision 19), and so does the `error` event of a
+run that a provider's failure ended: show no failure and no **Continue**, and
+[attach](#calling-an-agent) to the thread for the next run.
 
 | What ended the run | The next one starts |
 | --- | --- |
@@ -1090,14 +1091,15 @@ and [attach](#calling-an-agent) to the thread for the next run.
 | a provider that limited requests, was overloaded or was unavailable | at the next sweep, within two minutes |
 | the server, which shut down or stopped without settling the run | at the first sweep after it starts again |
 
-The sweep waits as long as a provider asked for (`retryAfter`), and starts no
-run later than an hour after the thread's `finishedAt`. Past that, and where a
-provider asks for an hour or more, the thread waits for its person.
+A run is due at the thread's `finishedAt` plus the `retryAfter` its provider
+asked for. The sweep starts none earlier, and none more than an hour later.
+Past that, and where a provider asks for an hour or more, the thread waits
+for its person.
 
 A next run can fail to start, at the spend cap for one, and nothing is
-written then. A client counts on it until five minutes after it was due,
-which is `finishedAt` plus `retryAfter`, and shows an unfinished run with
-**Continue** from then on.
+written then. A client counts on it until five minutes after it was due, and
+shows an unfinished run with **Continue** from then on. Until then it offers
+**Stop**, as it does while a run streams.
 
 Work goes on only where all of this holds:
 
@@ -1125,7 +1127,8 @@ full, and [pushes](#push) nothing unless it raised a request. A run that
 started by itself has the limits of `high` effort. Near its limits, an agent
 that saved no plan for the request is told that saving one lets the work go
 on, and a run that then saves one ends there. The next run is held to
-everybody the last one was, those whose messages joined it included.
+everybody the last one was, those whose messages joined it included, also
+where a decision or a job's end starts it first.
 
 ### Approvals
 
@@ -1686,10 +1689,10 @@ replay. For prose-only replay it uses the first request plus the reply.
 The newest `keepRecentTokens` of history stay verbatim. The cut falls only
 before a user turn, or, in work that
 [went on by itself](#work-longer-than-one-run) and so has none, before one of
-the agent's own. A summary that covers the person's last message repeats it
-word for word, and the messages before it that it covers too, newest first
-while each fits, up to 16,000 characters. A run with an unanswered tool call, a
-pending interaction,
+the agent's own. A summary repeats the last message of the person that it
+covers word for word, and those before it too, newest first while each fits.
+They take 16,000 characters at most, and never more than a quarter of what
+the window leaves. A run with an unanswered tool call, a pending interaction,
 an approval awaiting a decision or an undecided proposal stays intact. The
 row's `covers` names the first and last message rows it replaces. Those rows
 stay as the audit, and replay sends the summary in their place. The
@@ -2598,10 +2601,12 @@ and [`cutBy`](#a-reply-that-was-cut-short) for a cut reply). A loop that fails a
 event instead, the same choice the
 [changelog](changelog.md#frames-and-the-horizon) makes, so a failure is never a
 `done` with no result. That event carries the turn's
-[cause](#what-ended-a-run), the value the thread settled with:
+[cause](#what-ended-a-run), the value the thread settled with, and
+`continues: true` where the turn's work
+[goes on by itself](#work-longer-than-one-run):
 
 ```json
-{"kind":"error","code":"unavailable","cause":"provider_rate_limited","retryAfter":20,"error":"agent …: llm: …"}
+{"kind":"error","code":"unavailable","cause":"provider_rate_limited","retryAfter":20,"continues":true,"error":"agent …: llm: …"}
 ```
 
 Three other things end a stream with an `error` event, and none of them

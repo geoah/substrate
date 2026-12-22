@@ -195,20 +195,22 @@ func TestCompactionCutsInsideWorkThatWentOnByItself(t *testing.T) {
 			t.Fatalf("keep %d: plan %+v, %v, want one through %s", keep, p, ok, through)
 		}
 		// The summary covers the request, so it carries the person's words.
-		if got := requestCovered(rows, p); got != requestHeading+"[User]: earlier\n[User]: Plan dinner" {
+		if got := requestCovered(rows, p, requestCap); got != requestHeading+"[User]: earlier\n[User]: Plan dinner" {
 			t.Fatalf("keep %d: the request kept = %q", keep, got)
 		}
 	}
-	// A message since is a boundary of its own, and the request is not
-	// covered.
-	rows = append(rows, userRow("u2", body), assistantRow("a2", body))
-	p, ok = plan(t, rows, 1)
-	if !ok || rows[p.throughIdx].id != "t5" || requestCovered(rows, p) != "" {
-		t.Fatalf("plan %+v, %v keeps %q", p, ok, requestCovered(rows, p))
+	// A message since is a boundary of its own. It may only steer the
+	// request before it, which the next summary, of this one, still carries.
+	summed := slices.Concat(rows[:idx["t4"]+1], []threadRow{summaryRow("s0", "Dinner is being planned."+requestHeading+"[User]: Plan dinner", "u0", "t4")},
+		rows[idx["t4"]+1:], []threadRow{userRow("u2", body), assistantRow("a2", body)})
+	for name, steered := range map[string][]threadRow{"a first summary": append(slices.Clone(rows), summed[len(summed)-2:]...), "a summary of one": summed} {
+		p, ok = plan(t, steered, 1)
+		if !ok || steered[p.throughIdx].id != "t5" || requestCovered(steered, p, requestCap) != requestHeading+"[User]: earlier\n[User]: Plan dinner" {
+			t.Fatalf("%s: plan %+v, %v keeps %q", name, p, ok, requestCovered(steered, p, requestCap))
+		}
 	}
 	// The copy is bounded: a pasted log is no request to repeat, and what
 	// came before it is kept whole or not at all.
-	rows = rows[:len(rows)-2]
 	last, earlier := rows[idx["u1"]].props, rows[idx["u0"]].props
 	for _, tc := range []struct{ earlier, last, want string }{
 		{"Plan\ndinner", "no nuts", "[User]: Plan\n  dinner\n[User]: no nuts"},
@@ -216,8 +218,8 @@ func TestCompactionCutsInsideWorkThatWentOnByItself(t *testing.T) {
 		{"Plan dinner", strings.Repeat("é", requestCap-10), "[User]: " + strings.Repeat("é", requestCap-10)},
 	} {
 		earlier["content"], last["content"] = tc.earlier, tc.last
-		if p, ok = plan(t, rows, 1); !ok || requestCovered(rows, p) != requestHeading+tc.want {
-			t.Fatalf("%d and %d characters kept %d", len([]rune(tc.earlier)), len([]rune(tc.last)), len([]rune(requestCovered(rows, p))))
+		if p, ok = plan(t, rows, 1); !ok || requestCovered(rows, p, requestCap) != requestHeading+tc.want {
+			t.Fatalf("%d and %d characters kept %d", len([]rune(tc.earlier)), len([]rune(tc.last)), len([]rune(requestCovered(rows, p, requestCap))))
 		}
 	}
 }

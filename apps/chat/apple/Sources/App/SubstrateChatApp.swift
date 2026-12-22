@@ -146,7 +146,7 @@ struct ChatCommands: Commands {
         CommandMenu("Chat") {
             Button("Stop Answering") { if let conversation { host.send(.stop, to: conversation) } }
                 .keyboardShortcut(".")
-                .disabled(conversation.map { host.chats?.streaming.contains($0) == true } != true)
+                .disabled(conversation.map { host.chats?.stoppable.contains($0) == true } != true)
             Button("Refresh") { host.send(.refresh) }
                 .keyboardShortcut("r")
                 .disabled(!signedIn)

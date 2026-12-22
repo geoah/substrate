@@ -116,6 +116,12 @@ func settledAs(t *testing.T, ds *dataset, thread string, ago time.Duration, prop
 	}
 }
 
+// goesOnAfter reports whether a failed run's error says its work goes on.
+func goesOnAfter(err error) bool {
+	var failure *substrate.AgentFailure
+	return errors.As(err, &failure) && failure.Continues
+}
+
 func lastMessageText(req map[string]any) string {
 	msgs := requestMessages(req)
 	return strings.Join(messageParts(msgs[len(msgs)-1]), "\n")
@@ -219,8 +225,12 @@ func TestAPlanThatEndsOnTheLastTurnGetsItsReply(t *testing.T) {
 			if went := nextRuns(t, ds, res.Thread); len(went) != 1 || went[0].openSteps != 0 || went[0].plan == "" {
 				t.Fatalf("the rows that started a run = %+v", went)
 			}
-			if n := len(fake.requestsOf("cbuyer")); n != 4 {
-				t.Fatalf("%d model calls, want 4", n)
+			reqs := fake.requestsOf("cbuyer")
+			if len(reqs) != 4 {
+				t.Fatalf("%d model calls, want 4", len(reqs))
+			}
+			if !requestCarries(reqs[3], nextRunAfterLimit+nextRunReply) || requestCarries(reqs[3], nextRunWork) {
+				t.Fatalf("the run that only replies opened with %v", conversation(t, reqs[3]))
 			}
 		})
 	}
@@ -686,8 +696,8 @@ func TestWorkGoesOnAfterAProvidersOutage(t *testing.T) {
 	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
 	away := fakeTurn{status: 503}
 	fake.script("cbuyer", savesPlan("working"), away)
-	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, planner, substrate.ChatInput{Message: "Plan dinner"}, nil); err == nil {
-		t.Fatal("the failed run returned no error")
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, planner, substrate.ChatInput{Message: "Plan dinner"}, nil); !goesOnAfter(err) {
+		t.Fatalf("the failed run's caller is told %v, and nothing of the next run", err)
 	}
 	tasks, err := ds.liveRowsOf(ctx, vocabulary.KindLLMTask)
 	if err != nil || len(tasks) != 1 {
@@ -781,6 +791,8 @@ func TestTheSweepStartsOnlyWhatIsDue(t *testing.T) {
 			{name: "in an outage", status: threadError, cause: substrate.CauseProviderOverloaded, ago: time.Minute, due: true},
 			{name: "inside its provider's wait", status: threadError, cause: substrate.CauseProviderRateLimited, ago: 5 * time.Minute, retryAfter: 600},
 			{name: "after its provider's wait", status: threadError, cause: substrate.CauseProviderRateLimited, ago: 11 * time.Minute, retryAfter: 600, due: true},
+			{name: "after the longest wait a provider may ask for", status: threadError, cause: substrate.CauseProviderRateLimited, ago: nextRunWindow + time.Minute, retryAfter: 3599, due: true},
+			{name: "over an hour after its provider's wait", status: threadError, cause: substrate.CauseProviderRateLimited, ago: nextRunWindow + 12*time.Minute, retryAfter: 600},
 			{name: "by the server's restart", status: threadStopped, cause: substrate.CauseShutdown, ago: time.Minute, due: true},
 			{name: "by a person", status: threadStopped, cause: substrate.CauseRequested, ago: time.Minute},
 			{name: "on a refused key", status: threadError, cause: substrate.CauseProviderKeyRefused, ago: time.Minute},
@@ -819,8 +831,8 @@ func TestAProvidersLongWaitLeavesTheWorkToItsPerson(t *testing.T) {
 			fake.script("cbuyer", savesPlan("working"), fakeTurn{status: 429, retryAfter: wait})
 			turn := startChat(ds, planner, substrate.ChatInput{Message: "Plan dinner"})
 			thread := turn.log.waitFor(t, substrate.AgentEventThread).Thread
-			if _, err := turn.wait(t); err == nil {
-				t.Fatal("the failed run returned no error")
+			if _, err := turn.wait(t); err == nil || goesOnAfter(err) != goesOn {
+				t.Fatalf("a wait of %s seconds: the failed run's caller is told %v", wait, err)
 			}
 			if went := nextRuns(t, ds, thread); (len(went) == 1) != goesOn {
 				t.Fatalf("a wait of %s seconds left the rows %+v", wait, went)
@@ -920,6 +932,83 @@ func TestWorkAfterACrashIsHeldToWhoJoinedItsRun(t *testing.T) {
 	}
 	if next := heldOf(rows[0][propHeldTo]); !reflect.DeepEqual(next["onBehalfOf"], starter["onBehalfOf"]) || !strings.Contains(toolJSON(next["tokens"]), token) {
 		t.Fatalf("the next run is held to %s, want the starter's %s and the app's token %s", toolJSON(next), toolJSON(starter), token)
+	}
+}
+
+// A report can start the next run in place of the row that says the work goes
+// on: one that landed while the last run worked, or a decision between the
+// two. The run is held to everybody the last one was all the same.
+func TestAReportThatStartsTheNextRunKeepsWhoTheLastOneWasHeldTo(t *testing.T) {
+	t.Parallel()
+	r := newRunsRepository(t)
+	scribe := r.pkg + "/scribe"
+	mustPatchInternal(t, r.ds, kindAgent, scribe, map[string]any{"budgets": map[string]any{"maxTurns": 3}})
+	ada := r.person(r.adaID, substrate.ActorPerson)
+	r.fake.script("scribe", fakeTurn{content: "It runs."})
+	res, err := r.ds.ChatAgent(ada, substrate.ActorPerson, scribe, substrate.ChatInput{Message: "Run it"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := res.Thread
+	// What Ada asked for before the app came is held to Ada alone.
+	item := heldOf(threadProps(t, r.ds, thread)[propHeldTo])
+	report := func(ctx context.Context) (id string) {
+		t.Helper()
+		if err := r.ds.runRecordTx(ctx, substrate.ActorSystem, exemptConversation, func(tx *txn) (err error) {
+			id, err = tx.putThreadSystemRowID(thread, map[string]any{"event": "toolCompleted", "output": "done"}, nil, item)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	app, appCtx, token := r.app(t, "planner.example.org", "agents:"+r.pkg+"/*", "read:"+r.note,
+		"read:"+vocabulary.KindLLMTask, "read:"+vocabulary.KindLLMArtifact)
+	if strings.Contains(toolJSON(item), token) {
+		t.Fatalf("the earlier turn is held to %s", toolJSON(item))
+	}
+	held, release := heldTurn(t)
+	last := readsPlans
+	last.arrived, last.release = make(chan struct{}), held
+	never, _ := heldTurn(t)
+	next := fakeTurn{content: "never read", arrived: make(chan struct{}), release: never}
+	r.fake.script("scribe", savesPlan("working"), readsPlans, last, next)
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.ds.ChatAgent(appCtx, app, scribe, substrate.ChatInput{Thread: thread, Message: "Plan dinner"}, nil)
+		done <- err
+	}()
+	waitArrived(t, last.arrived, "the app's last call")
+	first := report(t.Context())
+	release()
+	waitArrived(t, next.arrived, "the next run's first call")
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if went := nextRuns(t, r.ds, thread); len(went) != 1 {
+		t.Fatalf("the rows that start a run = %+v", went)
+	}
+	if now := heldOf(threadProps(t, r.ds, thread)[propHeldTo]); !reflect.DeepEqual(now["onBehalfOf"], item["onBehalfOf"]) || !strings.Contains(toolJSON(now["tokens"]), token) {
+		t.Fatalf("the next run is held to %s, want the report's %s and the app's token %s", toolJSON(now), toolJSON(item), token)
+	}
+
+	// As a run would start from a report between the two, and from the first.
+	row, err := r.ds.loadRowDB(t.Context(), eref{Kind: typeThread, ID: thread})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, id := range map[string]string{"during the run": first, "between the runs": report(t.Context())} {
+		ctx, err := r.ds.heldBy(t.Context(), typeMessage, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := runTokens(ctx); len(got) != 0 {
+			t.Fatalf("%s: the report itself is held to %v", name, got)
+		}
+		if ctx, err = r.ds.heldToWaiting(ctx, row, id); err != nil || !slices.Equal(runTokens(ctx), []string{token}) {
+			t.Fatalf("%s: the turn is held to %v, %v, want %s", name, runTokens(ctx), err, token)
+		}
 	}
 }
 

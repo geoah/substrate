@@ -18,9 +18,9 @@ public struct ChatPresentation: Codable, Equatable, Sendable {
     public var routePending: Bool
     /// The threads a window in front shows: their notifications stay quiet.
     public var onScreen: [String]
-    /// The conversations a stream is writing, for what offers Stop outside
-    /// a conversation's own screen.
-    public var streaming: [ChildKey]
+    /// The conversations with something to stop (`ConversationScreen.stops`),
+    /// for what offers it outside a conversation's own screen.
+    public var stoppable: [ChildKey]
     public var conversations: [ChildKey: ConversationScreen]
     public var offered: [AgentChoice]
     public var defaultAgent: AgentChoice?

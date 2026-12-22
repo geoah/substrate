@@ -293,8 +293,9 @@ func (h *handler) streamAgentEvents(w http.ResponseWriter, r *http.Request,
 // a lagged event, which the hub emits):
 //
 //   - The turn failed: `cause` is the cause its thread settled with, from
-//     the closed set, with `retryAfter` where the provider named a wait. No
-//     other error event carries a cause.
+//     the closed set, with `retryAfter` where the provider named a wait and
+//     `continues` where the turn's work goes on by itself. No other error
+//     event carries a cause.
 //   - The stream's token no longer stands: `code` is `auth` (leaseEnded).
 //   - The person's roles changed: `code` is `unavailable`, and the client
 //     attaches again.
@@ -311,7 +312,7 @@ func errorEvent(err error) substrate.AgentEvent {
 	}
 	var failure *substrate.AgentFailure
 	if errors.As(err, &failure) {
-		ev.Cause, ev.RetryAfter = failure.Cause, failure.RetryAfter
+		ev.Cause, ev.RetryAfter, ev.Continues = failure.Cause, failure.RetryAfter, failure.Continues
 	}
 	return ev
 }

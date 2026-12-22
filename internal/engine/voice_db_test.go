@@ -780,6 +780,62 @@ func TestVoiceAskMossContinuesWithoutDuplicateUserRow(t *testing.T) {
 	}
 }
 
+// Work that goes on by itself after a provider's outage is not told as
+// failed, which would have the person ask for it again.
+func TestVoiceAskMossSaysThatInterruptedWorkGoesOn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		turns  []fakeTurn
+		status string
+	}{
+		"with a plan":    {[]fakeTurn{savesPlan("working"), {status: 503}}, threadRunning},
+		"without a plan": {[]fakeTurn{{status: 503}}, threadError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var up *fakeLiveSession
+			dialer := func(_ context.Context, cfg live.Config) (live.Session, error) {
+				up = newFakeLiveSession(cfg)
+				return up, nil
+			}
+			fake := newFakeLLM(t)
+			ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(dialer))
+			ds.mu.Lock()
+			ds.skipThreadTitles = true
+			ds.mu.Unlock()
+			ctx := context.Background()
+			mustPatchInternal(t, ds, typeProvider, "gemini", map[string]any{"apiKey": "owner-gemini-key"})
+			mustPatchInternal(t, ds, typeProvider, "anthropic", map[string]any{"wire": "openai", "baseURL": fake.srv.URL, "apiKey": "owner-anth-key"})
+			moss, err := ds.registry().ResolveAgent("substrate.reamde.dev/assistant/moss")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, model, err := ds.resolveAgentProvider(ctx, moss, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			fake.scripts[model] = tc.turns
+			sess, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, moss.Identity(), substrate.VoiceSessionRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = sess.Close() }()
+			up.push(live.Event{Kind: live.EventToolCall, Calls: []live.ToolCall{{
+				ID: "call-moss", Name: "ask_moss", Args: map[string]any{"task": "Plan dinner", "summary": "Planning dinner"},
+			}}})
+			readClientEventsUntil(t, sess.Events(), 10*time.Second, func(ev map[string]any) bool {
+				if ev["type"] == "moss.done" && ev["status"] != tc.status {
+					t.Errorf("the client is told %v, want %s", ev["status"], tc.status)
+				}
+				return ev["type"] == "moss.done"
+			})
+			waitUntil(t, "the voice model to hear of the call", func() bool { return len(up.toolResponses()) > 0 })
+			out := up.toolResponses()[0].Output
+			if out["status"] != tc.status || (out["error"] == nil) != (tc.status == threadRunning) {
+				t.Fatalf("the voice model is told %v", out)
+			}
+		})
+	}
+}
+
 func TestVoiceApprovalResolvedViaUI(t *testing.T) {
 	var up *fakeLiveSession
 	dialer := func(_ context.Context, cfg live.Config) (live.Session, error) {
