@@ -412,12 +412,18 @@ changed_steps() { # <env...> -- <args...>
 }
 # calls_for <file> <steps...>: a change to that file, first in the working
 # tree and then committed.
+branches=0
 calls_for() {
   local file="$1" how
   shift
   for how in uncommitted committed; do
     if [ "$how" = uncommitted ]; then
-      sg checkout --quiet -b "changed-$RANDOM" main
+      # On main itself the change would count for every case after this one.
+      branches=$((branches + 1))
+      sg checkout --quiet -b "changed-$branches" main || {
+        flag "no branch for a change to ${file}"
+        return
+      }
       sseed "$file" changed
     else
       sg add -A && sg commit --quiet -m changed
