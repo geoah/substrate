@@ -21,6 +21,8 @@ const (
 	schedulePassBudget   = 2 * time.Minute
 	schedulePassMaxItems = 50
 	eventScheduledAction = "scheduledActionCompleted"
+
+	schedOutcomeAuthRevoked = "authRevoked"
 )
 
 // ProcessScheduledActions claims due core/scheduledaction rows, checks
@@ -39,6 +41,7 @@ func (ds *dataset) ProcessScheduledActions(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	ds.resolveEndedScheduleAlerts(ctx)
 	now := nowUTC()
 	var due []*erow
 	for _, row := range rows {
@@ -176,12 +179,19 @@ func (ds *dataset) claimScheduledAction(ctx context.Context, row *erow, now time
 }
 
 type schedOutcome struct {
-	nextState   string
-	outcome     string
-	errMsg      string
-	terminal    bool
-	countRun    bool
-	failed      bool
+	nextState string
+	outcome   string
+	errMsg    string
+	terminal  bool
+	countRun  bool
+	failed    bool
+	// held pauses the action instead of ending it: it stays scheduled and
+	// disabled, and enabling it runs it.
+	held bool
+	// checked says the action's permission was read, lapse what it has lost
+	// since it was scheduled, nil for nothing.
+	checked     bool
+	lapse       *scheduleLapse
 	lastThread  string
 	lastChanges []any
 	rawChanges  []changeEntry
@@ -216,13 +226,29 @@ func (ds *dataset) executeScheduledAction(ctx context.Context, row *erow, now ti
 	// 3. Re-check heldTo holders and token/actor validity.
 	heldCtx, err := ds.heldBy(ctx, vocabulary.KindCoreScheduledAction, row.ID)
 	if err != nil {
-		return schedOutcome{nextState: schedStateFailed, outcome: "authRevoked", errMsg: err.Error(), terminal: true, failed: true, countRun: true}
+		return schedOutcome{nextState: schedStateFailed, outcome: schedOutcomeAuthRevoked, errMsg: err.Error(), terminal: true, failed: true, countRun: true}
 	}
 	if err := ds.verifyScheduledHolders(ctx, row.Props[propHeldTo]); err != nil {
-		return schedOutcome{nextState: schedStateFailed, outcome: "authRevoked", errMsg: err.Error(), terminal: true, failed: true, countRun: true}
+		return schedOutcome{nextState: schedStateFailed, outcome: schedOutcomeAuthRevoked, errMsg: err.Error(), terminal: true, failed: true, countRun: true}
 	}
 
-	// 4. Execute arm.
+	// 4. Read what the agent that scheduled it may still do.
+	lapse := ds.scheduleLapseOf(row)
+	writes := anyStrings(row.Props["writes"])
+	if lapse != nil && ds.svc.enforceSchedulePermissions {
+		if lapse.holds {
+			return schedOutcome{outcome: "permissionHeld", errMsg: lapse.problem + ". " + lapse.remedy, failed: true, held: true, checked: true, lapse: lapse}
+		}
+		writes = lapse.writes
+	}
+
+	// 5. Execute arm.
+	out := ds.executeScheduledArm(heldCtx, row, writes)
+	out.checked, out.lapse = true, lapse
+	return out
+}
+
+func (ds *dataset) executeScheduledArm(heldCtx context.Context, row *erow, writes []string) schedOutcome {
 	act, _ := row.Props["action"].(map[string]any)
 	switch {
 	case act["patch"] != nil:
@@ -230,7 +256,7 @@ func (ds *dataset) executeScheduledAction(ctx context.Context, row *erow, now ti
 		return ds.executeScheduledPatch(heldCtx, row, pm)
 	case act["followup"] != nil:
 		fm, _ := act["followup"].(map[string]any)
-		return ds.executeScheduledFollowup(heldCtx, row, fm)
+		return ds.executeScheduledFollowup(heldCtx, row, fm, writes)
 	default:
 		return schedOutcome{nextState: schedStateFailed, outcome: "invalidAction", errMsg: "scheduled action has neither patch nor followup", terminal: true, failed: true, countRun: true}
 	}
@@ -463,7 +489,7 @@ func (ds *dataset) executeScheduledPatch(ctx context.Context, row *erow, pm map[
 	}
 }
 
-func (ds *dataset) executeScheduledFollowup(ctx context.Context, row *erow, fm map[string]any) schedOutcome {
+func (ds *dataset) executeScheduledFollowup(ctx context.Context, row *erow, fm map[string]any, writes []string) schedOutcome {
 	agentIdent, _ := fm["agent"].(string)
 	prompt, _ := fm["prompt"].(string)
 	if agentIdent == "" || prompt == "" {
@@ -498,7 +524,6 @@ func (ds *dataset) executeScheduledFollowup(ctx context.Context, row *erow, fm m
 		}
 	}
 
-	storedWrites := anyStrings(row.Props["writes"])
 	runs := intFrom(row.Props["runs"]) + 1
 	inputText := prompt
 	if ctxObj, ok := fm["context"].(map[string]any); ok && len(ctxObj) > 0 {
@@ -514,7 +539,7 @@ func (ds *dataset) executeScheduledFollowup(ctx context.Context, row *erow, fm m
 	res, err := ds.runAgent(ctx, ag, agentInvocation{
 		mode:        "schedule",
 		user:        inputText,
-		emitCeiling: storedWrites,
+		emitCeiling: writes,
 		ceilinged:   true,
 		delivery:    fmt.Sprintf("sched/%s/%d", row.ID, runs),
 		onThread: func(t *txn, id string) error {
@@ -565,7 +590,9 @@ func (ds *dataset) settleScheduledAction(ctx context.Context, row *erow, now tim
 	enabled := false
 	nextRunAt := propString(row, "runAt")
 
-	if !out.terminal {
+	if out.held {
+		nextState = schedStateScheduled
+	} else if !out.terminal {
 		if recMap, ok := row.Props["recurrence"].(map[string]any); ok {
 			prevRunAt, _ := parseScheduleTime(row.Props["runAt"])
 			if parsed, err := parseScheduledRecurrence(recMap, prevRunAt); err == nil {
@@ -612,8 +639,10 @@ func (ds *dataset) settleScheduledAction(ctx context.Context, row *erow, now tim
 		if err != nil || cur == nil || cur.DeletedAt != nil {
 			return err
 		}
-		_, err = t.patch(ref, substrate.PatchInput{Properties: patchProps})
-		return err
+		if _, err = t.patch(ref, substrate.PatchInput{Properties: patchProps}); err != nil {
+			return err
+		}
+		return t.settleScheduleAlert(row, nextState, out)
 	}); err != nil {
 		ds.svc.log.Warn("substrate: settle scheduled action", "action", row.ID, "error", err)
 	}

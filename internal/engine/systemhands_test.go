@@ -146,6 +146,7 @@ var systemHands = map[string]string{
 	"mcp_oauth.go:patchMCPOAuthSystem":                                                                    "decides: MCP server OAuth session metadata, DCR client secret, and tokens on llm/mcpserver",
 	"scheduledactions.go:claimScheduledAction":                                                            "decides: scheduled action CAS claim to running state",
 	"scheduledactions.go:recoverStaleScheduledActions":                                                    "decides: interrupted scheduled actions settled failed on open",
+	"schedulepermission.go:resolveEndedScheduleAlerts":                                                    "decides: the alert of a scheduled action that ended, resolved",
 	"scheduledactions.go:settleScheduledAction":                                                           "decides: scheduled action outcome, run counter, and next recurrence fire time",
 	"agentpullwatch.go:savePullWatch":                                                                     "decides: a conversation's watch on a pull request, in place of the one it had",
 	"agentwatches.go:cancelThreadWatches":                                                                 "decides: owner thread stop canceling active workspace watches",
