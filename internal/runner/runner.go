@@ -243,6 +243,9 @@ type Runner struct {
 	// bodyEgress is ConfineBodyEgress's prefixes, every body policy's
 	// EgressOnly; guarded by mu. Nil in every production runner.
 	bodyEgress []netip.Prefix
+	// wheels is WheelsFrom's uv cache; guarded by mu. Empty in every
+	// production runner, where each installation keeps its own.
+	wheels string
 	// meter measures what each repository's processes use (usage.go).
 	meter meter
 }
@@ -270,6 +273,16 @@ func New() *Runner {
 // is where an operator learns whether the deployment's kernel actually offers
 // what the mode claims.
 func (r *Runner) Sandbox() *sandbox.Confiner { return r.sandbox }
+
+// WheelsFrom has every environment this runner provisions from now on take its
+// packages from the uv cache at dir, with no request to an index. It is a test
+// binary's call, made before its first body starts, so that the suites that
+// install provider bodies run where there is no network.
+func (r *Runner) WheelsFrom(dir string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.wheels = dir
+}
 
 // ConfineBodyEgress holds every body this runner starts from now on to
 // prefixes: its connects reach those addresses and nothing else, whatever

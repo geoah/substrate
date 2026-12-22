@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/geoah/substrate/internal/vocabulary"
 )
@@ -123,8 +126,22 @@ func TestDiskUsageIsBoundedOnAHostileTree(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// os.RemoveAll holds a descriptor a level: take the levels out from
+		// the top instead.
+		t.Cleanup(func() {
+			top, next := filepath.Join(dir, "d"), filepath.Join(dir, "next")
+			for os.Rename(filepath.Join(top, "d"), next) == nil {
+				_ = os.Remove(top)
+				_ = os.Rename(next, top)
+			}
+		})
 		for range levels {
-			if err := at.Mkdir("d", 0o700); err != nil {
+			err := at.Mkdir("d", 0o700)
+			if errors.Is(err, unix.ENAMETOOLONG) && os.Getenv("CI") == "" {
+				_ = at.Close()
+				t.Skip("AppArmor confines this process, and refuses the tree itself")
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
 			next, err := at.OpenRoot("d")
@@ -135,15 +152,6 @@ func TestDiskUsageIsBoundedOnAHostileTree(t *testing.T) {
 			at = next
 		}
 		_ = at.Close()
-		// os.RemoveAll holds a descriptor a level: take the levels out from
-		// the top instead.
-		t.Cleanup(func() {
-			top, next := filepath.Join(dir, "d"), filepath.Join(dir, "next")
-			for os.Rename(filepath.Join(top, "d"), next) == nil {
-				_ = os.Remove(top)
-				_ = os.Rename(next, top)
-			}
-		})
 		// The levels past the depth bound are not opened.
 		walk := diskWalk{until: time.Now().Add(time.Minute)}
 		root, err := os.OpenRoot(dir)

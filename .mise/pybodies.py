@@ -2,6 +2,7 @@
 
     python3 .mise/pybodies.py lint [PATH...]   # `lint:python`
     python3 .mise/pybodies.py audit            # `audit:python`
+    python3 .mise/pybodies.py wheels DIR       # `test:wheels`
     python3 .mise/pybodies.py extract DIR
 
 The bodies are YAML literal scalars, so no linter and no audit reads them
@@ -9,6 +10,7 @@ where they live. This writes each one to a temporary tree and points the tool
 there. `lint` runs ruff over the PATHs (from the repository root) and over
 every body, and fails if either has a finding. `audit` resolves each PEP 723
 block with `uv export --script` and runs pip-audit over the resolved set.
+`wheels` fills the uv cache at DIR with what the blocks install.
 `extract` writes the tree to DIR and stops.
 
 A body is the `source: |` block of a document declaring `runtime: python`, or
@@ -270,18 +272,40 @@ def lint(paths):
     return max(status, r.returncode)
 
 
-def audit():
-    scripts = []
+def blocks():
+    """Every function body that carries a `# /// script` block, with it."""
+    found = []
     for b in collect():
         if not b.function:
             continue
         block = next((m.group(0) for m in PEP723.finditer(b.text) if m.group("type") == "script"), None)
         if block:
-            scripts.append((b, block))
-    if not scripts:
-        print("pybodies: no function body carries a `# /// script` block: nothing to audit, "
-              "which is more likely a reader that stopped matching", file=sys.stderr)
-        return 1
+            found.append((b, block))
+    if not found:
+        sys.exit("pybodies: no function body carries a `# /// script` block, "
+                 "which is more likely a reader that stopped matching")
+    return found
+
+
+def wheels(cache):
+    # As internal/runner/wheels.go installs a block, so that the same call
+    # finds all it needs in the cache with --offline.
+    distinct = sorted({block for _, block in blocks()})
+    with tempfile.TemporaryDirectory(prefix="pybodies-") as tmp:
+        for n, block in enumerate(distinct):
+            script = os.path.join(tmp, "script%d.py" % n)
+            with open(script, "w", encoding="utf-8") as f:
+                f.write(block + "\n")
+            env = dict(os.environ, UV_CACHE_DIR=cache, VIRTUAL_ENV=os.path.join(tmp, "venv%d" % n))
+            if run(["uv", "sync", "--quiet", "--active", "--no-build", "--no-config", "--no-managed-python",
+                    "--no-python-downloads", "--script", script], env=env).returncode != 0:
+                return 1
+    print("pybodies: %s holds what %d PEP 723 blocks install" % (cache, len(distinct)), file=sys.stderr)
+    return 0
+
+
+def audit():
+    scripts = blocks()
     failed = []
     with tempfile.TemporaryDirectory(prefix="pybodies-") as tmp:
         for n, (b, block) in enumerate(scripts):
@@ -318,6 +342,8 @@ def main(argv):
         return lint(argv[2:])
     if len(argv) == 2 and argv[1] == "audit":
         return audit()
+    if len(argv) == 3 and argv[1] == "wheels":
+        return wheels(argv[2])
     if len(argv) == 3 and argv[1] == "extract":
         bodies = collect()
         write(bodies, argv[2])

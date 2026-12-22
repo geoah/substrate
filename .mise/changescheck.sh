@@ -13,15 +13,16 @@
 # unless it matches a pattern known to be read by nothing a Go test runs,
 # because the two mistakes are not symmetric: a missed inert pattern costs one
 # needless test run, a missed relevant pattern is a red test that merged
-# green. kinds/ and samples/ are checked first because they are embedded into
-# the binary whole, so a README under them IS an input, and four files that
-# LOOK inert are read by a test across package lines: internal/build reads
-# the Dockerfile and .goreleaser.yaml, internal/substrate the console's
-# wire.golden.json, internal/vocabulary the console's record-schema.ts. The
-# inert list is held against
-#   grep -rn '"\.\./' --include='*_test.go' .
-# which names every path a test reads outside its own package; a new hit there
-# that an inert pattern matches goes on the relevant line first.
+# green. The folders of Go packages are checked first, because a package can
+# embed what lies in its folder, so a README under kinds/ IS an input, and so
+# are the files that LOOK inert and are read by a test across package lines:
+# six docs pages, the Dockerfile, .goreleaser.yaml, and what the console and
+# the server both hold (wire shapes, error codes, units, money). `lint:ci`
+# holds the inert list against what Go embeds and against every path that a
+# Go test names outside its own package.
+#
+# Two tests read every file, for words that the tree retired. `lint:words`
+# runs them in the lint job, which no path gates.
 #
 # A push (to main, the only branch the workflow watches) has no base to diff
 # against and is where the coverage profile comes from, so every job runs.
@@ -38,6 +39,34 @@
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
+
+# Inert: read by the lint, console and image jobs, which run regardless, and
+# by no Go test. Everything else is relevant, including .mise/ (the scripts
+# the test tasks call) and .mise.toml (the tasks themselves).
+inert() {
+  case "$1" in
+  cmd/* | internal/* | kinds/* | samples/* | .github/workflows/ci.yml) return 1 ;;
+  Dockerfile | .goreleaser.yaml) return 1 ;;
+  docs/agents.md | docs/api.md | docs/operations.md) return 1 ;;
+  docs/substratectl.md | docs/terms.md | docs/units.md) return 1 ;;
+  web/console/src/lib/api/*.golden.json | web/console/src/lib/record-schema.ts) return 1 ;;
+  web/console/src/lib/aggregate.rules.json | web/console/src/lib/unit-graph.shipped.json) return 1 ;;
+  web/console/src/lib/money.ts) return 1 ;;
+  docs/* | web/console/* | web/identity/* | .github/* | *.md) return 0 ;;
+  LICENSE | .gitignore | .gitattributes | .editorconfig | .dockerignore) return 0 ;;
+  .yamlfmt | .yamllint | .lychee.toml | .ruff.toml | .golangci.yml) return 0 ;;
+  compose.yaml) return 0 ;;
+  *) return 1 ;;
+  esac
+}
+
+# --inert prints those of the names on standard input that are.
+if [ "${1:-}" = --inert ]; then
+  while IFS= read -r path; do
+    if inert "$path"; then printf '%s\n' "$path"; fi
+  done
+  exit 0
+fi
 
 emit() {
   echo "ci:changes: go=$1 ($2)"
@@ -88,22 +117,6 @@ if [ -z "$base_commit" ]; then
     exit 0
   fi
 fi
-
-# Inert: read by the lint, console and image jobs, which run regardless, and
-# by no Go test. Everything else is relevant, including .mise/ (the scripts
-# the test tasks call) and .mise.toml (the tasks themselves).
-inert() {
-  case "$1" in
-  kinds/* | samples/* | .github/workflows/ci.yml) return 1 ;;
-  Dockerfile | .goreleaser.yaml) return 1 ;;
-  web/console/src/lib/api/wire.golden.json | web/console/src/lib/record-schema.ts) return 1 ;;
-  docs/* | web/console/* | web/identity/* | .github/* | *.md) return 0 ;;
-  LICENSE | .gitignore | .gitattributes | .editorconfig | .dockerignore) return 0 ;;
-  .yamlfmt | .yamllint | .lychee.toml | .ruff.toml | .golangci.yml) return 0 ;;
-  compose.yaml) return 0 ;;
-  *) return 1 ;;
-  esac
-}
 
 # The diff against the working tree, captured so a git failure (a base that
 # names no commit) is this script's failure and not a silently empty list.

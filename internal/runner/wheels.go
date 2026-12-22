@@ -52,21 +52,29 @@ func (r *Runner) provisionUV(ctx context.Context, repository, root, block, pytho
 	ctx, cancel := context.WithTimeout(ctx, max(timeout, uvProvisionTimeout))
 	defer cancel()
 	cache := filepath.Join(root, "cache")
-	if err := os.MkdirAll(cache, 0o700); err != nil {
-		return "", err
+	r.mu.Lock()
+	offline := r.wheels != ""
+	if offline {
+		cache = r.wheels
+	}
+	r.mu.Unlock()
+	for _, dir := range []string{root, cache} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return "", err
+		}
 	}
 	dir, err := os.MkdirTemp(root, "run-")
 	if err != nil {
 		return "", err
 	}
-	if err := r.syncWheels(ctx, repository, dir, cache, block, python); err != nil {
+	if err := r.syncWheels(ctx, repository, dir, cache, block, python, offline); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", err
 	}
 	return dir, nil
 }
 
-func (r *Runner) syncWheels(ctx context.Context, repository, dir, cache, block, python string) error {
+func (r *Runner) syncWheels(ctx context.Context, repository, dir, cache, block, python string, offline bool) error {
 	_, restricted := packageHosts()
 	if restricted {
 		if err := r.packageHostsUnenforceable(); err != nil {
@@ -91,6 +99,9 @@ func (r *Runner) syncWheels(ctx context.Context, repository, dir, cache, block, 
 		"--no-config", "--no-managed-python", "--no-python-downloads", "--script", "dependencies.py")
 	if cmd.Err != nil {
 		return fmt.Errorf("runner: uv is not on PATH: %w", cmd.Err)
+	}
+	if offline {
+		cmd.Args = append(cmd.Args, "--offline")
 	}
 	if !filepath.IsAbs(cmd.Path) {
 		return fmt.Errorf("runner: uv needs an absolute path")

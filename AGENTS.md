@@ -78,6 +78,7 @@ mise run fmt            # every formatter, in place: gofumpt/goimports, yamlfmt,
 mise run fmt:check      # the same, as a check — what CI runs
 mise run console:dev    # the console on :5173, proxying /api to :8080
 mise run console:render <url>  # a running substrate's console in headless Chrome: sign-in, register, four signed-in pages
+mise run ci:changed     # the required checks this change can fail, and no others: run it before pushing
 mise run ci             # every CI job, locally. The whole pipeline.
 ```
 

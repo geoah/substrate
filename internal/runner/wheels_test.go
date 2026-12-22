@@ -128,6 +128,34 @@ func TestUVNeverProbesAnInstalledEnvironment(t *testing.T) {
 	}
 }
 
+// A suite with a wheel cache of its own asks no index for anything.
+func TestWheelsFromUsesItsCacheAlone(t *testing.T) {
+	if !hasUV() {
+		t.Skip("uv not on PATH")
+	}
+	r := New()
+	requireConnectGate(t, r)
+	python, err := pythonInterpreter(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, wheels := filepath.Join(t.TempDir(), "installation"), filepath.Join(t.TempDir(), "wheels")
+	r.WheelsFrom(wheels)
+	if _, err := r.provisionUV(t.Context(), "", root, emptyScript, python, 0); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := os.ReadDir(wheels); err != nil || len(held) == 0 {
+		t.Fatalf("its cache holds %v, %v", held, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "cache")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the installation has a cache too: %v", err)
+	}
+	block := "# /// script\n# dependencies = ['six']\n# ///"
+	if _, err := r.provisionUV(t.Context(), "", root, block, python, 0); err == nil || !strings.Contains(err.Error(), "network was disabled") {
+		t.Fatalf("a package that the cache does not hold: %v", err)
+	}
+}
+
 func TestUVHonorsPythonRequirementAndCancellation(t *testing.T) {
 	if !hasUV() {
 		t.Skip("uv not on PATH")

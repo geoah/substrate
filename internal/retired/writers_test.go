@@ -1,4 +1,8 @@
-package vocabulary_test
+// Package retired holds words that the tree gave up. Its tests read every
+// file, the docs and the console's among them, so `lint:words` runs them for
+// every pull request. The other Go tests run for one that changes what they
+// read (.mise/changescheck.sh).
+package retired
 
 // The words `writer:` took before actor types (decision 0290) are gone from
 // the tree, and so is the class a writer was folded into. A decision record
@@ -61,7 +65,7 @@ func TestNoWriterWordFromBeforeActorTypesIsLeft(t *testing.T) {
 			}
 			return nil
 		}
-		if _, kept := oldWordKeepers[rel]; kept || rel == "CHANGELOG.md" || rel == "internal/vocabulary/writerwords_test.go" || !textFile(rel) {
+		if _, kept := oldWordKeepers[rel]; kept || rel == "CHANGELOG.md" || rel == "internal/retired/writers_test.go" || !textFile(rel) {
 			return nil
 		}
 		raw, err := os.ReadFile(path)
