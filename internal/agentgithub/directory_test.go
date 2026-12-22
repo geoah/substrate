@@ -692,6 +692,44 @@ func TestChecksDetailedMultiCommitAndReviews(t *testing.T) {
 	}
 }
 
+func TestChecksDetailedReportsMergedPullWhenBranchDeleted(t *testing.T) {
+	for _, merged := range []bool{true, false} {
+		c, a := setup(t)
+		baseSHA := strings.Repeat("1", 40)
+		taskID := "0f1e2d3c4b5a69780f1e2d3c4b5a6978"
+		branch := "substrate/" + taskID
+		head := strings.Repeat("7", 40)
+
+		a.fault = func(_ *http.Request, key string) (int, any) {
+			switch key {
+			case "GET /git/ref/heads/" + branch:
+				return 404, map[string]string{"message": "Not Found"}
+			case "GET /pulls":
+				p := a.pull("closed")
+				p.Merged = merged
+				p.Base.SHA = baseSHA
+				p.Head.Ref = branch
+				p.Head.SHA = head
+				return 200, []pull{p}
+			}
+			return -1, nil
+		}
+
+		raw, err := c.ChecksDetailed(t.Context(), taskID, baseSHA, true)
+		if err != nil {
+			t.Fatalf("merged=%v: ChecksDetailed: %v", merged, err)
+		}
+		res := raw.(map[string]any)
+		pr := res["pullRequest"].(PullRequest)
+		if pr.State != "closed" || pr.Merged != merged || pr.Number != 23 {
+			t.Fatalf("merged=%v: unexpected PR: %+v", merged, pr)
+		}
+		if res["branchDeleted"] != true {
+			t.Fatalf("expected branchDeleted: %+v", res)
+		}
+	}
+}
+
 func TestChecksDetailedDecodesWatchMetadata(t *testing.T) {
 	c, a := setup(t)
 	baseSHA := strings.Repeat("1", 40)
