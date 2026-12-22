@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"net/url"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/geoah/substrate/internal/agentgithub"
@@ -306,14 +308,34 @@ func (s *workspaceStore) fetchMirrorLocked(ctx context.Context) error {
 	defer cancel()
 	refspec := "+refs/heads/" + s.config.Base + ":refs/remotes/origin/" + s.config.Base
 	cmd := gitCmd(fctx, env, "--git-dir="+cfg.Mirror, "fetch", "--prune", "--no-tags", "--", remote, refspec)
+	// Git loads in processes of its own, which outlive the one that is stopped.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	var stderr capture
 	stderr.limit = 4 << 10
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		slog.Warn("cannot fetch the base branch", "repository", s.config.Repository, "error", err, "stderr", strings.ToValidUTF8(string(stderr.bytes), "?"))
+		cfg.dropPartialPacks()
 		return errors.New("cannot fetch base branch from remote")
 	}
 	s.guests.wake()
 	return nil
+}
+
+// dropPartialPacks removes what a failed fetch had loaded. Git never goes on
+// from it and keeps it for weeks, up to the size of the repository each time.
+func (c *worktreeConfig) dropPartialPacks() {
+	dir := filepath.Join(c.Mirror, "objects", "pack")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "tmp_") {
+			_ = os.Remove(filepath.Join(dir, entry.Name())) //nolint:gosec // G703: a name from the mirror's own listing.
+		}
+	}
 }
 
 func (s *workspaceStore) resolveMirrorBaseSHA(ctx context.Context) (string, error) {
