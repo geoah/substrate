@@ -1,0 +1,53 @@
+{
+  "parked": {
+    "on-hook": [],
+    "on-mirror": [],
+    "on-page": []
+  },
+  "statuses": [
+    {
+      "callable": "~/auto/hook",
+      "enabled": true,
+      "head": 654,
+      "health": "ok",
+      "id": "on-hook",
+      "inFlight": 0,
+      "kind": "webhook",
+      "lastOkAt": "2026-12-22T10:28:16.501606Z",
+      "parked": 0,
+      "pending": 0,
+      "webhookPath": "/webhooks/rnd-3gf0nwap3x7dc45c3basgwajdr/on-hook"
+    },
+    {
+      "callable": "~/auto/mirror",
+      "cursor": 615,
+      "enabled": false,
+      "head": 654,
+      "health": "ok",
+      "id": "on-mirror",
+      "inFlight": 0,
+      "kind": "record",
+      "lag": 39,
+      "lastDeliveredAt": "2026-12-22T10:28:16.049321Z",
+      "lastOkAt": "2026-12-22T10:28:16.03024Z",
+      "lastPassAt": "2026-12-22T10:28:16.01845Z",
+      "parked": 0,
+      "pending": 0
+    },
+    {
+      "callable": "~/auto/page",
+      "cursor": 654,
+      "enabled": true,
+      "head": 654,
+      "health": "ok",
+      "id": "on-page",
+      "inFlight": 0,
+      "kind": "record",
+      "lastDeliveredAt": "2026-12-22T10:28:16.486131Z",
+      "lastOkAt": "2026-12-22T10:28:16.4734Z",
+      "lastPassAt": "2026-12-22T10:33:22.03346Z",
+      "parked": 0,
+      "pending": 0
+    }
+  ]
+}
