@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.143.0](https://github.com/geoah/substrate/compare/v0.142.0...v0.143.0) (2026-12-22)
+
+
+### Added
+
+* **agents:** let an agent open the sandbox a request needs ([#1765](https://github.com/geoah/substrate/issues/1765)) ([47ff2e5](https://github.com/geoah/substrate/commit/47ff2e54351fb7200df09140edde838002a2cf30))
+* **beeper:** report whether a sent message was delivered ([#1760](https://github.com/geoah/substrate/issues/1760)) ([efef8e0](https://github.com/geoah/substrate/commit/efef8e03335ce67767f4286b9bff3850b963c9cb))
+* **sandbox:** open a draft from a goal and keep it for days ([#1762](https://github.com/geoah/substrate/issues/1762)) ([b2cd011](https://github.com/geoah/substrate/commit/b2cd01140d3c003ea48155aad52782f2639c9e15))
+* **today:** the app is Mneme, on warm paper with serif titles ([#1764](https://github.com/geoah/substrate/issues/1764)) ([43e0264](https://github.com/geoah/substrate/commit/43e026422889a1f48cd0fdcf292b9933ad44c8ea))
+
+
+### Fixed
+
+* **agents:** report a merged pull request after its branch is deleted ([#1758](https://github.com/geoah/substrate/issues/1758)) ([5312e48](https://github.com/geoah/substrate/commit/5312e480f1095752caf460d683d439656794607c))
+
 ## [0.142.0](https://github.com/geoah/substrate/compare/v0.141.0...v0.142.0) (2026-12-21)
 
 
