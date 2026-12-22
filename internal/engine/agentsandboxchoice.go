@@ -136,34 +136,67 @@ func (l *agentLoop) sandboxesInUse(ctx context.Context, thread string) ([]string
 	if err != nil {
 		return nil, err
 	}
-	rows, err := l.ds.db.QueryContext(ctx, `
-		SELECT `+referencePathSQL("w.props", "environment")+` FROM records w
-		JOIN records t ON t.kind = `+b.arg(vocabulary.KindLLMTask)+` AND t.deleted_at IS NULL
-			AND `+referencePathSQL("t.props", "workspace")+` = w.kind || '/' || w.id
-			AND t.props->>'operation' = 'workspace_open' AND t.props->>'phase' <> 'closed'
-			AND coalesce((t.props->>'expiresAt')::timestamptz > `+b.arg(nowUTC())+`, true)
+	places, err := l.ds.pathPairs(ctx, `
+		SELECT w.kind || '/' || w.id, `+referencePathSQL("w.props", "environment")+` FROM records w
 		WHERE w.kind = `+b.arg(vocabulary.KindLLMWorkspace)+` AND w.deleted_at IS NULL AND `+workspaces+`
-		UNION
-		SELECT `+referencePathSQL("(a.props->'mcp')", "server")+` FROM records a
+		UNION ALL
+		SELECT a.kind || '/' || a.id, `+referencePathSQL("(a.props->'mcp')", "server")+` FROM records a
 		WHERE a.kind = `+b.arg(vocabulary.KindLLMApproval)+` AND a.deleted_at IS NULL AND `+approvals+`
 			AND a.props->'mcp'->>'sandbox' = 'true'
-			AND a.states->>'`+propApprovalState+`' = ANY(`+b.textArray([]string{approvalPending, approvalApproved, approvalRunning})+`)
-		ORDER BY 1`, b.args...)
+			AND a.states->>'`+propApprovalState+`' = ANY(`+b.textArray([]string{approvalPending, approvalApproved, approvalRunning})+`)`, b.args)
+	if err != nil {
+		return nil, err
+	}
+	var drafts []string
+	for path := range places {
+		if kind, _, _ := vocabulary.SplitRecordPath(path); kind == vocabulary.KindLLMWorkspace {
+			drafts = append(drafts, path)
+		}
+	}
+	// A workspace outlives its drafts, so most conversations stop here.
+	if len(drafts) > 0 {
+		b = &builder{}
+		open, err := l.ds.pathPairs(ctx, `
+			SELECT DISTINCT `+referencePathSQL("t.props", "workspace")+`, '' FROM records t
+			WHERE t.kind = `+b.arg(vocabulary.KindLLMTask)+` AND t.deleted_at IS NULL
+				AND `+referencePathSQL("t.props", "workspace")+` = ANY(`+b.textArray(drafts)+`)
+				AND t.props->>'operation' = 'workspace_open' AND t.props->>'phase' <> 'closed'
+				AND coalesce((t.props->>'expiresAt')::timestamptz > `+b.arg(nowUTC())+`, true)`, b.args)
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range drafts {
+			if _, held := open[path]; !held {
+				delete(places, path)
+			}
+		}
+	}
+	var ids []string
+	for _, path := range places {
+		if _, id, ok := vocabulary.SplitRecordPath(path); ok && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids, nil
+}
+
+// pathPairs reads a query's rows of two record paths, the first one unique.
+func (ds *dataset) pathPairs(ctx context.Context, query string, args []any) (map[string]string, error) {
+	rows, err := ds.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var ids []string
+	pairs := make(map[string]string)
 	for rows.Next() {
-		var path sql.NullString
-		if err := rows.Scan(&path); err != nil {
+		var from, to sql.NullString
+		if err := rows.Scan(&from, &to); err != nil {
 			return nil, err
 		}
-		if _, id, ok := vocabulary.SplitRecordPath(path.String); ok && !slices.Contains(ids, id) {
-			ids = append(ids, id)
-		}
+		pairs[from.String] = to.String
 	}
-	return ids, rows.Err()
+	return pairs, rows.Err()
 }
 
 // keepsAnotherSandbox reports whether binding the conversation to id would
