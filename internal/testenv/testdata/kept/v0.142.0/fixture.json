@@ -1,0 +1,8 @@
+{
+  "tag": "v0.142.0",
+  "repository": "kept.example.com",
+  "password": "kept-directory-fixture-password",
+  "token": "substrate_tok_128142963c8be8d68f36e5f3893d0f6a66697142",
+  "credentialKey": "/uV8VLDQNbiDzxpmiHffCmIavSjhQxr9SXODrBrmNs0=",
+  "note": "test material, made for this fixture by .mise/keptdir.sh; it opens nothing else"
+}

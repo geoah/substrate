@@ -44,6 +44,18 @@ var keptSecrets = map[string]map[string]map[string]string{
 			"accessToken":  "23049d74665822ab428d2f41df4e91c2d724deacac2ed26b7e70943370fc0518",
 		},
 	},
+	"v0.142.0": {
+		"~/creds/oauthclient/00000000000000000000000015": {
+			"clientSecret": "2f6b56d1ecd4d5a37aa858be17d839d3fdcbae487c3eed19f1ccff40fddb3335",
+			"accessToken":  "23049d74665822ab428d2f41df4e91c2d724deacac2ed26b7e70943370fc0518",
+		},
+	},
+	"v0.143.1": {
+		"~/creds/oauthclient/00000000000000000000000015": {
+			"clientSecret": "2f6b56d1ecd4d5a37aa858be17d839d3fdcbae487c3eed19f1ccff40fddb3335",
+			"accessToken":  "23049d74665822ab428d2f41df4e91c2d724deacac2ed26b7e70943370fc0518",
+		},
+	},
 }
 
 // Every kept directory's secrets, imported under the current code, open to
