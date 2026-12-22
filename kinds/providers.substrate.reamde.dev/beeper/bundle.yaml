@@ -4171,8 +4171,8 @@ data:
     the chat is bridged to, optionally as a reply to one message in it. Waits
     up to about 20 seconds for the network and returns whether the message
     was delivered, sent, still pending or failed. A pending message may still
-    arrive: do not send it again. If this call times out, the message may have
-    gone out: check the chat first.
+    arrive: do not send it again. If this call times out, the message may
+    have gone out: check the chat first.
   runtime: python
   # The POST may take 20 s and the read-back another 20 s after it.
   timeout: PT60S
