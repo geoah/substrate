@@ -52,7 +52,9 @@ An agent selects from the environments its grants allow.
    `workspace_open`, `workspace_status` and `workspace_close`. Choose the
    tools for reading, editing, checking, publishing and following CI separately.
    A GitHub account alone grants no agent access.
-6. Choose the environment when starting a chat. For example, two environments
+6. Ask the agent for the work. It opens the granted environment whose
+   repository fits the request, and the chat keeps it. To decide yourself,
+   choose the environment when starting the chat. For example, two environments
    can use the same Go provider with different repositories. The first
    checkout opens a private workspace at the current base commit. A second
    chat or delegated helper gets its own workspace. Each command on a worktree worker gets
@@ -154,8 +156,10 @@ reserves a place for a future host daemon and must remain disabled.
 
 For `run_script`, `workspace_open`, `workspace_check` and `workspace_exec`, you can also
 select **Allow in Auto**. That gives a standing approval for the operation
-only in chats where you choose **Auto**. Review the worker's isolation and
-data access before enabling it. An explicit required review on the server
+only in chats set to **Auto**, in the chat or as the
+[review the agent's new chats start with](agents.md#tool-review). Review the
+worker's isolation and data access before enabling it. An explicit required
+review on the server
 still wins. Publishing, discarding a draft, starting a desktop and acting
 on it still require individual review.
 
@@ -817,11 +821,14 @@ console to stop using it and revoke it at GitHub to invalidate it.
 
 ### Plan, delegate and review
 
-Choose an environment in chat to bind the conversation to its repository,
-branch, directory and connection. Choose **No sandbox** for work that only
-needs records. When the owner sets `allowedModels` on `llm/environment`,
-use exact entries such as `openai:gpt-5`. A restricted environment requires
-an explicit selection. The server checks every model call, including
+A conversation works in one environment. You choose it when the chat
+starts, or the agent opens the one a request needs. Either way the
+conversation is bound to its repository, branch, directory and connection.
+Choose **No sandbox** for work that only needs records. When the owner sets
+`allowedModels` on `llm/environment`, use exact entries such as
+`openai:gpt-5`. A restricted environment is available only to a
+conversation bound to it, and the agent can open it only while it runs on
+an allowed model. The server checks every model call, including
 helpers. A changed destination or model policy requires a new conversation.
 Removing a grant takes effect on the next tool call.
 

@@ -20,7 +20,9 @@ import (
 // prompt's prefix is the same bytes across messages and the provider's cache
 // holds. A compaction clears it, and a changed declaration replaces it. The
 // owner's instructions to the agent (agentinstructions.go) are read at the
-// same moment and stored in the same block, ahead of the pinned records.
+// same moment and stored in the same block, ahead of the pinned records, and
+// what the conversation's sandbox is comes after them. An agent that opens a
+// sandbox during the conversation replaces the block (agentsandboxchoice.go).
 
 const (
 	propThreadPinned = "pinnedContext"
@@ -68,9 +70,16 @@ func pinnedProps(ag *vocabulary.Agent, instructions bool, captured, block string
 }
 
 // snapshots reports whether this run keeps a snapshot at all: an agent that
-// pins records, or one that reads the owner's instructions.
+// pins records, one that reads the owner's instructions, or a conversation
+// with a sandbox.
 func (l *agentLoop) snapshots() bool {
-	return len(l.ag.Context.Pinned) > 0 || l.takesInstructions()
+	return len(l.ag.Context.Pinned) > 0 || l.takesInstructions() || l.pinsSandbox()
+}
+
+// pinsSandbox leaves out a sub-agent, whose caller's sandbox rides the
+// message it was given.
+func (l *agentLoop) pinsSandbox() bool {
+	return l.in.parent == "" && l.in.environment != "" && l.in.environment != noSandbox
 }
 
 // pinnedAnswer is the scope the agent's pinned reads run under, as it reads
@@ -251,6 +260,11 @@ func (l *agentLoop) openPinned(ctx context.Context) any {
 		block, read, ok := l.ds.takePinned(ctx, l.ag)
 		complete = complete && ok
 		answer = read
+		parts = append(parts, block)
+	}
+	if l.pinsSandbox() {
+		block := l.ds.sessionEnvironmentBlock(ctx, l.in.environment)
+		complete = complete && block != ""
 		parts = append(parts, block)
 	}
 	if hook := l.ds.afterPinnedRead; hook != nil {

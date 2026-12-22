@@ -345,9 +345,6 @@ func (ds *dataset) chatTurnContext(ctx context.Context, ag *vocabulary.Agent, in
 	tc := renderTurnContext(at, loc, about)
 	tc.effort = in.Effort
 	tc.autonomy = in.Autonomy
-	if in.Thread == "" && in.Environment != "" {
-		tc = tc.appendXML(ds.sessionEnvironmentBlock(ctx, in.Environment))
-	}
 	if in.HandoffFrom != "" {
 		handoff, err := ds.handoffContextBlock(ctx, in.HandoffFrom)
 		if err != nil {

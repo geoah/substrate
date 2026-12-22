@@ -1183,6 +1183,12 @@ allowance the console shows is in US dollars and written `US$`: agent spend
 is counted in USD whatever a vendor bills in
 ([decision 0316](decisions/0316-agent-spend-is-counted-in-us-dollars.md)).
 
+**Tool review** sets what a new chat with the agent asks before it runs
+([tool review](agents.md#tool-review)): **Default**, **Ask every time**,
+**Ask before writes** or **Auto**. It is written on the same
+`llm/agentoverride`. A chat's composer shows it and can change it for that
+chat.
+
 The [`llm/provider`](agents.md#providers) rows are the **AI models** on
 [Providers](#providers): an agent names one by id, its panel says which and
 links to its card, and an agent whose model has no key that resolves (its

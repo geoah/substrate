@@ -590,9 +590,9 @@ and refresh the tools. Changing a label or policy keeps the credentials.
 
 The engine filters the cached discoveries before building the model's tool
 list. At most 32 eligible remote tools go straight to the model. Above 32,
-the model starts with a local `search_mcp_tools` tool. If the owner chose
-a sandbox for the conversation, its granted tools start loaded within the
-same 32-tool limit. Other workers remain outside the selection. For example,
+the model starts with a local `search_mcp_tools` tool. If the conversation
+has a sandbox, its granted tools start loaded within the same 32-tool
+limit. Other workers remain outside the selection. For example,
 `{"query":"github search"}` looks for both words across the name, server
 and description. A query of `*` browses the catalog. Pass `nextOffset` as
 `offset` with the same query to continue. A page loads up to eight typed
@@ -733,9 +733,17 @@ explicit `agents:` scope can relay decisions on ordinary calls in matching
 chats. Only a person can decide sandbox calls, change review settings or
 issue grants.
 
+Set `autonomy` on the agent's `llm/agentoverride` to `ask`, `read` or
+`auto` to start its new chats with that choice (**Tool review** on the
+agent's page). It covers voice chats too. A first message that names a
+choice wins, and a chat already started keeps its own. Only a person can
+set it. A chat an app opens never starts with `auto`, which is the
+person's standing consent.
+
 Navigating the tool catalog, reading evidence already returned to the
-run, asking a question, waiting and stopping a desktop remain available
-without additional chat prompts.
+run, asking a question, waiting, stopping a desktop and
+[choosing a sandbox](#session-options) remain available without additional
+chat prompts.
 A voice shortcut that needs review directs the agent through the full
 chat loop or asks the person to continue in chat. Mandatory review
 still applies. Increasing [effort](#chat-effort) changes
@@ -2255,7 +2263,8 @@ To prefer a model for one agent on `runsOn` in your repository, apply an
 choice takes priority. If the preferred model is unavailable at selection
 time, the agent tries its declared list. Clear only `model` to restore the
 shipped order. Threads opened on the preference keep that model even after
-you change or remove the preference.
+you change or remove the preference. The same record's `autonomy` sets the
+[tool review](#tool-review) its new chats start with.
 
 ```yaml
 kind: substrate.reamde.dev/llm/agentoverride
@@ -2577,7 +2586,21 @@ between idle turns. In the console, open threads can also trigger **Continue
 with agent** to hand context off into a new session.
 
 Starting at `agents` revision 16, `environment: "@none"` excludes sandbox
-tools for the entire chat. Omission keeps all granted sandboxes available.
+tools for the entire chat. From revision 18, omission leaves the sandbox
+to the agent. It holds the tools of granted sandboxes that need no
+selection, and a `choose_sandbox` tool that lists each environment it may
+open, up to 16: the repository, base, editable directory and whether it can
+open pull requests there. One call binds the thread as naming the
+`environment` would, for its lifetime and under the same model, destination
+and grant checks
+([0345](decisions/0345-an-agent-opens-the-sandbox-a-request-needs.md)). The
+tools and the owner's instructions for that environment reach the model on
+its next turn. While the chat has an open draft or a call waiting for
+approval in one environment, it can open no other. Only a turn a person
+started has the tool. A turn an app started for them, a trigger, a
+sub-agent and a chat that only plans do not. Choosing runs nothing, so it
+asks for no review even under **Ask every time**. Each call in the sandbox
+keeps the review it has.
 The console offers these choices in **Advanced → Environment**. The same
 selection applies when starting in Voice. Returning to Chat keeps the thread.
 The account allowlist remains available through the API. It limits the

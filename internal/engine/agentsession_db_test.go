@@ -244,12 +244,15 @@ func TestSessionModelAndReasoningEffortOverride(t *testing.T) {
 	}
 }
 
-func TestSessionEnvironmentScoping(t *testing.T) {
-	fake := newFakeLLM(t)
+const envPkg = "sesstest.example.dev/env"
+
+// setupSessionSandboxes registers four sandboxes and an agent with a helper:
+// both agents hold a grant on env-a and env-b, nobody holds one on
+// env-ungranted, and env-paused is switched off. env-a has a scoped skill.
+func setupSessionSandboxes(t *testing.T, fake *fakeLLM) *dataset {
+	t.Helper()
 	ds := setupSessionBase(t, fake)
 	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
-
-	const envPkg = "sesstest.example.dev/env"
 	workerTool := func(tag string) mcp.Tool {
 		return mcp.Tool{
 			Name:  "workspace_status",
@@ -365,6 +368,14 @@ func TestSessionEnvironmentScoping(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
+	return ds
+}
+
+func TestSessionEnvironmentScoping(t *testing.T) {
+	fake := newFakeLLM(t)
+	ds := setupSessionSandboxes(t, fake)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+
 	// Disabled and ungranted environments are refused.
 	for _, badEnv := range []string{"env-ungranted", "env-paused"} {
 		if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, envPkg+"/lead", substrate.ChatInput{

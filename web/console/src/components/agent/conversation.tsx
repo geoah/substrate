@@ -123,6 +123,7 @@ import {
   CHAT_AUTONOMY_REVISION,
   CHAT_EFFORT_REVISION,
   CHAT_SESSION_CONFIG_REVISION,
+  AGENT_SANDBOX_REVISION,
   DESKTOP_STOP_REVISION,
   continueThread,
   environmentsQueryOptions,
@@ -130,6 +131,7 @@ import {
   fetchEarlierThreadMessages,
   grantsQueryOptions,
   agentOverrideQueryOptions,
+  heldAgentOverride,
   llmModelsQueryOptions,
   MESSAGE_DURING_RUN_REVISION,
   newMessageId,
@@ -784,9 +786,12 @@ export function Conversation({
     enabled: canConfigureSession,
   })
   const canDisableSandbox = hasFeature(discovery.data, "agents", 16)
+  const agentChoosesSandbox = hasFeature(
+    discovery.data,
+    "agents",
+    AGENT_SANDBOX_REVISION
+  )
   const [reviewChange, setReviewChange] = useState<ChatRequest["autonomy"]>()
-  const review =
-    reviewChange ?? reviewOption(threadRecord?.properties.autonomy).value
   const [effort, setEffort] = useState<ChatRequest["effort"]>()
   const [sessionModel, setSessionModel] = useState<string>()
   const [sessionReasoningChange, setSessionReasoningChange] = useState<string>()
@@ -835,6 +840,20 @@ export function Conversation({
     ...agentOverrideQueryOptions(),
     enabled: canConfigureSession,
   })
+  // A new chat shows the review its agent starts with, which the server
+  // applies to a first message that names none. Until that is read, or when it
+  // cannot be, the chat names none itself.
+  const startingReviewKnown = agentOverrides.isSuccess || !agentChoosesSandbox
+  const review =
+    reviewChange ??
+    (current || startingReviewKnown
+      ? reviewOption(
+          (current
+            ? threadRecord
+            : heldAgentOverride(agentOverrides.data ?? [], agentId)
+          )?.properties.autonomy
+        ).value
+      : undefined)
   const sessionRunCtx = useMemo(
     () => ({
       models: modelsQuery.data?.records,
@@ -2346,6 +2365,7 @@ export function Conversation({
         !current && canConfigureSession ? setSessionEnvironment : undefined
       }
       canDisableSandbox={canDisableSandbox}
+      agentChoosesSandbox={agentChoosesSandbox}
       onStop={streaming ? stop : undefined}
       stopping={stopping}
       agentId={agentId}

@@ -1433,6 +1433,13 @@ func (ds *dataset) resolveOrCreateVoiceThread(ctx context.Context, actor substra
 	if substrate.IsPerson(actor) || (substrate.IsAppActor(actor) && substrate.PrincipalFrom(ctx) != "") {
 		newProps["voiceDate"] = voiceDate
 	}
+	review, err := ds.startingReview(ctx, ag.Identity(), !substrate.IsAppActor(actor) && ds.personalControl(ctx, ds.db, actor))
+	if err != nil {
+		return "", false, err
+	}
+	if review != "" {
+		newProps["autonomy"] = review
+	}
 	pinEnvironment(newProps, req.Environment)
 	if pin != "" {
 		newProps["defaultModelRecord"] = pin
