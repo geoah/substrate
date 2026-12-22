@@ -111,8 +111,10 @@ func TestStoredHoursReadAThreadsCost(t *testing.T) {
 		usd                    float64
 		want                   hourlySpend
 	}{
-		{"the stored hours", `[{"hour":"2026-12-21T09:00:00Z","costUSD":1.5},{"hour":"2026-12-21T11:00:00Z","costUSD":2}]`, "2026-12-21T11:10:00Z", 9,
-			spentAt(map[time.Time]float64{atHour(9, 0): 1.5, atHour(11, 0): 2})},
+		{
+			"the stored hours", `[{"hour":"2026-12-21T09:00:00Z","costUSD":1.5},{"hour":"2026-12-21T11:00:00Z","costUSD":2}]`, "2026-12-21T11:10:00Z", 9,
+			spentAt(map[time.Time]float64{atHour(9, 0): 1.5, atHour(11, 0): 2}),
+		},
 		{"every hour gone", `[]`, "2026-12-21T11:10:00Z", 9, hourlySpend{}},
 		{"none stored", `null`, "2026-12-21T11:10:00.123Z", 9, spentAt(map[time.Time]float64{atHour(11, 0): 9})},
 		{"none stored and no cost", `null`, "2026-12-21T11:10:00Z", 0, hourlySpend{}},
@@ -137,20 +139,46 @@ func TestSpendLedgerAddsWhatTheSnapshotDoesNotHold(t *testing.T) {
 		snapshot map[string]float64
 		want     hourlySpend
 	}{
-		{"a run going on a new thread", spendRun{charge: 2},
-			nil, spentAt(map[time.Time]float64{now: 2})},
-		{"a run going on a thread the snapshot holds", spendRun{charge: 2},
-			map[string]float64{"t": 5}, spentAt(map[time.Time]float64{now: 2})},
-		{"a committed run the snapshot holds", spendRun{charge: 2, state: spendCommitted, total: 7, at: now},
-			map[string]float64{"t": 7}, hourlySpend{}},
-		{"a committed run on a thread that cost more since", spendRun{charge: 2, state: spendCommitted, total: 7, at: now},
-			map[string]float64{"t": 7.5}, hourlySpend{}},
-		{"a committed run the snapshot was read before", spendRun{charge: 2, state: spendCommitted, total: 7, at: atHour(11, 59)},
-			map[string]float64{"t": 5}, spentAt(map[time.Time]float64{atHour(11, 0): 2})},
-		{"a committed run on a thread the snapshot lacks", spendRun{charge: 2, state: spendCommitted, total: 7, at: now},
-			nil, spentAt(map[time.Time]float64{now: 2})},
-		{"a lost run", spendRun{charge: 2, state: spendLost, at: atHour(3, 0)},
-			map[string]float64{"t": 9}, spentAt(map[time.Time]float64{atHour(3, 0): 2})},
+		{
+			"a run going on a new thread",
+			spendRun{charge: 2},
+			nil, spentAt(map[time.Time]float64{now: 2}),
+		},
+		{
+			"a run going on a thread the snapshot holds",
+			spendRun{charge: 2},
+			map[string]float64{"t": 5},
+			spentAt(map[time.Time]float64{now: 2}),
+		},
+		{
+			"a committed run the snapshot holds",
+			spendRun{charge: 2, state: spendCommitted, total: 7, at: now},
+			map[string]float64{"t": 7},
+			hourlySpend{},
+		},
+		{
+			"a committed run on a thread that cost more since",
+			spendRun{charge: 2, state: spendCommitted, total: 7, at: now},
+			map[string]float64{"t": 7.5},
+			hourlySpend{},
+		},
+		{
+			"a committed run the snapshot was read before",
+			spendRun{charge: 2, state: spendCommitted, total: 7, at: atHour(11, 59)},
+			map[string]float64{"t": 5},
+			spentAt(map[time.Time]float64{atHour(11, 0): 2}),
+		},
+		{
+			"a committed run on a thread the snapshot lacks",
+			spendRun{charge: 2, state: spendCommitted, total: 7, at: now},
+			nil, spentAt(map[time.Time]float64{now: 2}),
+		},
+		{
+			"a lost run",
+			spendRun{charge: 2, state: spendLost, at: atHour(3, 0)},
+			map[string]float64{"t": 9},
+			spentAt(map[time.Time]float64{atHour(3, 0): 2}),
+		},
 	} {
 		run := tc.run
 		run.agent, run.thread = agent, "t"

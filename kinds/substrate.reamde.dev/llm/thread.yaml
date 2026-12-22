@@ -288,18 +288,19 @@ data:
     paused:
       type: object
       writer: system
-      description: the limit the thread's next run waits at; absent on a
-        thread no limit holds
+      description: the limit the thread's next run waits at; absent on a thread
+        no limit holds
       fields:
         limitKind:
           type: string
           required: true
           fts: false
-          description: which limit holds the run, as a refused message names it
+          description: which limit holds the run, as a refused message names
+            it
         retryAt:
           type: datetime
-          description: when the limit lets a run start again if nothing more is
-            spent; absent where it lasts until somebody changes it
+          description: when the limit lets a run start again if nothing more
+            is spent; absent where it lasts until somebody changes it
         reason:
           type: string
           required: true
