@@ -6,12 +6,15 @@ import SubstrateScreens
 /// on the thread whose next run it holds: which limit it is, and when it
 /// lets a run start.
 struct SpendLimit: Codable, Hashable, Sendable {
-    /// The limits a person sets, which raising ends.
+    /// The limits a person sets, and ends by changing them.
     enum Cap: String, CaseIterable, Sendable {
         /// Over the runs one agent starts.
         case agent = "agent_cap"
         /// Over every agent's runs.
         case repository = "repository_cap"
+        /// The one over every agent's runs, where the setting holds no
+        /// amount: it holds them all until somebody corrects it.
+        case unreadable = "cap_unreadable"
     }
 
     /// The limits of what the operator pays for, each for a UTC day.
@@ -40,6 +43,7 @@ struct SpendLimit: Codable, Hashable, Sendable {
     /// limit that is no cap.
     func refused(_ agent: String, clock: Clock?) -> (sentence: String, note: String)? {
         guard let cap else { return nil }
+        guard cap != .unreadable else { return (Self.holds(cap, agent), "Your agents can run again once you correct it.") }
         let they = cap == .agent ? "It" : "They"
         let note =
             if let retryAt, let clock, retryAt <= clock.now {
@@ -49,7 +53,7 @@ struct SpendLimit: Codable, Hashable, Sendable {
             } else {
                 "\(they) can run again once you raise the cap."
             }
-        return (Self.reached(cap, agent), note)
+        return (Self.holds(cap, agent), note)
     }
 
     /// Why a chat waits at the limit, and when it goes on by itself. The
@@ -59,8 +63,8 @@ struct SpendLimit: Codable, Hashable, Sendable {
         if let retryAt, retryAt <= clock.now { return soon }
         let at = retryAt.map { "around \(clock.words($0))" }
         if let cap {
-            let raised = "a few minutes after you raise the cap"
-            return "\(Self.reached(cap, agent)) \(agent) goes on by itself \(at.map { "\($0), or \(raised)" } ?? raised)."
+            let changed = "a few minutes after you \(cap == .unreadable ? "correct it" : "raise the cap")"
+            return "\(Self.holds(cap, agent)) \(agent) goes on by itself \(at.map { "\($0), or \(changed)" } ?? changed)."
         }
         switch kind {
         case "concurrent":
@@ -74,10 +78,11 @@ struct SpendLimit: Codable, Hashable, Sendable {
         }
     }
 
-    private static func reached(_ cap: Cap, _ agent: String) -> String {
+    private static func holds(_ cap: Cap, _ agent: String) -> String {
         switch cap {
         case .agent: "\(agent) has reached its daily spend cap."
         case .repository: "Your agents have reached the daily spend cap."
+        case .unreadable: "The daily spend cap can't be read."
         }
     }
 

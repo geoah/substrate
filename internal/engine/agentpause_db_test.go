@@ -7,11 +7,14 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/geoah/substrate/internal/llm"
 	"github.com/geoah/substrate/internal/operatordefaults"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
@@ -22,6 +25,8 @@ type pausable struct {
 	ds    *dataset
 	fake  *fakeLLM
 	clock *testClock
+	// person is the context of a request of the person's.
+	person context.Context
 	// agent and model are the agent whose threads pause, and what it calls.
 	agent, model string
 	thread       string
@@ -32,9 +37,45 @@ type pausable struct {
 func openPausable(t *testing.T) *pausable {
 	t.Helper()
 	ds, fake := openPlannerDataset(t, map[string]any{"maxTurns": 3})
-	p := &pausable{ds: ds, fake: fake, clock: &testClock{now: time.Now()}, agent: planner, model: "cbuyer"}
+	p := &pausable{ds: ds, fake: fake, clock: &testClock{now: time.Now()}, person: context.Background(), agent: planner, model: "cbuyer"}
 	ds.spend.now = p.clock.Now
 	return p
+}
+
+// pausable is r's scribe, whose chats Ada starts.
+func (r *runsRepository) pausable() *pausable {
+	p := &pausable{ds: r.ds, fake: r.fake, clock: &testClock{now: time.Now()}, person: r.adaCtx(), agent: r.pkg + "/scribe", model: "scribe"}
+	r.ds.spend.now = p.clock.Now
+	return p
+}
+
+// begins starts a turn of the chat that gives that reply once it is released.
+func (p *pausable) begins(t *testing.T, reply string) (turn *chatRun, release func()) {
+	t.Helper()
+	held, release := heldTurn(t)
+	next := fakeTurn{content: reply, arrived: make(chan struct{}), release: held}
+	p.fake.script(p.model, next)
+	turn = startChatOn(p.person, p.ds, p.agent, substrate.ChatInput{Thread: p.thread, Message: "Run it", MessageID: fmt.Sprintf("m%d", p.calls())})
+	waitArrived(t, next.arrived, "the turn's run")
+	p.thread = turn.log.snapshot()[0].Thread
+	return turn, release
+}
+
+// queues has actor send a message into the thread while a turn runs on it.
+func (p *pausable) queues(t *testing.T, ctx context.Context, actor substrate.Actor, id, text string) {
+	t.Helper()
+	log := newEventLog()
+	go func() {
+		_, _ = p.ds.ChatAgent(ctx, actor, p.agent, substrate.ChatInput{Thread: p.thread, Message: text, MessageID: id}, log.emit)
+	}()
+	waitUntil(t, "message "+id+" to be queued", func() bool { return eventOf(log, substrate.AgentEventMessageQueued, id) != nil })
+}
+
+// capped has the agent meet its cap.
+func (p *pausable) capped(t *testing.T) {
+	t.Helper()
+	p.spend(t, 2)
+	p.cap(t, 100)
 }
 
 // spend has another thread of the agent spend that much now, in a run whose
@@ -126,41 +167,54 @@ func (p *pausable) goesOn(t *testing.T, reply string, script ...fakeTurn) {
 		t.Fatalf("the sweep started %d runs, want 1", n)
 	}
 	settledOn(t, p.ds, p.thread, threadOK, reply)
-	if paused := threadProps(t, p.ds, p.thread)[propThreadPaused]; paused != nil {
-		t.Fatalf("the thread that went on is still paused: %v", paused)
+	rec := p.row(t)
+	for _, name := range []string{propThreadPaused, propThreadUnread} {
+		if mark, marked := rec.Marks[name]; rec.Properties[name] != nil || marked {
+			t.Fatalf("the thread that went on still has %s: %v, marked %+v", name, rec.Properties[name], mark)
+		}
 	}
 	p.quiet(t, "after the run")
 }
 
 // work leaves a chat whose plan is not done and whose next run the agent's
-// cap refused. meanwhile runs during the last turn, before the cap is met.
-func (p *pausable) work(t *testing.T, meanwhile func()) {
+// cap refused. meanwhile, if set, runs during the last turn, before the cap is
+// met.
+func (p *pausable) work(t *testing.T, meanwhile func()) *substrate.AgentResult {
 	t.Helper()
 	held, release := heldTurn(t)
 	last := readsPlans
 	last.arrived, last.release = make(chan struct{}), held
 	p.fake.script(p.model, savesPlan("working"), readsPlans, last)
-	turn := startChat(p.ds, p.agent, substrate.ChatInput{Message: "Plan dinner", MessageID: "m0"})
+	turn := startChatOn(p.person, p.ds, p.agent, substrate.ChatInput{Message: "Plan dinner", MessageID: "m0"})
 	waitArrived(t, last.arrived, "the first run")
 	p.thread = turn.log.snapshot()[0].Thread
 	if meanwhile != nil {
 		meanwhile()
 	}
-	p.spend(t, 2)
-	p.cap(t, 100)
+	p.capped(t)
 	release()
-	if res, err := turn.wait(t); err != nil || res.Status != threadOverBudget || res.Continues != (meanwhile == nil) {
+	res, err := turn.wait(t)
+	if err != nil || res.Status != threadOverBudget {
 		t.Fatalf("the first run = %+v, %v", res, err)
 	}
+	return res
 }
 
 // tell writes a report into the thread as a job's end does, and starts its
 // run.
 func (p *pausable) tell(t *testing.T) {
 	t.Helper()
-	tellThread(t, p.ds, p.thread)
-	rows := systemMessageIDs(t, p.ds, p.thread)
-	<-p.ds.resumeNotifiedThread(p.thread, "", rows[len(rows)-1])
+	p.reports(t, heldOf(threadProps(t, p.ds, p.thread)[propHeldTo]))
+}
+
+// reports is tell for a job whose work was held to held.
+func (p *pausable) reports(t *testing.T, held map[string]any) {
+	t.Helper()
+	row, err := putReport(p.ds, p.thread, held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-p.ds.resumeNotifiedThread(p.thread, "", row)
 }
 
 // systemMessageIDs are the ids of the thread's system rows, oldest first.
@@ -193,7 +247,9 @@ func TestWorkPausesAtASpendCapAndGoesOn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p := openPausable(t)
-			p.work(t, nil)
+			if res := p.work(t, nil); !res.Continues {
+				t.Fatalf("the first run = %+v", res)
+			}
 			paused := p.waits(t)
 			said, _ := paused["reason"].(string)
 			if paused["limitKind"] != substrate.LimitAgentCap || paused["retryAt"] != p.ends() ||
@@ -229,73 +285,261 @@ func TestAReportAndAQueuedMessagePauseAtASpendCap(t *testing.T) {
 			t.Fatal(err)
 		}
 		p.thread = res.Thread
-		p.spend(t, 2)
-		p.cap(t, 100)
+		p.capped(t)
 		p.tell(t)
 		if paused := p.waits(t); paused["limitKind"] != substrate.LimitAgentCap || paused["retryAt"] != p.ends() {
 			t.Fatalf("the thread says %v", paused)
 		}
 		p.quiet(t, "at the cap")
-		p.cap(t, 300)
-		p.goesOn(t, "It is done.")
+		// The cap raised a moment ago admits the next report's run at once.
+		mustPatchInternal(t, p.ds, vocabulary.KindLLMAgentOverride, p.budget, map[string]any{"spendCentsPerDay": 300})
+		p.fake.script(p.model, fakeTurn{content: "It is done."})
+		p.tell(t)
+		settledOn(t, p.ds, p.thread, threadOK, "It is done.")
+		p.quiet(t, "after the run")
 	})
-	t.Run("a queued message", func(t *testing.T) {
+	for name, reports := range map[string]int{
+		"a queued message": 0,
+		// One run reads the message and what the thread was told meanwhile.
+		"a queued message and a report": 1,
+		// How often reports start a run in an hour is no bound of a message.
+		"a queued message and an hour's reports": resumeBudgetPerHour + 1,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := openPausable(t)
+			res := p.work(t, func() { p.queues(t, p.person, substrate.ActorPerson, "q1", "No meat, please") })
+			p.waits(t)
+			if went := nextRuns(t, p.ds, p.thread); res.Continues || len(went) != 0 {
+				t.Fatalf("the work went on beside the message: %+v", went)
+			}
+			for range reports {
+				p.tell(t)
+			}
+			p.quiet(t, "at the cap")
+			p.cap(t, 300)
+			p.goesOn(t, "Fish it is.")
+			reqs := p.fake.requestsOf(p.model)
+			if len(reqs) != 4 || !requestCarries(reqs[3], "No meat, please") || requestCarries(reqs[3], "toolCompleted") != (reports > 0) {
+				t.Fatalf("the %d calls: the last read %v", len(reqs), conversation(t, reqs[len(reqs)-1]))
+			}
+		})
+	}
+	// No message starts a turn of a chat whose last one failed (claimThread),
+	// and the report that does reads the message beside it.
+	t.Run("a report on a failed turn, for hours", func(t *testing.T) {
 		t.Parallel()
 		p := openPausable(t)
-		p.work(t, func() { queue(t, p.ds, p.agent, p.thread, "q1", "No meat, please") })
-		p.waits(t)
-		if went := nextRuns(t, p.ds, p.thread); len(went) != 0 {
-			t.Fatalf("the work went on beside the message: %+v", went)
+		held, release := heldTurn(t)
+		first := fakeTurn{status: 503, arrived: make(chan struct{}), release: held}
+		p.fake.script(p.model, first)
+		turn := startChat(p.ds, p.agent, substrate.ChatInput{Message: "Run it", MessageID: "m0"})
+		waitArrived(t, first.arrived, "the first run")
+		p.thread = turn.log.snapshot()[0].Thread
+		p.queues(t, p.person, substrate.ActorPerson, "q1", "No meat, please")
+		release()
+		if _, err := turn.wait(t); err == nil {
+			t.Fatal("the failed turn returned no error")
 		}
-		p.quiet(t, "at the cap")
-		// A report meanwhile takes nothing from the message: one run reads
-		// both, and says that it took the message.
+		p.capped(t)
 		p.tell(t)
-		p.quiet(t, "at the cap, told of a job's end")
+		p.waits(t)
+		settledAs(t, p.ds, p.thread, 3*nextRunWindow, map[string]any{"cause": substrate.CauseProviderUnavailable})
+		p.quiet(t, "at the cap")
 		p.cap(t, 300)
+		calls := p.calls()
 		p.goesOn(t, "Fish it is.")
-		reqs := p.fake.requestsOf(p.model)
-		if len(reqs) != 4 || !requestCarries(reqs[3], "No meat, please") || !requestCarries(reqs[3], "toolCompleted") {
-			t.Fatalf("the %d calls: the last read %v", len(reqs), conversation(t, reqs[len(reqs)-1]))
+		if reqs := p.fake.requestsOf(p.model); len(reqs) != calls+1 || !requestCarries(reqs[calls], "No meat, please") || !requestCarries(reqs[calls], "toolCompleted") {
+			t.Fatalf("%d calls after %d: the last read %v", len(reqs)-calls, calls, conversation(t, reqs[len(reqs)-1]))
 		}
 	})
 }
 
-// A run that starts at the cap's end from a report reads the messages that
-// wait beside it, so it is held to their senders too.
-func TestARunAfterAPauseIsHeldToEverySenderItReads(t *testing.T) {
+// A report older than the settle that leaves it unread waits at the cap like
+// any other, and starts one run once the cap lets it: one that landed while the
+// last turn worked, and one whose write waited for the settle's.
+func TestAReportFromBeforeTheSettleIsNotLostAtASpendCap(t *testing.T) {
 	t.Parallel()
-	r := newRunsRepository(t)
-	scribe := r.pkg + "/scribe"
-	p := &pausable{ds: r.ds, fake: r.fake, clock: &testClock{now: time.Now()}, agent: scribe, model: "scribe"}
-	r.ds.spend.now = p.clock.Now
-	ada := r.person(r.adaID, substrate.ActorPerson)
-	hold, release := heldTurn(t)
-	r.fake.script("scribe", fakeTurn{pieces: []string{"partial ", "reply"}, hold: hold})
-	turn := startChatOn(ada, r.ds, scribe, substrate.ChatInput{Message: "go", MessageID: "m0"})
-	turn.log.waitFor(t, substrate.AgentEventDelta)
-	p.thread = turn.log.snapshot()[0].Thread
-	// An app that may talk to the agent and write nothing.
-	app, appCtx, _ := r.app(t, "reader.example.org", "agents:"+r.pkg+"/*", "read:"+r.note)
-	sent := newEventLog()
-	go func() {
-		_, _ = r.ds.ChatAgent(appCtx, app, scribe, substrate.ChatInput{Thread: p.thread, Message: "write it", MessageID: "q1"}, sent.emit)
-	}()
-	waitUntil(t, "the app's message to be queued", func() bool { return eventOf(sent, substrate.AgentEventMessageQueued, "q1") != nil })
-	p.spend(t, 2)
-	p.cap(t, 100)
-	release()
-	if _, err := turn.wait(t); err != nil {
-		t.Fatal(err)
+	ends := func(t *testing.T, turn *chatRun, release func()) {
+		t.Helper()
+		release()
+		if res, err := turn.wait(t); err != nil || res.Status != threadOK {
+			t.Fatalf("the turn = %+v, %v", res, err)
+		}
 	}
-	p.waits(t)
-	p.cap(t, 300)
-	// The report starts the run before a sweep does.
-	r.fake.script("scribe", fakeTurn{calls: []fakeCall{{"write", writeArgs(t, "put", r.note, "", map[string]any{"name": "x"})}}}, fakeTurn{content: "done."})
-	p.tell(t)
-	settledOn(t, r.ds, p.thread, threadOK, "done.")
-	if rows := toolRows(t, r.ds, p.thread); len(rows) != 1 || !refusedRow(rows[0]) || r.notes(t) != 0 {
-		t.Fatalf("the run's write = %v with %d notes: want it refused by the app's grant", rows, r.notes(t))
+	// late is a report whose transaction began before the last settle.
+	late := func(t *testing.T, p *pausable) {
+		t.Helper()
+		row, err := putReport(p.ds, p.thread, heldOf(threadProps(t, p.ds, p.thread)[propHeldTo]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.ds.db.ExecContext(context.Background(), `
+			UPDATE records SET created_at = (SELECT (props->>'finishedAt')::timestamptz - interval '1 second' FROM records WHERE kind = $1 AND id = $2)
+			WHERE kind = $3 AND id = $4`, typeThread, p.thread, typeMessage, row); err != nil {
+			t.Fatal(err)
+		}
+		<-p.ds.resumeNotifiedThread(p.thread, "", row)
+	}
+	for name, waits := range map[string]func(t *testing.T, p *pausable) (calls int){
+		"while the last turn worked": func(t *testing.T, p *pausable) int {
+			turn, release := p.begins(t, "It runs.")
+			p.tell(t)
+			p.capped(t)
+			ends(t, turn, release)
+			return 1
+		},
+		"beside work that goes on": func(t *testing.T, p *pausable) int {
+			if res := p.work(t, func() { p.tell(t) }); !res.Continues {
+				t.Fatalf("the first run = %+v", res)
+			}
+			return 3
+		},
+		"behind the settle": func(t *testing.T, p *pausable) int {
+			turn, release := p.begins(t, "It runs.")
+			ends(t, turn, release)
+			p.capped(t)
+			late(t, p)
+			return 1
+		},
+		"behind the settle, as the next turn works": func(t *testing.T, p *pausable) int {
+			turn, release := p.begins(t, "It runs.")
+			ends(t, turn, release)
+			turn, release = p.begins(t, "It still runs.")
+			late(t, p)
+			p.capped(t)
+			ends(t, turn, release)
+			return 2
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := openPausable(t)
+			calls := waits(t, p)
+			p.waits(t)
+			p.quiet(t, "at the cap")
+			p.cap(t, 300)
+			p.goesOn(t, "It is done.", savesPlan("done"))
+			reqs := p.fake.requestsOf(p.model)
+			if len(reqs) != calls+2 || !requestCarries(reqs[calls], "toolCompleted") {
+				t.Fatalf("%d calls after %d: the first read %v", len(reqs)-calls, calls, conversation(t, reqs[calls]))
+			}
+		})
+	}
+}
+
+// A run that starts by itself reads every message and every report that waits,
+// so it is held to each one's sender, whichever of them starts it.
+func TestARunThatStartsByItselfIsHeldToEverySenderItReads(t *testing.T) {
+	t.Parallel()
+	type sender struct {
+		actor substrate.Actor
+		ctx   context.Context
+	}
+	reportOf := func(s sender) map[string]any { return holdersOf(s.ctx, s.actor).value() }
+	settles := func(t *testing.T, turn *chatRun, release func()) {
+		t.Helper()
+		release()
+		if _, err := turn.wait(t); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Each has Ada's chat hold a message or a report of other's beside one of
+	// hers, and starts the run that reads both. next is that run's script.
+	for name, starts := range map[string]func(t *testing.T, p *pausable, ada, other sender, next func()){
+		"a report, beside a queued message": func(t *testing.T, p *pausable, ada, other sender, next func()) {
+			turn, release := p.begins(t, "It runs.")
+			p.queues(t, other.ctx, other.actor, "q1", "Write it")
+			p.capped(t)
+			settles(t, turn, release)
+			p.waits(t)
+			p.cap(t, 300)
+			next()
+			p.reports(t, reportOf(ada))
+		},
+		"a queued message, beside a report from the last turn": func(t *testing.T, p *pausable, ada, other sender, next func()) {
+			turn, release := p.begins(t, "It runs.")
+			p.queues(t, ada.ctx, ada.actor, "q1", "Write it")
+			p.reports(t, reportOf(other))
+			next()
+			settles(t, turn, release)
+		},
+		"a queued message at a pause's end, beside a report from the last turn": func(t *testing.T, p *pausable, ada, other sender, next func()) {
+			turn, release := p.begins(t, "It runs.")
+			p.queues(t, ada.ctx, ada.actor, "q1", "Write it")
+			p.reports(t, reportOf(other))
+			p.capped(t)
+			settles(t, turn, release)
+			p.waits(t)
+			p.cap(t, 300)
+			next()
+			p.sweeps(t)
+		},
+		"a queued message at a pause's end, beside a report during it": func(t *testing.T, p *pausable, ada, other sender, next func()) {
+			turn, release := p.begins(t, "It runs.")
+			p.queues(t, ada.ctx, ada.actor, "q1", "Write it")
+			p.capped(t)
+			settles(t, turn, release)
+			p.waits(t)
+			p.reports(t, reportOf(other))
+			p.cap(t, 300)
+			next()
+			p.sweeps(t)
+		},
+		"work that goes on, beside a report from the last turn": func(t *testing.T, p *pausable, _, other sender, next func()) {
+			mustPatchInternal(t, p.ds, kindAgent, p.agent, map[string]any{"budgets": map[string]any{"maxTurns": 3}})
+			p.work(t, func() { p.reports(t, reportOf(other)) })
+			p.waits(t)
+			p.cap(t, 300)
+			next()
+			p.sweeps(t)
+		},
+		"a report, beside one that lands as the run opens": func(t *testing.T, p *pausable, ada, other sender, next func()) {
+			turn, release := p.begins(t, "It runs.")
+			settles(t, turn, release)
+			lands := sync.OnceFunc(func() {
+				if _, err := putReport(p.ds, p.thread, reportOf(other)); err != nil {
+					t.Error(err)
+				}
+			})
+			p.ds.mu.Lock()
+			p.ds.wrapLLMClient = func(_ llm.Wire, c llm.Client) llm.Client { lands(); return c }
+			p.ds.mu.Unlock()
+			next()
+			p.reports(t, reportOf(ada))
+		},
+	} {
+		for _, own := range []bool{true, false} {
+			whose := "an app's that may write nothing"
+			if own {
+				whose = "her own"
+			}
+			t.Run(name+", "+whose, func(t *testing.T) {
+				t.Parallel()
+				r := newRunsRepository(t)
+				p := r.pausable()
+				ada := sender{substrate.ActorPerson, p.person}
+				other := ada
+				if !own {
+					other.actor, other.ctx, _ = r.app(t, "reader.example.org", "agents:"+r.pkg+"/*", "read:"+r.note,
+						"read:"+vocabulary.KindLLMTask, "read:"+vocabulary.KindLLMArtifact)
+				}
+				starts(t, p, ada, other, func() {
+					r.fake.script("scribe", savesPlan("done"),
+						fakeTurn{calls: []fakeCall{{"write", writeArgs(t, "put", r.note, "", map[string]any{"name": "x"})}}}, fakeTurn{content: "done."})
+				})
+				settledOn(t, r.ds, p.thread, threadOK, "done.")
+				rows := toolRows(t, r.ds, p.thread)
+				want := 0
+				if own {
+					want = 1
+				}
+				if last := rows[len(rows)-1]; refusedRow(last) == own || r.notes(t) != want {
+					t.Fatalf("the run's write = %v with %d notes, want %d", last, r.notes(t), want)
+				}
+				p.quiet(t, "after the run")
+			})
+		}
 	}
 }
 
@@ -408,20 +652,25 @@ func TestAPauseEndsWithARunThatIsRefused(t *testing.T) {
 		}
 		unpaused(t, p)
 	})
+	t.Run("not for a sandbox that is closing", func(t *testing.T) {
+		t.Parallel()
+		p := paused(t)
+		p.ds.closingWorkspaces.Store(p.thread, struct{}{})
+		p.sweeps(t)
+		holdFor(t, "the pause", func() bool { return threadProps(t, p.ds, p.thread)[propThreadPaused] != nil })
+		p.ds.closingWorkspaces.Delete(p.thread)
+		p.goesOn(t, "Dinner is planned.", savesPlan("done"))
+	})
 	t.Run("not for a read that failed", func(t *testing.T) {
 		t.Parallel()
 		r := newRunsRepository(t)
-		scribe := r.pkg + "/scribe"
-		p := &pausable{ds: r.ds, fake: r.fake, clock: &testClock{now: time.Now()}, agent: scribe, model: "scribe"}
-		r.ds.spend.now = p.clock.Now
-		r.fake.script("scribe", fakeTurn{content: "It runs."})
-		res, err := r.ds.ChatAgent(r.adaCtx(), substrate.ActorPerson, scribe, substrate.ChatInput{Message: "Run it"}, nil)
-		if err != nil {
+		p := r.pausable()
+		turn, release := p.begins(t, "It runs.")
+		release()
+		if _, err := turn.wait(t); err != nil {
 			t.Fatal(err)
 		}
-		p.thread = res.Thread
-		p.spend(t, 2)
-		p.cap(t, 100)
+		p.capped(t)
 		p.tell(t)
 		p.waits(t)
 		p.cap(t, 300)
@@ -475,6 +724,19 @@ func TestAPauseSaysWhenItEnds(t *testing.T) {
 	if paused := p.waits(t); paused["limitKind"] != substrate.LimitRepositoryCap {
 		t.Fatalf("at the repository's cap the thread says %v", paused)
 	}
+	// One that holds no number holds every run until somebody corrects it.
+	if _, err := p.ds.db.ExecContext(context.Background(), `
+		UPDATE records SET props = jsonb_set(props, '{value}', '"lots"') WHERE kind = $1 AND id = $2`, kindSetting, spendSettingID); err != nil {
+		t.Fatal(err)
+	}
+	p.ds.spend.expireCap()
+	if n := p.sweeps(t); n != 0 {
+		t.Fatalf("a sweep started %d runs", n)
+	}
+	if paused := p.waits(t); paused["limitKind"] != substrate.LimitCapUnreadable || paused["retryAt"] != nil {
+		t.Fatalf("at a cap that holds no number the thread says %v", paused)
+	}
+	p.quiet(t, "at a cap that holds no number")
 	putRepositoryCap(t, p.ds, "")
 	p.goesOn(t, "Dinner is planned.", savesPlan("done"))
 }
@@ -490,8 +752,8 @@ func putRepositoryCap(t *testing.T, ds *dataset, value string) {
 	ds.spend.expireCap()
 }
 
-// Only a settled thread waits: one a run holds, or its person stopped, is
-// never marked, and one the server's restart stopped is.
+// Only a settled thread waits: one a run holds, or its person stopped or
+// deleted, is never marked, and one the server's restart stopped is.
 func TestOnlyASettledThreadPauses(t *testing.T) {
 	t.Parallel()
 	p := openPausable(t)
@@ -518,15 +780,24 @@ func TestOnlyASettledThreadPauses(t *testing.T) {
 			props["cause"] = tc.cause
 		}
 		settledAs(t, p.ds, p.thread, time.Minute, props)
-		if err := p.ds.pauseThread(context.Background(), p.thread, hold); err != nil {
+		if err := p.ds.pauseThread(context.Background(), p.thread, hold, time.Time{}); err != nil {
 			t.Fatal(err)
 		}
 		if paused := threadProps(t, p.ds, p.thread)[propThreadPaused] != nil; paused != tc.pauses {
 			t.Fatalf("a thread that is %s (%s) pauses: %v, want %v", tc.status, tc.cause, paused, tc.pauses)
 		}
 	}
-	if err := p.ds.pauseThread(context.Background(), "gone", hold); err != nil {
-		t.Fatalf("the pause of a thread that is gone = %v", err)
+	settledAs(t, p.ds, p.thread, time.Minute, map[string]any{"status": threadOK, propThreadPaused: nil})
+	if _, err := p.ds.Delete(context.Background(), substrate.ActorPerson, typeThread, p.thread, substrate.DeleteInput{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, thread := range []string{p.thread, "gone"} {
+		if err := p.ds.pauseThread(context.Background(), thread, hold, time.Time{}); err != nil {
+			t.Fatalf("the pause of a thread that is gone = %v", err)
+		}
+	}
+	if row, err := p.ds.loadRowDB(context.Background(), eref{Kind: typeThread, ID: p.thread}); err != nil || row.Props[propThreadPaused] != nil {
+		t.Fatalf("the deleted thread = %v, %v", row, err)
 	}
 }
 
@@ -563,7 +834,7 @@ func TestAThreadPausesAtTheOperatorsAllowance(t *testing.T) {
 		return cfg
 	})
 	emptyTheChatRow(t, ds, rows.srv.URL)
-	p := &pausable{ds: ds, fake: op, clock: clock, agent: crewPackage + "/chatter", model: "chat"}
+	p := &pausable{ds: ds, fake: op, clock: clock, person: ctx, agent: crewPackage + "/chatter", model: "chat"}
 	op.script("chat", fakeTurn{content: "It runs."})
 	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, p.agent, substrate.ChatInput{Message: "Run it"}, nil)
 	if err != nil {

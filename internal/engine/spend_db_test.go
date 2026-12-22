@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -639,6 +641,8 @@ func TestSpendSumsRootThreadsByTheHour(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	ds, _ := openSpendDataset(t)
+	clock := &TestClock{}
+	ds.spend.now = clock.Now
 	now := nowUTC()
 	ago := func(d time.Duration) string { return now.Add(-d).Format(time.RFC3339Nano) }
 	hour := func(d time.Duration, usd float64) map[string]any {
@@ -693,6 +697,9 @@ func TestSpendSumsRootThreadsByTheHour(t *testing.T) {
 		"startedAt": ago(time.Hour), "finishedAt": ago(time.Hour), "costUSD": 3.0,
 		"agentDepth": 1, "mode": agentModeSubagent, "parent": "t-long",
 	})
+	if got := threadProps(t, ds, "t-child")[propThreadHourlyCost]; got != nil {
+		t.Errorf("a sub-agent's thread keeps the hours of its cost: %v", got)
+	}
 	put("t-capped", "capped", map[string]any{"startedAt": ago(2 * time.Hour), "finishedAt": ago(time.Hour), "costUSD": 0.5})
 
 	sums, err := ds.querySpendSums(ctx)
@@ -713,6 +720,19 @@ func TestSpendSumsRootThreadsByTheHour(t *testing.T) {
 	// the runs it holds the snapshot was read before.
 	if sums.threads["t-long"] != 9 || sums.threads["t-capped"] != 0.5 {
 		t.Errorf("snapshot threads %+v, want t-long at 9 and t-capped at 0.5", sums.threads)
+	}
+
+	// An hour counts until its end is a day old, and nothing may have written
+	// its thread for longer than a day by then.
+	put("t-late", "open", map[string]any{"startedAt": ago(time.Hour), "finishedAt": ago(0), "costUSD": 2.0})
+	hours("t-late", hour(-30*time.Minute, 2))
+	clock.Advance(spendWindow + 30*time.Minute)
+	if sums, err = ds.querySpendSums(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now = clock.Now()
+	if got := sums.byAgent[spendPackage+"/open"]; !near(got, 2) {
+		t.Errorf("a day and half an hour later open spent %v, want the 2 of t-late's hour", got)
 	}
 }
 
@@ -753,6 +773,174 @@ func TestAThreadKeepsWhatEachHourCost(t *testing.T) {
 	say(hour(3, 1), hour(25, 1))
 	if got := spentOf(t, ds, "open", true); got != 200 {
 		t.Fatalf("spent %d cents, want the 200 of the two hours inside the window", got)
+	}
+	// Who watches the thread hears of the hours beside the cost.
+	changes, err := ds.Changes(ctx, 0, substrate.ChangeFilter{Kinds: []string{typeThread}}, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	costs := 0
+	for _, c := range changes {
+		names, _ := c.Payload["properties"].([]any)
+		if cost := slices.Contains(names, any("costUSD")); cost != slices.Contains(names, any(propThreadHourlyCost)) {
+			t.Errorf("change %d names %v", c.Seq, names)
+		} else if cost {
+			costs++
+		}
+	}
+	if costs != 4 {
+		t.Errorf("%d changes name the cost, want one of each turn", costs)
+	}
+}
+
+// A chat from before the hours were kept counts its whole cost when it last
+// finished. Its first write since keeps that, also one that costs nothing and
+// moves the finish: otherwise what it cost days ago would count as today's.
+func TestAnOldChatCountsItsCostWhenItSpentIt(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	turn := func(ds *dataset, thread string) error {
+		_, err := ds.ChatAgent(ctx, substrate.ActorPerson, spendPackage+"/open", substrate.ChatInput{Thread: thread, Message: "go"}, nil)
+		return err
+	}
+	for name, first := range map[string]struct {
+		usd   float64
+		write func(ds *dataset, fake *fakeLLM, thread string) error
+	}{
+		"a turn": {1, func(ds *dataset, fake *fakeLLM, thread string) error {
+			fake.script("open", fakeTurn{content: "today"})
+			return turn(ds, thread)
+		}},
+		"a turn that fails": {0, func(ds *dataset, fake *fakeLLM, thread string) error {
+			fake.script("open", fakeTurn{status: 400})
+			if turn(ds, thread) == nil {
+				return errors.New("the turn did not fail")
+			}
+			return nil
+		}},
+		"a stop": {0, func(ds *dataset, _ *fakeLLM, thread string) error {
+			_, err := ds.stopIdleThread(ctx, substrate.ActorPerson, thread)
+			return err
+		}},
+		"the end of a run that a restart lost": {0, func(ds *dataset, _ *fakeLLM, thread string) error {
+			if _, err := ds.db.ExecContext(ctx, `
+				UPDATE records SET props = props || jsonb_build_object('status', $3::text) WHERE kind = $1 AND id = $2`,
+				typeThread, thread, threadRunning); err != nil {
+				return err
+			}
+			return ds.settleInterruptedThreads(ctx)
+		}},
+	} {
+		for ago, counts := range map[time.Duration]float64{2 * time.Hour: 6, 30 * time.Hour: 0} {
+			t.Run(fmt.Sprintf("%s, %.0f hours later", name, ago.Hours()), func(t *testing.T) {
+				t.Parallel()
+				ds, fake := openSpendDataset(t)
+				clock := &testClock{now: nowUTC()}
+				ds.spend.now = clock.Now
+				fake.script("open", fakeTurn{content: "long ago", promptTokens: 60})
+				chat, err := ds.ChatAgent(ctx, substrate.ActorPerson, spendPackage+"/open", substrate.ChatInput{Message: "hi"}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ended := clock.Now().Add(-ago)
+				if _, err := ds.db.ExecContext(ctx, `
+					UPDATE records SET props = props - $3::text || jsonb_build_object('finishedAt', $4::text) WHERE kind = $1 AND id = $2`,
+					typeThread, chat.Thread, propThreadHourlyCost, ended.Format(time.RFC3339Nano)); err != nil {
+					t.Fatal(err)
+				}
+				if err := first.write(ds, fake, chat.Thread); err != nil {
+					t.Fatal(err)
+				}
+				want := []any{}
+				for _, spent := range []struct {
+					at  time.Time
+					usd float64
+				}{{ended, counts}, {clock.Now(), first.usd}} {
+					if spent.usd > 0 {
+						want = append(want, map[string]any{"hour": spent.at.Truncate(time.Hour).Format(time.RFC3339), "costUSD": spent.usd})
+					}
+				}
+				if got := threadProps(t, ds, chat.Thread)[propThreadHourlyCost]; !jsonEqual(got, want) {
+					t.Errorf("hourly cost %v, want %v", got, want)
+				}
+				if got := spentOf(t, ds, "open", true); got != int64(100*(counts+first.usd)) {
+					t.Errorf("spent %d cents, want %v", got, 100*(counts+first.usd))
+				}
+			})
+		}
+	}
+}
+
+// A kind move carries a thread as it is: what each hour cost, and what its
+// next run waits for.
+func TestAMovedThreadKeepsWhatItSaysOfItsRuns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds, _ := openSpendDataset(t)
+	ended := nowUTC().Truncate(time.Hour).AddDate(0, -2, 0)
+	carried := map[string]any{
+		propThreadHourlyCost: []any{map[string]any{"hour": ended.Format(time.RFC3339), "costUSD": 2.0}},
+		propThreadPaused:     map[string]any{"limitKind": substrate.LimitAgentCap, "reason": "spend cap reached"},
+		propThreadUnread:     ended.Format(time.RFC3339Nano),
+	}
+	props := map[string]any{
+		"agent": spendPackage + "/open", "provider": "pricedllm", "model": "open", "mode": agentModeChat, "agentDepth": 0,
+		"status": threadOverBudget, "startedAt": ended.Format(time.RFC3339Nano), "finishedAt": ended.Format(time.RFC3339Nano), "costUSD": 5.0,
+	}
+	maps.Copy(props, carried)
+	if err := ds.inTx(ctx, substrate.ActorSystem, true, func(tx *txn) error {
+		tx.movingRecords, tx.movedFrom, tx.idAdmitted = true, "moves.example.com/old/thread", true
+		_, err := tx.put(substrate.PutInput{Kind: typeThread, ID: "t-moved", Properties: props})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := threadProps(t, ds, "t-moved")
+	for name, want := range carried {
+		if !jsonEqual(got[name], want) {
+			t.Errorf("%s = %v, want %v", name, got[name], want)
+		}
+	}
+}
+
+// Where both caps hold a run, it can start once the later of them ends, so
+// that is the one the person is told of.
+func TestARunAtBothCapsIsToldOfTheOneThatEndsLast(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, tc := range []struct {
+		agentCents      int
+		repositoryCents string
+		// spent is the agent that spent a dollar in each hour.
+		spent []string
+		want  string
+	}{
+		{100, "100", []string{"capped", "open"}, substrate.LimitRepositoryCap},
+		{50, "150", []string{"capped", "capped"}, substrate.LimitAgentCap},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			t.Parallel()
+			ds, _ := openSpendDataset(t)
+			applySpendPackage(t, ds, tc.agentCents)
+			putRepositoryCap(t, ds, tc.repositoryCents)
+			begin := nowUTC().Truncate(time.Hour)
+			clock := &testClock{now: begin}
+			ds.spend.now = clock.Now
+			for i, agent := range tc.spent {
+				clock.Set(begin.Add(time.Duration(i) * time.Hour))
+				run := ds.spend.open(spendPackage+"/"+agent, fmt.Sprintf("t-%d", i))
+				ds.spend.charge(run, 1)
+				ds.spend.finish(run)
+			}
+			ag, err := ds.registry().ResolveAgent(spendPackage + "/capped")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := substrate.AllowanceLimit{LimitKind: tc.want, RetryAt: hourLeaves(spendHour(clock.Now())).Format(time.RFC3339)}
+			if hold, err := ds.personSpendHold(ctx, ag); err != nil || hold.limit != want {
+				t.Fatalf("held at %+v (%q, %v), want %+v", hold.limit, hold.text, err, want)
+			}
+		})
 	}
 }
 
@@ -873,6 +1061,14 @@ func TestASpendCapCountsARunWhoseSettleNeverCommitted(t *testing.T) {
 	}
 	if got := spentOf(t, ds, "open", true); got != 700 {
 		t.Fatalf("after a settle that wrote nothing: %d cents, want 700", got)
+	}
+	// A background job's end finds the same, and must not say it wrote.
+	rolled := true
+	if err := ds.inTx(context.Background(), substrate.ActorSystem, true, func(tx *txn) (err error) {
+		_, rolled, err = tx.rollJobSpend(first.Thread, &agentTally{cost: 1})
+		return err
+	}); err != nil || rolled {
+		t.Fatalf("a job's cost on a deleted thread: written %v, %v", rolled, err)
 	}
 }
 

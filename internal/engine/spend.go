@@ -107,12 +107,12 @@ func (h hourlySpend) at(now time.Time) float64 {
 	return sum
 }
 
-// under is the earliest time after now at which enough of the hours have left
-// the window for the spend to be under the cap, as long as nothing else is
+// under is the earliest time at which enough of the hours have left the window
+// for the spend to be under a cap it has reached, as long as nothing else is
 // spent. A cap of 0 has none.
-func (h hourlySpend) under(capCents int, now time.Time) (time.Time, bool) {
+func (h hourlySpend) under(capCents int) (time.Time, bool) {
 	for _, hour := range slices.Sorted(maps.Keys(h)) {
-		if at := hourLeaves(hour); at.After(now) && !reachedCap(h.at(at), capCents) {
+		if at := hourLeaves(hour); !reachedCap(h.at(at), capCents) {
 			return at, true
 		}
 	}
@@ -510,7 +510,9 @@ func storedHours(stored []byte, usd float64, finished string) (hourlySpend, erro
 
 // stampHourlyCost keeps a root thread's `hourlyCost` in every write that
 // raises its `costUSD`, whichever of a run's settle, its title, a job's end
-// or a voice turn makes it.
+// or a voice turn makes it. A thread from before the property takes it with its
+// first write, whatever that changes, while its `finishedAt` still says when
+// it spent what it cost.
 func (t *txn) stampHourlyCost(sp *applySpec, row, before *erow, accepted []string) ([]string, error) {
 	if sp.ty.Identity != typeThread || t.movingRecords || sp.ty.Props[propThreadHourlyCost] == nil {
 		return accepted, nil
@@ -519,9 +521,10 @@ func (t *txn) stampHourlyCost(sp *applySpec, row, before *erow, accepted []strin
 		return accepted, nil
 	}
 	usd, _ := anyFloat(row.Props["costUSD"])
-	was, hours := 0.0, hourlySpend{}
+	was, hours, untold := 0.0, hourlySpend{}, false
 	if before != nil {
 		was, _ = anyFloat(before.Props["costUSD"])
+		untold = was > 0 && before.Props[propThreadHourlyCost] == nil
 		stored, err := json.Marshal(before.Props[propThreadHourlyCost])
 		if err != nil {
 			return nil, err
@@ -530,11 +533,13 @@ func (t *txn) stampHourlyCost(sp *applySpec, row, before *erow, accepted []strin
 			return nil, err
 		}
 	}
-	if usd <= was {
+	if usd <= was && !untold {
 		return accepted, nil
 	}
 	now := t.ds.spend.clock()
-	hours[spendHour(now)] += usd - was
+	if usd > was {
+		hours[spendHour(now)] += usd - was
+	}
 	entries := []any{}
 	for _, hour := range slices.Sorted(maps.Keys(hours)) {
 		if hourLeaves(hour).After(now) {
@@ -591,7 +596,7 @@ func (ds *dataset) personSpendHold(ctx context.Context, ag *vocabulary.Agent) (s
 		return spendHold{
 			text: fmt.Sprintf("spend cap unreadable: setting %s holds %q, which is not a whole number of cents, so every agent run is held until it is",
 				spendSettingID, caps.bad),
-			limit: substrate.AllowanceLimit{LimitKind: substrate.LimitRepositoryCap},
+			limit: substrate.AllowanceLimit{LimitKind: substrate.LimitCapUnreadable},
 		}, nil
 	}
 	agentCap, where := agentSpendCap(ag, caps)
@@ -628,7 +633,7 @@ func capHold(kind string, spent hourlySpend, capCents int, now time.Time, says f
 		return spendHold{}
 	}
 	hold := spendHold{text: says(spentCents(usd)), limit: substrate.AllowanceLimit{LimitKind: kind}}
-	if at, ends := spent.under(capCents, now); ends {
+	if at, ends := spent.under(capCents); ends {
 		hold.limit.RetryAt = at.Format(time.RFC3339)
 		hold.text += "; a run may start again at " + hold.limit.RetryAt
 	}

@@ -540,16 +540,29 @@ describe("Conversation", () => {
     expect(calls).toHaveLength(1)
   })
 
+  const until = "2099-12-19T00:00:00Z"
   it.each([
-    ["agent_cap", "Helper has reached its daily spend cap.", "/agents/$id"],
+    [
+      "agent_cap",
+      until,
+      /Helper has reached its daily spend cap\.It can run again from .* on Dec 19, or/,
+      "/agents/$id",
+    ],
     [
       "repository_cap",
-      "Your agents have reached the daily spend cap.",
+      until,
+      /Your agents have reached the daily spend cap\.They can run again from .* on Dec 19, or/,
+      "/settings",
+    ],
+    [
+      "cap_unreadable",
+      undefined,
+      /The daily spend cap can’t be read\.Your agents can run again once you correct it/,
       "/settings",
     ],
   ])(
     "says when a message refused at %s can be sent, and where the cap is",
-    (limitKind, title, page) => {
+    (limitKind, retryAt, words, page) => {
       mount("", { initialDraft: "keep this question" })
       fireEvent.click(screen.getByRole("button", { name: "Send" }))
       act(() =>
@@ -560,14 +573,13 @@ describe("Conversation", () => {
               reason: "spend_cap",
               message: "raw refusal",
               limitKind,
-              retryAt: "2099-12-19T00:00:00Z",
+              retryAt,
             },
           })
         )
       )
       const note = screen.getByRole("alert")
-      expect(note.textContent).toContain(title)
-      expect(note.textContent).toMatch(/can run again from .* on Dec 19, or/)
+      expect(note.textContent).toMatch(words)
       expect(note.textContent).not.toMatch(/raw refusal|your own key/)
       expect(screen.getByText("Change the cap").dataset.to).toBe(page)
       expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe(

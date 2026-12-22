@@ -248,10 +248,10 @@ func alsoHeldTo(held map[string]any, added storedHolders) map[string]any {
 }
 
 // crashedHolders are whom the work of the run a crash ended is held to: the
-// thread's holders, which its claim wrote, and the senders of the messages
-// that came since the run before it settled, who joined the run as it read
-// them. Nil where the thread holds none: it was claimed before they were
-// recorded.
+// thread's holders, which its claim wrote, and those of the messages and the
+// reports that came since the run before it settled, which the run read or
+// left to the next one. Nil where the thread holds none: it was claimed before
+// they were recorded.
 func (t *txn) crashedHolders(row *erow) (map[string]any, error) {
 	held := heldOf(row.Props[propHeldTo])
 	if held == nil {
@@ -267,7 +267,7 @@ func (t *txn) crashedHolders(row *erow) (map[string]any, error) {
 	rows, err := t.query(`
 		SELECT e.props->'`+propHeldTo+`' FROM records e
 		WHERE e.kind = `+kind+` AND e.deleted_at IS NULL AND `+thread+`
-		  AND e.props->>'role' = 'user' AND e.props->'`+propHeldTo+`' IS NOT NULL
+		  AND e.props->>'role' IN ('user', `+b.arg(msgRoleSystem)+`) AND e.props->'`+propHeldTo+`' IS NOT NULL
 		  AND e.created_at > `+b.arg(settled)+`
 		ORDER BY e.created_at, e.id`, b.args...)
 	if err != nil {

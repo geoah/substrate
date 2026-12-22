@@ -1029,10 +1029,14 @@ the resume claims nothing and runs nothing: it waits, and starts when one of
 that person's turns settles, or at the next sweep, whatever status its
 thread settled with. The wait is in memory, like the turns: one that is
 waiting when the server stops is found again by the sweep only where the
-thread settled `ok` or `overbudget` before the resolution landed, or where
+thread settled `ok` or `overbudget`, or where
 the server's stop or a provider's outage ended it and its
 [next run](#work-longer-than-one-run) was due within the last hour. A thread
 of any other mode (a triggered run, a call) resumes as it did, with no stream.
+
+The sweep looks for resolutions newer than the thread's last run. Where one
+landed while that run worked, and the run ended without reading it, the
+thread's `unreadSince` says since when, and the sweep looks from there.
 
 ### Background jobs
 
@@ -1177,15 +1181,17 @@ agents revision 21):
 `limitKind` and `retryAt` are those of a
 [refused message](api.md#spend-limit-errors), and `reason` is its words, for
 the details. `retryAt` holds while nothing else is spent, so say "around". It
-is absent where waiting ends nothing, as at a cap of 0. `status` and `cause`
-are still the last run's.
+is absent where no time ends the limit: at a cap of 0 or one that cannot be
+read, while the operator pauses access, and while the shared keys are busy.
+`status` and `cause` are still the last run's.
 
 The server starts the run once the limit lets it, at the next sweep, within
 two minutes, and however long that takes. So a raised cap needs no message.
-The thread's next `status` drops `paused`: a run, a person's message or a
-stop writes it. So does a run that is refused for another reason, such as an
-agent that is gone. Show why the chat waits and when it goes on, and offer
-**Stop**, but no **Continue**: the same limit refuses it.
+One run reads all that waits, messages and reports, and is held to the sender
+of each. The thread's next `status` drops `paused`: a run, a person's message
+or a stop writes it. So does a run refused for a reason that waiting does not
+end, such as an agent that is gone. Show why the chat waits and when it goes
+on, and offer **Stop**, but no **Continue**: the same limit refuses it.
 
 A run whose work goes on keeps its tools to the end, since nobody waits for
 its closing answer. It ends with a quarter of its time left, two minutes at
@@ -2204,7 +2210,7 @@ at the full input rate, so a cap sized against it is looser afterwards. On
 the `anthropic` wire the old stamp charged cache reads and writes nothing, so
 a run costs more afterwards and an unchanged cap holds agents sooner. A
 thread from before `hourlyCost` (llm 24) counts its whole cost when it last
-finished, until its next cost is written. A run
+finished, and takes that hour with its next write. A run
 that ends without its thread settling (a stop, a failed write, a panic, a
 thread deleted under it) keeps what it charged counted for the window, because
 no thread row carries it. That part lives in the server's memory and does not

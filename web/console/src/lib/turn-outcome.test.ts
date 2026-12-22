@@ -153,6 +153,12 @@ describe("turnOutcome", () => {
         "They can run again from 08:00 tomorrow, or as soon as you raise the cap.",
       action: { kind: "settings", label: "Change the cap" },
     })
+    expect(refusal("cap_unreadable")).toEqual({
+      tone: "warn",
+      title: "The daily spend cap can’t be read.",
+      detail: "Your agents can run again once you correct it.",
+      action: { kind: "settings", label: "Change the cap" },
+    })
     // A cap of 0 ends with no hour.
     expect(refusal("agent_cap")?.detail).toBe(
       "It can run again once you raise the cap."
@@ -384,6 +390,11 @@ describe("pausedOutcome", () => {
     [
       { limitKind: "repository_cap" },
       "Your agents have reached the daily spend cap. Moss goes on by itself a few minutes after you raise the cap.",
+      { kind: "settings", label: "Change the cap" },
+    ],
+    [
+      { limitKind: "cap_unreadable" },
+      "The daily spend cap can’t be read. Moss goes on by itself a few minutes after you correct it.",
       { kind: "settings", label: "Change the cap" },
     ],
     [

@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/geoah/substrate/internal/llm"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
@@ -101,13 +102,18 @@ func noSlot(ds *dataset) (giveBack func()) {
 // tellThread writes the row that a job of the thread ended, as its end does.
 func tellThread(t *testing.T, ds *dataset, thread string) {
 	t.Helper()
-	held := heldOf(threadProps(t, ds, thread)[propHeldTo])
-	if err := ds.runRecordTx(t.Context(), substrate.ActorSystem, exemptConversation, func(tx *txn) error {
-		_, err := tx.putThreadSystemRowID(thread, map[string]any{"event": "toolCompleted", "output": "done"}, nil, held)
-		return err
-	}); err != nil {
+	if _, err := putReport(ds, thread, heldOf(threadProps(t, ds, thread)[propHeldTo])); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// putReport writes the row that a job ended whose work was held to held.
+func putReport(ds *dataset, thread string, held map[string]any) (id string, err error) {
+	err = ds.runRecordTx(context.Background(), substrate.ActorSystem, exemptConversation, func(tx *txn) (err error) {
+		id, err = tx.putThreadSystemRowID(thread, map[string]any{"event": "toolCompleted", "output": "done"}, nil, held)
+		return err
+	})
+	return id, err
 }
 
 // settledAs has the thread read as if it settled so, that long ago.
@@ -917,10 +923,109 @@ func TestTheSweepStartsOnlyWhatIsDue(t *testing.T) {
 		if err != nil || len(rows) != 2 {
 			t.Fatalf("the rows = %+v, %v", rows, err)
 		}
-		if first, err := ds.firstResolution(ctx, res.Thread, since, nil); err != nil || first != rows[1].id {
+		var first string
+		if err := ds.inTx(ctx, substrate.ActorSystem, true, func(tx *txn) (err error) {
+			first, _, err = tx.firstResolution(res.Thread, since, nil)
+			return err
+		}); err != nil || first != rows[1].id {
 			t.Fatalf("a run starts from %q, %v, want %q", first, err, rows[1].id)
 		}
 	})
+}
+
+// A report that lands while a run works is older than the settle that leaves it
+// unread. The run it starts may be lost with its process, and the sweep starts
+// it by what the thread says.
+func TestTheSweepFindsAReportTheLastRunLeftUnread(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds, fake := openPlannerDataset(t, map[string]any{"maxTurns": 3})
+	held, release := heldTurn(t)
+	first := fakeTurn{content: "It runs.", arrived: make(chan struct{}), release: held}
+	fake.script("cbuyer", first)
+	turn := startChat(ds, planner, substrate.ChatInput{Message: "Run it"})
+	waitArrived(t, first.arrived, "the first run")
+	thread := turn.log.snapshot()[0].Thread
+	tellThread(t, ds, thread)
+	giveBack := noSlot(ds)
+	release()
+	if res, err := turn.wait(t); err != nil || res.Status != threadOK {
+		t.Fatalf("the first run = %+v, %v", res, err)
+	}
+	waitUntil(t, "the report's run to wait for a slot", func() bool { return len(ds.chatTurns.drainWaiting()) == 1 })
+	if row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: thread}); err != nil {
+		t.Fatal(err)
+	} else if since, _ := unreadSince(row); propString(row, propThreadUnread) != since.Format(time.RFC3339Nano) {
+		t.Fatalf("the thread that left a report unread says %q", propString(row, propThreadUnread))
+	}
+
+	giveBack()
+	fake.script("cbuyer", fakeTurn{content: "It is done."})
+	if n, err := ds.SweepResolutions(ctx); err != nil || n != 1 {
+		t.Fatalf("the sweep resumed %d threads, %v", n, err)
+	}
+	settledOn(t, ds, thread, threadOK, "It is done.")
+	if reqs := fake.requestsOf("cbuyer"); len(reqs) != 2 || !requestCarries(reqs[1], "toolCompleted") {
+		t.Fatalf("%d model calls, the last read %v", len(reqs), conversation(t, reqs[len(reqs)-1]))
+	}
+	if unread := threadProps(t, ds, thread)[propThreadUnread]; unread != nil {
+		t.Fatalf("the run that read the report leaves %v", unread)
+	}
+	if n, err := ds.SweepResolutions(ctx); err != nil || n != 0 {
+		t.Fatalf("a sweep resumed %d threads that hold nothing unread, %v", n, err)
+	}
+}
+
+// A run that ends before it has read its thread leaves unread what it was
+// started for, and not the reports that earlier runs read.
+func TestARunThatCannotReadItsThreadLeavesItsReportUnread(t *testing.T) {
+	t.Parallel()
+	r := newRunsRepository(t)
+	scribe := r.pkg + "/scribe"
+	r.fake.script("scribe", fakeTurn{content: "It runs."})
+	res, err := r.ds.ChatAgent(r.adaCtx(), substrate.ActorPerson, scribe, substrate.ChatInput{Message: "Run it"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := res.Thread
+	report := func(client string) (id, token string) {
+		t.Helper()
+		app, appCtx, token := r.app(t, client, "agents:"+r.pkg+"/*", "read:"+r.note)
+		if id, err = putReport(r.ds, thread, holdersOf(appCtx, app).value()); err != nil {
+			t.Fatal(err)
+		}
+		return id, token
+	}
+	resume := func(row string) {
+		r.ds.continueThreadFrom(context.Background(), deferredResume{thread: thread, resolution: row}, nil)
+	}
+	first, read := report("first.example.org")
+	r.fake.script("scribe", fakeTurn{content: "The first is done."})
+	resume(first)
+	settledOn(t, r.ds, thread, threadOK, "The first is done.")
+
+	// The holders are read as the run is admitted, and not as it opens.
+	second, unread := report("second.example.org")
+	r.ds.mu.Lock()
+	r.ds.wrapLLMClient = func(_ llm.Wire, c llm.Client) llm.Client { r.fail("holders"); return c }
+	r.ds.mu.Unlock()
+	resume(second)
+	r.ds.mu.Lock()
+	r.ds.wrapLLMClient = nil
+	r.ds.mu.Unlock()
+	r.heal()
+	if props := threadProps(t, r.ds, thread); props["status"] != threadError || props[propThreadCause] != substrate.CauseInternal || len(r.fake.requestsOf("scribe")) != 2 {
+		t.Fatalf("a run whose holders were not read left %v after %d calls", props, len(r.fake.requestsOf("scribe")))
+	}
+
+	third, starts := report("third.example.org")
+	r.fake.script("scribe", fakeTurn{content: "All is done."})
+	resume(third)
+	settledOn(t, r.ds, thread, threadOK, "All is done.")
+	tokens := toolJSON(heldOf(threadProps(t, r.ds, thread)[propHeldTo])["tokens"])
+	if !strings.Contains(tokens, unread) || !strings.Contains(tokens, starts) || strings.Contains(tokens, read) {
+		t.Fatalf("the run is held to %s, want %s and %s and not %s", tokens, unread, starts, read)
+	}
 }
 
 // A provider that asks for an hour or more has the work wait for its person,
@@ -1020,6 +1125,11 @@ func TestWorkAfterACrashIsHeldToWhoJoinedItsRun(t *testing.T) {
 	waitUntil(t, "the app's message to be queued", func() bool { return eventOf(joined, substrate.AgentEventMessageQueued, "q1") != nil })
 	save()
 	waitArrived(t, working, "the call that read the app's message")
+	// What another app's job reported meanwhile, the next run reads first.
+	reporter, reporterCtx, reported := r.app(t, "reporter.example.org", "agents:"+r.pkg+"/*", "read:"+r.note)
+	if _, err := putReport(r.ds, thread, holdersOf(reporterCtx, reporter).value()); err != nil {
+		t.Fatal(err)
+	}
 
 	// What the next process finds: the thread still running, and no run.
 	if err := r.ds.settleInterruptedThreads(t.Context()); err != nil {
@@ -1030,11 +1140,12 @@ func TestWorkAfterACrashIsHeldToWhoJoinedItsRun(t *testing.T) {
 		t.Fatalf("the thread is held to %s, want whoever started the run", toolJSON(starter))
 	}
 	rows := systemMessages(t, r.ds, thread)
-	if went := nextRuns(t, r.ds, thread); len(rows) != 1 || len(went) != 1 || went[0].cause != substrate.CauseInterrupted {
+	if went := nextRuns(t, r.ds, thread); len(rows) != 2 || len(went) != 1 || went[0].cause != substrate.CauseInterrupted {
 		t.Fatalf("the rows that start a run = %s", toolJSON(rows))
 	}
-	if next := heldOf(rows[0][propHeldTo]); !reflect.DeepEqual(next["onBehalfOf"], starter["onBehalfOf"]) || !strings.Contains(toolJSON(next["tokens"]), token) {
-		t.Fatalf("the next run is held to %s, want the starter's %s and the app's token %s", toolJSON(next), toolJSON(starter), token)
+	next := heldOf(rows[1][propHeldTo])
+	if tokens := toolJSON(next["tokens"]); !reflect.DeepEqual(next["onBehalfOf"], starter["onBehalfOf"]) || !strings.Contains(tokens, token) || !strings.Contains(tokens, reported) {
+		t.Fatalf("the next run is held to %s, want the starter's %s and the tokens %s and %s", toolJSON(next), toolJSON(starter), token, reported)
 	}
 }
 
@@ -1109,7 +1220,7 @@ func TestAReportThatStartsTheNextRunKeepsWhoTheLastOneWasHeldTo(t *testing.T) {
 		if got := runTokens(ctx); len(got) != 0 {
 			t.Fatalf("%s: the report itself is held to %v", name, got)
 		}
-		if ctx, err = r.ds.heldToWaiting(ctx, row, id); err != nil || !slices.Equal(runTokens(ctx), []string{token}) {
+		if ctx, _, err = r.ds.heldToWaiting(ctx, row, id); err != nil || !slices.Equal(runTokens(ctx), []string{token}) {
 			t.Fatalf("%s: the turn is held to %v, %v, want %s", name, runTokens(ctx), err, token)
 		}
 	}

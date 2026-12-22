@@ -513,7 +513,7 @@ enum FailurePresenter {
     private static func sooner(_ limit: SpendLimit, _ c: Context) -> FailureButton? {
         switch limit.cap {
         case .agent?: page("Change the Cap", c.agentPage)
-        case .repository?: page("Change the Cap", c.settingsPage)
+        case .repository?, .unreadable?: page("Change the Cap", c.settingsPage)
         case nil: limit.kind == "concurrent" ? nil : key("Add Your Own Key", c)
         }
     }

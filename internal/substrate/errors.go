@@ -198,9 +198,12 @@ const (
 	LimitSharedTokens    = "shared_tokens"
 	LimitConcurrent      = "concurrent"
 	LimitPaused          = "paused"
-	// The person's own daily spend caps, on ReasonSpendCap.
+	// The person's own daily spend caps, on ReasonSpendCap: what the runs of
+	// one agent or of all of them may spend, and a setting that holds no
+	// number, which holds every run until the person corrects it.
 	LimitAgentCap      = "agent_cap"
 	LimitRepositoryCap = "repository_cap"
+	LimitCapUnreadable = "cap_unreadable"
 )
 
 // AllowanceError preserves the refusal through wrapped and joined errors.

@@ -163,8 +163,8 @@ var featureTable = []feature{
 	// a provider failed (decision 0315). Revision 8: the reasons `no_relay`
 	// and `push_off`, a push route's refusals. Revision 9 adds the
 	// optional limitKind and retryAt on quota refusals. Revision 10 adds them
-	// to spend_cap refusals, with the kinds `agent_cap` and `repository_cap`
-	// (decision 0349).
+	// to spend_cap refusals, with the kinds `agent_cap`, `repository_cap` and
+	// `cap_unreadable` (decision 0349).
 	{name: "errors", stability: substrate.StabilityStable, revision: 10, surfaces: []string{surfaceREST}},
 	// The changefeed: paged backward (`?before=`), resumed forward (`?from=`)
 	// and tailed (`?watch=1`, here and on the records route). Revision 2: a

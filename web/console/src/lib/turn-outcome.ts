@@ -12,6 +12,7 @@
 import { providerName } from "@/lib/agent-chat"
 import {
   allowanceWords,
+  isSpendCap,
   pausedWords,
   type AllowanceLimit,
 } from "@/lib/allowance"
@@ -88,7 +89,7 @@ function limitAction({
 }: AllowanceLimit & { provider?: string }): TurnAction {
   if (limitKind === "agent_cap")
     return { kind: "agent", label: "Change the cap" }
-  if (limitKind === "repository_cap")
+  if (isSpendCap({ limitKind }))
     return { kind: "settings", label: "Change the cap" }
   return { kind: "provider", label: "Add your own key", provider }
 }

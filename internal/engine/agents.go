@@ -1396,7 +1396,7 @@ func (ds *dataset) settleInterruptedThreads(ctx context.Context) error {
 				if err != nil {
 					return err
 				}
-				if settled, err = t.continueWork(id, next, substrate.CauseInterrupted, held); err != nil {
+				if _, settled, err = t.continueWork(id, next, substrate.CauseInterrupted, held); err != nil {
 					return err
 				}
 			}

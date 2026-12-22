@@ -35,8 +35,8 @@ data:
   # Version 28 binds a session to its reviewed sandbox destination.
   # Version 29 marks a sandbox the agent opened itself.
   # Version 30 keeps the write limit a run was started under.
-  # Version 31 keeps what each hour cost and the limit a next run waits at
-  # (decision record 0349).
+  # Version 31 keeps what each hour cost, the limit a next run waits at and
+  # since when reports are unread (decision record 0349).
   version: 31
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
@@ -300,7 +300,7 @@ data:
         retryAt:
           type: datetime
           description: when the limit lets a run start again if nothing more
-            is spent; absent where it lasts until somebody changes it
+            is spent; absent where no time ends it
         reason:
           type: string
           required: true
@@ -313,6 +313,13 @@ data:
     finishedAt:
       type: datetime
       description: when the loop settled
+    # Written by the engine as a run settles, and dropped with the thread's
+    # next `status` (decision record 0349).
+    unreadSince:
+      type: datetime
+      writer: system
+      description: when the reports begin that the last run left unread, where
+        one came while it ran; absent where each came after it settled
     leaseUntil:
       type: datetime
       description: >-

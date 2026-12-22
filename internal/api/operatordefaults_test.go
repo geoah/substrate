@@ -61,6 +61,7 @@ func TestSpendCapRefusalAcrossTransports(t *testing.T) {
 		{LimitKind: substrate.LimitAgentCap, RetryAt: "2027-01-01T10:00:00Z"},
 		{LimitKind: substrate.LimitAgentCap},
 		{LimitKind: substrate.LimitRepositoryCap, RetryAt: "2027-01-01T10:00:00Z"},
+		{LimitKind: substrate.LimitCapUnreadable},
 	} {
 		err := fmt.Errorf("agent x: %w", &substrate.SpendCapError{AllowanceLimit: tc, Message: "spend cap reached"})
 		message := err.Error()

@@ -48,18 +48,19 @@ Chosen: `llm/thread` keeps `hourlyCost`, what each clock hour added to its
 difference to the hour it is made in, and drops the hours that have left the
 day. A cap adds these hours up over the threads. An hour counts until the
 whole of it is a day old, so a cent counts for 24 to 25 hours and never for
-less. A thread that has no hours yet counts as before, all of its cost when it
-finished, until its next cost is written.
+less. A thread that has no hours yet counts all of its cost when it last
+finished, and takes that hour with its next write.
 
 A table of charges would be exact to the second, and a second place for what
 the threads record: a rebuild, an import and an export would each have to
 carry it. One number at the start of the day is wrong for a rolling day, which
 starts anew each hour.
 
-**A refusal names the cap.** It carries `limitKind`, `agent_cap` or
-`repository_cap`, and `retryAt`, when enough hours have left the day for a run
-to start. A cap of 0 has no such time. The fields are those of the operator's
-allowance
+**A refusal names the cap.** It carries `limitKind`, which is `agent_cap`,
+`repository_cap`, or `cap_unreadable` where the repository's cap is not a
+number. It also carries `retryAt`, when enough hours have left the day for a
+run to start. A cap of 0 has no such time. The fields are those of the
+operator's allowance
 ([0235](0235-an-empty-key-on-an-operator-listed-provider-row-runs-on-the-operators-transport-under-a-daily-allowance.md)).
 
 **A run that starts by itself waits.** Where any spend limit refuses it, the
@@ -69,6 +70,12 @@ however long that takes. So a raised cap needs no message from anybody. The
 thread's next `status` drops `paused`, whoever writes it: a run, a person's
 message or a stop. So does a refusal for a reason that waiting does not end,
 such as an agent that is gone.
+
+One run then reads everything that came meanwhile, and is held to each sender
+([0318](0318-a-message-sent-while-a-chat-turn-runs-joins-it-and-one-the-run-never-read-starts-the-next-turn.md)).
+The sweep finds a report by its being newer than the thread's last run. One
+that landed while that run worked is not, so a settle that leaves a report
+unread writes `unreadSince`, and the sweep looks from there.
 
 A message in the transcript would tell the model what is only true for now,
 and each refusal would add one. A client cannot tell a late run from one that
@@ -98,12 +105,15 @@ and decide.
 
 `internal/engine/spend_db_test.go`: `TestAThreadKeepsWhatEachHourCost`,
 `TestASpendCapCountsOnlyTheNewTurnOfAnOldChat`,
+`TestAnOldChatCountsItsCostWhenItSpentIt`,
 `TestSpendSumsRootThreadsByTheHour` and
 `TestASpendCapForgetsSpendThatLeftTheWindow`.
 `internal/engine/agentpause_db_test.go`: `TestWorkPausesAtASpendCapAndGoesOn`,
-`TestAReportAndAQueuedMessagePauseAtASpendCap`, `TestAPersonEndsAPause`,
-`TestAPauseEndsWithARunThatIsRefused`, `TestAPauseSaysWhenItEnds` and
-`TestAThreadPausesAtTheOperatorsAllowance`.
+`TestAReportAndAQueuedMessagePauseAtASpendCap`,
+`TestAReportFromBeforeTheSettleIsNotLostAtASpendCap`,
+`TestARunThatStartsByItselfIsHeldToEverySenderItReads`,
+`TestAPersonEndsAPause`, `TestAPauseEndsWithARunThatIsRefused`,
+`TestAPauseSaysWhenItEnds` and `TestAThreadPausesAtTheOperatorsAllowance`.
 `TestSpendCapRefusalAcrossTransports` (`internal/api`) holds the refusal's
 fields.
 

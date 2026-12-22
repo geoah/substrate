@@ -662,6 +662,23 @@ struct RefusedSends {
         }
     }
 
+    @Test func anUnsentMessageAtASpendCapFollowsWhenItCanGo() async throws {
+        let refused =
+            #"{"error":{"code":"guard","reason":"spend_cap","message":"refused","limitKind":"agent_cap","retryAt":"2026-11-03T09:20:00Z"}}"#
+        let rig = ChatRig(baseRoutes() + [.init(method: "POST", path: "/chat", answer: .json(403, refused))])
+        rig.server.route("POST", "/chat", once: true, gateway)
+        try await rig.signIn(agents: 3)
+        let key = try await rig.sendHi()
+        try await rig.harness.until(advancing: 2) { _ in await rig.live(key)?.standing == true }
+        let id = try #require(rig.sentIDs.first ?? nil)
+        @Sendable func note() async -> String? {
+            await rig.conversation(key)?.failures.turns[id]?.note?.replacingOccurrences(of: "\u{202F}", with: " ")
+        }
+        #expect(await note() == "It can run again from 9:20 AM, or as soon as you raise the cap.")
+        try await rig.harness.until(advancing: 60) { _ in await note() == "It can run again now." }
+        #expect(rig.clock.now >= Timestamp.parse("2026-11-03T09:20:00Z")!)
+    }
+
     @Test func aBusyThreadIsReadAndTheMessageItHoldsIsNoLongerPending() async throws {
         // The first copy landed and its turn runs; the repeat raced it.
         let rig = ChatRig(

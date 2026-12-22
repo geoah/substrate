@@ -150,6 +150,10 @@ struct FailureSentences {
                 strip("repository_cap", "2026-11-04T08:00:00Z"), "Your agents have reached the daily spend cap.",
                 "They can run again from 08:00 tomorrow, or as soon as you raise the cap.", change, settingsPage
             ),
+            (
+                strip("cap_unreadable"), "The daily spend cap can't be read.", "Your agents can run again once you correct it.", change,
+                settingsPage
+            ),
             // A cap of 0 has no time a run may start.
             (strip("agent_cap"), "Moss has reached its daily spend cap.", "It can run again once you raise the cap.", change, agentPage),
             (
@@ -188,6 +192,10 @@ struct FailureSentences {
             ),
             (
                 card("agent_cap"), "Moss has reached its daily spend cap. Moss goes on by itself a few minutes after you raise the cap.", agentPage
+            ),
+            (
+                card("cap_unreadable"), "The daily spend cap can't be read. Moss goes on by itself a few minutes after you correct it.",
+                settingsPage
             ),
             (card("agent_cap", "2026-11-03T08:59:00Z"), "Moss goes on by itself within a few minutes.", nil),
             (

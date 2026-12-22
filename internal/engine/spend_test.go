@@ -48,7 +48,6 @@ func TestHourlySpendCountsAnHourUntilItsEndIsADayOld(t *testing.T) {
 // window, and names no time where only another cap would.
 func TestHourlySpendIsUnderACapOnceEnoughHoursLeft(t *testing.T) {
 	spent := spentAt(map[time.Time]float64{atHour(9, 30): 1, atHour(11, 0): 2, atHour(12, 59): 4})
-	now := atHour(13, 0)
 	for _, tc := range []struct {
 		name string
 		cap  int
@@ -59,7 +58,7 @@ func TestHourlySpendIsUnderACapOnceEnoughHoursLeft(t *testing.T) {
 		{"everything has to go", 400, atHour(37, 0)},
 		{"one cent", 1, atHour(37, 0)},
 	} {
-		at, ends := spent.under(tc.cap, now)
+		at, ends := spent.under(tc.cap)
 		if !ends || !at.Equal(tc.want) {
 			t.Errorf("%s: %v (%v), want %v", tc.name, at, ends, tc.want)
 		}
@@ -70,7 +69,7 @@ func TestHourlySpendIsUnderACapOnceEnoughHoursLeft(t *testing.T) {
 			t.Errorf("%s: the cap held no longer a second before %v", tc.name, at)
 		}
 	}
-	if at, ends := spent.under(0, now); ends {
+	if at, ends := spent.under(0); ends {
 		t.Errorf("a cap of 0 ends at %v, want never", at)
 	}
 }

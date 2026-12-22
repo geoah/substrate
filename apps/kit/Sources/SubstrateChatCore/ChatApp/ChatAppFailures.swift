@@ -104,6 +104,7 @@ extension ChatApp {
             var card = FailurePresenter.present(failure, unsent, dismiss: .edit)
             if card.button?.action == .edit { card.dismiss = nil }
             out.turns[id] = card
+            pace?.wait(until: clock?.ahead(failure.limit?.retryAt))
             out.spoken = card.spoken
         } else if !live.deleted, !working || resuming, let last = turns.last, last.id != live.unsent {
             context.busy = resuming

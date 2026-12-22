@@ -31,10 +31,18 @@ const DAILY_LIMITS = new Map([
   ["shared_tokens", "the shared daily token limit"],
 ])
 
+/** The repository's cap where the setting holds no amount, which holds every
+ * agent until somebody corrects it. */
+const CAP_UNREADABLE = "cap_unreadable"
+
 /** Whether the limit is a daily spend cap the person sets: one agent's, or
  * the repository's over all of them. */
 export function isSpendCap({ limitKind }: AllowanceLimit): boolean {
-  return limitKind === "agent_cap" || limitKind === "repository_cap"
+  return (
+    limitKind === "agent_cap" ||
+    limitKind === "repository_cap" ||
+    limitKind === CAP_UNREADABLE
+  )
 }
 
 /** Date.parse alone accepts local dates and rolls invalid days into the next month. */
@@ -56,7 +64,8 @@ export function allowanceReset(retryAt: unknown): number | undefined {
 const BUSY = "Too many requests are using the shared keys at once."
 const OPERATOR_PAUSED = "The operator has paused use of the shared keys."
 
-function capReached(limitKind: string | undefined, name: string): string {
+function capHolds(limitKind: string | undefined, name: string): string {
+  if (limitKind === CAP_UNREADABLE) return "The daily spend cap can’t be read."
   return limitKind === "agent_cap"
     ? `${name} has reached its daily spend cap.`
     : "Your agents have reached the daily spend cap."
@@ -73,7 +82,14 @@ export function allowanceWords(
   const { limitKind, retryAt } = limit
   const reset = allowanceReset(retryAt)
   if (isSpendCap(limit)) {
-    const title = capReached(limitKind, name)
+    const title = capHolds(limitKind, name)
+    if (limitKind === CAP_UNREADABLE) {
+      return {
+        title,
+        detail: "Your agents can run again once you correct it.",
+        retry: false,
+      }
+    }
     const they = limitKind === "agent_cap" ? "It" : "They"
     if (reset === undefined) {
       return {
@@ -145,8 +161,8 @@ export function pausedWords(
   if (reset !== undefined && reset <= now) return soon
   const at = reset === undefined ? "" : `around ${timeAhead(reset, now)}`
   if (isSpendCap(limit)) {
-    const raised = "a few minutes after you raise the cap"
-    return `${capReached(limitKind, name)} ${name} goes on by itself ${at ? `${at}, or ${raised}` : raised}.`
+    const changed = `a few minutes after you ${limitKind === CAP_UNREADABLE ? "correct it" : "raise the cap"}`
+    return `${capHolds(limitKind, name)} ${name} goes on by itself ${at ? `${at}, or ${changed}` : changed}.`
   }
   if (limitKind === "concurrent") return `${BUSY} ${soon}`
   if (limitKind === "paused")

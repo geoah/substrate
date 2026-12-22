@@ -2602,10 +2602,12 @@ the `errors` feature it carries the same two fields as an
 | --- | --- | --- |
 | `agent_cap` | The agent's runs have spent its daily cap. | Show when a run may start, or change the agent's cap. |
 | `repository_cap` | The runs of all agents have spent the repository's daily cap. | Show when a run may start, or change the cap in Settings. |
+| `cap_unreadable` | The repository's daily cap is not a whole number of cents, so it holds every agent. | Correct the cap in Settings. |
 
 `error.retryAt` is the time at which enough spend has left the last 24 hours
 for a run to start, if nothing else is spent until then. It is absent where
-no time helps, as at a cap of 0. A raised cap lets a run start at once. The
+no time helps: at a cap of 0, and at one that cannot be read. A raised cap
+lets a run start at once. The
 fatal voice error frame at session start carries both fields as well.
 
 A thread whose next run waits at one of these limits, or at an operator

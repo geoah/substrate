@@ -486,10 +486,11 @@ func (ds *dataset) continueThreadFrom(ctx context.Context, r deferredResume, ope
 		return
 	}
 	ds.svc.log.Warn("substrate: resume: the continuation failed", "thread", r.thread, "agent", referenceID(row.Props["agent"]), "error", err)
-	if row.Props[propThreadPaused] == nil || !refusal(err) {
+	if row.Props[propThreadPaused] == nil || !refusal(err) || errors.Is(err, substrate.ErrConflict) {
 		return
 	}
-	// No limit holds this run, and the next sweep would be refused as well.
+	// No limit holds this run, and the next sweep would be refused as well. A
+	// conflict (a turn that runs, a sandbox that is closing) passes.
 	if err := ds.endPause(ctx, r.thread); err != nil {
 		ds.svc.log.Warn("substrate: resume: the thread still says that a limit holds it", "thread", r.thread, "error", err)
 	}
@@ -511,9 +512,14 @@ func (ds *dataset) continueThread(ctx context.Context, row *erow, r deferredResu
 	// The turn reads every message and every report that waits, so it is held
 	// to each one's holders, from before its first read (its pinned context)
 	// on.
+	report := r.resolution
+	if r.sent {
+		report = ""
+	}
+	var since time.Time
 	ctx, unanswered, err := ds.heldToUnanswered(ctx, row.ID)
-	if err == nil && !r.sent {
-		ctx, err = ds.heldToWaiting(ctx, row, r.resolution)
+	if err == nil {
+		ctx, since, err = ds.heldToWaiting(ctx, row, report)
 	}
 	if err != nil {
 		return fmt.Errorf("whom the waiting rows act for: %w", err)
@@ -534,11 +540,11 @@ func (ds *dataset) continueThread(ctx context.Context, row *erow, r deferredResu
 	}
 	if hold.text != "" {
 		// Nobody waits for this run's answer, so the thread says what holds it.
-		return ds.pauseThread(ctx, row.ID, hold)
+		return ds.pauseThread(ctx, row.ID, hold, since)
 	}
 	ctx = withSpendAdmitted(ctx, ag)
 	mode := propString(row, "mode")
-	in := agentInvocation{mode: mode, threadID: row.ID, resume: true, unanswered: r.sent}
+	in := agentInvocation{mode: mode, threadID: row.ID, resume: true, reportsSince: since, unanswered: r.sent}
 	if r.sent {
 		in.startsFrom = unanswered
 	}
@@ -567,8 +573,8 @@ var errResumeWaits = errors.New("the person's chat turns are all running: the re
 // has settled: the caller is already a background task of the service.
 //
 // The wait is kept in memory, as the settle-time re-check is: a resume that
-// waits when the process stops is one the sweep finds again only where the
-// thread settled before its resolution landed.
+// waits when the process stops is one the sweep finds again by the rows no run
+// has read (unreadSince).
 func (ds *dataset) resumeChatTurn(ctx context.Context, ag *vocabulary.Agent, in agentInvocation, from deferredResume, opened func()) error {
 	person, limit := ds.turnPerson(ctx), ds.svc.chatTurnsPerPerson
 	if !ds.chatTurns.takeOrWait(person, limit, from) {
@@ -639,8 +645,8 @@ func (ds *dataset) turnPerson(ctx context.Context) string {
 	return ds.scope.Repository
 }
 
-// SweepResolutions resumes settled threads whose newest resolution row
-// postdates their settlement — the resumes a restart or a lost lease
+// SweepResolutions resumes settled threads holding a resolution row that no
+// run has read (unreadSince) — the resumes a restart or a lost lease
 // dropped — and those a limit paused, once it lets them run (dueRun). All of
 // it is already on records, so the sweep is one query
 // (unconsumedResolutions); it runs on its own background cadence
@@ -697,32 +703,32 @@ func (ds *dataset) SweepResolutions(ctx context.Context) (int, error) {
 
 // firstResolution is the oldest live system row of the thread written after
 // `after` and not among consumed that a run may start from, so one that says
-// whom it is held to: the first record of the turn a continuation runs. ""
-// when there is none.
-func (ds *dataset) firstResolution(ctx context.Context, threadID string, after time.Time, consumed []string) (string, error) {
+// whom it is held to, and when it was written: the first record of the turn a
+// continuation runs. "" when there is none.
+func (t *txn) firstResolution(threadID string, after time.Time, consumed []string) (id string, at time.Time, err error) {
 	b := &builder{}
 	kind := b.arg(typeMessage)
-	thread, err := threadMessagesWhere(ctx, ds.db, b, "e", threadID)
+	thread, err := threadMessagesWhere(t.ctx, t.tx, b, "e", threadID)
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
-	var id string
-	err = ds.db.QueryRowContext(ctx, `
-		SELECT e.id FROM records e
+	err = t.row(`
+		SELECT e.id, e.created_at FROM records e
 		WHERE e.kind = `+kind+` AND e.deleted_at IS NULL AND `+thread+`
 		  AND e.props->>'role' = `+b.arg(msgRoleSystem)+` AND e.created_at > `+b.arg(after)+`
 		  AND e.props->'`+propHeldTo+`' IS NOT NULL
 		  AND NOT (e.id = ANY(`+b.textArray(consumed)+`))
 		ORDER BY e.created_at, e.id LIMIT 1`,
-		b.args...).Scan(&id)
+		b.args...).Scan(&id, &at)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return "", time.Time{}, nil
 	}
-	return id, err
+	return id, at, err
 }
 
 // unconsumedResolutions lists, in id order, the settled threads holding a
-// live system row written after they settled.
+// live system row no run has read: one written after they settled, or after
+// their `unreadSince`.
 //
 // It must stay linear in the rows. Under row level security no index reaches
 // the thread pointer on a message's `props`, because `->` and `->>` are not
@@ -736,7 +742,7 @@ func (ds *dataset) firstResolution(ctx context.Context, threadID string, after t
 // key. The message is a scalar subquery because Postgres never flattens one:
 // as a join, the created_at comparison becomes an index condition on
 // records_created_at_idx and the planner drives each thread from every record
-// written after it settled. The settle time is cast once per thread in the
+// written after it settled. The times are cast once per thread in the
 // CTE, and a message whose created_at fails the comparison never has its
 // properties read.
 //
@@ -757,9 +763,10 @@ func (ds *dataset) unconsumedResolutions(ctx context.Context) ([]string, error) 
 	resumable := `(t.props->>'status' IN ($3, $4) OR t.props ? '` + propThreadPaused + `' OR (
 		    t.props->>'status' IN ($7, $8) AND t.props->>'cause' = ANY($9::text[])
 		    AND t.props->>'mode' = $10 AND (t.props->>'finishedAt')::timestamptz > $11))`
+	unread := `least((t.props->>'finishedAt')::timestamptz, (t.props->>'` + propThreadUnread + `')::timestamptz)`
 	query, args := `
 		WITH settled AS MATERIALIZED (
-		  SELECT t.id, (t.props->>'finishedAt')::timestamptz AS finished_at, t.props ? '`+propThreadPaused+`' AS paused
+		  SELECT t.id, `+unread+` AS unread_since, t.props ? '`+propThreadPaused+`' AS paused
 		  FROM records t
 		  WHERE t.kind = $1 AND t.deleted_at IS NULL AND `+resumable+`
 		)
@@ -770,7 +777,7 @@ func (ds *dataset) unconsumedResolutions(ctx context.Context) ([]string, error) 
 		    AND r.property = $6 AND r.path = '' AND r.ord = 0
 		    AND (SELECT true FROM records m
 		         WHERE m.kind = $2 AND m.id = r.src AND m.deleted_at IS NULL
-		           AND m.created_at > s.finished_at AND m.props->>'role' = $5)
+		           AND m.created_at > s.unread_since AND m.props->>'role' = $5)
 		)
 		ORDER BY s.id`,
 		[]any{typeThread, typeMessage, threadOK, threadOverBudget, msgRoleSystem, msgRelThread}
@@ -789,7 +796,7 @@ func (ds *dataset) unconsumedResolutions(ctx context.Context) ([]string, error) 
 		SELECT t.id FROM resolved r
 		JOIN records t ON t.kind = $1 AND t.id = r.id
 		WHERE t.deleted_at IS NULL AND `+resumable+`
-		  AND r.newest > (t.props->>'finishedAt')::timestamptz
+		  AND r.newest > `+unread+`
 		ORDER BY t.id`,
 			[]any{typeThread, typeMessage, threadOK, threadOverBudget, msgRoleSystem, vocabulary.RecordPath(typeThread, "")}
 	}

@@ -91,7 +91,7 @@ func (h spendHold) refusal() error {
 	switch h.limit.LimitKind {
 	case "":
 		return nil
-	case substrate.LimitAgentCap, substrate.LimitRepositoryCap:
+	case substrate.LimitAgentCap, substrate.LimitRepositoryCap, substrate.LimitCapUnreadable:
 		return &substrate.SpendCapError{AllowanceLimit: h.limit, Message: h.text}
 	}
 	return &substrate.AllowanceError{AllowanceLimit: h.limit, Message: h.text}

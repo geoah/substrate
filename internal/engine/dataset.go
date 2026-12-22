@@ -828,6 +828,9 @@ type txn struct {
 	// claimThread): the one write that makes the thread's `heldTo` the
 	// turn's (heldto.go stampHeldTo). A hand's write of the lease does not.
 	claiming bool
+	// unread is what a settle writes as its thread's `unreadSince`, zero where
+	// its run read every report (agentpause.go stampNextRun).
+	unread time.Time
 	// report is the holders of the item a report row reports, set while
 	// that row is written (agentdecision.go putThreadSystemRowID): the row
 	// carries them and never the writer's (heldto.go stampHeldTo).

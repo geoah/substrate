@@ -13,6 +13,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/geoah/substrate/internal/substrate"
 )
@@ -30,15 +31,21 @@ func pausedValue(hold spendHold) map[string]any {
 
 // pauseThread writes on a settled thread that its next run waits at hold. One
 // that already says so is written again only when the limit or when it ends is
-// another.
-func (ds *dataset) pauseThread(ctx context.Context, threadID string, hold spendHold) error {
+// another. since is when the reports the refused run was to read begin
+// (heldToWaiting), zero where the thread itself says it: a report whose write
+// waited behind the settle is older than the settle, and the run that starts
+// once the limit lets it must find it all the same.
+func (ds *dataset) pauseThread(ctx context.Context, threadID string, hold spendHold, since time.Time) error {
 	return ds.patchSettled(ctx, threadID, func(row *erow) (map[string]any, bool) {
-		value := pausedValue(hold)
-		if was, ok := row.Props[propThreadPaused].(map[string]any); ok &&
-			was["limitKind"] == value["limitKind"] && was["retryAt"] == value["retryAt"] {
-			return nil, false
+		props, value := map[string]any{}, pausedValue(hold)
+		if was, ok := row.Props[propThreadPaused].(map[string]any); !ok ||
+			was["limitKind"] != value["limitKind"] || was["retryAt"] != value["retryAt"] {
+			props[propThreadPaused] = value
 		}
-		return map[string]any{propThreadPaused: value}, true
+		if at, ok := unreadSince(row); ok && !since.IsZero() && since.Before(at) {
+			props[propThreadUnread] = since.UTC().Format(time.RFC3339Nano)
+		}
+		return props, len(props) > 0
 	})
 }
 
@@ -81,16 +88,29 @@ func (ds *dataset) patchSettled(ctx context.Context, threadID string, change fun
 	return nil
 }
 
-// stampPause drops a thread's pause on the write that names its next status.
-func (t *txn) stampPause(sp *applySpec, row *erow, accepted []string) []string {
-	if sp.ty.Identity != typeThread || t.movingRecords || row.Props[propThreadPaused] == nil {
+// stampNextRun has the write that names a thread's next status drop what the
+// thread said of the run it waited for: the limit that held it, and since when
+// it had reports to read. A settle says the latter anew (txn.unread).
+func (t *txn) stampNextRun(sp *applySpec, row *erow, accepted []string, deleted map[string]bool) []string {
+	if sp.ty.Identity != typeThread || t.movingRecords {
 		return accepted
 	}
 	if _, named := sp.props["status"]; !named {
 		return accepted
 	}
-	delete(row.Props, propThreadPaused)
-	return append(accepted, propThreadPaused)
+	drop := func(name string) {
+		if row.Props[name] != nil {
+			delete(row.Props, name)
+			accepted, deleted[name] = append(accepted, name), true
+		}
+	}
+	drop(propThreadPaused)
+	if t.unread.IsZero() || sp.ty.Props[propThreadUnread] == nil {
+		drop(propThreadUnread)
+		return accepted
+	}
+	row.Props[propThreadUnread] = t.unread.UTC().Format(time.RFC3339Nano)
+	return append(accepted, propThreadUnread)
 }
 
 // dueRun is the run the sweep starts on a settled thread, and false where none
@@ -112,7 +132,7 @@ func (ds *dataset) dueRun(ctx context.Context, row *erow) (due deferredResume, o
 		return none, false, err
 	}
 	if hold.text != "" {
-		return none, false, ds.pauseThread(ctx, row.ID, hold)
+		return none, false, ds.pauseThread(ctx, row.ID, hold, time.Time{})
 	}
 	// Messages start a turn of a thread that settled so (claimThread).
 	if status := propString(row, "status"); status == threadOK || status == threadOverBudget {
