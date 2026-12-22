@@ -108,14 +108,14 @@ func TestAgentQueryListsKindsAndRequiresThemForQ(t *testing.T) {
 		t.Fatalf("the system message does not open with the prompt, then the kinds list: %q", system)
 	}
 	for _, want := range []string{
-		"\n" + shopPackage + "\n- " + product + ": A thing the shop sells.\n",
-		"- " + shopPackage + "/review (supporting): What a buyer said about a product. References: product -> " + product + ".",
+		"\n" + shopPackage + "/\n- product: A thing the shop sells.\n",
+		"\n- review (supporting): What a buyer said about a product. -> product\n",
 	} {
 		if !strings.Contains(system, want) {
 			t.Errorf("the kinds list lacks %q:\n%s", want, system)
 		}
 	}
-	if strings.Contains(system, shopPackage+"/note") || strings.Contains(system, "Synced nightly") {
+	if strings.Contains(system, "\n- note") || strings.Contains(system, "Synced nightly") {
 		t.Errorf("the kinds list carries the internal kind or a second sentence:\n%s", system)
 	}
 	for i, r := range reqs[1:] {
@@ -168,10 +168,10 @@ func TestSubagentGetsItsOwnKindsList(t *testing.T) {
 	}
 	buyer := systemOf(t, fake.requestsOf("cbuyer")[0])
 	clerk := systemOf(t, fake.requestsOf("cclerk")[0])
-	if !strings.Contains(buyer, shopPackage+"/product") || strings.Contains(buyer, shopPackage+"/review") {
+	if !strings.Contains(buyer, "\n- product: ") || strings.Contains(buyer, "\n- review") {
 		t.Fatalf("the buyer's list is not its grant:\n%s", buyer)
 	}
-	if !strings.HasPrefix(clerk, "You are the clerk.") || !strings.Contains(clerk, shopPackage+"/review") {
+	if !strings.HasPrefix(clerk, "You are the clerk.") || !strings.Contains(clerk, "\n- review (supporting): ") {
 		t.Fatalf("the sub-agent's list is not its own grant:\n%s", clerk)
 	}
 }

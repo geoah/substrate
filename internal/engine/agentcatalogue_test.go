@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -63,13 +64,13 @@ func catalogueRegistry() []*vocabulary.Kind {
 func TestKindsCatalogueRendersTheGrant(t *testing.T) {
 	got := kindsCatalogue(catalogueRegistry(), []string{"example.com/*"})
 	want := catalogueHeader + "\n\n```" + `
-example.com/people
-- example.com/people/person: A person you know.
+example.com/people/
+- person: A person you know.
 
-example.com/tasks
-- example.com/tasks/comment (supporting): A comment on a task. References: account -> any kind implementing substrate.reamde.dev/core/accountconfig, task -> example.com/tasks/task.
-- example.com/tasks/project: A group of tasks.
-- example.com/tasks/task: A thing to do, e.g. a chore. References: byRole{} -> example.com/tasks/project, links[] -> any kind, owner -> example.com/people/person, project -> example.com/tasks/project.
+example.com/tasks/
+- comment (supporting): A comment on a task. -> account *(substrate.reamde.dev/core/accountconfig), task
+- project: A group of tasks.
+- task: A thing to do, e.g. a chore. -> byRole{} project, links[] *, owner example.com/people/person, project
 ` + "```"
 	if got != want {
 		t.Fatalf("kinds list:\n%s\n\nwant:\n%s", got, want)
@@ -80,11 +81,33 @@ example.com/tasks
 // read it as absent.
 func TestKindsCatalogueListsOnlyReferencesItCanFollow(t *testing.T) {
 	got := kindsCatalogue(catalogueRegistry(), []string{"example.com/tasks/*"})
-	if strings.Contains(got, "owner ->") || strings.Contains(got, "cursor ->") {
-		t.Fatalf("a reference to an unlisted kind is rendered:\n%s", got)
+	want := "\n- task: A thing to do, e.g. a chore. -> byRole{} project, links[] *, project\n"
+	if !strings.Contains(got, want) {
+		t.Fatalf("the kinds list lacks %q:\n%s", want, got)
 	}
-	if !strings.Contains(got, "links[] -> any kind, project -> example.com/tasks/project.") {
-		t.Fatalf("a followable reference is missing:\n%s", got)
+}
+
+// Only a kind of the line's own package is written by its name: the same word
+// under another authority or package is another kind, even where the property
+// carries that word.
+func TestKindsCatalogueShortensOnlyReferencesWithinAPackage(t *testing.T) {
+	got := kindsCatalogue([]*vocabulary.Kind{
+		catalogueKind("a.example.com/llm/message", "", "A's message.",
+			catalogueRef{name: "agent", to: "a.example.com/llmtools/agent"},
+			catalogueRef{name: "thread", to: "z.example.com/llm/thread"},
+			catalogueRef{name: "threads", to: "a.example.com/llm/thread", repeated: true}),
+		catalogueKind("a.example.com/llm/thread", "", "A's thread.",
+			catalogueRef{name: "thread", to: "a.example.com/llm/thread", repeated: true}),
+		catalogueKind("a.example.com/llmtools/agent", "", "A's agent."),
+		catalogueKind("z.example.com/llm/thread", "", "Z's thread."),
+	}, []string{"*"})
+	for _, want := range []string{
+		"\n- message: A's message. -> agent a.example.com/llmtools/agent, thread z.example.com/llm/thread, threads[] thread\n",
+		"\n- thread: A's thread. -> thread[]\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the kinds list lacks %q:\n%s", want, got)
+		}
 	}
 }
 
@@ -96,10 +119,10 @@ func TestKindsCatalogueListsInternalKindsOnlyWhenNamed(t *testing.T) {
 		t.Fatalf("a glob listed an internal or auth kind:\n%s", globbed)
 	}
 	named := kindsCatalogue(catalogueRegistry(), []string{"example.com/tasks/syncstate", "example.com/people/*"})
-	if !strings.Contains(named, "- example.com/tasks/syncstate (internal): Where the task sync stopped.") {
+	if !strings.Contains(named, "\nexample.com/tasks/\n- syncstate (internal): Where the task sync stopped.") {
 		t.Fatalf("a named internal kind is missing:\n%s", named)
 	}
-	if strings.Contains(named, "tasks/task") {
+	if strings.Contains(named, "- task") {
 		t.Fatalf("a kind outside the grant is listed:\n%s", named)
 	}
 	if kindsCatalogue(catalogueRegistry(), nil) != "" {
@@ -124,7 +147,7 @@ func TestKindsCatalogueKeepsAuthoritiesApart(t *testing.T) {
 	if got != reversed {
 		t.Fatal("the input order changed the bytes")
 	}
-	want := "\na.example.com/llm\n- a.example.com/llm/message: A's message.\n- a.example.com/llm/thread: A's thread.\n\nz.example.com/llm\n- z.example.com/llm/thread: Z's thread.\n"
+	want := "\na.example.com/llm/\n- message: A's message.\n- thread: A's thread.\n\nz.example.com/llm/\n- thread: Z's thread.\n"
 	if !strings.Contains(got, want) {
 		t.Fatalf("groups:\n%s", got)
 	}
@@ -151,37 +174,43 @@ func TestKindsCatalogueCutsTheDescriptionToItsFirstSentence(t *testing.T) {
 }
 
 // Past the size cap the remaining kinds are listed by reference alone, primary
-// kinds stay described before supporting ones, and the tail is capped too.
+// kinds stay described before supporting ones, and the tail is capped too. The
+// package lines count toward the cap.
 func TestKindsCatalogueBoundsItsSize(t *testing.T) {
-	var kinds []*vocabulary.Kind
-	for i := range 4000 {
-		purpose := ""
-		if i%2 == 1 {
-			purpose = vocabulary.PurposeSupporting
-		}
-		kinds = append(kinds, catalogueKind(
-			"example.com/big/k"+strings.Repeat("y", i/26)+string(rune('a'+i%26)),
-			purpose, strings.Repeat("words ", 30)+"."))
-	}
-	got := kindsCatalogue(kinds, []string{"*"})
-	head, tail, cut := strings.Cut(got, "The list reached its size limit;")
-	if !cut {
-		t.Fatalf("4000 kinds did not reach the cap (%d bytes)", len(got))
-	}
-	if len(head) > catalogueMaxBytes {
-		t.Fatalf("the described part is %d bytes, over the %d cap", len(head), catalogueMaxBytes)
-	}
-	if len(tail) > catalogueTailBytes+200 {
-		t.Fatalf("the tail is %d bytes, over the %d cap", len(tail), catalogueTailBytes)
-	}
-	if !strings.Contains(tail, "\n- and ") {
-		t.Fatal("a capped tail does not say how many it left out")
-	}
-	if strings.Contains(head, "(supporting)") {
-		t.Fatal("a supporting kind is described while primary kinds fell to the tail")
-	}
-	if strings.Contains(tail, "words") {
-		t.Fatal("a kind past the cap carries its description")
+	for name, pkg := range map[string]func(i int) string{
+		"one package":    func(int) string { return "example.com/big" },
+		"a package each": func(i int) string { return fmt.Sprintf("example.com/big%s%04d", strings.Repeat("w", 40), i) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var kinds []*vocabulary.Kind
+			for i := range 4000 {
+				purpose := ""
+				if i%2 == 1 {
+					purpose = vocabulary.PurposeSupporting
+				}
+				kinds = append(kinds, catalogueKind(fmt.Sprintf("%s/k%04d", pkg(i), i), purpose, strings.Repeat("words ", 30)+"."))
+			}
+			got := kindsCatalogue(kinds, []string{"*"})
+			head, tail, cut := strings.Cut(got, "The list reached its size limit;")
+			if !cut {
+				t.Fatalf("4000 kinds did not reach the cap (%d bytes)", len(got))
+			}
+			if len(head) > catalogueMaxBytes+len("\n\n") || len(head) < catalogueMaxBytes-500 {
+				t.Fatalf("the described part is %d bytes, want it to fill the %d cap", len(head), catalogueMaxBytes)
+			}
+			if len(tail) > catalogueTailBytes+200 {
+				t.Fatalf("the tail is %d bytes, over the %d cap", len(tail), catalogueTailBytes)
+			}
+			if !strings.Contains(tail, "\n- "+pkg(0)[:len("example.com/big")]) || !strings.Contains(tail, "\n- and ") {
+				t.Fatal("the tail does not name kinds in full and say how many it left out")
+			}
+			if strings.Contains(head, "(supporting)") {
+				t.Fatal("a supporting kind is described while primary kinds fell to the tail")
+			}
+			if strings.Contains(tail, "words") {
+				t.Fatal("a kind past the cap carries its description")
+			}
+		})
 	}
 }
 

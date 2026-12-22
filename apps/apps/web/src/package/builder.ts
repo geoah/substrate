@@ -264,7 +264,7 @@ function recordTools(library: LibraryId): string {
 
 Each takes one object. A row is flat: {id, kind, ref, title, version, createdAt, updatedAt} and every property under its own name, so books.rows.author plucks a column and title is the record's heading. ref is "<kind>/<id>". A reference property is {ref}, or the referenced record's row when expand names it.
 
-- kind is always a kind reference in full, as the kinds list writes it: "~/library/book", never "book".
+- kind is always a kind reference in full, its package and its name: "~/library/book", never "book".
 - A Query default is empty: {rows: [], count: 0} for list_records, {rows: []} for aggregate_records, null for get_record. Never inline records.
 - A decimal, money, quantity or duration property is not a plain number in a row ("19.99", {amount, currency}, {value, unit}, "PT7H30M"), so a row also holds it as one, under the property's name with Number added: priceNumber is 19.99 in the currency's main unit, weightNumber the value in its own unit, sleptNumber seconds. Add, average and chart the Number.
 - An enum property holds its stored value ("want"), not its label: show the label the declaration gives it.${

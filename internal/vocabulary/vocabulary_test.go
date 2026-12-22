@@ -1290,8 +1290,15 @@ func TestResolveRefusesABareName(t *testing.T) {
 	if _, err := r.Resolve("nosuch"); err == nil || !strings.Contains(err.Error(), `"nosuch" is a bare name`) || strings.Contains(err.Error(), "declares") {
 		t.Fatalf("a bare word nothing declares: %v", err)
 	}
-	if _, err := r.Resolve("vocab.example.com/vocab/nosuch"); err == nil || !strings.Contains(err.Error(), "unknown type") {
+	if _, err := r.Resolve("vocab.example.com/vocab/nosuch"); err == nil || !strings.Contains(err.Error(), "unknown type") || strings.Contains(err.Error(), "declares") {
 		t.Fatalf("an unknown identity: %v", err)
+	}
+	// A kind put under the wrong package, or without its authority, is refused
+	// with the spelling the repository declares.
+	for _, wrong := range []string{"vocab.example.com/people/contact", "vocab/contact"} {
+		if _, err := r.Resolve(wrong); err == nil || !strings.Contains(err.Error(), "this repository declares vocab.example.com/vocab/contact") {
+			t.Fatalf("resolve %q: %v, want the refusal naming the declared spelling", wrong, err)
+		}
 	}
 	// The other three lookups refuse the same way.
 	if _, err := r.ImplementingStrict("temporal"); err == nil || !strings.Contains(err.Error(), `"temporal" is a bare name`) ||
