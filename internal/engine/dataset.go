@@ -803,6 +803,11 @@ type txn struct {
 	recomputeInitiator substrate.Actor
 	recomputing        bool
 	recomputeSources   map[string][]string
+	// recomputed is where the transaction stood when a recompute of a target
+	// last wrote nothing, and moves counts its effects a recompute may read
+	// (mapping.go recompute).
+	recomputed map[eref]txnStand
+	moves      int
 	// causedBy is the changelog seq that caused this transaction's writes —
 	// set only when a function's effects apply, stamped onto every changelog
 	// row so the causal-depth walk can follow the chain.

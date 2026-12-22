@@ -712,13 +712,30 @@ func (t *txn) syncOffersOf(target eref) error {
 	return t.syncOffers(target, in.props, in.unionProp, in.srcs)
 }
 
+// txnStand is where a transaction stood when a recompute of one target wrote
+// nothing: the moves it had made (countMove) and the declarations it read.
+type txnStand struct {
+	moves int
+	reg   *vocabulary.Registry
+}
+
 // recompute recomputes targetID's mapped properties from its live sources.
 // Pure function of the live records, with yield: a pinned value keeps its
 // property, and what the recompute would have written stays legible as the
 // source's offer row. A record with zero live sources keeps only what was
 // written to it directly.
+//
+// A recompute that wrote nothing is not run again in its transaction until
+// something it may read has moved: a page of a sync states a person again
+// with each of their messages, and holds the changelog lock for as long as it
+// runs. A vocabulary apply always runs it, because it clears offers and
+// derives refs again without an effect (writeReg).
 func (t *txn) recompute(target eref) error {
 	if t.recomputing {
+		return nil
+	}
+	at := txnStand{moves: t.moves, reg: t.declarations()}
+	if t.writeReg == nil && t.recomputed[target] == at {
 		return nil
 	}
 	if err := t.recomputeValues(target); err != nil {
@@ -728,7 +745,33 @@ func (t *txn) recompute(target eref) error {
 	// recompute leaves behind — no live source, and nothing pinned (orphans.go).
 	// It runs even where there was nothing to recompute, because a link-only
 	// mapping's target orphans the same way a copying one's does.
-	return t.syncOrphaned(target)
+	if err := t.syncOrphaned(target); err != nil {
+		return err
+	}
+	if t.moves == at.moves {
+		if t.recomputed == nil {
+			t.recomputed = map[eref]txnStand{}
+		}
+		t.recomputed[target] = at
+	}
+	return nil
+}
+
+// countMove counts an effect a recompute may read. A value or a mark of a kind
+// no mapping names is none, so a new message leaves its senders as computed.
+// A unit is one, because a mapping's where may compare quantities.
+func (t *txn) countMove(op foldOp) {
+	switch op.Kind {
+	case foldRecord, foldMark, foldUnmark:
+		if len(t.recomputed) == 0 || isUnitGraphKind(op.Ref) {
+			break
+		}
+		reg := t.declarations()
+		if len(reg.MappingsFrom(op.Ref)) == 0 && len(reg.MappingsTo(op.Ref)) == 0 {
+			return
+		}
+	}
+	t.moves++
 }
 
 // recomputeValues is recompute's value half: the offers, the mapped
@@ -769,7 +812,7 @@ func (t *txn) recomputeValues(target eref) error {
 			return err
 		}
 		if pp, ok := in.probed[name]; ok {
-			if cands, err = t.withheldElsewhere(in.row, pp.tp, pp.fold, cands); err != nil {
+			if cands, err = t.withheldElsewhere(in.row, pp, in.unionProp[name], marked && m.Pinned, cands); err != nil {
 				return err
 			}
 		}
@@ -1030,7 +1073,15 @@ func contributionOf(s mappedSource, name string) any {
 //
 // Values compare the way a probe compares them (probeKey), because the
 // question is what the next probe would find.
-func (t *txn) withheldElsewhere(target *erow, tp *vocabulary.Property, fold bool, cands []contribution) ([]contribution, error) {
+//
+// IT ASKS ONLY WHAT DECIDES. Each question is a lookup under the changelog
+// lock, so a contribution whose answer changes nothing is passed on unasked.
+// Of a pinned value recompute reads only which sources offer what the target
+// holds, and of an atomic property only the first contribution left and those
+// equal to it, which get the same answer. A list on an atomic property is
+// always asked about: it is compared whole, without its withheld items.
+func (t *txn) withheldElsewhere(target *erow, pp probedProp, union, pinned bool, cands []contribution) ([]contribution, error) {
+	tp, fold := pp.tp, pp.fold
 	held := map[string]bool{}
 	for _, item := range asItems(target.Props[tp.Name]) {
 		if key, ok := probeKey(tp, item, fold); ok {
@@ -1039,9 +1090,14 @@ func (t *txn) withheldElsewhere(target *erow, tp *vocabulary.Property, fold bool
 	}
 	withheld := map[string]bool{}
 	decided := map[string]bool{}
+	enough := pinned
 	out := make([]contribution, 0, len(cands))
 	for _, c := range cands {
 		items, isList := c.value.([]any)
+		if enough && (union || !isList) {
+			out = append(out, c)
+			continue
+		}
 		if !isList {
 			items = []any{c.value}
 		}
@@ -1082,6 +1138,7 @@ func (t *txn) withheldElsewhere(target *erow, tp *vocabulary.Property, fold bool
 			c.value = kept[0]
 		}
 		out = append(out, c)
+		enough = enough || !union
 	}
 	return out, nil
 }
@@ -1413,9 +1470,9 @@ func sortedOfferKeys(m map[offerKey]offer) []offerKey {
 	return out
 }
 
-// recomputeSubjectOf recomputes the record a source record points at. It
-// runs on every source write, changed or not, so the subject converges even
-// when the write was a no-op re-sync — and because recompute itself flows
+// recomputeSubjectOf recomputes the record a source record points at. Every
+// source write asks for it, changed or not, so the subject converges even
+// when the write was a no-op re-sync; and because recompute itself flows
 // through the ordinary write path, an unchanged recompute writes nothing.
 func (t *txn) recomputeSubjectOf(src eref, m *vocabulary.Mapping) error {
 	if err := t.admitOutsideMapping(m.Package); err != nil {
