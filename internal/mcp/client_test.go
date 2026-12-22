@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/geoah/substrate/internal/egress"
 )
@@ -256,6 +258,73 @@ func TestClientLegacySSEAndCrossOriginRefusal(t *testing.T) {
 	if _, err := badClient.Discover(context.Background()); err == nil || !strings.Contains(err.Error(), "cross-origin") {
 		t.Fatalf("expected cross-origin refusal, got %v", err)
 	}
+}
+
+// A server may answer and end its stream at once. The reader has then seen both
+// before the caller looks, and the answer must win every time.
+func TestSSEAnswerJustBeforeTheStreamEnds(t *testing.T) {
+	t.Setenv(egress.AllowVar, "127.0.0.1/32")
+	var mu sync.Mutex
+	streams := map[string]*endingStream{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			stream := &endingStream{lines: make(chan string, 4), over: make(chan struct{})}
+			defer close(stream.over)
+			mu.Lock()
+			sid := strconv.Itoa(len(streams))
+			streams[sid] = stream
+			mu.Unlock()
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprintf(w, "event: endpoint\ndata: /messages?sid=%s\n\n", sid)
+			w.(http.Flusher).Flush()
+			for {
+				select {
+				case line, open := <-stream.lines:
+					if !open {
+						return
+					}
+					_, _ = fmt.Fprintf(w, "data: %s\n\n", line)
+					w.(http.Flusher).Flush()
+				case <-r.Context().Done():
+					return
+				}
+			}
+		}
+		mu.Lock()
+		stream := streams[r.URL.Query().Get("sid")]
+		mu.Unlock()
+		var req jsonRPCReq
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		switch req.Method {
+		case "initialize":
+			stream.lines <- fmt.Sprintf(`{"jsonrpc":"2.0","id":%v,"result":{"protocolVersion":"2024-11-05"}}`, req.ID)
+		case "tools/call":
+			stream.lines <- fmt.Sprintf(`{"jsonrpc":"2.0","id":%v,"result":{"content":[{"type":"text","text":"sent"}]}}`, req.ID)
+			close(stream.lines)
+			// The request is accepted only after the client had time to read the
+			// answer and the end of the stream.
+			<-stream.over
+			time.Sleep(20 * time.Millisecond)
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+
+	for range 12 {
+		c, err := NewClient(ClientConfig{URL: srv.URL + "/sse", Transport: TransportSSE})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res, err := c.CallTool(t.Context(), "send", nil); err != nil || res.Content != "sent" {
+			t.Fatalf("an answered call reads as %+v, %v", res, err)
+		}
+	}
+}
+
+// endingStream is one open stream of a server that ends it by itself.
+type endingStream struct {
+	lines chan string
+	over  chan struct{}
 }
 
 func TestClientAuthChallengeError(t *testing.T) {
