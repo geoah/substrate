@@ -733,7 +733,7 @@ struct IslandBar: View {
                 Image(systemName: t.symbol).font(.system(size: 17 * scale, weight: .medium))
                 Text(t.title).font(.system(size: 10.5 * scale, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .foregroundStyle(chosen ? AnyShapeStyle(.action) : AnyShapeStyle(.inkSecond))
+            .foregroundStyle(chosen ? AnyShapeStyle(.ink) : AnyShapeStyle(.inkSecond))
             .padding(.horizontal, 4)
             .frame(width: width, height: 48 * scale)
             .contentShape(Capsule())
@@ -756,7 +756,7 @@ struct IslandBar: View {
                         .font(.system(size: 12 * scale, weight: .bold).monospacedDigit())
                 }
             }
-            .foregroundStyle(active ? .action : .inkSecond)
+            .foregroundStyle(active ? .ink : .inkSecond)
             .padding(.horizontal, activeFilterCount > 0 ? 11 * scale : 0)
             .frame(minWidth: buttonWidth, minHeight: 48 * scale)
             .contentShape(Capsule())

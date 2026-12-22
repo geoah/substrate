@@ -164,7 +164,7 @@ private struct PlaybookCardView: View {
                     if !meta.isEmpty {
                         Text(meta)
                             .font(sizes.font(.caption2, weight: .semibold))
-                            .foregroundStyle(.inkQuiet)
+                            .foregroundStyle(.inkSecond)
                     }
                     Text(summary)
                         .font(sizes.font(.caption))

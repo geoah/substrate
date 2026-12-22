@@ -8,7 +8,7 @@ import TodayCore
 ///
 /// A button is one of three, and a card never shows a fourth look:
 ///
-/// - **primary**: filled in ink. What the card is for (Send, Start a
+/// - **primary**: filled in green. What the card is for (Send, Start a
 ///   session, Join, Save), and one on a card at most;
 /// - **secondary**: tinted. Everything else that acts;
 /// - **link**: tinted and low, its word followed by the arrow of a link
@@ -95,7 +95,7 @@ struct TodayButtonStyle: ButtonStyle {
         }
     }
 
-    /// Filled in ink: the card's one primary button.
+    /// Filled in green: the card's one primary button.
     private var filled: Bool { kind == .primary || kind == .wide || kind == .stepPrimary }
 
     private var words: Color { filled ? .onAction : kind == .destructive ? .urgentWords : .ink }
@@ -157,7 +157,7 @@ struct ButtonWord: View {
 /// whether it is finished. It is a box, as a thing to tick off has, and
 /// never a ring, which is the mark of one option among several. While the
 /// thing is open the box is empty, so it is never read as done. Finished,
-/// it is filled in ink with the tick in it, and a tap takes the finish
+/// it is filled in green with the tick in it, and a tap takes the finish
 /// back. A routine with some of its items logged has a small ring in its
 /// box, drawn as far round as it is logged. The mark is 26 points in a 44
 /// point target.
@@ -241,7 +241,7 @@ struct IconButton: View {
     enum Look {
         /// Tinted: edit, back, add, close, the flag control.
         case quiet
-        /// Filled in ink: dictate, send.
+        /// Filled in green: dictate, send.
         case filled
         /// Open: the flag control while its list is shown.
         case pressed

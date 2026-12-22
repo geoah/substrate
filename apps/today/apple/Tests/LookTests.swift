@@ -67,6 +67,21 @@ import TodayCore
         }
     }
 
+    /// What is chosen in the bar is told from what is not by its lightness,
+    /// not by its hue alone, and a pill that is not chosen keeps its shape
+    /// on the bare ground: its fill or its edge is apart from it.
+    @Test func whatIsChosenIsToldFromWhatIsNot() {
+        for dark in [false, true] {
+            func shade(_ colour: TodayLook.Colour) -> UInt32 { dark ? colour.dark : colour.light }
+            #expect(DesignTokens.contrast(shade(TodayLook.ink), shade(TodayLook.inkSecond)) >= 1.7)
+            for ground in Self.grounds(dark: dark) {
+                let shape = max(
+                    DesignTokens.contrast(shade(TodayLook.fillQuiet), ground.fill), DesignTokens.contrast(shade(TodayLook.edge), ground.fill))
+                #expect(shape >= 1.1, "An unchosen pill on \(ground.name), \(dark ? "dark" : "light"): \(shape)")
+            }
+        }
+    }
+
     /// A flag is its stripe's colour and nothing else, so the colour must
     /// read by itself: at 3:1 or more on a card and on a list of closed
     /// lines over every ground, in both appearances. Medium was 2.1:1 and

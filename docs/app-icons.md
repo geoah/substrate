@@ -70,10 +70,9 @@ and the template's is too.
 
 ### Mneme: a mark of its own
 
-Mneme (`apps/today`) is drawn outside the frame. It is one product with a
-desktop app and a companion for glasses that are not in this repository, and
-all of them carry the same mark: a single strand that writes an *m* inside a
-turn of rope and ends in a loop, in paper (`#fffdfa`) on a crimson ground
+Mneme (`apps/today`) is drawn outside the frame, with the mark its apps
+outside this repository carry too: a single strand that writes an *m* inside
+a turn of rope and ends in a loop, in paper (`#fffdfa`) on a crimson ground
 (`#d01733`, `#b50d28`; dark `#8f0c21`, `#5e0815`). It has no band, no layers
 mark, no frosting and no shadow. `icons.mjs` draws it from the app's `mark`
 (`MARKS.bight`: the strand's path, its width and its middle) in the same

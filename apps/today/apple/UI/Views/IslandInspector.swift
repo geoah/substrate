@@ -1464,7 +1464,7 @@ struct IslandDetailPanel: View {
                     }
                     Text("\(TodayKinds.approval)/\(id)")
                         .font(sizes.font(.caption).monospaced())
-                        .foregroundStyle(.inkQuiet)
+                        .foregroundStyle(.inkSecond)
                         .textSelection(.enabled)
 
                 case let .patch(_, _, targetPath, _, summary, rationale, _, _, _):
@@ -1478,7 +1478,7 @@ struct IslandDetailPanel: View {
                     }
                     Text(targetPath)
                         .font(sizes.font(.caption).monospaced())
-                        .foregroundStyle(.inkQuiet)
+                        .foregroundStyle(.inkSecond)
                         .textSelection(.enabled)
                 }
             }
@@ -1760,7 +1760,7 @@ struct IslandDetailPanel: View {
                 if !field.description.isEmpty {
                     Text("— \(field.description)")
                         .font(sizes.font(.caption))
-                        .foregroundStyle(.inkQuiet)
+                        .foregroundStyle(.inkSecond)
                         .lineLimit(1)
                 }
             }
@@ -1942,7 +1942,7 @@ struct IslandDetailPanel: View {
 
                 Text(session.path)
                     .font(sizes.font(.caption).monospaced())
-                    .foregroundStyle(.inkQuiet)
+                    .foregroundStyle(.inkSecond)
                     .textSelection(.enabled)
             }
 
@@ -3273,7 +3273,7 @@ struct IslandDetailPanel: View {
                 if let path = item.recordPath, !path.isEmpty {
                     Text(path)
                         .font(sizes.font(.caption).monospaced())
-                        .foregroundStyle(.inkQuiet)
+                        .foregroundStyle(.inkSecond)
                         .textSelection(.enabled)
                 }
             }

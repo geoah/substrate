@@ -1915,6 +1915,7 @@ struct IslandFilterPill<Lead: View>: View {
             .padding(.horizontal, sizes(10))
             .frame(height: IslandPillMetrics.height(sizes))
             .background(active ? Color.action : TodayLook.fillQuiet.color, in: Capsule())
+            .overlay { if !active { Capsule().strokeBorder(.edge, lineWidth: 1) } }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -2343,7 +2344,7 @@ private struct IslandProjectTreeRow: View {
                     if taskCount > 0 {
                         Text("\(taskCount)")
                             .font(sizes.font(.caption, weight: .medium).monospacedDigit())
-                            .foregroundStyle(.inkQuiet)
+                            .foregroundStyle(.inkSecond)
                     }
                     selectionIndicator
                 }
@@ -2758,7 +2759,7 @@ struct IslandLivingBriefContent: View {
                     if let updated = brief.updatedAt {
                         Text("Updated \(updated.formatted(date: .abbreviated, time: .shortened))")
                             .font(sizes.font(.caption))
-                            .foregroundStyle(.inkQuiet)
+                            .foregroundStyle(.inkSecond)
                     }
                     Spacer(minLength: 4)
                     if let refreshButton {

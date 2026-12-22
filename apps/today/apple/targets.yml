@@ -23,6 +23,8 @@ targets:
     sources:
       - Sources
       - Assets.xcassets
+      # The name the Mac shows for the app.
+      - Strings
       - ../../xcode/Shared/Updater.swift
       # The privacy manifest: no data collected, and the required-reason
       # APIs the app and the kit call, which an upload must declare.

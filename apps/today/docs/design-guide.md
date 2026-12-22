@@ -234,11 +234,11 @@ outside Island views.
 Warm paper and ink, as Mneme's desktop app is drawn: one green for what acts and what is chosen, vermilion for what needs attention, and colour nowhere else but the flags and the moments of the day.
 
 - **Text ink:** `ink` (`#282521` / `#F3EFE8` dark) for titles, and filled for a project's tile, whose letters are `onInk`; `inkSecond` (`#5E574F` / `#BCB5AA` dark, ≥ 4.5:1 contrast) for subtitles, headers, timestamps, counts; `inkQuiet` for non-text marks (chevrons, unchosen rings).
-- **Cards & separators:** `card` (`#FFFDFA` / `#242320` dark) for all `IslandCard`s, scrolling control pills, and `IslandSheet` panels; `fillQuiet` (`#F6F3ED` / `#302E2A` dark) for project group headers, nested inset panels, and secondary buttons; `edge` (`#DDD6CC` / `#403C37` dark) at `1pt` round a card, which carries the card more than its shadow does; `line(scheme)` at `0.5pt` between rows (`0.75pt` sheet border, `1pt` vertical `IslandHairline` dividers).
-- **Semantic accents:** `action`/`onAction` (`#225847` / `#A2D7BC` dark) for the primary button, a ticked box, a chosen pill and the tab that is open; `moss`/`mossWords`/`mossFill`, the same green, always beside `✨`; `urgent`/`urgentWords`/`urgentFill`, `cautionWords`/`cautionFill`, `flagHigh`/`flagMedium`/`flagLow` (`4pt` `StripeView`).
+- **Cards & separators:** `card` (`#FFFDFA` / `#242320` dark) for all `IslandCard`s, scrolling control pills, and `IslandSheet` panels; `fillQuiet` (`#F6F3ED` / `#302E2A` dark) for project group headers, nested inset panels, and secondary buttons; `edge` (`#DDD6CC` / `#403C37` dark) at `1pt` round a card, which carries the card more than its shadow does, round an unchosen pill, and between two columns (`IslandHairline`); `line(scheme)` at `0.5pt` between rows (`0.75pt` sheet border).
+- **Semantic accents:** `action`/`onAction` (`#225847` / `#A2D7BC` dark) for the primary button, a ticked box, a chosen pill and, at `14%`, the shape behind the open tab, whose words are `ink`; `moss`/`mossWords`/`mossFill`, the same green, always beside `✨`; `urgent`/`urgentWords`/`urgentFill`, `cautionWords`/`cautionFill`, `flagHigh`/`flagMedium`/`flagLow` (`4pt` `StripeView`).
 - **Ambient backdrop:** `Ground` gradient, down to paper: `working` is paper itself, a shade deeper at the top, and `waking` (apricot), `planning` (straw), `meeting` (heather) and `urgent` (clay) tint it; `.closing` (dusk) forces `.dark` color scheme automatically across columns and sheets.
 
-`LookTests` holds every word to 4.5:1 and every mark to 3:1 on every one of these surfaces, in both appearances.
+`LookTests` holds words to 4.5:1 and marks (`inkQuiet` among them) to 3:1 on every one of these surfaces, in both appearances, and what is chosen in the bar apart from what is not in lightness as well as hue.
 
 ### Type
 

@@ -1932,7 +1932,7 @@ struct IslandTasksTab: View {
                                 .foregroundStyle(.inkSecond)
                             Text("\(suggestedRows.count)")
                                 .font(sizes.font(.caption2, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(.inkQuiet)
+                                .foregroundStyle(.inkSecond)
                             Spacer(minLength: 4)
                         }
                         .padding(.horizontal, 12)
@@ -2598,7 +2598,7 @@ struct IslandUpdatesTab: View {
                     if briefOnlyUpdated, let updated = brief.updatedAt {
                         Text("Updated \(updated.formatted(date: .abbreviated, time: .shortened))")
                             .font(sizes.font(.caption2))
-                            .foregroundStyle(.inkQuiet)
+                            .foregroundStyle(.inkSecond)
                     }
                 }
                 .padding(.horizontal, 14)
@@ -2701,7 +2701,7 @@ struct IslandUpdatesTab: View {
                     .foregroundStyle(.inkSecond)
                 Text("\(count)")
                     .font(sizes.font(.caption2, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.inkQuiet)
+                    .foregroundStyle(.inkSecond)
                 Spacer(minLength: 4)
             }
             .padding(.horizontal, 12)
