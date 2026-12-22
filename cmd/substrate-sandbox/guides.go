@@ -43,13 +43,17 @@ var (
 	fenceLine    = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
 )
 
+// repoGuides puts the note first, so a caller that cuts the result keeps it
+// ahead of the repository's text.
 type repoGuides struct {
+	Note   string         `json:"note"`
 	Path   string         `json:"path,omitempty"`
 	Text   string         `json:"text,omitempty"`
 	Rest   []guideSection `json:"rest,omitempty"`
 	Nested []string       `json:"nested,omitempty"`
 	Skills []guideSkill   `json:"skills,omitempty"`
-	Note   string         `json:"note"`
+	// Omitted counts the nested guides and skills the lists have no room for.
+	Omitted int `json:"omitted,omitempty"`
 }
 
 // guideSection is a part cut from the guide, in workspace_read's line numbers.
@@ -108,6 +112,20 @@ func (s *workspaceStore) guideText(ctx context.Context, f treeFile) (string, boo
 	return string(data), true
 }
 
+// rootGuideName is rootGuide without reading the text: status is polled, and
+// it holds the worker's lock.
+func (s *workspaceStore) rootGuideName(ctx context.Context, sha string) string {
+	ctx, cancel := context.WithTimeout(ctx, guideTimeout)
+	defer cancel()
+	files := s.commitFiles(ctx, sha, guideNames...)
+	for _, name := range guideNames {
+		if slices.ContainsFunc(files, func(f treeFile) bool { return f.path == name && f.size <= agentgithub.MaxFileBytes }) {
+			return name
+		}
+	}
+	return ""
+}
+
 // rootGuide is the root AGENTS.md, else the root CLAUDE.md.
 func (s *workspaceStore) rootGuide(ctx context.Context, sha string) (string, string) {
 	ctx, cancel := context.WithTimeout(ctx, guideTimeout)
@@ -131,7 +149,7 @@ func pickGuides(files []treeFile) map[string]string {
 	byDir := map[string]string{}
 	for _, f := range files {
 		dir, name := path.Dir(f.path), path.Base(f.path)
-		if dir == "." || !slices.Contains(guideNames, name) || !agentgithub.ValidEditablePath(f.path) {
+		if dir == "." || !slices.Contains(guideNames, name) || f.size > agentgithub.MaxFileBytes || !agentgithub.ValidEditablePath(f.path) {
 			continue
 		}
 		if name == guideNames[0] || byDir[dir] == "" {
@@ -160,8 +178,7 @@ func (s *workspaceStore) nestedGuides(files []treeFile) []string {
 	}
 	slices.SortFunc(above, func(a, b string) int { return cmp.Compare(len(a), len(b)) })
 	slices.Sort(inside)
-	out := append(above, inside...)
-	return out[:min(len(out), maxNestedGuides)]
+	return append(above, inside...)
 }
 
 // guidesFor names the nested guides that apply to one file, outermost first.
@@ -215,8 +232,10 @@ func parseSkill(text string) (string, string, bool) {
 	if yaml.Unmarshal([]byte(front), &meta) != nil {
 		return "", "", false
 	}
-	name, description := strings.TrimSpace(meta.Name), strings.TrimSpace(meta.Description)
-	if name == "" || len(name) > maxSkillName || description == "" {
+	// YAML escapes can hold what the file's own text may not.
+	name, description := strings.TrimSpace(meta.Name), strings.Join(strings.Fields(meta.Description), " ")
+	if name == "" || len(name) > maxSkillName || description == "" || strings.ContainsAny(name, "\r\n\t") ||
+		!agentgithub.TextFile([]byte(name+description)) {
 		return "", "", false
 	}
 	return name, firstRunes(description, maxSkillDescription), true
@@ -233,18 +252,20 @@ func firstRunes(s string, n int) string {
 	return s
 }
 
-// skills lists one entry a name, the earlier root in skillRoots winning.
-func (s *workspaceStore) skills(ctx context.Context, files []treeFile) []guideSkill {
+// skills lists one entry a name, the earlier root in skillRoots winning, and
+// counts the files past the limits, which it does not read.
+func (s *workspaceStore) skills(ctx context.Context, files []treeFile) ([]guideSkill, int) {
 	var out []guideSkill
 	seen := map[string]bool{}
-	read := 0
+	read, unread := 0, 0
 	for _, root := range skillRoots {
 		for _, f := range files {
 			if !strings.HasPrefix(f.path, root) || !skillPattern.MatchString(f.path) {
 				continue
 			}
 			if len(out) == maxSkills || read == maxSkillFiles {
-				return out
+				unread++
+				continue
 			}
 			read++
 			text, ok := s.guideText(ctx, f)
@@ -258,7 +279,7 @@ func (s *workspaceStore) skills(ctx context.Context, files []treeFile) []guideSk
 			}
 		}
 	}
-	return out
+	return out, unread
 }
 
 // repoGuides gathers the guidance of one commit. The text is whole. nil means
@@ -270,7 +291,10 @@ func (s *workspaceStore) repoGuides(ctx context.Context, sha string) *repoGuides
 	g.Path, g.Text = s.rootGuide(ctx, sha)
 	files := s.commitFiles(ctx, sha)
 	g.Nested = s.nestedGuides(files)
-	g.Skills = s.skills(ctx, files)
+	g.Skills, g.Omitted = s.skills(ctx, files)
+	if over := len(g.Nested) - maxNestedGuides; over > 0 {
+		g.Nested, g.Omitted = g.Nested[:maxNestedGuides], g.Omitted+over
+	}
 	if g.Path == "" && len(g.Nested) == 0 && len(g.Skills) == 0 {
 		return nil
 	}
@@ -364,8 +388,10 @@ func (g *repoGuides) fit(result any) {
 		switch {
 		case len(g.Skills) > 0:
 			g.Skills = g.Skills[:len(g.Skills)-1]
+			g.Omitted++
 		case len(g.Nested) > 0:
 			g.Nested = g.Nested[:len(g.Nested)-1]
+			g.Omitted++
 		case limit > 1 && len(lines) > 0:
 			limit /= 2
 		default:

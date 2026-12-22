@@ -256,7 +256,12 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, mcpClient *mcp.Client, 
 		}
 		if err == nil {
 			if pr, ok := result.(agentgithub.PullRequest); ok {
-				confirmWorkspace(ctx, mcpClient, args, pr)
+				// A confirmed publication renews the draft. The answer
+				// carries the new deadline into the task's record.
+				result = struct {
+					agentgithub.PullRequest
+					ExpiresAt string `json:"expiresAt,omitempty"`
+				}{pr, confirmWorkspace(ctx, mcpClient, args, pr)}
 			}
 		}
 	}
@@ -266,16 +271,23 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, mcpClient *mcp.Client, 
 	return toolJSON(result), nil
 }
 
-func confirmWorkspace(ctx context.Context, mcpClient *mcp.Client, args map[string]any, pr agentgithub.PullRequest) {
+// confirmWorkspace tells the worker its publication landed, and answers when
+// the draft now expires, or "" when the worker does not say.
+func confirmWorkspace(ctx context.Context, mcpClient *mcp.Client, args map[string]any, pr agentgithub.PullRequest) string {
 	if mcpClient == nil || pr.Number <= 0 || pr.Commit == "" {
-		return
+		return ""
 	}
 	confirmCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	_, _ = mcpClient.CallTool(confirmCtx, "workspace_confirm", map[string]any{
+	res, err := mcpClient.CallTool(confirmCtx, "workspace_confirm", map[string]any{
 		"_scope":      args["_scope"],
 		"task":        args["task"],
 		"revision":    intFrom(args["revision"]),
 		"pullRequest": pr,
 	})
+	var draft struct{ ExpiresAt time.Time }
+	if err != nil || res.IsError || json.Unmarshal([]byte(res.Content), &draft) != nil || draft.ExpiresAt.IsZero() {
+		return ""
+	}
+	return draft.ExpiresAt.UTC().Format(time.RFC3339Nano)
 }

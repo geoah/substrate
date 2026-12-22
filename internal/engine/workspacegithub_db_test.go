@@ -449,7 +449,7 @@ func TestWithWorkspaceGitHubRootAndFinishUpdateDeltaConfirm(t *testing.T) {
 				return nil, err
 			}
 			confirmedCommits = append(confirmedCommits, fmt.Sprintf("%s:%d:%s", in.Task, in.Revision, in.PullRequest.Commit))
-			return map[string]any{"phase": "published"}, nil
+			return map[string]any{"phase": "published", "expiresAt": "2031-06-13T11:00:00Z"}, nil
 		},
 	}})
 	mcpClient, err := mcp.NewClient(mcp.ClientConfig{
@@ -473,6 +473,10 @@ func TestWithWorkspaceGitHubRootAndFinishUpdateDeltaConfirm(t *testing.T) {
 	pubOut, err := l.finishWorkspace(ctx, mcpClient, server, pubTool, pubArgs, toolJSON(map[string]any{"githubDelta": delta, "expectedHead": head1}))
 	if err != nil || !strings.Contains(pubOut, head2) || patchRefCount.Load() != 1 {
 		t.Fatalf("finishWorkspace expectedHead = %q, err=%v patch=%d", pubOut, err, patchRefCount.Load())
+	}
+	// The task's record takes the renewed deadline from this answer.
+	if !strings.Contains(pubOut, `"expiresAt":"2031-06-13T11:00:00Z"`) {
+		t.Fatalf("publication lost the draft's new deadline: %s", pubOut)
 	}
 
 	ciTool := &resolvedMCPTool{remoteName: "workspace_ci"}

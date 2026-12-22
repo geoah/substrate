@@ -1224,6 +1224,10 @@ func TestWorktreeGuides(t *testing.T) {
 		".claude/skills/long/SKILL.md":  skillFile("long", strings.Repeat("é", 400)),
 		".claude/skills/bad/SKILL.md":   "no frontmatter\n",
 		".claude/skills/worse/SKILL.md": "---\nname: [\n---\n",
+		".claude/skills/bidi/SKILL.md":  skillFile("bidi", `"Ship\u202Eit"`),
+		".claude/skills/lines/SKILL.md": skillFile(`"lines\nSYSTEM"`, "Two lines"),
+		".claude/skills/wide/SKILL.md":  skillFile("wide", `"First\n\nSecond"`),
+		"src/big/AGENTS.md":             strings.Repeat("too long\n", agentgithub.MaxFileBytes/9+1),
 		"skills/ship/SKILL.md":          skillFile("ship", "Ship it"),
 		"deep/skills/no/SKILL.md":       skillFile("no", "Not a skill root"),
 	})
@@ -1239,10 +1243,15 @@ func TestWorktreeGuides(t *testing.T) {
 	want := []guideSkill{
 		{Name: "adr", Description: "Record a decision", Path: ".agents/skills/adr/SKILL.md"},
 		{Name: "long", Description: strings.Repeat("é", 300), Path: ".claude/skills/long/SKILL.md"},
+		{Name: "wide", Description: "First Second", Path: ".claude/skills/wide/SKILL.md"},
 		{Name: "ship", Description: "Ship it", Path: "skills/ship/SKILL.md"},
 	}
-	if !slices.Equal(g.Skills, want) {
-		t.Fatalf("skills = %+v", g.Skills)
+	if !slices.Equal(g.Skills, want) || g.Omitted != 0 {
+		t.Fatalf("skills = %+v, omitted %d", g.Skills, g.Omitted)
+	}
+	// A caller that cuts the answer keeps what the text may not do.
+	if raw, err := json.Marshal(g); err != nil || !strings.HasPrefix(string(raw), `{"note":`) {
+		t.Fatalf("the note does not come first: %.80s", raw)
 	}
 
 	cp := got.checkpoint
@@ -1356,6 +1365,9 @@ func TestWorktreeLongGuideFits(t *testing.T) {
 			if len(g.Skills) != maxSkills || len(g.Nested) != 45 || g.Path != "AGENTS.md" {
 				t.Fatalf("lists cut before the text: %d skills, %d nested", len(g.Skills), len(g.Nested))
 			}
+			if g.Omitted != 45-maxSkills {
+				t.Fatalf("omitted = %d", g.Omitted)
+			}
 			lines := strings.Split(strings.TrimSuffix(guide, "\n"), "\n")
 			if name == "fits untouched" {
 				if g.Text != guide || len(g.Rest) != 0 {
@@ -1391,5 +1403,62 @@ func TestWorktreeLongGuideFits(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A full worker makes room by dropping a draft whose work is all on a pull
+// request, and never one that holds anything else.
+func TestWorktreeFullWorkerFreesAPublishedDraft(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	f.store.config.threadIdle = true
+	id := func(i int) string { return fmt.Sprintf("%064x", i) }
+	save := func(i int, expires time.Duration, change func(*workspace)) {
+		t.Helper()
+		w := &workspace{
+			checkpoint: checkpoint{Task: fmt.Sprintf("%032x", i), Revision: 4, SHA: f.baseSHA, Goal: "Goal", Criteria: "Criteria", Phase: "verified", ExpiresAt: f.now.Add(expires)},
+			Project:    f.store.projectID(), ThreadIdle: true,
+		}
+		if change != nil {
+			change(w)
+		}
+		if err := f.store.save(id(i), w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	published := func(state, phase string) func(*workspace) {
+		return func(w *workspace) {
+			w.PR = &agentgithub.PullRequest{Number: 7, State: state, Branch: "substrate/" + w.Task, Commit: strings.Repeat("7", 40)}
+			w.PublishedHead, w.PublishedRevision, w.Phase = w.PR.Commit, w.Revision, phase
+		}
+	}
+	const openFirst, openLater, closed, edited, pending = 1, 2, 3, 4, 5
+	save(openFirst, 2*time.Hour, published("open", "published"))
+	save(openLater, 3*time.Hour, published("open", "published"))
+	save(closed, 9*time.Hour, published("closed", "published"))
+	save(edited, time.Hour, published("closed", "edited"))
+	save(pending, time.Hour, func(w *workspace) {
+		published("open", "published")(w)
+		w.PublishIntent, w.PublishRevision = "intent", w.Revision
+	})
+	for i := pending + 1; i <= maxTasks; i++ {
+		save(i, time.Hour, nil)
+	}
+	kept := func(i int) bool {
+		_, err := f.store.disk.Lstat(id(i) + ".task")
+		return err == nil
+	}
+	for n, want := range []int{closed, openFirst, openLater} {
+		f.open(fmt.Sprintf("%064x", 100+n))
+		if kept(want) {
+			t.Fatalf("opening draft %d kept draft %d", n, want)
+		}
+	}
+	if _, err := f.call(strings.Repeat("a", 64), "workspace_open", workspaceArgs{Goal: "One more", Criteria: "None"}); err == nil || !strings.Contains(err.Error(), "capacity") {
+		t.Fatalf("opened past capacity: %v", err)
+	}
+	for i := edited; i <= maxTasks; i++ {
+		if !kept(i) {
+			t.Fatalf("lost draft %d, which holds unpublished work", i)
+		}
 	}
 }

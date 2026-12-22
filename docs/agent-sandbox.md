@@ -483,13 +483,14 @@ the task.
 | --- | --- |
 | `path`, `text` | The root `AGENTS.md`, else the root `CLAUDE.md`. |
 | `rest` | The sections cut from `text`, each with a `heading`, `startLine` and `endLine` for `workspace_read`. |
-| `nested` | Up to 64 other `AGENTS.md` files (`CLAUDE.md` in a directory without one) inside the editable scope and on the way down to it. |
+| `nested` | Up to 64 other `AGENTS.md` files (`CLAUDE.md` in a directory without one) inside the editable scope and on the way down to it. Only their size is checked, so reading one that is not text still fails. |
 | `skills` | Up to 40 skills from `.agents/skills`, `.claude/skills` and `skills`, in that order of preference for one name: `name`, `description` (300 characters) and `path`. |
-| `note` | What the text may and may not do. |
+| `omitted` | How many nested guides and skills the two lists have no room for, when there are any. |
+| `note` | What the text may and may not do. It comes before the text, so a shortened answer keeps it. |
 
 Only regular files are read and no symlink is followed. A file over 1 MiB,
-one that is not text and a skill with bad frontmatter are left out, and
-none of them fails the call. The whole answer stays under 44 KiB when
+one that is not text and a skill whose frontmatter is bad or hides control
+characters are left out, and none of them fails the call. The whole answer stays under 44 KiB when
 encoded twice, so a long guide is cut before a heading, or between lines
 when a heading would keep almost nothing. A draft limited to one folder
 can still `workspace_read` the root guide, the guides above its folder and
@@ -788,6 +789,13 @@ never renewed. Turning on `threadIdle` does not extend a draft opened
 without it. A draft opened with it takes a changed `draftHours` at its
 next successful work, and a shorter value never brings a deadline forward.
 Check the reported expiry before leaving work unattended.
+
+A binding holds 16 drafts. When all are taken, opening another discards
+one draft whose pull request is confirmed and which has not been edited or
+checked since: one with a closed pull request first, then the one that
+would expire first. Its branch and pull request stay. When every draft
+holds something that is not on a pull request, opening is refused until
+one is closed.
 
 ### Private checkout access
 

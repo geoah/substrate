@@ -107,6 +107,9 @@ const (
 	maxChecks          = 24
 	maxPublishAttempts = 5
 	maxEdits           = 256
+
+	// cleanupPending is the phase of a draft whose checkout is being removed.
+	cleanupPending = "cleanup pending"
 )
 
 var (
@@ -602,6 +605,63 @@ func (s *workspaceStore) reap(ctx context.Context) {
 	}
 }
 
+// makeRoom discards one published draft on a full worker, so long lifetimes
+// cannot keep new work out. Everything in it is on its pull request: nothing
+// was edited or checked since. A closed pull request goes first, then the
+// draft that would expire first.
+func (s *workspaceStore) makeRoom(locked *bool) (bool, error) {
+	if s.config.Worktree == nil {
+		return false, nil
+	}
+	entries, err := fs.ReadDir(s.disk.FS(), ".")
+	if err != nil {
+		return false, err
+	}
+	var scope string
+	var pick *workspace
+	for _, entry := range entries {
+		id, ok := strings.CutSuffix(entry.Name(), ".task")
+		if !ok || !scopePattern.MatchString(id) || s.running(id) || s.inFlight[id] {
+			continue
+		}
+		w, _, err := s.loadUnlockedCheck(id)
+		if err != nil || w == nil || w.retired != nil || w.Phase != "published" || !w.publicationConfirmed() {
+			continue
+		}
+		open, pickOpen := w.PR.State == "open", pick != nil && pick.PR.State == "open"
+		if pick == nil || pickOpen && !open || open == pickOpen && w.ExpiresAt.Before(pick.ExpiresAt) {
+			scope, pick = id, w
+		}
+	}
+	if pick == nil {
+		return false, nil
+	}
+	return true, s.closeDraft(scope, pick, locked)
+}
+
+// closeDraft removes a draft's checkout and then its record. The saved phase
+// keeps a cleanup that fails halfway from being used as a draft again: it can
+// only be inspected or retried.
+func (s *workspaceStore) closeDraft(scope string, w *workspace, locked *bool) error {
+	if w.Phase != cleanupPending {
+		w.Phase = cleanupPending
+		w.invalidate()
+		if err := s.save(scope, w); err != nil {
+			return err
+		}
+	}
+	*locked = false
+	s.mu.Unlock()
+	err := s.reconcileScope(scope)
+	s.mu.Lock()
+	*locked = true
+	if err != nil {
+		return err
+	}
+	_, err = s.discardLocked(scope)
+	return err
+}
+
 func (s *workspaceStore) openLocked(ctx context.Context, a workspaceArgs, w *workspace, locked *bool) (any, error) {
 	// A live worktree can pin the checkout itself, so only the goal is needed.
 	// A value that is given is still held to the configured one.
@@ -632,7 +692,13 @@ func (s *workspaceStore) openLocked(ctx context.Context, a workspaceArgs, w *wor
 		return nil, err
 	}
 	if count >= maxTasks {
-		return nil, errors.New("worker at task capacity")
+		freed, err := s.makeRoom(locked)
+		if err != nil {
+			return nil, err
+		}
+		if !freed || count > maxTasks {
+			return nil, errors.New("worker at task capacity. Close a draft that is no longer needed")
+		}
 	}
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
