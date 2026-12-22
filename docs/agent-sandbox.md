@@ -444,7 +444,7 @@ persisting it. A different task cannot replace a live draft.
 | `workspace_edit` | Replace one unique substring, write a file or remove it (except the last remaining file) in the private draft. This clears previous verification. |
 | `workspace_checkpoint` | Save completed steps, supporting evidence and the next step. |
 | `workspace_check` | Run the configured command and image offline after approval or standing consent. Pass `background: true` for long runs watched automatically via `llm/watch`. Retain the result, and a build artifact by SHA-256 on success. |
-| `workspace_exec` | When `"allowExec": true` (and optional `"allowedExecPrefixes"`), run an offline command against current edits without changing check verification. Supports `background: true` with durable watch wakeup. |
+| `workspace_exec` | When `"allowExec": true` (and optional `"allowedExecPrefixes"`), run an offline command against current edits without changing check verification. Supports `background: true` with durable watch wakeup. In a [prepared sandbox](#prepare-a-sandbox-with-a-repositorys-tools), `keep: true` takes the files that the command changed into the draft. |
 | `workspace_cancel` | Cancel a running background check or command on the task without discarding draft edits or closing the workspace. |
 | `workspace_ci` | Read GitHub check runs, commit statuses and PR state, plus the newest reviews and comments with `includeReviews: true`. A published PR is followed without it. Pass `watch: true` with `on` (`ci\|reviews\|all`) and `timeoutMinutes` to follow one again. |
 | `workspace_publish` | Review the base, context-bounded patch, title and body in chat. Approving creates a PR or pushes a follow-up commit to an open task PR, and the conversation is told how the PR goes until it is merged or closed. |
@@ -625,7 +625,13 @@ an offline build. For a private VM, select the
   `/workspace` and `/workspace/.git` shadowed by `/dev/null`. The guest can
   read the **whole repository**, even when `sourceDirectory` limits the file
   tools and publication. The home directory and build cache are disposable,
-  with no shared writable host cache. Background runs allow 30–900 seconds.
+  with no shared writable host cache. A project that
+  [prepares its sandbox](#prepare-a-sandbox-with-a-repositorys-tools) gets a
+  full checkout instead.
+- `timeoutSeconds` bounds a command that the agent waits for: 5 to 600, and 90
+  when unset. `backgroundSeconds` bounds one in the background: 30 to 3600, and
+  900 when unset. Agent Substrate allows 900 at most. The answer to a background
+  run gives its `limitSeconds`, and the server follows the run for that long.
 - Reads, searches and edits run on the broker host, reject symlinks, binary
   files, path traversal and `.github/` edits, and work regardless of total
   repository size. Edits under submodules are refused. New files in this private
@@ -668,6 +674,97 @@ go test -count=1 -v -run '^TestWorktreeLocalCheckout$' ./cmd/substrate-sandbox
   be byte for byte the same.
 - Finally it closes the task and confirms the private checkout directory is
   gone. The temporary mirror and state directory are removed with the test.
+
+### Prepare a sandbox with a repository's tools
+
+A read-only checkout without Git runs a compiler and its tests. It cannot run
+a formatter, a generator, a linter that compares with the base, or tests that
+need a database. On Docker, `prepare` gives commands and checks an ordinary
+checkout instead, in an image that already holds the repository's tools,
+dependencies and warm build caches. Add it to `worktree` in the project JSON,
+or to a repository profile in a [catalog](#share-an-offline-image-across-repository-profiles):
+
+```json
+"prepare": {
+  "command": "mise install && go mod download && go build ./...",
+  "inputs": [".mise.toml", "go.mod", "go.sum"],
+  "exclude": ["media/raw"],
+  "start": "pg_ctl --wait --pgdata /home/sandbox/postgres start",
+  "minutes": 45
+}
+```
+
+| Field | Holds |
+| --- | --- |
+| `command` | A shell script that runs once, with network, over a clean checkout of the base branch. Up to 8 KiB. |
+| `inputs` | Up to 64 files and folders. A change to one of them on the base branch calls for a new image at once. |
+| `exclude` | Up to 16 folders that no command sees, such as large media. Git still lists their files. |
+| `start` | A shell script that runs before every command, offline and for a minute at most. It can start a database. |
+| `minutes` | How long `command` may take: 30 when absent, 180 at most. |
+
+**The worker makes the image itself.** It runs `command` in a container of the
+environment's image and keeps the result with `docker commit`. It looks at the
+base branch after every fetch and once a minute, and fetches once an hour when
+`fetchBeforeOpen` is set. It makes a new image when the command, the
+environment's image, the excluded folders or an input changed, and once a day
+while the branch moves. A worker prepares one repository at a time. It tries a
+failed preparation again after 15 minutes, and waits twice as long after each
+further failure, up to six hours.
+
+The command runs code from the base branch with network access, as an ordinary
+build on a CI machine does. It gets no credential and never sees a draft.
+
+**Each draft has a container of its own**, without network and with nothing of
+the host mounted. The draft goes in as a Git pack. `HEAD` is the base commit,
+the draft's edits are staged, and the history is there as far as the mirror has
+it, so `git diff`, `git log` and tools that compare with `origin/<base>` work.
+Give a repository whose checks read the history a mirror that is not shallow.
+Before each command the checkout is put back to the draft. Build output that
+Git ignores stays, and so does what a command wrote outside of the checkout.
+Nothing runs on between two commands.
+
+Commands run as user 65532 without capabilities and can write to the whole
+container. The environment's `cpus`, `memory` and `pids` hold for it, and
+`/dev/shm` takes from the same memory. A command may trace other processes of
+its own, as debuggers and tests of process sandboxes do. A whole test suite
+needs more than the default 15 minutes: raise `backgroundSeconds`.
+
+- `workspace_exec` names the files that a command changed. With `keep: true`
+  it takes them into the draft if the command passed, all or none, by the
+  rules of `workspace_edit`: text files up to 1 MiB, inside the editable
+  scope and outside `.github`. This counts as one edit and clears the
+  verification.
+- `workspace_check` runs in a new copy of the image, so nothing that an earlier
+  command left has a part in its result. A check that changes files of the
+  draft fails, because what passed is not what would be published.
+- An answer holds the first 8 KiB and the last 24 KiB of the output. Lines that
+  begin with `[sandbox]` are the worker's own.
+- `workspace_open` and `workspace_status` answer with `prepared`: whether an
+  image is `ready`, its `commit` and `preparedAt`, the folders `excluded`, and
+  a `note` when something is missing. Without an image, commands and checks are
+  refused before they count. Reading and editing work all the same.
+- If a draft's base asks for another image than there is, the newest one stands
+  in, and every answer says so.
+- A change to `prepare` leaves open drafts as they are.
+
+The environment's image needs `/bin/sh`, `/bin/sleep`, `/usr/bin/timeout`, Git
+2.34 or newer, a user 65532 with a home directory, and an empty `/workspace`
+that this user owns. `docker commit` leaves out what lies in a declared
+`VOLUME`, so keep a prepared database elsewhere.
+
+A preparation needs 12 GiB of free disk space, and a command is stopped when
+less than 1 GiB is left. The worker keeps the newest image, one older image
+while a draft needs it, and the containers of the four drafts that ran a
+command last, each for a day at most. Its images and containers carry the label
+`dev.reamde.substrate.worker`.
+
+#### Run the prepared sandbox test
+
+`TestPreparedSandboxDocker` runs this against a real Docker daemon with a small
+repository that it makes itself. It is skipped while
+`SUBSTRATE_TEST_PREPARED_IMAGE` is empty. Set that to the ID of a local image
+that meets the needs above. The test uses no network and removes its images
+and containers.
 
 ### Live worktrees on Agent Substrate
 
@@ -726,7 +823,9 @@ This selects the worktree tools only. Leave the catalog unset to keep the
 single-project worker. The normal TLS and listening rules still apply.
 
 An environment supplies a pinned local image and resource limits. Bake the
-toolchain and offline dependencies into the image before use. A repository
+toolchain and offline dependencies into the image before use, or let the
+worker [prepare them](#prepare-a-sandbox-with-a-repositorys-tools) for each
+repository. A repository
 profile names the branch, editable scope, check and guidance. The worker
 returns the guidance in `workspace_status`. It never executes the setup,
 instructions or review text. A binding selects one permitted pair and gives

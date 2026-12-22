@@ -57,6 +57,7 @@ type workspaceArgs struct {
 	CallbackURL     string                   `json:"callbackUrl"`
 	CallbackToken   string                   `json:"callbackToken"`
 	Watch           bool                     `json:"watch"`
+	Keep            bool                     `json:"keep"`
 	On              string                   `json:"on"`
 	TimeoutMinutes  int                      `json:"timeoutMinutes"`
 }
@@ -68,7 +69,7 @@ func workInput(required, optional string) map[string]any {
 		switch field {
 		case "revision", "offset", "startLine", "endLine", "timeoutMinutes":
 			kind = "integer"
-		case "keepBase", "previous", "executable", "delete", "background", "idleOnly", "list", "includeReviews", "watch":
+		case "keepBase", "previous", "executable", "delete", "background", "idleOnly", "list", "includeReviews", "watch", "keep":
 			kind = "boolean"
 		case "pullRequest":
 			kind = "object"
@@ -182,13 +183,23 @@ func (s *workspaceStore) tools() []mcp.Tool {
 		options = "background"
 		description += " For long builds pass background=true and read workspace_status for checkRunning and lastCheck. Close cancels the check."
 	}
+	if s.guests != nil {
+		description += " It runs in a new copy of the prepared sandbox and fails if it changes files of the draft."
+	}
 	add("workspace_check", description, current+" command image", options, false)
 	if s.config.AllowExec {
 		execOpts := ""
 		if s.supportsBackground() {
 			execOpts = "background"
 		}
-		add("workspace_exec", "Run a command against the current edits inside the sandbox without changing check verification.", current+" command", execOpts, false)
+		execDesc := "Run a command against the current edits inside the sandbox without changing check verification."
+		if s.guests != nil {
+			execOpts += " keep"
+			execDesc = "Run a shell command over the draft in the prepared sandbox: a full, writable checkout with the repository's tools and dependencies, offline. HEAD is the base and the draft is staged. " +
+				"Pass keep=true to take the files that the command changed into the draft, for example from a formatter or a generator. Without it they are listed and gone at the next command, while build output that Git ignores stays. " +
+				"A long run needs background=true. Before workspace_check, run what the repository's guide asks for before a commit, such as its formatters."
+		}
+		add("workspace_exec", execDesc, current+" command", execOpts, false)
 	}
 	add("workspace_cancel", "Cancel a running background check or command on this task without discarding draft edits.", current, "", false)
 	add("workspace_diff", diffDesc, current, diffOpts, true)
@@ -353,6 +364,17 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			}
 			if dir := s.config.SourceDirectory; dir != "" {
 				status["sourceDirectory"] = dir
+			}
+		}
+		if s.guests != nil {
+			base := ""
+			if w != nil {
+				base = w.SHA
+			} else if base, err = s.resolveMirrorBaseSHA(ctx); err != nil {
+				base = ""
+			}
+			if base != "" {
+				status["prepared"] = s.guests.status(ctx, base)
 			}
 		}
 		if w != nil {

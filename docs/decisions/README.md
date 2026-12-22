@@ -488,3 +488,4 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0345](0345-an-agent-opens-the-sandbox-a-request-needs.md) | An agent opens the sandbox a request needs | accepted |
 | [0346](0346-long-work-in-a-chat-goes-on-in-a-next-run-while-its-plan-has-open-steps.md) | Long work in a chat goes on in a next run while its plan has open steps | accepted |
 | [0347](0347-a-published-pull-request-is-followed-until-it-is-merged-or-closed.md) | A published pull request is followed until it is merged or closed | accepted |
+| [0348](0348-a-sandbox-command-runs-in-a-copy-of-an-image-that-the-worker-prepared-for-its-repository.md) | A sandbox command runs in a copy of an image that the worker prepared for its repository | accepted |

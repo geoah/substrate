@@ -36,6 +36,8 @@ type repositoryProfile struct {
 	Review        string   `json:"review"`
 	MaxExecutions int      `json:"maxExecutions,omitempty"`
 	Environments  []string `json:"environments"`
+	// Prepare makes the environment's image ready for this repository.
+	Prepare *preparation `json:"prepare,omitempty"`
 }
 
 type workerEnvironment struct {
@@ -93,9 +95,12 @@ func (c workspaceCatalog) resolve(realm, name string) (project, string, error) {
 	// must leave existing drafts and publication receipts reachable.
 	threadIdle, allowCheckoutToken := b.ThreadIdle, b.AllowCheckoutToken
 	b.ThreadIdle, b.AllowCheckoutToken, b.DraftHours = false, false, nil
+	// A draft outlives the images that its commands run in.
+	identity := p
+	identity.Prepare = nil
 	// Include the route and profile in the persistent draft identity. Never
 	// store the credential bytes or disclose storage paths in tool responses.
-	binding, err := json.Marshal([]any{name, b, p})
+	binding, err := json.Marshal([]any{name, b, identity})
 	if err != nil {
 		return project{}, "", err
 	}
@@ -104,7 +109,7 @@ func (c workspaceCatalog) resolve(realm, name string) (project, string, error) {
 		Directory: b.Directory, Repository: b.Repository,
 		Base: p.Base, SourceDirectory: p.Scope, Check: p.Check, AllowExec: b.Exec, AllowPullRequests: b.Publish,
 		TokenFile: b.FetchTokenFile, Worktree: &worktreeConfig{
-			Actor: e.Actor, Mirror: b.Mirror, FetchBeforeOpen: true,
+			Actor: e.Actor, Prepare: p.Prepare, Mirror: b.Mirror, FetchBeforeOpen: true,
 			RemoteURL: checkoutURL(b.Repository), BrokerPublish: true,
 			CPUs: e.CPUs, Memory: e.Memory, PIDsLimit: e.PIDs, BackgroundSeconds: e.BackgroundSeconds,
 		},

@@ -80,6 +80,7 @@ type workspaceStore struct {
 	disk        *os.Root
 	github      source
 	actors      actorDriver
+	guests      *preparedGuests // nil without a prepared image
 	pending     *pendingCheck
 	inFlight    map[string]bool
 	actorBusy   bool
@@ -192,6 +193,9 @@ func configuredStore(cfg project, image string) (*workspaceStore, error) {
 	}
 	if cfg.Worktree != nil {
 		s.runWorktree = s.execWorktreeDocker
+		if cfg.Worktree.Prepare != nil {
+			s.guests = newPreparedGuests(s)
+		}
 		if cfg.Worktree.Actor != nil {
 			s.runWorktree = s.execWorktreeActor
 			s.actors = cfg.Worktree.Actor
@@ -299,6 +303,12 @@ func projectDigest(p project, image string) string {
 		cfg := *p.Actor
 		cfg.Retired = nil
 		p.Actor = &cfg
+	}
+	if p.Worktree != nil && p.Worktree.Prepare != nil {
+		// A draft outlives the images that its commands run in.
+		cfg := *p.Worktree
+		cfg.Prepare = nil
+		p.Worktree = &cfg
 	}
 	// Preserve the existing digest for standalone projects.
 	if p.binding != "" {
@@ -593,6 +603,9 @@ func (s *workspaceStore) reapLocked(locked *bool) (int, error) {
 }
 
 func (s *workspaceStore) reap(ctx context.Context) {
+	if s.guests != nil {
+		go s.guests.loop(ctx)
+	}
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
@@ -600,9 +613,15 @@ func (s *workspaceStore) reap(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			_, _ = s.reapOnce()
+			s.tend(ctx)
 		}
 	}
+}
+
+// tend is the work of each minute.
+func (s *workspaceStore) tend(ctx context.Context) {
+	_, _ = s.reapOnce()
+	s.guests.tidy(ctx)
 }
 
 // makeRoom discards one published draft on a full worker, so long lifetimes
@@ -806,6 +825,9 @@ func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *wo
 	if w.Checks >= maxChecks {
 		return nil, errors.New("workspace check limit reached")
 	}
+	if err := s.guests.usable(ctx, w.SHA); err != nil {
+		return nil, err
+	}
 	w.invalidate()
 	w.Checks++
 	w.Revision++
@@ -819,7 +841,7 @@ func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *wo
 		job := &pendingCheck{scope: a.Scope, cancel: cancel, done: make(chan struct{}), callbackURL: cbURL, callbackToken: cbToken}
 		s.pending = job
 		go s.runBackground(run, job, w)
-		return map[string]any{"task": w.Task, "revision": w.Revision, "running": true}, nil
+		return map[string]any{"task": w.Task, "revision": w.Revision, "running": true, "limitSeconds": int(limit.Seconds())}, nil
 	}
 	var out result
 	var build []byte
@@ -904,6 +926,12 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 	if p := s.config.Profile; p != nil && p.MaxExecutions > 0 && w.Executions >= p.MaxExecutions {
 		return nil, errors.New("workspace execution limit reached")
 	}
+	if a.Keep && (s.guests == nil || len(w.Conflicts) > 0 || w.Edits >= maxEdits) {
+		return nil, errors.New("keep requires a prepared sandbox, resolved conflicts and an available edit")
+	}
+	if err := s.guests.usable(ctx, w.SHA); err != nil {
+		return nil, err
+	}
 	w.Revision++
 	w.LastExec = nil
 	prevPhase := w.Phase
@@ -917,10 +945,10 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 	if a.Background {
 		limit := min(s.backgroundTimeout()+time.Minute, w.ExpiresAt.Sub(s.now()))
 		run, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
-		job := &pendingCheck{scope: a.Scope, cancel: cancel, done: make(chan struct{}), isExec: true, command: a.Command, prevPhase: prevPhase, callbackURL: cbURL, callbackToken: cbToken}
+		job := &pendingCheck{scope: a.Scope, cancel: cancel, done: make(chan struct{}), isExec: true, command: a.Command, keep: a.Keep, prevPhase: prevPhase, callbackURL: cbURL, callbackToken: cbToken}
 		s.pending = job
 		go s.runBackground(run, job, w)
-		return map[string]any{"task": w.Task, "revision": w.Revision, "running": true}, nil
+		return map[string]any{"task": w.Task, "revision": w.Revision, "running": true, "limitSeconds": int(limit.Seconds())}, nil
 	}
 	var out result
 	switch {
@@ -937,10 +965,9 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 		}
 		out = result{ExitCode: reply.ExitCode, Output: reply.Output, Truncated: reply.Truncated}
 	case s.config.Worktree != nil:
-		wtDir := s.worktreePath(w.slot(a.Scope))
 		*locked = false
 		s.mu.Unlock()
-		out, err = s.runWorktree(ctx, wtDir, a.Command, false)
+		out, err = s.execWorktree(ctx, a.Scope, w, a.Command, false, a.Keep)
 		s.mu.Lock()
 		*locked = true
 	default:
@@ -965,7 +992,7 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 	if loadErr != nil || current == nil || current.Task != w.Task || current.Revision != w.Revision || current.Project != w.Project {
 		return nil, errStale
 	}
-	return s.finishExec(a.Scope, current, out, prevPhase)
+	return s.finishExec(ctx, a.Scope, current, out, prevPhase, a.Keep)
 }
 
 // The broker has one active actor slot. Only the actor lease can change
@@ -976,6 +1003,7 @@ type pendingCheck struct {
 	done          chan struct{}
 	isExec        bool
 	command       string
+	keep          bool
 	prevPhase     string
 	callbackURL   string
 	callbackToken string
@@ -1044,7 +1072,7 @@ func (s *workspaceStore) runBackground(ctx context.Context, job *pendingCheck, w
 	var runErr error
 	if s.config.Worktree != nil {
 		if job.isExec {
-			out, runErr = s.runWorktree(ctx, s.worktreePath(w.slot(job.scope)), job.command, true)
+			out, runErr = s.execWorktree(ctx, job.scope, w, job.command, true, job.keep)
 		} else {
 			out, runErr = s.checkWorktree(ctx, job.scope, w, true)
 		}
@@ -1080,7 +1108,7 @@ func (s *workspaceStore) runBackground(ctx context.Context, job *pendingCheck, w
 		err = s.save(job.scope, current)
 	} else {
 		if job.isExec {
-			_, err = s.finishExec(job.scope, current, out, job.prevPhase)
+			_, err = s.finishExec(ctx, job.scope, current, out, job.prevPhase, job.keep)
 		} else {
 			current.CheckedDelta = w.CheckedDelta
 			_, err = s.finishCheck(job.scope, current, out, nil)
@@ -1141,12 +1169,18 @@ func (s *workspaceStore) postWatchCallback(callbackURL, token, scope, task strin
 	}
 }
 
-func (s *workspaceStore) finishExec(scope string, w *workspace, out result, prevPhase string) (any, error) {
+func (s *workspaceStore) finishExec(ctx context.Context, scope string, w *workspace, out result, prevPhase string, keep bool) (any, error) {
 	if !s.now().Before(w.ExpiresAt) {
 		return nil, errStale
 	}
+	kept, err := s.settleChanges(scope, w, &out, keep)
+	if err != nil {
+		return nil, err
+	}
 	w.LastExec = &out
-	if w.Verified {
+	if kept {
+		w.Phase = "edited"
+	} else if w.Verified {
 		w.Phase = "verified"
 	} else if out.ExitCode == 0 {
 		if prevPhase == "published" {
@@ -1164,6 +1198,9 @@ func (s *workspaceStore) finishExec(scope string, w *workspace, out result, prev
 		return nil, err
 	}
 	res := map[string]any{"revision": w.Revision, "exitCode": out.ExitCode, "output": out.Output, "truncated": out.Truncated}
+	if kept {
+		res["phase"] = w.Phase
+	}
 	if s.threadIdle(w) {
 		res["expiresAt"] = w.ExpiresAt
 	}
@@ -1171,6 +1208,34 @@ func (s *workspaceStore) finishExec(scope string, w *workspace, out result, prev
 		return mcp.LargeResult{Value: res}, nil
 	}
 	return res, nil
+}
+
+// settleChanges takes what a command changed into the draft if the call asked
+// for it, and says in the output what became of it.
+func (s *workspaceStore) settleChanges(scope string, w *workspace, out *result, keep bool) (kept bool, err error) {
+	names := changedNames(out.changes)
+	switch {
+	case len(out.changes) == 0:
+		if keep {
+			out.note("The command changed no file of the draft.")
+		}
+		return false, nil
+	case !keep:
+		out.note("Changed in the sandbox only: " + names + ". To take such changes into the draft, run the command with keep=true.")
+		return false, nil
+	case out.ExitCode != 0:
+		out.note("The command failed, so what it changed is not in the draft: " + names + ".")
+		return false, nil
+	}
+	if err := s.keepChanges(scope, w, out.changes); err != nil {
+		if w.Phase == "edit interrupted" {
+			return false, err
+		}
+		out.note("Nothing was taken into the draft: " + err.Error() + ". The command changed " + names + ".")
+		return false, nil
+	}
+	out.note("Taken into the draft: " + names + ".")
+	return true, nil
 }
 
 func (s *workspaceStore) finishCheck(scope string, w *workspace, out result, build []byte) (any, error) {

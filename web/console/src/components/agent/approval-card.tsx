@@ -85,7 +85,10 @@ function reviewFor(view: ApprovalView) {
     case "workspace_exec":
       return {
         button: "Run command",
-        note: "Runs the exact command below inside the sandbox working copy without changing check verification.",
+        note:
+          view.rawArguments?.keep === true
+            ? "Runs the exact command below inside the sandbox and takes the files it changes into the draft, which then needs a new check."
+            : "Runs the exact command below inside the sandbox working copy without changing check verification.",
       }
   }
   return undefined
