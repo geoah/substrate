@@ -136,6 +136,35 @@ it("keeps the model visible and puts reasoning and sandbox choices under Advance
   expect(screen.getByRole("button", { name: /Reasoning effort/i })).toBeTruthy()
 })
 
+it.each([
+  [false, "Any granted"],
+  [true, "Agent chooses"],
+])("names who picks the sandbox (%s)", (agentChooses, label) => {
+  render(
+    <Composer
+      value=""
+      onChange={vi.fn()}
+      busy={false}
+      onSend={vi.fn()}
+      agentId="moss"
+      environments={[{ id: "env-a", label: "Worker A" }]}
+      onPickEnvironment={vi.fn()}
+      agentChoosesSandbox={agentChooses}
+    />
+  )
+  fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `Environment for this session, ${label}`,
+    })
+  )
+  expect(
+    screen
+      .getByRole("menuitemradio", { name: new RegExp(`^${label}`) })
+      .getAttribute("aria-checked")
+  ).toBe("true")
+})
+
 it("switches between chat and live voice without sending the draft", () => {
   const onVoiceToggle = vi.fn(),
     onSend = vi.fn(),

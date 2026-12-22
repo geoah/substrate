@@ -20,6 +20,7 @@ import { toast } from "@/components/ui/toast"
 import { providerName } from "@/lib/agent-chat"
 import {
   agentOverrideQueryOptions,
+  heldAgentOverride,
   saveAgentOverride,
   voiceCapabilitiesQueryOptions,
 } from "@/lib/api/agents"
@@ -67,13 +68,6 @@ function hasVoiceOverride(record: SubstrateRecord | undefined) {
   )
 }
 
-function heldVoiceOverride(
-  records: readonly SubstrateRecord[]
-): SubstrateRecord | undefined {
-  if (records.length === 0) return undefined
-  return [...records].sort((a, b) => a.id.localeCompare(b.id))[0]
-}
-
 export function AgentVoiceConfig({
   agentId,
   name,
@@ -88,7 +82,7 @@ export function AgentVoiceConfig({
   const [editing, setEditing] = useState(false)
 
   const records = overrideQuery.data ?? []
-  const held = heldVoiceOverride(records)
+  const held = heldAgentOverride(records, agentId)
   const cap = capsQuery.data?.agents.find((a) => a.agent === agentId)
   const providers = capsQuery.data?.providers ?? []
 

@@ -823,6 +823,9 @@ type agentLoop struct {
 	byName    map[string]agentTool
 	mcpSearch *mcpToolSearch
 	evidence  *mcpEvidence
+	// sandboxChosen is set once this run bound its conversation to a sandbox
+	// and until the sandbox's tools replaced the cards (agentsandboxchoice.go).
+	sandboxChosen bool
 	// systemPrompt is what system() sends, composed once per run after the
 	// thread opens (composeSystemPrompt): the kinds list is tens of
 	// kilobytes, and one composition per run keeps every turn's prompt the
@@ -1440,6 +1443,11 @@ loop:
 				})
 			}
 		}
+		if err := l.publishSandboxChoice(lctx); err != nil && lctx.Err() == nil {
+			// The conversation is bound to its sandbox and the run has none
+			// of its tools: the next run builds them from the stored choice.
+			return nil, l.failWrite(ctx, err)
+		}
 		l.publishMCPSelection()
 		l.publishEvidenceReader()
 		// Jobs that finished meanwhile follow the batch's results.
@@ -1962,6 +1970,11 @@ func (l *agentLoop) openThread(ctx context.Context) ([]llm.Message, error) {
 		}
 		if l.in.parent == "" {
 			l.in.autonomy = l.in.turnContext.autonomy
+			if l.in.autonomy == "" && l.in.mode == agentModeChat {
+				if l.in.autonomy, err = l.ds.startingReview(ctx, l.ag.Identity(), l.personalTurn(ctx)); err != nil {
+					return nil, err
+				}
+			}
 		}
 		if l.in.autonomy != "" {
 			props["autonomy"] = l.in.autonomy
@@ -2670,6 +2683,9 @@ func (l *agentLoop) buildTools(ctx context.Context) error {
 	if err := l.addMCPTools(ctx); err != nil {
 		return err
 	}
+	if err := l.addSandboxChoice(ctx); err != nil {
+		return err
+	}
 	l.addThreadTask()
 	if len(l.ag.MCPFrom) != 0 {
 		l.evidence = newMCPEvidence(l.byName)
@@ -2920,6 +2936,8 @@ func (l *agentLoop) dispatch(ctx context.Context, c *toolRun) (string, bool) {
 		return l.dispatchSchedule(ctx, c, args)
 	case tool.builtin == mcpSearchBuiltin:
 		return l.mcpSearch.search(args)
+	case tool.builtin == chooseSandboxBuiltin:
+		return l.chooseSandbox(ctx, args)
 	case tool.builtin == mcpEvidenceBuiltin:
 		return l.readEvidence(ctx, args)
 	case tool.mcp != nil:

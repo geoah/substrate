@@ -66,7 +66,8 @@ data:
   # Version 19 consolidates model, live voice and budget settings per agent.
   # Version 20 lets a chat exclude all sandbox connections.
   # Version 21 adds reusable code repositories and environment providers.
-  version: 21
+  # Version 22 adds the tool review an agent's new chats start with.
+  version: 22
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not

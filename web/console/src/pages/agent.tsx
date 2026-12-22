@@ -30,6 +30,7 @@ import { GrantsEditor } from "@/components/agent/grants-editor"
 import { MCPAccessEditor } from "@/components/agent/mcp-access-editor"
 import { AddKeyButton } from "@/components/agent/model-key-link"
 import { RunsOn } from "@/components/agent/runs-on"
+import { AgentToolReview } from "@/components/agent/tool-review"
 import { AgentVoiceConfig } from "@/components/agent/voice-config"
 import { EmptyValue } from "@/components/identity/empty-value"
 import { Facts } from "@/components/identity/facts"
@@ -415,6 +416,8 @@ export function AgentPage() {
           runs.isSuccess ? capWindowSpend(threads, { truncated }) : undefined
         }
       />
+
+      {!hidden && <AgentToolReview agentId={id} name={name} />}
 
       <SectionHead
         title="Always allowed"

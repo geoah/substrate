@@ -6,7 +6,7 @@ data:
   package: llm
   description: >-
     Repository defaults for one agent. Each field replaces only its corresponding
-    chat, live voice or budget setting.
+    chat, tool review, live voice or budget setting.
   purpose: internal
   names:
     singular: agentoverride
@@ -26,6 +26,18 @@ data:
       kind: substrate.reamde.dev/llm/model
       mustExist: true
       description: the preferred chat model in this repository
+    autonomy:
+      type: enum
+      values:
+        - value: ask
+          label: Ask every time
+        - value: read
+          label: Ask before writes
+        - value: auto
+          label: Auto
+      displayName: Tool review
+      description: the tool review a new chat with the agent starts with;
+        unset leaves each tool its own rules
     voiceProvider:
       type: reference
       kind: substrate.reamde.dev/llm/provider

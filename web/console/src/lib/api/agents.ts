@@ -36,6 +36,7 @@ import { startOverWhenRefused, walkPages } from "./compacted"
 import { sessionRequest, sessionExpired } from "./session"
 import {
   ApiError,
+  readReference,
   REFERENCE_KEY,
   type Page,
   type ServerErrorCode,
@@ -311,6 +312,21 @@ export function agentOverrideQueryOptions(agentId?: string) {
       }
     },
   })
+}
+
+/** The override the engine reads for an agent: the first by id, where an
+ * import left several. */
+export function heldAgentOverride(
+  records: readonly SubstrateRecord[],
+  agentId: string | undefined
+): SubstrateRecord | undefined {
+  return records
+    .filter(
+      (r) =>
+        !r.deletedAt &&
+        readReference(r.properties.agent)?.path === `${AGENT_KIND}/${agentId}`
+    )
+    .sort((a, b) => (a.id < b.id ? -1 : 1))[0]
 }
 
 /** Voice providers and agent voice capabilities from `GET /api/v1/voice`. */
@@ -961,7 +977,8 @@ export interface ChatRequest {
   message: string
   /** Budget for a new run. A message joining a run keeps its limits. */
   effort?: "low" | "medium" | "high"
-  /** Change review for this thread when a new turn starts. */
+  /** Change review for this thread when a new turn starts. A new thread
+   * without one starts with the agent's own (`autonomy` on its override). */
   autonomy?: "default" | "plan" | "ask" | "read" | "auto"
   /** Pin a specific llm/model record for the new thread (`CHAT_SESSION_CONFIG_REVISION`). */
   model?: string
@@ -1030,6 +1047,9 @@ export const CHAT_AUTONOMY_REVISION = 11
 export const CHAT_SESSION_CONFIG_REVISION = 12
 export const WORKSPACE_WATCH_REVISION = 13
 export const SANDBOX_CATALOG_REVISION = 17
+/** The agent opens the sandbox a chat needs, and its new chats start with the
+ * review its override names. */
+export const AGENT_SANDBOX_REVISION = 18
 
 /** Approvals on older servers have no desktop expiry to filter on. */
 export const DESKTOP_STOP_REVISION = 10

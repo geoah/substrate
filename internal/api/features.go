@@ -370,7 +370,9 @@ var featureTable = []feature{
 	// the result and the output_limit and output_filtered causes.
 	// Revision 16 accepts @none for environment on chat and voice sessions.
 	// Revision 17 lets the owner close an idle workspace draft by task version.
-	{name: "agents", stability: substrate.StabilityExperimental, revision: 17, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 18 lets an agent open the sandbox a person's chat needs, and
+	// starts its new chats with the review its override names (decision 0345).
+	{name: "agents", stability: substrate.StabilityExperimental, revision: 18, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
 		"GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",

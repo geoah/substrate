@@ -32,6 +32,21 @@ func (ds *dataset) validateAutonomy(ctx context.Context, actor substrate.Actor, 
 	}
 }
 
+// startingReview is the review a new chat takes when its first message names
+// none: the owner's choice for the agent. Standing consent is the person's
+// own, so a chat an app opens does not start with it.
+func (ds *dataset) startingReview(ctx context.Context, agent string, personal bool) (string, error) {
+	row, err := ds.agentOverride(ctx, agent)
+	if err != nil || row == nil {
+		return "", err
+	}
+	review := propString(row, "autonomy")
+	if review == autonomyAuto && !personal {
+		return "", nil
+	}
+	return review, nil
+}
+
 // A question or background job can resume a child without a live parent
 // invocation. Recover the conversation from its persisted chain under the
 // claim transaction. An approval must still land in the original chat and

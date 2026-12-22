@@ -101,9 +101,6 @@ func (ds *dataset) queueMessage(ctx context.Context, actor substrate.Actor, ag *
 	if in.Model != "" && in.Model != l.in.modelRecord {
 		return nil, fmt.Errorf("%w: thread %s keeps its pinned model", substrate.ErrValidation, in.Thread)
 	}
-	if in.Environment != "" && in.Environment != l.in.environment {
-		return nil, fmt.Errorf("%w: thread %s keeps its pinned environment", substrate.ErrValidation, in.Thread)
-	}
 	if normAcc := normalizeAccounts(in.Accounts); len(normAcc) > 0 && (!l.in.accountsRestricted || !slices.Equal(normAcc, l.in.accounts)) {
 		return nil, fmt.Errorf("%w: thread %s keeps its pinned accounts", substrate.ErrValidation, in.Thread)
 	}
@@ -152,6 +149,10 @@ func (ds *dataset) queueMessage(ctx context.Context, actor substrate.Actor, ag *
 		status, _ := row.Props["status"].(string)
 		if cur, _ := ds.runningThreads.Load(in.Thread); row.DeletedAt != nil || status != threadRunning || cur != any(l) {
 			return errQueueClosed
+		}
+		// Read here and not from the loop, whose turn may be choosing one.
+		if in.Environment != "" && in.Environment != threadEnvironment(row) {
+			return fmt.Errorf("%w: thread %s keeps its pinned environment", substrate.ErrValidation, in.Thread)
 		}
 		stored, err := t.storedNextTurn(in.Thread)
 		if err != nil {

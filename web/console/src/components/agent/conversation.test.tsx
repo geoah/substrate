@@ -2796,6 +2796,54 @@ describe("session configuration (revision 12)", () => {
     })
   }
 
+  it("shows the review the agent's new chats start with, and sends none for it", async () => {
+    agentsRevision = 17
+    stubSessionApis()
+    const inner = globalThis.fetch
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const filter = new URL(
+        String(input),
+        "https://example.test"
+      ).searchParams.get("filter")
+      if (!filter?.includes("/llm/agentoverride")) return inner(input)
+      const override = (id: string, agent: string, autonomy: string) => ({
+        id,
+        kind: "substrate.reamde.dev/llm/agentoverride",
+        properties: {
+          agent: { ref: `substrate.reamde.dev/core/agent/${agent}` },
+          autonomy,
+        },
+        labels: {},
+        version: 1,
+        createdAt: "2026-12-01T00:00:00Z",
+        updatedAt: "2026-12-01T00:00:00Z",
+      })
+      return Response.json({
+        records: [
+          override("a", "someone-else", "ask"),
+          override("b", "helper", "auto"),
+        ],
+        head: 1,
+      })
+    })
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <Harness initialDraft="Fix the parser" />
+      </QueryClientProvider>
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
+    await screen.findByRole("button", {
+      name: "Tool review for this chat, Auto",
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0].autonomy).toBeUndefined()
+  })
+
   it("keeps a withdrawn environment explicit until the owner chooses another", async () => {
     agentsRevision = 17
     stubSessionApis()

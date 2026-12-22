@@ -34,6 +34,11 @@ func (t *txn) guardAgentOverrideWrite(sp *applySpec) error {
 	default:
 		return nil
 	}
+	if review, ok := sp.props["autonomy"]; ok && !t.personalAgentDecision() {
+		if sp.existing == nil && review != nil || sp.existing != nil && !jsonEqual(review, sp.existing.Props["autonomy"]) {
+			return fmt.Errorf("%w: only the owner chooses the tool review an agent's chats start with", substrate.ErrForbidden)
+		}
+	}
 	path := referencePathOf(sp.props[propOverrideAgent])
 	if _, named := sp.props[propOverrideAgent]; !named && sp.existing != nil {
 		path = referencePathOf(sp.existing.Props[propOverrideAgent])

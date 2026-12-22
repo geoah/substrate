@@ -28,7 +28,8 @@ import {
 } from "lucide-react"
 
 import { AgentMark } from "@/components/agent/agent-mark"
-import { REVIEW, reviewOption } from "@/components/agent/review-options"
+import { ReviewChoices } from "@/components/agent/review-choices"
+import { reviewOption } from "@/components/agent/review-options"
 import { Button, buttonVariants } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -91,28 +92,12 @@ function ReviewMenu({
         <ChevronDownIcon className="text-muted-foreground" />
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="end" className="w-64">
-        <DropdownMenuRadioGroup
+        <ReviewChoices
+          title="Tool review for this chat"
+          note="Applies when you send your next message."
           value={selected.value}
-          onValueChange={(value) =>
-            onPick(REVIEW.find((item) => item.value === value)?.value)
-          }
-        >
-          <DropdownMenuLabel>Tool review for this chat</DropdownMenuLabel>
-          {REVIEW.map(({ value, label, hint }) => (
-            <DropdownMenuRadioItem key={value} value={value} className="py-1.5">
-              <span>
-                {label}
-                <span className="block text-xs text-muted-foreground">
-                  {hint}
-                </span>
-              </span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <p className="px-2 py-1 text-xs text-muted-foreground">
-          Applies when you send your next message.
-        </p>
+          onPick={onPick}
+        />
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -298,11 +283,13 @@ function EnvironmentMenu({
   environment,
   environments,
   canDisableSandbox,
+  agentChooses,
   onPick,
 }: {
   environment?: string
   environments: Array<{ id: string; label: string; detail?: string }>
   canDisableSandbox: boolean
+  agentChooses: boolean
   onPick: (id: string | undefined) => void
 }) {
   const chosen = environments.find((e) => e.id === environment)
@@ -311,7 +298,9 @@ function EnvironmentMenu({
       ? "No sandbox"
       : environment
         ? (chosen?.label ?? "Unavailable")
-        : "Any granted"
+        : agentChooses
+          ? "Agent chooses"
+          : "Any granted"
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -356,9 +345,11 @@ function EnvironmentMenu({
           )}
           <DropdownMenuRadioItem closeOnClick value="@any" className="py-1.5">
             <span>
-              Any granted
+              {agentChooses ? "Agent chooses" : "Any granted"}
               <span className="block text-xs text-muted-foreground">
-                Allow granted sandboxes that don’t require a selection
+                {agentChooses
+                  ? "It opens a granted sandbox when a request needs one"
+                  : "Allow granted sandboxes that don’t require a selection"}
               </span>
             </span>
           </DropdownMenuRadioItem>
@@ -474,6 +465,7 @@ export function Composer({
   environments,
   onPickEnvironment,
   canDisableSandbox = false,
+  agentChoosesSandbox = false,
   agentId,
   agents,
   secondaryAgents,
@@ -521,6 +513,8 @@ export function Composer({
   environments?: Array<{ id: string; label: string; detail?: string }>
   onPickEnvironment?: (value: string | undefined) => void
   canDisableSandbox?: boolean
+  /** Whether the agent opens a sandbox where the person names none. */
+  agentChoosesSandbox?: boolean
   agentId?: string
   /** Primary agents a new chat may go to; absent on an existing thread. */
   agents?: string[]
@@ -791,6 +785,7 @@ export function Composer({
                     environment={environment}
                     environments={environments ?? []}
                     canDisableSandbox={canDisableSandbox}
+                    agentChooses={agentChoosesSandbox}
                     onPick={onPickEnvironment}
                   />
                 )}
