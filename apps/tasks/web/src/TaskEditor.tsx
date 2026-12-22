@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useState } from "react"
 import {
   draftOf,
   dueKinds,
+  parentChoices,
   useTaskActions,
   type DueKind,
   type TaskDraft,
@@ -16,9 +17,11 @@ import {
   priorities,
   type Priority,
   type TaskItem,
-  type TaskList,
 } from "./model"
-import type { EditorSeed } from "./state"
+import { listChoices, taskPath } from "./present"
+import { ownTaskKind } from "./sources"
+import { useTasks, type EditorSeed } from "./state"
+import { words } from "./words"
 
 const noList = "__none__"
 
@@ -32,10 +35,10 @@ const pad = (n: number) => String(n).padStart(2, "0")
 export function TaskEditor(props: {
   seed: EditorSeed
   task?: TaskItem
-  lists: TaskList[]
   onClose: () => void
 }) {
   const actions = useTaskActions()
+  const model = useTasks()
   const [seen] = useState(() =>
     props.seed.kind === "task" ? props.task : undefined
   )
@@ -47,6 +50,7 @@ export function TaskEditor(props: {
           notes: "",
           link: "",
           list: props.seed.kind === "new" ? props.seed.list : undefined,
+          parent: props.seed.kind === "new" ? props.seed.parent : undefined,
           dueKind: props.seed.kind === "new" && props.seed.day ? "day" : "none",
           day: props.seed.kind === "new" ? props.seed.day : undefined,
           priority: "none",
@@ -67,6 +71,24 @@ export function TaskEditor(props: {
     setDraft((d) => ({ ...d, ...patch }))
     setTouched(true)
   }
+
+  // The lists, each named with the lists it is inside; the tasks of the
+  // list chosen it may be a step of, each named with the tasks it is a
+  // step of. A task's own kind decides; a new one is the app's own.
+  const lists = listChoices(model)
+  const kind = seen?.kind ?? ownTaskKind
+  const parents = model.collection(kind)?.parent
+    ? parentChoices(model, kind, draft.list, seen)
+    : undefined
+  const setList = (list: string | undefined) =>
+    set({
+      list,
+      // A step is in its parent's list: another list is a task of its own.
+      parent:
+        draft.parent && model.task(draft.parent)?.list === list
+          ? draft.parent
+          : undefined,
+    })
 
   const named = draft.name.trim() !== ""
   const save = async () => {
@@ -192,10 +214,24 @@ export function TaskEditor(props: {
             value={draft.list ?? noList}
             options={[
               { value: noList, label: inboxTitle },
-              ...props.lists.map((l) => ({ value: l.id, label: l.name })),
+              ...lists.map((l) => ({ value: l.id, label: l.title })),
             ]}
-            onChange={(v) => set({ list: v === noList ? undefined : v })}
+            onChange={(v) => setList(v === noList ? undefined : v)}
           />
+          {parents && (
+            <SelectRow
+              label={words.nesting.parent}
+              value={draft.parent ?? noList}
+              options={[
+                { value: noList, label: words.nesting.none },
+                ...parents.map((t) => ({
+                  value: t.id,
+                  label: taskPath(model, t.id),
+                })),
+              ]}
+              onChange={(v) => set({ parent: v === noList ? undefined : v })}
+            />
+          )}
           <SelectRow<DueKind>
             label={fieldLabel.due}
             value={draft.dueKind}

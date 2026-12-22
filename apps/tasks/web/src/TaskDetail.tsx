@@ -17,13 +17,13 @@ import {
   fieldLabel,
   fullWords,
   inboxTitle,
-  listTitle,
   priorities,
   statusWords,
   taskTitle,
   type Priority,
   type TaskItem,
 } from "./model"
+import { groupPath, groupTree, stepsOffered, taskPath } from "./present"
 import { nameWords, propertyLabel } from "./sources"
 import type { TasksModel } from "./state"
 import { StatusMark } from "./TaskRow"
@@ -60,11 +60,22 @@ export function TaskDetail(props: {
   const definition = c.declaration.definition
   const toggle =
     pending !== undefined ? "Undo" : open ? "Mark as Done" : "Reopen"
+  // Each group named as its choice names it: with the groups it is
+  // inside, as their tree draws them.
   const groups = c.group
-    ? [...model.groups.values()].filter((l) =>
-        l.id.startsWith(`${c.group!.kind}/`)
-      )
+    ? groupTree(
+        model,
+        c.group.kind,
+        [...model.groups.keys()].filter((p) =>
+          p.startsWith(`${c.group!.kind}/`)
+        )
+      ).map((e) => ({ id: e.item, title: groupPath(model, e.item) }))
     : []
+  // A task's place among tasks: a new step of it, and out of the task it
+  // is a step of.
+  const steps = !decision && stepsOffered(t, false)
+  const addsStep = steps && c.creatable
+  const outdents = steps && !!t.parent
   const groupLabel = c.group
     ? t.own
       ? fieldLabel.list
@@ -144,11 +155,11 @@ export function TaskDetail(props: {
                     ? [{ value: "__missing__", label: words.lists.missing }]
                     : []),
                   { value: noGroup, label: noneLabel },
-                  ...groups.map((l) => ({ value: l.id, label: listTitle(l) })),
+                  ...groups.map((l) => ({ value: l.id, label: l.title })),
                 ]}
                 onChange={(v) =>
                   v !== "__missing__" &&
-                  actions.move(t.id, v === noGroup ? undefined : v)
+                  void actions.move(t.id, v === noGroup ? undefined : v)
                 }
               />
             ) : (
@@ -158,11 +169,17 @@ export function TaskDetail(props: {
                   t.item.group === "missing"
                     ? words.lists.missing
                     : t.list
-                      ? listTitle(model.list(t.list) ?? { name: "" })
+                      ? groupPath(model, t.list)
                       : noneLabel
                 }
               />
             ))}
+          {t.parent && (
+            <Row
+              label={words.nesting.parent}
+              value={taskPath(model, t.parent)}
+            />
+          )}
           {(t.own || c.due || c.dueDay) && (
             <Row
               label={fieldLabel.due}
@@ -257,6 +274,20 @@ export function TaskDetail(props: {
               </>
             ) : (
               <ActionRow onClick={() => actions.reopen(t.id)}>Reopen</ActionRow>
+            )}
+          </Section>
+        )}
+        {(addsStep || outdents) && (
+          <Section>
+            {addsStep && (
+              <ActionRow onClick={() => actions.addStep(t.id)}>
+                {words.nesting.addStep}
+              </ActionRow>
+            )}
+            {outdents && (
+              <ActionRow onClick={() => void actions.outdent(t.id)}>
+                {words.nesting.outdent}
+              </ActionRow>
             )}
           </Section>
         )}
