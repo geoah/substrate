@@ -2871,21 +2871,27 @@ struct IslandLinkedThreadRow: View {
 /// Trailing accessory for an `OpenTasksPage.Row`. A suggested task is a task
 /// that can be done as it is: thumbs-down (with countdown/undo) to dismiss it,
 /// its source, and the tick, which finishes it without accepting it first.
-/// An open task has its source and its tick.
+/// An open task has its source and its tick. While a choice of the row's
+/// menu waits to be taken back, its way back stands in the tick's place, as
+/// on a row of the day; "Won't do" on a suggestion waits in its thumbs-down.
 struct IslandTaskRowAccessory: View {
     @Environment(\.pane) private var pane
+    @Environment(PaneViewState.self) private var state: PaneViewState?
     var row: OpenTasksPage.Row
 
+    private var dismiss: ButtonPresentation? {
+        row.suggested ? OpenTasksPage.Row.suggestedButtons(taskID: row.id, title: row.title).dismiss : nil
+    }
+
     var body: some View {
-        if row.suggested {
-            let actions = OpenTasksPage.Row.suggestedButtons(taskID: row.id, title: row.title)
-            IslandRowActionButton(button: actions.dismiss, symbol: Symbol.thumbsDown.systemName, role: .secondary)
+        if let dismiss {
+            IslandRowActionButton(button: dismiss, symbol: Symbol.thumbsDown.systemName, role: .secondary)
         }
         if let link = row.links.first {
             IslandRowActionButton(symbol: Symbol.leaves.systemName, label: "Open in \(link.title)", role: .secondary) {
                 pane.openURL(link.url)
             }
         }
-        IslandRowTick(button: row.tick)
+        IslandRowTick(button: state?.ticking(row.tick, menu: row.menu, besides: dismiss) ?? row.tick)
     }
 }

@@ -570,6 +570,10 @@ public struct SuggestedItem: Codable, Equatable, Sendable, Identifiable {
     /// since Mon 23 Nov". Nil where the row's own line, or the line over
     /// the quoted ask, names the same person already.
     public var waiting: String?
+    /// Why the assistant would keep it, in its words: "You said tonight,
+    /// and nothing was sent." Set where it is drawn alone, whose answers
+    /// have no "Keep as a task" to say it under (`OptionRow.reason`).
+    public var reason: String?
     /// "Moss is not sure: nothing since shows whether you asked." Set
     /// where the assistant's check could not tell whose the suggestion is
     /// or whether it was done: one quiet line over the options, none of

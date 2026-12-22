@@ -592,6 +592,8 @@ enum HandScenes {
     ) -> SuggestedItem {
         var item = suggestedItem(
             id, title, origin: origin, quote: quote, fade: fade, pick: pick, own: own, objection: objection, project: project, people: people)
+        // Drawn alone it has no "Keep as a task" to say why under, and says it by itself.
+        if own { item.reason = "You said in the morning." }
         item.proof = proof
         item.waiting = waiting
         return item

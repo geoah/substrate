@@ -225,7 +225,7 @@ struct SuggestedStartView: View {
     }
 }
 
-/// What the assistant's check of a suggestion found to keep it: the
+/// What the assistant's check of a suggestion found to keep it: why, the
 /// sentence that makes it the owner's, as a quotation, and who is waiting
 /// and since when.
 struct SuggestedProofView: View {
@@ -233,6 +233,9 @@ struct SuggestedProofView: View {
     var item: SuggestedItem
 
     var body: some View {
+        if let reason = item.reason {
+            Text(reason).font(sizes.text.body).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)
+        }
         if let proof = item.proof { QuotationView(proof).padding(.top, 2) }
         if let waiting = item.waiting {
             Text(waiting).font(sizes.text.second.weight(.medium)).foregroundStyle(.ink).fixedSize(horizontal: false, vertical: true)

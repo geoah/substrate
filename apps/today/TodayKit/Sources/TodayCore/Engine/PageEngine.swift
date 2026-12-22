@@ -109,7 +109,7 @@ extension DayEngine: PageMaking {
         for task in day.tasks {
             guard let list = task.list, day.list(list) != nil else { continue }
             if task.isProposed {
-                guard correction(of: task) == nil else { continue }
+                guard correction(of: task) == nil, !putOff(task) else { continue }
                 facts.suggested[list, default: 0] += 1
                 if drops(task) { facts.dropping[list, default: 0] += 1 } else { waits(task, on: list) }
                 continue
@@ -281,7 +281,7 @@ extension DayEngine: PageMaking {
         switch task.status {
         case .done: return finishedWords(task)
         case .abandoned: return DayEngine.wontDoWords
-        case .proposed: return "A suggestion, not answered yet"
+        case .proposed: return (shown ? comesBack(task) : nil) ?? "A suggestion, not answered yet"
         case .open: break
         }
         if let reason = task.reason { return Words.fragment(reason) }
@@ -504,7 +504,7 @@ extension DayEngine: PageMaking {
         let waiting = facts.waiting[list.id] ?? []
         var words = "\(suggested) suggested"
         // Who waits on its open tasks is said on those: here, who waits on what is suggested.
-        let asking = day.tasks.filter { $0.list == list.id && $0.isProposed && correction(of: $0) == nil && !drops($0) }.flatMap(waiters)
+        let asking = toAnswer.filter { $0.list == list.id }.flatMap(waiters)
         let who = waiting.filter(asking.contains)
         if who.count == 1 {
             words += ", \(who[0]) is waiting"
@@ -576,7 +576,8 @@ extension DayEngine: PageMaking {
                 line.menu = rowMenu(task)
                 return line
             }, tasksEmpty: open.isEmpty ? "No open task involves \(person.short)." : nil,
-            suggested: mine.filter(\.isProposed).compactMap(listedSuggestion), meetings: meetings.map(meetingLine),
+            // One the owner put off is not asked about before it is back.
+            suggested: mine.filter { $0.isProposed && !putOff($0) }.compactMap(listedSuggestion), meetings: meetings.map(meetingLine),
             moss: mossBox(
                 .person(person.path), about: person.short, named: person.short,
                 asks: ["What is open between us?", "Draft a message to \(person.short)"]))

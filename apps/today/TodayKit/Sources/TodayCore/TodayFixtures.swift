@@ -933,7 +933,7 @@ public enum TodayFixtures {
         }
         if past("08:38") {
             for id in ["p-kenji", "p-tomas", "p-marcus", "p-dataplatform", "p-ticket", "t-stefan", "t-wei", "p-marco", "p-origin", "o-ben"] {
-                change(id, ["status": "open", "prioritySetBy": "owner"])
+                change(id, ["status": "open"])
                 // Taken on, each was checked again as an open task (today 8): what a check left on a suggestion
                 // is not read on a task. That check writes no `answer`, and says what the task was.
                 guard var checked = byKey["\(TodayKinds.advice)/\(id)"] else { continue }

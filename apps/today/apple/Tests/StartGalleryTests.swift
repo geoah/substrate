@@ -173,6 +173,37 @@ extension GalleryTests {
         }
     }
 
+    /// The Tasks tab. A choice of a row's menu waits in its tick's place,
+    /// and the row says which it was, as a row of the day does; "Won't do"
+    /// on a suggestion waits in its thumbs-down. A suggestion that was put
+    /// off stands among the others with when it comes back, and its
+    /// project's head does not count it.
+    @Test func whatARowsMenuChoseIsTakenBackInTheTasksTab() async throws {
+        let day = TodayFixtures.state(at: "08:20") { state in
+            state.linked.records["\(TodayKinds.task)/p-ticket"]?.properties["notBefore"] = .string(
+                TodayFixtures.stamp(TodayFixtures.at("00:00", day: 1)))
+        }
+        let app = TodayFixtures.present(day, at: "08:20")
+        let page = try #require(app.island.tasksPage)
+        let nav = IslandNav()
+        nav.selectedProjects = ["security"]
+        let began = Date(timeIntervalSince1970: 1_800_000_000)
+        for (phase, after) in [("counting", 1.2), ("counted", 4.0)] {
+            let state = PaneViewState(showsDone: false)
+            for command: TodayCommand in [.row(task: "t-proxy", .wontDo), .row(task: "p-kenji", .bad), .row(task: "p-origin", .wontDo)] {
+                state.draw(command, began: began, at: began.addingTimeInterval(after))
+            }
+            try await gallery.both("start-tasks-tab-\(phase)", size: CGSize(width: 393, height: 760)) {
+                VStack(alignment: .leading, spacing: 14) {
+                    IslandTasksTab(app: app, page: page, projects: app.island.taskProjects, scope: .constant(.all))
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .environment(state).environment(nav)
+            }
+        }
+    }
+
     /// While the day's meetings have not been read, Today says so in one
     /// quiet line of its list, under what is done; once they are, the line
     /// is gone and they stand where it stood, on the same surface.

@@ -168,7 +168,7 @@ struct LiveTests {
         if let proposed = day.tasks.first(where: \.isProposed) {
             try await Self.send(writes.answer(proposed, .task), client)
             let made = try #require(try await client.record(TodayKinds.task, proposed.id))
-            #expect(made["status"]?.text == "open" && made["prioritySetBy"]?.text == "owner")
+            #expect(made["status"]?.text == "open" && (made["prioritySetBy"]?.text ?? "owner") == "owner")
         }
 
         // A project's priority.

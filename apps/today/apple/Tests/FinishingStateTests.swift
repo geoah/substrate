@@ -127,6 +127,19 @@ import TodayCore
             state.flush()
             #expect(sent.commands.isEmpty && state.sent == 0, "\(closing), taken back, is never written")
         }
+        // A row with a button of its own for "Won't do" (the Tasks tab's thumbs-down) keeps that choice there: its tick
+        // waits as it is, and shows the way back for the other two.
+        let thumb = OpenTasksPage.Row.suggestedButtons(taskID: "t-stefan", title: "Reply to Stefan").dismiss
+        for closing in ["Won't do", "Bad suggestion", "Not mine"] {
+            let entry = try #require(row.menu.first { $0.title == closing })
+            let state = PaneViewState(showsDone: false)
+            state.draw(try #require(entry.command), began: began, at: began.addingTimeInterval(1))
+            let standing = state.ticking(tick, menu: row.menu, besides: thumb)
+            #expect((standing == tick) == (closing == "Won't do") && (state.waiting("task:t-stefan") == thumb.command) == (closing == "Won't do"))
+            #expect(standing.command == (closing == "Won't do" ? tick.command : entry.command), "\(closing)")
+            // Written, it is drawn as what closed the row, and never as a tick.
+            #expect(state.ticking(tick, menu: row.menu).glyph != .done, "\(closing)")
+        }
         // Left alone, the same choice is written when its time is up: the way back is what kept it from the day.
         let entry = try #require(row.menu.first { $0.title == "Won't do" })
         let state = PaneViewState(showsDone: false)

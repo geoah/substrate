@@ -268,11 +268,15 @@ final class PaneViewState {
     /// row waits to be taken back (a choice of the row's menu), that
     /// choice stands in the tick's place under its own word: one control
     /// takes back whichever was chosen.
-    func ticking(_ tick: ButtonPresentation, menu: [ButtonPresentation]) -> ButtonPresentation {
-        guard let key = tick.command?.finishing, let waits = waiting(key), waits != tick.command else { return tick }
+    /// - Parameter button: a button the row has beside its tick for one of
+    ///   those ways: what it closes the row with waits in it, not here.
+    func ticking(_ tick: ButtonPresentation, menu: [ButtonPresentation], besides button: ButtonPresentation? = nil) -> ButtonPresentation {
+        guard let key = tick.command?.finishing, let waits = waiting(key), waits != tick.command, waits != button?.command else { return tick }
         let entry = menu.first { $0.command == waits }
         var other = tick
         other.command = waits
+        // Once written it is drawn as what closed the row, and no tick.
+        other.glyph = entry?.glyph
         other.title = entry?.title ?? tick.title
         // What a screen reader is told is the choice's as well, with its task.
         other.said = entry?.said ?? tick.said

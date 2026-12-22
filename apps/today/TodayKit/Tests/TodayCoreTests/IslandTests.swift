@@ -1246,6 +1246,50 @@ struct IslandFeedTests {
         #expect(rejectEntry.properties?["adjustedDiff"] == nil)
     }
 
+    /// Moss's change to a task, accepted as it stands, reaches the task's
+    /// steps as the owner's own move and tick do: the deepest first and the
+    /// request last, in one write, so a step that is refused holds the rest.
+    @Test(arguments: [false, true]) func aSuggestedMoveOrCloseTakesTheStepsAlong(closes: Bool) async throws {
+        let to: JSONValue = .string("\(TodayKinds.list)/northfield")
+        let request = Record(
+            id: "req-fence", kind: TodayKinds.patchRequest,
+            properties: [
+                "target": .string("\(TodayKinds.task)/t-fence"), "targetVersion": 1, "decision": "proposed", "rationale": "Said in the meeting.",
+                "diff": ["properties": closes ? ["status": "done"] : ["list": to]],
+            ], version: 1)
+        func answered(_ accept: Bool) async -> [OutboxEntry] {
+            let harness = ControllerHarness(TodayFixtures.app, environment: environment("08:40"), performsEffects: false)
+            await load(harness, "08:40") { state in
+                for (id, parent, list, status) in [
+                    ("t-fence", nil, "lantern", "open"), ("s-open", "t-fence", "lantern", "open"), ("s-deep", "s-open", "lantern", "open"),
+                    ("s-there", "t-fence", "northfield", "open"), ("s-done", "t-fence", "lantern", "done"),
+                    ("s-asked", "t-fence", "lantern", "proposed"),
+                ] {
+                    state.linked.records[RecordFold.key(TodayKinds.task, id)] = TodayFixtures.task(
+                        id, "Task \(id)", list: list, status: status, created: TodayFixtures.at("08:00"),
+                        extra: parent.map { ["parent": .string("\(TodayKinds.task)/\($0)")] } ?? [:])
+                }
+                state.requests.append(request)
+            }
+            await harness.send(
+                closes
+                    ? .decideTaskClosure(task: "t-fence", request: request.id, version: 1, accept: accept)
+                    : .decideRequest(id: request.id, version: 1, accept: accept))
+            return writes(harness).flatMap(\.entries)
+        }
+        let taken = await answered(true)
+        let ids = taken.map(\.recordID)
+        // A suggested step moves with its task and stays suggested. One that is there, or closed, is left as it is.
+        #expect(Set(ids.dropLast()) == (closes ? ["s-open", "s-deep", "s-there"] : ["s-open", "s-deep", "s-done", "s-asked"]))
+        #expect(taken.dropLast().allSatisfy { $0.properties == (closes ? ["status": "done"] : ["list": to]) })
+        #expect(try #require(ids.firstIndex(of: "s-deep")) < #require(ids.firstIndex(of: "s-open")))
+        #expect(ids.last == "req-fence" && taken.last?.properties?["decision"]?.text == "accepted")
+        #expect(Set(taken.map(\.batch)) == [LocalWrite.batch(TodayKinds.task, "t-fence")])
+        // Turned down, it reaches nothing.
+        let kept = await answered(false)
+        #expect(kept.map(\.recordID) == ["req-fence"] && kept.first?.properties?["decision"]?.text == "rejected")
+    }
+
     @Test func obsoleteSuggestionsOnClosedOrAlreadySatisfiedTargetsAreHidden() throws {
         let app = present { state in
             let abandonedList = Record(

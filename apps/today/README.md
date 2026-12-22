@@ -853,7 +853,8 @@ then the mark of what the line is, its words, and what ends it.
   tick and the same long press, and its line says who asked or who waits.
   The page's count and the door on Next's head count them ("All tasks, 86"),
   and "Suggested" narrows the page to them. What the assistant would drop is
-  not there: it stays on the suggested tasks' page.
+  not there: it stays on the suggested tasks' page. A suggestion that was put
+  off is there until it is back, and is not counted as suggested meanwhile.
 - **The suggested tasks are one row each.** A row is a suggested task's row
   as Next has it: the assistant's mark, the suggestion's name, its project
   while the page lists every project, who asked and when ("Lena, Tue 17 Nov

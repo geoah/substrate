@@ -319,7 +319,11 @@ private func islandScopeAndPriorityParts(
     }
 
     struct Counts {
+        /// Every row the tab lists: the open tasks, and the suggested ones with what was put off.
         var open: Int
+        /// The open tasks among them.
+        var accepted: Int
+        /// The suggested ones that wait for an answer: not one that was put off.
         var suggested: Int
         var waiting: Int
         var total: Int
@@ -334,7 +338,8 @@ private func islandScopeAndPriorityParts(
             group.rows.filter { matchesNonModeFilters($0, projectID: group.id, byID: byID) }
         }
         let openCount = matchingNonMode.count
-        let suggestedCount = matchingNonMode.filter(\.suggested).count
+        let acceptedCount = matchingNonMode.filter { !$0.suggested }.count
+        let suggestedCount = matchingNonMode.filter(\.asked).count
         let activeSessions: [AgentSession] =
             if nav.sourceFilter == nil || nav.sourceFilter == .agentRun {
                 app.island.sessions.filter { session in
@@ -364,6 +369,7 @@ private func islandScopeAndPriorityParts(
         let total = groups.reduce(0) { $0 + $1.rows.count } + waitingSessions.count
         return Counts(
             open: openCount,
+            accepted: acceptedCount,
             suggested: suggestedCount,
             waiting: waitingCount,
             total: total,
@@ -374,8 +380,7 @@ private func islandScopeAndPriorityParts(
 
     func subtitle(counts: Counts) -> String {
         if !hasNonModeHeaderFilters, nav.tasksMode == .open {
-            let acceptedOpen = max(0, counts.open - counts.suggested)
-            var parts = ["\(acceptedOpen) open"]
+            var parts = ["\(counts.accepted) open"]
             if counts.suggested > 0 { parts.append("\(counts.suggested) suggested") }
             if counts.waiting > 0 { parts.append("\(counts.waiting) waiting") }
             return parts.joined(separator: " · ")
@@ -425,7 +430,7 @@ private func islandScopeAndPriorityParts(
     func keeps(_ row: OpenTasksPage.Row, projectID: String, byID: [String: IslandProjectOption], waiting: Set<String>) -> Bool {
         switch nav.tasksMode {
         case .open: break
-        case .suggested: if !row.suggested { return false }
+        case .suggested: if !row.asked { return false }
         case .waiting: if !waiting.contains(row.id) { return false }
         }
         return matchesNonModeFilters(row, projectID: projectID, byID: byID)
@@ -1767,7 +1772,7 @@ struct IslandTasksTab: View {
                     isClosed: group.pill != nil || !option.active,
                     rows: horizonSorted(group.rows),
                     todayCount: group.todayCount,
-                    suggestedCount: group.rows.filter(\.suggested).count,
+                    suggestedCount: group.rows.filter(\.asked).count,
                     briefSummary: group.briefSummary ?? oneLineBrief(brief?.summary),
                     stateBand: group.stateBand ?? brief?.stateBand,
                     stateWord: group.stateWord ?? brief?.stateWord,
@@ -1797,7 +1802,7 @@ struct IslandTasksTab: View {
                     isClosed: group.pill != nil,
                     rows: horizonSorted(group.rows),
                     todayCount: group.todayCount,
-                    suggestedCount: group.rows.filter(\.suggested).count,
+                    suggestedCount: group.rows.filter(\.asked).count,
                     briefSummary: group.briefSummary ?? oneLineBrief(brief?.summary),
                     stateBand: group.stateBand ?? brief?.stateBand,
                     stateWord: group.stateWord ?? brief?.stateWord,
@@ -2061,7 +2066,9 @@ struct IslandTasksTab: View {
         .compactMap { $0 }
         .filter { !$0.isEmpty }
         .joined(separator: " · ")
-        let subtitle: String? = baseSubtitle.isEmpty ? row.originKind?.label : baseSubtitle
+        // While a choice of its menu waits to be taken back the row says which, as a row of the day does.
+        let choice = viewState?.choice(of: row.tick, menu: row.menu)
+        let subtitle: String? = choice ?? (baseSubtitle.isEmpty ? row.originKind?.label : baseSubtitle)
         let suggestions = app.island.taskSuggestions[row.id] ?? []
         let hasClosureSuggestion = suggestions.contains {
             if case let .patch(_, _, _, _, _, _, isClosure, _, _) = $0 { isClosure } else { false }

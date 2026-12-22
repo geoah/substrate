@@ -264,6 +264,7 @@ extension DayEngine {
         item.proof = proof(advice, of: task)
         // Who the check says is waiting, in the frame a row says it in: "Wei is waiting since Thu 19 Nov".
         item.waiting = advice?.waiting.map { waits($0, among: task.people.compactMap(day.person)) }
+        if marked == .task, !answers.contains(.task) { item.reason = advice?.reason }
         item.doubt = doubt(advice)
         item.evidence = advice.flatMap(evidence)
         item.advised = advisedWords(task)

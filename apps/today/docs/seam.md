@@ -797,8 +797,10 @@ long press and mark as bad suggestion/done/won't do or something".
 - **Nothing accepts it first.** No row, menu or opened row offers "Keep as a task". What changes a suggested
   task makes it the owner's in the same write: `setFlag`, `setProject`, `addStep`, and `setWhen` with "today"
   (`TodayWrites.edit`). Its page has the doors every task has (`TaskCard.doors`: flag, project, when) and
-  the step field. Any other `setWhen` puts it off and leaves it suggested: it is not asked about until then
-  (`DayEngine.asked`, which Next, "Needs you", the suggested tasks' page and every count read), and the page
+  the step field. Drawn alone it says by itself why the assistant would keep it (`SuggestedItem.reason`),
+  which the suggested tasks' page says under that answer. Any other `setWhen` puts it off and leaves it
+  suggested: it is not asked about until then (`DayEngine.asked`, which Next, "Needs you", the suggested
+  tasks' page, a project's, a person's and every count read), and the page
   of every open task lists it with "Comes back Fri 20 Nov". In "Needs you" and in the Tasks tab its row ends
   with the thumbs-down, which is "Won't do", and its tick (`OpenTasksPage.Row.suggestedButtons`); a request
   for a change of a task keeps both thumbs, since it is a decision.
@@ -850,7 +852,11 @@ long press and mark as bad suggestion/done/won't do or something".
   `PaneViewState.choice`), where its reason stood. A screen reader hears what was marked ("Marked as won't do in three seconds. The same button
   undoes it."). Each entry, and a suggested task's tick, is told with its task (`ButtonPresentation.said`:
   "Won't do: Book the room", "Already done: Book the room"), in the menu and among the row's actions; the
-  words drawn are the entry's alone.
+  words drawn are the entry's alone. A row of the Tasks tab does the same (`IslandTaskRowAccessory`), where
+  "Won't do" on a suggestion waits in the thumbs-down beside the tick.
+- **What was chosen and not taken back is written**, also where the suggestion changed while it counted
+  down. Given a flag meanwhile it is an open task when "Bad suggestion" or "Not mine" is written: it is
+  dropped as "Won't do" drops one, and the correction is kept.
 - **The page of every open task lists the suggested tasks that wait.** `DayEngine.listedTasks` is the open
   tasks and the suggested ones to answer (`toAnswer`: a verdict to keep it, `unsure`, or no check yet),
   with the ones the owner put off, and the page's groups, its count, its filter's counts and the door on Next's head ("All tasks, 86") are all
@@ -858,7 +864,9 @@ long press and mark as bad suggestion/done/won't do or something".
   (`OpenTasksPage.Row.suggested`) is led by the assistant's mark, says who asked or who waits as its row
   of the suggested tasks' page does (`askedLine`), and has the tick and the menu above. `OpenTasksFilter`
   has `suggested`, which lists them alone. What the assistant would drop (`wouldDrop`) is on the
-  suggested tasks' page alone.
+  suggested tasks' page alone, unless the owner put it off: that page does not ask about it before it is
+  back. A row says that it was put off (`Row.putOff`), and the filter, the Tasks tab's counts of
+  suggestions and a project's updates hold only the ones that wait for an answer (`Row.asked`).
 - **Unchanged.** Next holds a suggested task only where someone waits for it, three at most; the
   suggested tasks' page answers them in groups under its one Save; and one nobody answers fades after
   seven quiet days.

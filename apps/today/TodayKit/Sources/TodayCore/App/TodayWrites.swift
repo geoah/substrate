@@ -69,11 +69,12 @@ struct TodayWrites {
         writes.change(TodayKinds.task, task.id, properties: properties, version: task.version)
     }
 
-    /// What makes a suggestion the owner's task: it is open, and the flag
-    /// it was suggested with is theirs.
-    private var taken: JSONObject {
+    /// What makes a suggestion the owner's task: it is open, and a flag the
+    /// assistant gave it is theirs. With no such mark there is no flag to
+    /// take over, and nothing says the owner set one.
+    private func taken(_ task: TaskItem) -> JSONObject {
         var out: JSONObject = ["status": "open"]
-        if day.discovery.taskMoves { out["prioritySetBy"] = "owner" }
+        if day.discovery.taskMoves, task.setBy != .owner { out["prioritySetBy"] = "owner" }
         return out
     }
 
@@ -82,7 +83,7 @@ struct TodayWrites {
     /// first.
     private func edit(_ task: TaskItem, _ properties: JSONObject) -> LocalWrite {
         guard task.isProposed else { return change(task, properties) }
-        var out = taken
+        var out = taken(task)
         for (key, value) in properties { out[key] = value }
         return change(task, out)
     }
@@ -128,7 +129,7 @@ struct TodayWrites {
     /// their own (`correction`).
     func answer(_ task: TaskItem, _ answer: SuggestedAnswer) -> LocalWrite {
         switch answer {
-        case .task: return change(task, taken)
+        case .task: return change(task, taken(task))
         case .done: return status(task, .done)
         case .dismiss, .notMine: return status(task, .abandoned)
         case .other: return LocalWrite(entries: [])

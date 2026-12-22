@@ -90,7 +90,7 @@ struct TaskInspectorSections {
             guard let text = value?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, shown.insert(text).inserted else { return nil }
             return text
         }
-        reason = additional(suggestion?.options.rows.first(where: \.suggested)?.reason) ?? additional(card.why)
+        reason = additional(suggestion?.options.rows.first(where: \.suggested)?.reason ?? suggestion?.reason) ?? additional(card.why)
         proof = additional(suggestion?.proof ?? suggestion?.reply?.ask.quote)
         quote = additional(suggestion?.quote)
         if let work {

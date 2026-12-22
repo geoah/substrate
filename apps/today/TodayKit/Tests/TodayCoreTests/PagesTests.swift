@@ -207,7 +207,7 @@ struct SuggestedRowsTests {
         #expect(Set(written.map(\.recordID)) == chosen && written.count == 22)
         #expect(written.first { $0.recordID == mixed.groups[1].items[0].id }?.properties == ["status": "abandoned"])
         #expect(written.first { $0.recordID == mixed.groups[3].items[0].id }?.properties == ["status": "done"])
-        #expect(written.filter { $0.properties == ["status": "open", "prioritySetBy": "owner"] }.count == 20)
+        #expect(written.filter { $0.properties == ["status": "open"] }.count == 20)
         // What was not chosen is still there, with nothing chosen on it.
         guard case let .suggested(after) = await harness.presentation.page(.suggested) else { return #expect(Bool(false)) }
         #expect(after.items.count == 48 && after.items.allSatisfy { $0.options.selected == nil } && after.save.save.title == "Save")

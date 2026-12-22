@@ -606,7 +606,7 @@ struct SaveCardTests {
         #expect(picked.save.line == "1 is kept as a task and 1 is closed as done.")
         await harness.send(try #require(picked.save.save.command))
         let written = Dictionary(uniqueKeysWithValues: writes(harness).flatMap(\.entries).map { ($0.recordID, $0.properties) })
-        #expect(written == ["p-casey": ["status": "done"], "o-maya": ["status": "open", "prioritySetBy": "owner"]])
+        #expect(written == ["p-casey": ["status": "done"], "o-maya": ["status": "open"]])
         // The one not chosen is still a suggestion, in the same group, with nothing selected.
         guard case let .suggested(after) = await harness.presentation.page(.suggested) else { return #expect(Bool(false)) }
         #expect(after.groups.last?.items.map(\.id) == ["o-farid"] && after.groups.last?.items.first?.options.selected == nil)
@@ -740,7 +740,7 @@ struct SaveCardTests {
         #expect(!rows.contains { $0.id == "task:p-kenji" } && rows.contains { $0.id == "task:p-ticket" })
         let byID = Dictionary(uniqueKeysWithValues: written.map { ($0.recordID, $0.properties) })
         #expect(byID["p-kenji"] == ["status": "done"])
-        #expect(byID["p-ticket"] == ["status": "open", "prioritySetBy": "owner"])
+        #expect(byID["p-ticket"] == ["status": "open"])
         let notes = try #require(await harness.state.notes)
         #expect(notes.suggestedSaved == [2, 1, 0, 0] && notes.suggestedSavedAt == TodayFixtures.at("08:30"))
         // What was answered leaves the page, and the row counts what is left.
@@ -1453,9 +1453,8 @@ struct WriteTests {
     /// its flag, its project, a step of its own and "Today" make it the
     /// owner's, each in the one write that says the change.
     @Test func whatTheOwnerChangesOnASuggestionMakesItTheirTask() async throws {
-        let owned: JSONObject = ["status": "open", "prioritySetBy": "owner"]
         let changes: [(TodayCommand, JSONObject)] = [
-            (.setFlag(task: "t-stefan", .medium), ["priority": "medium"]),
+            (.setFlag(task: "t-stefan", .medium), ["priority": "medium", "prioritySetBy": "owner"]),
             (.setProject(task: "t-stefan", project: "lantern"), ["list": .string("\(TodayKinds.list)/lantern")]),
             (.setWhen(task: "t-stefan", option: "today"), ["notBefore": "2026-11-19T00:00:00Z"]),
             (.addStep(task: "t-stefan", name: "Ask for the list"), [:]),
@@ -1471,8 +1470,10 @@ struct WriteTests {
             let written = writes(harness)
             #expect(written.count == 1, "\(command) is one write")
             let entry = try #require(written.first?.entries.first { $0.recordID == "t-stefan" }, "\(command)")
-            for (key, value) in owned { #expect(entry.properties?[key] == value, "\(command) writes \(key)") }
+            #expect(entry.properties?["status"] == "open", "\(command) opens it")
             for (key, value) in change { #expect(entry.properties?[key] == value, "\(command) writes \(key)") }
+            // Nobody else set its flag, so there is none to take over.
+            #expect(entry.properties?["prioritySetBy"] == change["prioritySetBy"], "\(command)")
             #expect(await harness.state.drafts.suggested["t-stefan"] == nil, "\(command)")
             // It is an open task now: on the page of every open task as one, with a task's own menu, and no longer
             // among what waits for an answer.
@@ -1489,6 +1490,33 @@ struct WriteTests {
         await harness.send(.addStep(task: "t-stefan", name: "Ask for the list"))
         let step = try #require(writes(harness).first?.entries.first { $0.recordID != "t-stefan" })
         #expect(step.properties?["name"] == "Ask for the list" && step.properties?["parent"] == .string("\(TodayKinds.task)/t-stefan"))
+    }
+
+    /// A flag somebody else gave a suggestion is the owner's once they take
+    /// the task, whatever they change on it, and also when they keep it.
+    @Test(arguments: ["assistant", "automation"])
+    func aSuggestionsFlagIsTheOwnersOnceTheyTakeTheTask(setBy: String) async throws {
+        func written(_ commands: [TodayCommand]) async throws -> JSONObject {
+            let harness = ControllerHarness(TodayFixtures.app, environment: environment("08:20"), performsEffects: false)
+            await load(harness, "08:20") { state in
+                state.linked.records[RecordFold.key(TodayKinds.task, "t-stefan")]?.properties["prioritySetBy"] = .string(setBy)
+            }
+            for command in commands { await harness.send(command) }
+            if writes(harness).isEmpty, case let .suggested(page) = await harness.presentation.page(.suggested) {
+                await harness.send(try #require(page.save.save.command))
+            }
+            return try #require(writes(harness).first?.entries.first { $0.recordID == "t-stefan" }?.properties)
+        }
+        for command: TodayCommand in [
+            .setProject(task: "t-stefan", project: "lantern"), .setWhen(task: "t-stefan", option: "today"),
+            .addStep(task: "t-stefan", name: "Ask for the list"), .suggest("t-stefan", .task),
+        ] {
+            let properties = try await written([command])
+            #expect(properties["status"] == "open" && properties["prioritySetBy"] == "owner", "\(command)")
+        }
+        // Putting it off takes nothing: it is still Moss's suggestion.
+        let later = try await written([.setWhen(task: "t-stefan", option: "tomorrow")])
+        #expect(later["status"] == nil && later["prioritySetBy"] == nil)
     }
 
     /// Its own page has the lines every task has: its flag, its project and
@@ -1534,6 +1562,61 @@ struct WriteTests {
             state.linked.records[RecordFold.key(TodayKinds.task, "t-stefan")]?.properties["notBefore"] = .string(TodayFixtures.stamp(TodayFixtures.at("00:00")))
         }
         #expect(back.toAnswer.contains { $0.id == "t-stefan" } && back.asked.count == back.proposed.count)
+    }
+
+    /// While it is put off nothing asks about a suggestion: not its
+    /// project, not the person it is with, not the updates, and no list,
+    /// filter or count of what is suggested. It is listed once, on the page
+    /// of every open task, also where the assistant would drop it, and a
+    /// line that names it says when it comes back.
+    @Test(arguments: [
+        (id: "t-stefan", project: "northfield", who: "stefan", door: "1 suggested, Stefan is waiting", kept: true),
+        (id: "o-maya", project: "hiring", who: "maya", door: "1 suggested, Moss would drop it", kept: false),
+    ])
+    func nothingAsksAboutASuggestionWhileItIsPutOff(id: String, project: String, who: String, door: String, kept: Bool) throws {
+        for putOff in [false, true] {
+            let day = engine("08:20") { state in
+                guard putOff else { return }
+                state.linked.records[RecordFold.key(TodayKinds.task, id)]?.properties["notBefore"] = .string(
+                    TodayFixtures.stamp(TodayFixtures.at("00:00", day: 1)))
+            }
+            let task = try #require(day.day.task(id))
+            guard case let .project(own) = day.page(.project(project)), case let .person(person) = day.page(.person(TodayFixtures.person(who))),
+                case let .suggested(suggested) = day.page(.suggested)
+            else { return #expect(Bool(false)) }
+            #expect(own.suggested?.title == (putOff ? nil : door))
+            #expect(person.suggested.contains { $0.id == id } != putOff && suggested.items.contains { $0.id == id } != putOff)
+            let open = day.openTasksPage
+            let proposals = day.updatesPage(tasks: open).projectStatuses.first { $0.id == project }?.proposals ?? []
+            #expect(proposals.contains { $0.id == "suggested:" + id } == (kept && !putOff))
+            // The filter lists and counts what waits for an answer, which is what every other count says.
+            #expect(open.filter.options.rows.first { $0.id == "suggested" }?.count == String(day.toAnswer.count))
+            let rows = open.everything.flatMap(\.rows).filter { $0.id == id }
+            #expect(rows.count == (kept || putOff ? 1 : 0) && rows.allSatisfy { $0.suggested && $0.putOff == putOff && $0.asked != putOff })
+            let said = putOff ? "Comes back Fri 20 Nov" : "A suggestion, not answered yet"
+            #expect(day.taskLine(task).line == said && day.pageLine(task) == said)
+            if putOff { #expect(rows.first?.line == said) }
+        }
+    }
+
+    /// Drawn alone a suggestion has no "Keep as a task" to say the
+    /// assistant's reason under, so the reason is said by itself. In the
+    /// list its answer says it. What the assistant would drop, and what it
+    /// is not sure about, is given no reason to keep it.
+    @Test func whyASuggestionWouldBeKeptIsSaidWhereNoAnswerSaysIt() throws {
+        let day = engine("08:20")
+        let why = "Halden and Brightwell is Friday at 20:00."
+        guard case let .task(page) = day.page(.task("t-stefan")), case let .person(stefan) = day.page(.person(TodayFixtures.person("stefan")))
+        else { return #expect(Bool(false)) }
+        for item in [page.suggestion, stefan.suggested.first { $0.id == "t-stefan" }] {
+            #expect(item?.reason == why && item?.options.rows.contains { $0.suggested || $0.reason != nil } == false)
+        }
+        let listed = day.suggestedItem(try #require(day.day.task("t-stefan")), own: false)
+        #expect(listed.reason == nil && listed.options.rows.first { $0.id == "task" }?.reason == why)
+        for (id, marked) in [("o-maya", "dismiss"), ("p-origin", nil)] {
+            let item = day.suggestedItem(try #require(day.day.task(id)), own: true)
+            #expect(item.reason == nil && item.options.rows.first { $0.suggested }?.id == marked, "\(id)")
+        }
     }
 
     /// The steps of a task move to a project with it. The owner chose the

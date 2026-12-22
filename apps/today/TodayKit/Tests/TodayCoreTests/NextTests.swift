@@ -1126,9 +1126,19 @@ struct NextTests {
         #expect(write.entries.allSatisfy { $0.properties == ["status": "abandoned"] && $0.batch == LocalWrite.batch(TodayKinds.task, "t-vigil") })
         let left = await day.presentation
         #expect(!left.pane.next.rows.contains { $0.id == "task:t-vigil" })
-        // The words a suggestion alone is given do nothing to a task the owner took on.
-        for answer in [RowAnswer.bad, .notMine] { await day.send(.row(task: "p-vendor", answer)) }
-        #expect(writes(day).count == 1)
+        // A suggestion changed while "Bad suggestion" or "Not mine" counts down is an open task when the choice is
+        // written. It was not taken back, so it stands: the task is dropped with its open step, and the owner's
+        // correction is kept.
+        for (answer, words) in [(RowAnswer.bad, DayEngine.badSuggestionWords), (.notMine, DayEngine.notMineWords)] {
+            let changed = ControllerHarness(TodayFixtures.app, environment: environment("08:20"), performsEffects: false)
+            await load(changed, "08:20", edit: Self.withStep)
+            await changed.send(.setFlag(task: "t-stefan", .high))
+            await changed.send(.row(task: "t-stefan", answer))
+            let entries = writes(changed).flatMap(\.entries)
+            let closed = entries.filter { $0.kind == TodayKinds.task && $0.properties == ["status": "abandoned"] }.map(\.recordID)
+            #expect(closed == ["s-room", "t-stefan"], "\(words)")
+            #expect(entries.filter { $0.kind == TodayKinds.correction }.map { $0.properties?["text"] } == [.string(words)])
+        }
     }
 
     /// A finish is written five seconds after its tap, and the task may
