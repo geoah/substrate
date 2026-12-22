@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.143.1](https://github.com/geoah/substrate/compare/v0.143.0...v0.143.1) (2026-12-22)
+
+
+### Fixed
+
+* **voice:** play long answers whole and show each line once ([#1768](https://github.com/geoah/substrate/issues/1768)) ([04bd280](https://github.com/geoah/substrate/commit/04bd280e3df349aae8ca1636ceb7e8e71a2b9a6d))
+
 ## [0.143.0](https://github.com/geoah/substrate/compare/v0.142.0...v0.143.0) (2026-12-22)
 
 

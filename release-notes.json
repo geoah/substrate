@@ -1,5 +1,22 @@
 [
   {
+    "version": "0.143.1",
+    "date": "2026-12-22",
+    "inputs": {
+      "#1768@04bd280e3df3": "91d40dbfb776bc16"
+    },
+    "omitted": [],
+    "fixed": [
+      {
+        "scope": "Voice",
+        "text": "Long voice answers now play fully without losing the middle, and each line appears only once during playback.",
+        "sources": [
+          "#1768@04bd280e3df3"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.143.0",
     "date": "2026-12-22",
     "inputs": {
