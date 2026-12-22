@@ -710,6 +710,21 @@ func (c *Client) ChecksDetailed(ctx context.Context, task, base string, includeR
 	}
 	branch := "substrate/" + task
 	head, err := c.branch(ctx, branch)
+	if errors.Is(err, errMissing) {
+		// GitHub deletes the branch on merge. The pull request is still the
+		// truth, so report a merged or closed one instead of failing.
+		rawPR, prErr := c.lookupTaskPull(ctx, branch)
+		if prErr != nil {
+			return nil, prErr
+		}
+		if rawPR.Number != 0 && rawPR.State == "closed" {
+			pr, resErr := c.result(publication{branch: branch}, rawPR)
+			if resErr != nil {
+				return nil, resErr
+			}
+			return map[string]any{"pullRequest": pr, "checks": []checkRun{}, "total": 0, "partial": false, "branchDeleted": true}, nil
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
