@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -329,6 +330,10 @@ type options struct {
 	// archiveBytesPerSecond caps the archive passes' rate
 	// (WithArchiveBytesPerSecond); zero is no cap.
 	archiveBytesPerSecond int64
+	// archiveYieldAt is how many invocations in flight pause a pass
+	// (export_test.go WithTestArchiveYieldAt); zero is what the process's
+	// cores make it (archivepace.go archiveYieldAt). Tests only.
+	archiveYieldAt int64
 	// archiveYieldMax bounds a pass's wait for invocations (export_test.go
 	// WithTestArchiveYieldMax); zero is archiveYieldMax. Tests only.
 	archiveYieldMax time.Duration
@@ -424,9 +429,9 @@ func WithDataRoot(root string) Option { return func(o *options) { o.dataRoot = r
 // WithArchiveBytesPerSecond caps the rate at which the process's archive
 // passes copy, over every repository it writes
 // (SUBSTRATE_ARCHIVE_BYTES_PER_SECOND, archivepace.go). Zero is no cap; not
-// given is DefaultArchiveBytesPerSecond. The passes also pause while any
-// function body or agent loop runs, whatever the cap, for at most 30 seconds
-// at a time.
+// given is DefaultArchiveBytesPerSecond. The passes also pause while a
+// function body or an agent loop runs for every four cores of the process,
+// whatever the cap, for at most 30 seconds at a time.
 func WithArchiveBytesPerSecond(n int64) Option {
 	return func(o *options) { o.archiveBytesPerSecond = n }
 }
@@ -1106,6 +1111,9 @@ type service struct {
 	// process (archivepace.go indexBuildStarted): while one runs, no archive
 	// pass pauses for invocations inside its snapshot.
 	indexBuilds atomic.Int64
+	// archiveYieldAt is how many invocations in flight an archive pass yields
+	// to (archivepace.go).
+	archiveYieldAt int64
 	// archiveYieldMax is the longest a pass waits for invocations to return
 	// before it copies on (archivepace.go yield).
 	archiveYieldMax time.Duration
@@ -1437,6 +1445,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		testInvokeHook:        o.invokeHook,
 
 		archiveBucket:       archiveBucket{rate: o.archiveBytesPerSecond},
+		archiveYieldAt:      cmp.Or(o.archiveYieldAt, archiveYieldAt(runtime.GOMAXPROCS(0))),
 		archiveYieldMax:     cmp.Or(o.archiveYieldMax, archiveYieldMax),
 		testArchivePaceHook: o.archivePaceHook,
 

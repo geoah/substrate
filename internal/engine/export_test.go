@@ -380,6 +380,13 @@ func WithTestArchivePaceHook(fn func(repository string, bytes int64)) Option {
 	return func(o *options) { o.archivePaceHook = fn }
 }
 
+// WithTestArchiveYieldAt sets how many invocations in flight pause a pass
+// (archivepace.go yield), in place of what the machine's cores make it, so a
+// test about the pause meets it on a machine with many.
+func WithTestArchiveYieldAt(n int64) Option {
+	return func(o *options) { o.archiveYieldAt = n }
+}
+
 // WithTestArchiveYieldMax sets the longest a pass waits for invocations to
 // return (archivepace.go yield), in place of archiveYieldMax.
 func WithTestArchiveYieldMax(d time.Duration) Option {

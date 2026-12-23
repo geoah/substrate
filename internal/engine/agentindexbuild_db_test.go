@@ -34,6 +34,7 @@ func TestAnArchitectsDeclarationBuildsItsIndexWhileAnArchivePassPausesForAgents(
 	pausing := make(chan struct{})
 	ds, fake, repo := openMossDataset(t,
 		WithArchiveInterval(time.Hour),
+		WithTestArchiveYieldAt(1),
 		WithTestArchivePaceHook(func(string, int64) {
 			if armed.Load() {
 				first.Do(func() { close(pausing) })

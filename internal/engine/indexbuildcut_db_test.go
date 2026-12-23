@@ -94,7 +94,7 @@ func TestAPanicInAnIndexBuildsProgressLetsTheArchivePassesPauseAgain(t *testing.
 	var armed, panicked atomic.Bool
 	ds := openCoreDataset(t, WithLogger(slog.New(panicOnStep{
 		Handler: slog.DiscardHandler, step: "building an index", armed: &armed, panicked: &panicked,
-	})))
+	})), WithTestArchiveYieldAt(1))
 	pads, notes, note := gardenNoteDocs(t)
 	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, pads); err != nil {
 		t.Fatalf("declare the pad: %v", err)
