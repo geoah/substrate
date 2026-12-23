@@ -41,7 +41,7 @@ export interface ScheduledAction {
   version: number
   title: string
   state: ScheduledState
-  /** Scheduled, but held until somebody resumes it. */
+  /** Held until somebody resumes it. A run under way still finishes. */
   paused: boolean
   runAt: string
   recurrence?: Recurrence
@@ -165,7 +165,7 @@ export function scheduledAction(record: SubstrateRecord): ScheduledAction {
     version: record.version,
     title: titleOf(text(p.label), work),
     state,
-    paused: state === "scheduled" && p.enabled === false,
+    paused: isActive({ state }) && p.enabled === false,
     runAt: text(p.runAt),
     recurrence: recurrenceOf(p.recurrence),
     skipsMissed: object(p.recurrence)?.missed === "skip",
@@ -188,7 +188,7 @@ export function scheduledAction(record: SubstrateRecord): ScheduledAction {
   }
 }
 
-export const isActive = (action: ScheduledAction): boolean =>
+export const isActive = (action: Pick<ScheduledAction, "state">): boolean =>
   action.state === "scheduled" || action.state === "running"
 
 // ── how often ───────────────────────────────────────────────────────────────
@@ -468,7 +468,10 @@ export function whenWords(action: ScheduledAction, now: number): string {
     const ago = sinceWords(ended, now)
     return action.recurrence ? `${rhythm}, ended ${ago}` : `${rhythm}, ${ago}`
   }
-  if (action.state === "running") return rhythm
+  if (action.state === "running")
+    return action.paused && action.recurrence
+      ? `${rhythm}, paused after this run`
+      : rhythm
   const overdue = Date.parse(action.runAt) <= now
   if (action.paused) {
     if (action.recurrence) return rhythm
@@ -488,7 +491,8 @@ export function resumeWords(
   action: ScheduledAction,
   now: number
 ): string | undefined {
-  if (!action.paused || Date.parse(action.runAt) > now) return undefined
+  if (!action.paused || action.state === "running") return undefined
+  if (Date.parse(action.runAt) > now) return undefined
   // Whether the next time went by too is the rule's to say, and the engine
   // alone reads those.
   return action.skipsMissed
@@ -529,13 +533,15 @@ const SKIPS: Record<string, string> = {
   subjectClosed: "Ended, because its record was closed",
 }
 
+const CUT_SHORT = "Cut short, most likely by a server restart"
+
 const FAILURES: Record<string, string> = {
   permissionHeld: "Held back, because its agent lost a permission it needs",
   permissionDenied: "Refused, because its agent may not change this record",
   forbiddenKind: "Refused, because no schedule may change this record",
   policyRefused: "Refused by one of your rules",
   authRevoked: "Refused, because the access it ran with is gone",
-  interrupted: "Cut short by a server restart",
+  interrupted: CUT_SHORT,
   agentMissing: "Failed, because the agent it asks is gone",
   patchFailed: "The change couldn’t be saved",
   followupFailed: "The agent couldn’t be started",
@@ -571,6 +577,12 @@ export function hasTrouble(action: ScheduledAction): boolean {
 export function outcomeWords(action: ScheduledAction): string {
   const outcome = action.lastOutcome
   if (gatedRequest(action)) return "Suggested a change for you to decide"
+  // It is done once more, which is no failure yet, unless somebody holds or
+  // stopped it.
+  if (outcome === "rerun")
+    return isActive(action) && !action.paused
+      ? `${CUT_SHORT}, so it runs again`
+      : CUT_SHORT
   return (
     SKIPS[outcome] ??
     FAILURES[outcome] ??
@@ -684,10 +696,11 @@ const instant = (iso: string | undefined): number => {
   return Number.isNaN(at) ? 0 : at
 }
 
-/** What is still to come, first: then what is paused, then what has ended. */
+/** What runs and is still to come, first: then what is paused, then what has
+ * ended. */
 function turn(action: ScheduledAction): number {
   if (!isActive(action)) return 2
-  return action.paused ? 1 : 0
+  return action.paused && action.state !== "running" ? 1 : 0
 }
 
 const COMPARE: Record<

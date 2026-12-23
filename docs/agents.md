@@ -471,7 +471,12 @@ entry could name only a function.
   caller's, and every kind it reads, function it calls and MCP server it uses
   covered by theirs, with no tool that needs approval and no `propose`, `edit`
   or `vocabulary`. Any other is refused when it is scheduled, naming what it
-  reaches and the `subagents` entry that would allow it.
+  reaches and the `subagents` entry that would allow it. Up to four follow-ups
+  of a repository run at once, each for as long as its agent's `budgets` allow.
+  What a restart of the server cuts short is done once more after it, a
+  follow-up under the same idempotency keys. With `missed: skip` it is left out
+  where the next time has passed too. Cut short again, it counts as failed, and
+  a `recurrence` goes on with its next time.
   A schedule whose agent later loses that permission
   [raises an alert, and an operator may have it paused](operations.md#schedules-that-outlive-a-permission).
   The owner sees, pauses and stops them on the console's

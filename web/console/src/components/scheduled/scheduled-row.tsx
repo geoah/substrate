@@ -221,9 +221,8 @@ function ScheduledActions({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-1.5">
-        {/* The engine writes the hold back when a run ends, so one put on
-            it meanwhile would be lost. */}
-        {!running && (
+        {/* One that runs once has nothing left to hold once it runs. */}
+        {(!running || action.recurrence) && (
           <Button
             size="sm"
             variant="outline"

@@ -783,10 +783,10 @@ type service struct {
 	// testLiveDialer overrides live.Dial when set by WithTestLiveDialer.
 	testLiveDialer live.DialFactory
 	// deliverySlots is the process-wide semaphore every dispatcher pass
-	// takes a slot of for each delivery it runs, record trigger walks and
-	// schedule fires alike (functions.go takeDeliverySlot), so the
-	// dispatcher never has more than TriggerDeliverySlots in flight however
-	// many passes run.
+	// takes a slot of for each delivery it runs, record trigger walks,
+	// schedule fires and scheduled follow-ups alike (functions.go
+	// takeDeliverySlot), so the dispatcher never has more than
+	// TriggerDeliverySlots in flight however many passes run.
 	deliverySlots chan struct{}
 	// healthFailingAfter is the failing window (health.go), always positive.
 	healthFailingAfter time.Duration

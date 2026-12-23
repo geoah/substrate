@@ -197,12 +197,12 @@ describe("reading a schedule", () => {
     )
   })
 
-  it("is paused only while it waits for its time", () => {
+  it("is paused only while something is still to come", () => {
     const paused = (properties: Record<string, unknown>) =>
       scheduledAction(record(properties)).paused
     expect(paused({ state: "scheduled", enabled: false })).toBe(true)
     expect(paused({ state: "scheduled" })).toBe(false)
-    expect(paused({ state: "running", enabled: false })).toBe(false)
+    expect(paused({ state: "running", enabled: false })).toBe(true)
     expect(paused({ state: "done", enabled: false })).toBe(false)
   })
 
@@ -391,6 +391,10 @@ describe("when it runs", () => {
     expect(when({ recurrence: daily, state: "running" })).toBe(
       "Every day at 09:00"
     )
+    expect(when({ recurrence: daily, state: "running", paused: true })).toBe(
+      "Every day at 09:00, paused after this run"
+    )
+    expect(when({ state: "running", paused: true })).toBe("Once")
     expect(when({ recurrence: daily, paused: true })).toBe("Every day at 09:00")
     expect(when({ recurrence: daily, runAt: ago(5 * HOUR) })).toBe(
       "Every day at 07:00, due now"
@@ -477,7 +481,7 @@ describe("how it goes", () => {
     ["followup_overbudget", "The agent reached its limit before it was done"],
     ["followup_error", "The agent’s run failed"],
     ["policyRefused", "Refused by one of your rules"],
-    ["interrupted", "Cut short by a server restart"],
+    ["interrupted", "Cut short, most likely by a server restart"],
   ])("tells a failure from %s", (code, words) => {
     const failed = outcome(code)
     expect(outcomeWords(failed)).toBe(words)
@@ -497,6 +501,20 @@ describe("how it goes", () => {
     )
     expect(hasTrouble(skipped)).toBe(false)
     expect(scheduledStatus(skipped)).toBeUndefined()
+  })
+
+  it("says that a run cut short is made again, which is no failure", () => {
+    const cut = "Cut short, most likely by a server restart"
+    const again = outcome("rerun")
+    expect(outcomeWords(again)).toBe(`${cut}, so it runs again`)
+    expect(hasTrouble(again)).toBe(false)
+    expect(scheduledStatus(again)).toBeUndefined()
+    expect(outcomeWords({ ...again, state: "running" })).toBe(
+      `${cut}, so it runs again`
+    )
+    // Held or stopped, it does not.
+    expect(outcomeWords({ ...again, paused: true })).toBe(cut)
+    expect(outcomeWords({ ...again, state: "canceled" })).toBe(cut)
   })
 
   it("does not call it a run where it was only looked at", () => {
@@ -619,6 +637,7 @@ describe("the list", () => {
     updatedAt: ago(2 * DAY),
   })
   const all = [done, stopped, paused, later, soon, running]
+  const pausedMeanwhile = { ...running, id: "pausedMeanwhile", paused: true }
   const ids = (actions: ScheduledAction[]) => actions.map((a) => a.id)
   const chats: Record<string, string> = { chat1: "Winter trip" }
   const found = (over: Partial<ScheduledView>) =>
@@ -639,6 +658,10 @@ describe("the list", () => {
       "stopped",
       "done",
     ])
+    // One keeps its place for as long as it runs.
+    expect(ids(sortScheduled([soon, paused, pausedMeanwhile], "next"))).toEqual(
+      ["pausedMeanwhile", "soon", "paused"]
+    )
   })
 
   it("sorts by the last run, the newest and the name", () => {

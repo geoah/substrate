@@ -847,17 +847,37 @@ it("says at once that a change cannot be sent without a connection", async () =>
   )
 })
 
-it("does not offer to pause one that runs, and says what a stop leaves", async () => {
+it("pauses one that runs after that run, and says what a stop leaves", async () => {
   const running = due()
-  running.properties = { ...running.properties, state: "running" }
+  running.properties = {
+    ...running.properties,
+    state: "running",
+    runAt: ago(1),
+  }
   store = [running]
   show()
   const held = await unfold(/Say what is due/)
   held.getByText("Running")
-  held.getByText("Every day at 09:00")
-  expect(held.queryByRole("button", { name: "Pause" })).toBeNull()
+  held.getByText(/^Every day at \d\d:\d\d$/)
+  fireEvent.click(held.getByRole("button", { name: "Pause" }))
+  await held.findByRole("button", { name: "Resume" })
+  held.getByText("Running")
+  held.getByText(/^Every day at \d\d:\d\d, paused after this run$/)
+  // The time it runs for has passed, which is no reason to run it again.
+  expect(held.queryByText(/^Its time has passed/)).toBeNull()
   fireEvent.click(held.getByRole("button", { name: "Stop for good" }))
   await screen.findByText(/The run under way still finishes\./)
+})
+
+it("does not offer to pause one that runs once and is at it", async () => {
+  const running = ferry()
+  running.properties = { ...running.properties, state: "running" }
+  store = [running]
+  show()
+  const held = await unfold(/Close the ferry task/)
+  held.getByText("Running")
+  held.getByRole("button", { name: "Stop for good" })
+  expect(held.queryByRole("button", { name: "Pause" })).toBeNull()
 })
 
 it("links the request a rule made of its change", async () => {

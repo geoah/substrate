@@ -334,17 +334,11 @@ func TestAnOwnerPausesResumesAndStopsASchedule(t *testing.T) {
 	arrived, release := make(chan struct{}), make(chan struct{})
 	fake.script("reader", fakeTurn{content: "ok", arrived: arrived, release: release})
 	must("asks", resume)
-	ran := make(chan int, 1)
-	go func() {
-		n, _ := ds.ProcessScheduledActions(ctx)
-		ran <- n
-	}()
+	startSchedules(t, ds, 1)
 	waitArrived(t, arrived, "the follow-up")
 	must("asks", stop)
 	close(release)
-	if n := <-ran; n != 1 {
-		t.Errorf("the pass ran %d schedules, want the one under way", n)
-	}
+	followupsEnd(t, ds)
 	row = scheduleRow(t, ds, "asks")
 	if row.States["state"] != schedStateCanceled || row.Props["enabled"] != false || row.Props["runAt"] != due {
 		t.Errorf("stopped while it ran: state %q, enabled %v, next %v, want it stopped where it was", row.States["state"], row.Props["enabled"], row.Props["runAt"])

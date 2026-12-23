@@ -462,11 +462,12 @@ var scheduleLanePoll = 5 * time.Second
 var scheduleLaneWorkers = 4
 
 // TriggerDeliverySlots is how many deliveries the dispatcher runs at once
-// over every repository of the process: each record trigger's walk and each
-// schedule fire holds one for as long as it runs (takeDeliverySlot). It is
-// the ceiling the dispatcher's eight passes of two lanes held before a lane
-// ran fires in parallel, so a host with many busy repositories runs no more
-// runner processes and transactions than it did (decision 0150).
+// over every repository of the process: each record trigger's walk, each
+// schedule fire and each scheduled follow-up holds one for as long as it runs
+// (takeDeliverySlot). It is the ceiling the dispatcher's eight passes of two
+// lanes held before a lane ran fires in parallel, so a host with many busy
+// repositories runs no more runner processes and transactions than it did
+// (decision 0150).
 const TriggerDeliverySlots = 16
 
 // takeDeliverySlot waits for one of the process's TriggerDeliverySlots and
