@@ -409,7 +409,8 @@ type toolPressure struct {
 	cards        []llm.Tool
 	cardTokens   int
 	omitted      []int
-	saved        int // estimated tokens the next continuation will replay again
+	saved        int // tokens the next continuation will replay again
+	whole        int // size with what was omitted since the provider last counted, or 0
 	replay       int // size before the final reply for the settle-time check
 }
 
@@ -418,11 +419,14 @@ func (l *agentLoop) measureContext(request []llm.Message, usage *llm.Usage) {
 	// A retried request can report the sum of several prompts.
 	if usage != nil && usage.Attempts <= 1 && usage.PromptTokens > 0 {
 		p.prompt = usage.PromptTokens
+		// The estimate of omitted code or JSON is far too low. By it the chat
+		// would fit again, and each later run would omit the same once more.
+		p.saved, p.whole = max(p.saved, p.whole-p.prompt), 0
 	} else {
 		p.prompt = l.estimateTokens(request) + p.cardTokens
 	}
 	if p.sent == 0 || l.replaysTools() {
-		p.replay = p.prompt + p.saved
+		p.replay = max(p.prompt+p.saved, p.whole)
 	}
 	p.sent = len(request)
 }
@@ -457,7 +461,13 @@ func (l *agentLoop) fitToolResults(messages []llm.Message) []llm.Message {
 		size += (len(l.system()) + 3) / 4
 	}
 	if size > window-reserve {
-		l.omitOlderReads(messages, keep)
+		whole := size
+		if p.sent > 0 {
+			whole += p.saved
+		}
+		if l.omitOlderReads(messages, keep) {
+			p.whole = max(p.whole, whole)
+		}
 	}
 	if len(p.omitted) == 0 {
 		return messages
@@ -643,6 +653,8 @@ type compactionPlan struct {
 	// speakers labels each covered message for the transcript: the role of
 	// the row it came from.
 	speakers []string
+	// tail is the estimated size of what the cut keeps after the range.
+	tail int
 }
 
 // planCompaction chooses the range a compaction summarizes. The tail kept
@@ -653,17 +665,34 @@ type compactionPlan struct {
 //
 // Work that went on by itself (agentnextrun.go), or does after this run
 // (goesOn), has no user row between its runs, so its tail may also begin at
-// one of the agent's own turns. The summary then carries the person's words
-// as they wrote them (requestCovered).
+// one of the agent's own turns, though not at the first, which would leave
+// the person's message alone in the summary. So may any tail where a user row
+// would keep more than it summarizes: one long request, whose runs may only
+// follow approvals, would fill the window. The summary then carries the
+// person's words as they wrote them (requestCovered).
 //
 // When an obligation opened early never closes (a pending ask in the oldest
 // run), no prefix is complete, so the head stays raw instead: the range
-// starts at the first run after the row that opened it (or at a summary that
-// already starts after that row, folding it in), is held to the same
-// rule over the rows from there, and may not reach a row that closes an
-// obligation the skipped head opened. Nothing satisfying all of it means no
-// compaction this time.
+// starts at the first message after the row that opened it where a tail could
+// begin (or at a summary that already starts after that row, folding it in),
+// is held to the same rule over the rows from there, and may not reach a row
+// that closes an obligation the skipped head opened. Nothing satisfying all
+// of it means no compaction this time.
 func planCompaction(rows []threadRow, view []llm.Message, origin []int, keepTokens int, goesOn bool) (*compactionPlan, bool) {
+	goesOn = goesOn || slices.ContainsFunc(rows[lastUserRow(rows)+1:], func(r threadRow) bool {
+		_, ok := workContinuedRow(r.role(), r.content())
+		return ok
+	})
+	plan, ok := planTail(rows, view, origin, keepTokens, goesOn)
+	if !goesOn && (!ok || plan.tail > messagesTokens(plan.covered)) {
+		return planTail(rows, view, origin, keepTokens, true)
+	}
+	return plan, ok
+}
+
+// planTail is planCompaction with one answer to whether a tail may begin
+// inside a request.
+func planTail(rows []threadRow, view []llm.Message, origin []int, keepTokens int, inside bool) (*compactionPlan, bool) {
 	n := len(view)
 	if n == 0 || len(origin) != n {
 		return nil, false
@@ -685,15 +714,12 @@ func planCompaction(rows []threadRow, view []llm.Message, origin []int, keepToke
 		spanAt[s.at] = s
 	}
 	asked := lastUserRow(rows)
-	goesOn = goesOn || slices.ContainsFunc(rows[asked+1:], func(r threadRow) bool {
-		_, ok := workContinuedRow(r.role(), r.content())
-		return ok
-	})
+	first := slices.IndexFunc(origin, func(at int) bool { return at > asked && rows[at].role() == "assistant" })
 	starts := func(k int) bool {
 		if view[k].Role == llm.RoleUser && rows[origin[k]].role() == "user" {
 			return true
 		}
-		return goesOn && origin[k] > asked && view[k].Role == llm.RoleAssistant
+		return inside && first >= 0 && k > first && view[k].Role == llm.RoleAssistant
 	}
 
 	full := walkObligations(rows, 0)
@@ -712,8 +738,8 @@ func planCompaction(rows []threadRow, view []llm.Message, origin []int, keepToke
 	sort.Ints(openers)
 	tried := map[int]bool{}
 	for _, opener := range openers {
-		// The range starts at the first run after the opener, or at an
-		// earlier summary that already starts after it: that summary folds
+		// The range starts at the first message after the opener that may
+		// begin a tail, or at a summary that already starts after it, which folds
 		// into the new one, so a head that stays blocked does not stack one
 		// more summary message per compaction.
 		s, base := -1, 0
@@ -792,7 +818,7 @@ func planFrom(rows []threadRow, view []llm.Message, origin []int, spanAt map[int
 	if cut < 0 {
 		return nil, false
 	}
-	plan := &compactionPlan{fromIdx: origin[start], throughIdx: origin[cut] - 1}
+	plan := &compactionPlan{fromIdx: origin[start], throughIdx: origin[cut] - 1, tail: messagesTokens(view[cut:])}
 	latest := -1
 	for k := start; k < cut; k++ {
 		if s, ok := spanAt[origin[k]]; ok {
@@ -1086,23 +1112,23 @@ func (l *agentLoop) compactAtOpen(ctx context.Context, messages []llm.Message) [
 // compactOnOverflow is the provider-overflow path: the completion refused
 // the context, so the history is compacted and the loop retries once.
 func (l *agentLoop) compactOnOverflow(ctx context.Context, messages []llm.Message) ([]llm.Message, error) {
-	_, _, keep, ok := l.compactionWindow()
+	window, _, keep, ok := l.compactionWindow()
 	if !ok {
 		return nil, errors.New("compaction is off for this agent or model")
 	}
 	next, err := l.compactHistory(ctx, messages, keep, l.estimateTokens(messages))
 	if errors.Is(err, errNothingToCompact) && l.omitOlderReads(messages, keep) {
-		// Even the first user turn can fill a context with tool results.
+		// Even the first user turn can fill a context with tool results. The
+		// refusal is the only count of them there is.
+		l.pressure.whole = max(l.pressure.whole, window)
 		return messages, nil
 	}
 	if err == nil {
-		// The new prefix invalidates the old message positions. Reapply
-		// any pressure relief so this retry does not restore large reads.
-		trimmed := len(l.pressure.omitted) > 0
+		// The new prefix invalidates the old message positions. There is no
+		// second retry, so this one leaves out what it can: the run itself may
+		// be what fills the window.
 		l.pressure = toolPressure{}
-		if trimmed {
-			l.omitOlderReads(next, keep)
-		}
+		l.omitOlderReads(next, keep)
 	}
 	return next, err
 }
