@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -17,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -230,11 +230,13 @@ func (d *fakeDocker) exec(ctx context.Context, stdin io.Reader, stdout, stderr i
 		"LANG=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
-	cmd.WaitDelay = 100 * time.Millisecond
+	// The end of a container ends all that runs in it. A busy machine has the
+	// time to read the rest of the output, and a program that ends while
+	// something that it left keeps the output open fails, as in the worker.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 10 * time.Second
 	err := cmd.Run()
-	if errors.Is(err, exec.ErrWaitDelay) {
-		err = nil // It left something running.
-	}
 	// A shell and the timeout command both tell of a kill this way.
 	if killed := cmd.ProcessState != nil && cmd.ProcessState.ExitCode() < 0; ctx.Err() == nil && (killed || inner.Err() != nil) {
 		return fakeExit(128 + 9)
