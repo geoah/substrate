@@ -167,6 +167,36 @@ describe("reading a schedule", () => {
     expect(title(undefined)).toBe("Scheduled work")
   })
 
+  it("reads the end a rule names itself, whichever comes first", () => {
+    const end = (recurrence: Record<string, unknown>) => {
+      const read = scheduledAction(record({ recurrence })).recurrence
+      return [read?.maxRuns, read?.until]
+    }
+    const rrule = "FREQ=DAILY"
+    expect(end({ rrule })).toEqual([undefined, undefined])
+    expect(end({ rrule: `${rrule};COUNT=3` })).toEqual([3, undefined])
+    expect(end({ rrule: `${rrule};COUNT=3`, maxRuns: 20 })[0]).toBe(3)
+    expect(end({ rrule: `${rrule};COUNT=20`, maxRuns: 3 })[0]).toBe(3)
+    expect(end({ rrule: `${rrule};COUNT=0`, maxRuns: 20 })[0]).toBe(20)
+    for (const once of [{ rrule: `${rrule};COUNT=1` }, { rrule, maxRuns: 1 }])
+      expect(
+        scheduledAction(record({ recurrence: once })).recurrence
+      ).toBeUndefined()
+    const january = "2027-01-31T10:30:00Z"
+    const july = "2027-07-31T10:30:00Z"
+    expect(end({ rrule, until: july })[1]).toBe(july)
+    for (const written of ["20270131T103000Z", "20270131T103000"])
+      expect(end({ rrule: `${rrule};UNTIL=${written}`, until: july })[1]).toBe(
+        january
+      )
+    expect(
+      end({ rrule: `${rrule};UNTIL=20270731T103000Z`, until: january })[1]
+    ).toBe(january)
+    expect(end({ rrule: `${rrule};UNTIL=20270131` })[1]).toBe(
+      "2027-01-31T00:00:00Z"
+    )
+  })
+
   it("is paused only while it waits for its time", () => {
     const paused = (properties: Record<string, unknown>) =>
       scheduledAction(record(properties)).paused
@@ -246,6 +276,9 @@ describe("how often, in words", () => {
     ["FREQ=MONTHLY;BYMONTHDAY=-1", "Every month on the last day at 09:00"],
     ["FREQ=MONTHLY;BYDAY=1MO", "Every month on the first Monday at 09:00"],
     ["FREQ=MONTHLY;BYDAY=-1FR", "Every month on the last Friday at 09:00"],
+    // Where it ends is said beside how often it runs.
+    ["FREQ=DAILY;COUNT=3", "Every day at 09:00"],
+    ["FREQ=DAILY;UNTIL=20270131T100000Z", "Every day at 09:00"],
     ["FREQ=YEARLY", "Every year on December 24 at 09:00"],
     [
       "FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=12;BYHOUR=7;BYMINUTE=0",
@@ -259,7 +292,6 @@ describe("how often, in words", () => {
     "nonsense",
     "FREQ=SECONDLY",
     "FREQ=DAILY;INTERVAL=0",
-    "FREQ=DAILY;COUNT=3",
     "FREQ=DAILY;BYMONTH=12",
     "FREQ=DAILY;BYMINUTE=15",
     "FREQ=DAILY;BYHOUR=9;BYMINUTE=0,30",
@@ -351,7 +383,7 @@ describe("when it runs", () => {
       "Every day at 07:00 (UTC), next tomorrow at 09:00"
     )
     expect(
-      when({ recurrence: { rrule: "FREQ=DAILY;COUNT=3", timezone: "UTC" } })
+      when({ recurrence: { rrule: "FREQ=DAILY;BYMONTH=12", timezone: "UTC" } })
     ).toBe("Repeats, next tomorrow at 09:00")
   })
 
@@ -403,6 +435,10 @@ describe("when it runs", () => {
     expect(when({ ...ended, state: "skipped", lastRunAt: undefined })).toBe(
       "Once, 1h ago"
     )
+    // The page's clock moves by the half minute, so it can be behind.
+    expect(when({ ...ended, state: "canceled", updatedAt: ago(-0.5) })).toBe(
+      "Once, just now"
+    )
   })
 
   it("says what ends it by itself", () => {
@@ -413,12 +449,12 @@ describe("when it runs", () => {
     ])
     expect(
       ends({
-        recurrence: { ...daily, maxRuns: 1, until: "2027-01-31T10:00:00Z" },
+        recurrence: { ...daily, maxRuns: 2, until: "2027-01-31T10:00:00Z" },
         runs: 1,
         stopsWithSubject: true,
       })
     ).toEqual([
-      "After 1 run, 1 so far",
+      "After 2 runs, 1 so far",
       "After Jan 31 2027, 12:00",
       "When its record is closed",
     ])

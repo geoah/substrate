@@ -117,6 +117,9 @@ func TestScheduledActionsLifecycleDBFlow(t *testing.T) {
 		"op":    "create",
 		"label": "Cancelable followup",
 		"runAt": futureRunAt,
+		"recurrence": map[string]any{
+			"rrule": "FREQ=DAILY;COUNT=3",
+		},
 		"followup": map[string]any{
 			"prompt": "Check in later",
 		},
@@ -155,6 +158,11 @@ func TestScheduledActionsLifecycleDBFlow(t *testing.T) {
 	byLabel := map[string]*erow{}
 	for _, a := range actions {
 		byLabel[propString(a, "label")] = a
+	}
+
+	// The agent is told after how many runs its repeating one ends.
+	if answer := fmt.Sprint(toolRowsOf(t, ds, res.Thread)[3]["content"]); !strings.Contains(answer, `"maxRuns":3`) {
+		t.Fatalf("a schedule of three runs is answered with %s", answer)
 	}
 
 	// Cancel the future followup via core/schedule op=cancel.
@@ -221,6 +229,33 @@ func TestScheduledActionsLifecycleDBFlow(t *testing.T) {
 	}
 	if closedAct.States["state"] != schedStateSkipped || propString(closedAct, "lastOutcome") != "subjectClosed" {
 		t.Fatalf("expected skipped state for closed subject, got states=%v props=%v", closedAct.States, closedAct.Props)
+	}
+}
+
+// A rule that counts its runs ends the schedule at the last of them, whatever
+// maxRuns an earlier version stored beside it.
+func TestAScheduleEndsWhereItsRuleStopsCounting(t *testing.T) {
+	t.Parallel()
+	ds := openInternalDataset(t)
+	_, patch := followupTask(t, ds)
+	storeSchedule(t, ds, "counted", "writer", []any{followupTaskKind}, patch)
+	change := func(props map[string]any) {
+		t.Helper()
+		if _, err := ds.Patch(context.Background(), substrate.ActorPerson, vocabulary.KindCoreScheduledAction, "counted", substrate.PatchInput{Properties: props}); err != nil {
+			t.Fatalf("change the schedule to %v: %v", props, err)
+		}
+	}
+	change(map[string]any{"recurrence": map[string]any{"rrule": "FREQ=DAILY;COUNT=3", "maxRuns": 20}})
+	for run := 1; run <= 3; run++ {
+		change(map[string]any{"runAt": nowUTC().Add(-time.Second).Format(time.RFC3339Nano)})
+		fireSchedules(t, ds, 1)
+		row, want := scheduleRow(t, ds, "counted"), schedStateScheduled
+		if run == 3 {
+			want = schedStateDone
+		}
+		if row.States["state"] != want || row.Props["enabled"] != (run < 3) || intFrom(row.Props["runs"]) != run || propString(row, "lastOutcome") != "done" {
+			t.Fatalf("after run %d: state %q, enabled %v, %v runs, outcome %v, want %q", run, row.States["state"], row.Props["enabled"], row.Props["runs"], row.Props["lastOutcome"], want)
+		}
 	}
 }
 

@@ -462,15 +462,16 @@ entry could name only a function.
   requires both `permissions.reads` and `permissions.writes`.
 - **`substrate.reamde.dev/core/schedule`** puts work off: `op: create` writes
   a `core/scheduledaction` that later applies one `patch` or runs one agent
-  as a `followup`, once at `runAt` or on a `recurrence` of at most 60 runs;
-  `op: list` and `op: cancel` read and stop them. A follow-up runs under its
-  own agent's reads and tools, so its agent is the caller, a sub-agent the
-  caller declares, or an agent that gets at nothing the caller and its
-  sub-agents do not: its writes within the caller's, and every kind it
-  reads, function it calls and MCP server it uses covered by theirs, with no
-  tool that needs approval and no `propose`, `edit` or `vocabulary`. Any
-  other is refused when it is scheduled, naming what it reaches and the
-  `subagents` entry that would allow it.
+  as a `followup`, once at `runAt` or on a `recurrence`; `op: list` and
+  `op: cancel` read and stop them. A `recurrence` ends after 20 runs, or as
+  many as its `maxRuns` or its rule's `COUNT` says, the smaller where both do
+  and at most 60. A follow-up runs under its own agent's reads and tools, so
+  its agent is the caller, a sub-agent the caller declares, or an agent that
+  gets at nothing the caller and its sub-agents do not: its writes within the
+  caller's, and every kind it reads, function it calls and MCP server it uses
+  covered by theirs, with no tool that needs approval and no `propose`, `edit`
+  or `vocabulary`. Any other is refused when it is scheduled, naming what it
+  reaches and the `subagents` entry that would allow it.
   A schedule whose agent later loses that permission
   [raises an alert, and an operator may have it paused](operations.md#schedules-that-outlive-a-permission).
   The owner sees, pauses and stops them on the console's

@@ -27,6 +27,7 @@ const (
 	scheduleMaxActivePerRepo  = 200
 	scheduleMaxHorizon        = 365 * 24 * time.Hour
 	scheduleMaxRunsCap        = 60
+	scheduleDefaultRuns       = 20
 	scheduleMaxListLimit      = 50
 	scheduleDefaultListLimit  = 20
 	scheduleMaxPromptBytes    = 16 << 10
@@ -106,7 +107,7 @@ func (t *txn) guardScheduledAction(sp *applySpec) error {
 		} else if ts, err := parseScheduleTime(sp.existing.Props["runAt"]); err == nil {
 			anchor = ts
 		}
-		if _, err := parseScheduledRecurrence(recMap, anchor); err != nil {
+		if _, err := admitScheduledRecurrence(recMap, anchor); err != nil {
 			return fmt.Errorf("%w: recurrence: %w", substrate.ErrValidation, err)
 		}
 	}
@@ -295,7 +296,7 @@ func (l *agentLoop) dispatchScheduleCreate(ctx context.Context, c *toolRun, args
 				return toolError(fmt.Sprintf("schedule create: unknown recurrence key %q", k)), false
 			}
 		}
-		parsedRec, err := parseScheduledRecurrence(recIn, runAt)
+		parsedRec, err := admitScheduledRecurrence(recIn, runAt)
 		if err != nil {
 			return toolError("schedule create: recurrence: " + err.Error()), false
 		}
@@ -441,6 +442,10 @@ func (l *agentLoop) dispatchScheduleCreate(ctx context.Context, c *toolRun, args
 	}
 	if subjectPath != "" {
 		resp["subject"] = subjectPath
+	}
+	if recProp != nil {
+		// With what it left out: maxRuns says after how many runs it ends.
+		resp["recurrence"] = recProp
 	}
 	return toolJSON(resp), true
 }
@@ -823,6 +828,8 @@ type parsedRecurrence struct {
 	MaxRuns  int
 	Missed   string
 	loc      *time.Location
+	// counted is how many runs it asks for, MaxRuns how many it gets.
+	counted int
 }
 
 func (p parsedRecurrence) toMap() map[string]any {
@@ -838,6 +845,17 @@ func (p parsedRecurrence) toMap() map[string]any {
 		m["until"] = p.Until.UTC().Format(time.RFC3339Nano)
 	}
 	return m
+}
+
+// admitScheduledRecurrence reads a recurrence that is being written. A rule
+// that counts more runs than a schedule may have is refused here, while one
+// stored before that check runs as often as it may.
+func admitScheduledRecurrence(m map[string]any, anchor time.Time) (parsedRecurrence, error) {
+	parsed, err := parseScheduledRecurrence(m, anchor)
+	if err == nil && parsed.counted > scheduleMaxRunsCap {
+		err = fmt.Errorf("COUNT must be between 1 and %d", scheduleMaxRunsCap)
+	}
+	return parsed, err
 }
 
 func parseScheduledRecurrence(m map[string]any, anchor time.Time) (parsedRecurrence, error) {
@@ -884,15 +902,20 @@ func parseScheduledRecurrence(m map[string]any, anchor time.Time) (parsedRecurre
 		untilPtr = &u
 	}
 
-	maxRuns := 20
+	// COUNT says how often it runs, as maxRuns does, and the smaller holds.
+	maxRuns := scheduleDefaultRuns
+	if opt.Count > 0 {
+		maxRuns = opt.Count
+	}
 	if mrRaw, ok := m["maxRuns"]; ok && mrRaw != nil {
 		n := intFrom(mrRaw)
 		if n < 1 || n > scheduleMaxRunsCap {
 			return parsedRecurrence{}, fmt.Errorf("maxRuns must be between 1 and %d", scheduleMaxRunsCap)
 		}
-		maxRuns = n
+		if opt.Count <= 0 || n < opt.Count {
+			maxRuns = n
+		}
 	}
-
 	missed, _ := m["missed"].(string)
 	if missed == "" {
 		missed = "latest"
@@ -905,9 +928,10 @@ func parseScheduledRecurrence(m map[string]any, anchor time.Time) (parsedRecurre
 		RRule:    ruleStr,
 		Timezone: tz,
 		Until:    untilPtr,
-		MaxRuns:  maxRuns,
+		MaxRuns:  min(maxRuns, scheduleMaxRunsCap),
 		Missed:   missed,
 		loc:      loc,
+		counted:  maxRuns,
 	}, nil
 }
 

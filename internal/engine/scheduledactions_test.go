@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -54,6 +55,69 @@ func TestParseScheduledRecurrenceAndNextOccurrence(t *testing.T) {
 	want := anchor.Add(24 * time.Hour)
 	if !next.Equal(want) {
 		t.Fatalf("got next %v, want %v", next, want)
+	}
+}
+
+// A rule's COUNT is how often a schedule runs in all, as its maxRuns is, and
+// the smaller one holds.
+func TestAScheduleRunsAsOftenAsItsRuleCounts(t *testing.T) {
+	t.Parallel()
+	anchor := time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		rule    string
+		maxRuns any
+		want    int
+	}{
+		{"FREQ=DAILY", nil, 20},
+		{"FREQ=DAILY", 30, 30},
+		{"FREQ=DAILY;COUNT=3", nil, 3},
+		{"FREQ=DAILY;COUNT=30", nil, 30},
+		{"FREQ=DAILY;COUNT=60", nil, 60},
+		{"FREQ=DAILY;COUNT=3", 20, 3},
+		{"FREQ=DAILY;COUNT=20", 3, 3},
+		{"FREQ=DAILY;COUNT=0", nil, 20},
+		{"FREQ=DAILY;COUNT=0", 30, 30},
+		// A schedule an earlier version stored holds both, and still runs.
+		{"FREQ=DAILY;COUNT=100", 20, 20},
+	} {
+		in := map[string]any{"rrule": tc.rule, "maxRuns": tc.maxRuns}
+		parsed, err := parseScheduledRecurrence(in, anchor)
+		if err != nil {
+			t.Errorf("%v: %v", in, err)
+			continue
+		}
+		if parsed.MaxRuns != tc.want || parsed.toMap()["maxRuns"] != tc.want {
+			t.Errorf("%v runs %d times, stored as %v, want %d", in, parsed.MaxRuns, parsed.toMap()["maxRuns"], tc.want)
+		}
+	}
+	// More runs than a schedule may have are refused when it is written. One
+	// that was stored before runs as often as it may.
+	over := map[string]any{"rrule": "FREQ=DAILY;COUNT=61"}
+	if _, err := admitScheduledRecurrence(over, anchor); err == nil || !strings.Contains(err.Error(), "COUNT must be between 1 and 60") {
+		t.Errorf("a rule that counts more runs than a schedule may have: %v", err)
+	}
+	if parsed, err := parseScheduledRecurrence(over, anchor); err != nil || parsed.MaxRuns != 60 {
+		t.Errorf("a stored one runs %d times (%v), want 60", parsed.MaxRuns, err)
+	}
+	for _, in := range []map[string]any{
+		{"rrule": "FREQ=DAILY;COUNT=60"},
+		{"rrule": "FREQ=DAILY;COUNT=61", "maxRuns": 60},
+	} {
+		if parsed, err := admitScheduledRecurrence(in, anchor); err != nil || parsed.MaxRuns != 60 {
+			t.Errorf("%v runs %d times (%v), want 60", in, parsed.MaxRuns, err)
+		}
+	}
+
+	// However late a run is, it has a next one: how many are left is the
+	// action's to say.
+	late, err := parseScheduledRecurrence(map[string]any{"rrule": "FREQ=DAILY;COUNT=3"}, anchor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for after, want := range map[time.Duration]time.Duration{0: 24 * time.Hour, 25 * time.Hour: 48 * time.Hour, 100 * time.Hour: 120 * time.Hour} {
+		if next, ok := nextOccurrenceAfter(late, anchor, anchor.Add(after)); !ok || !next.Equal(anchor.Add(want)) {
+			t.Errorf("run %s late, it runs next at %v (%v), want %v", after, next, ok, anchor.Add(want))
+		}
 	}
 }
 
