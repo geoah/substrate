@@ -867,7 +867,7 @@ export function Conversation({
             replyingTo: replying?.id,
             begin: (id, prompt) => {
               setReplying({ id, prompt })
-              // The answer is typed, so the box must be able to send it.
+              // A call cannot take an answer to a question.
               setVoiceChosen(false)
               setComposerFocus((n) => n + 1)
             },
@@ -1081,6 +1081,17 @@ export function Conversation({
     INITIAL_VOICE_SNAPSHOT
   )
   const voiceActive = voiceSnap.phase !== "idle" && voiceSnap.phase !== "error"
+  // A call takes none of what the page says goes with the next message, so
+  // that message is a typed one.
+  const voiceUnavailable =
+    context?.length || (!current && handoffFrom) || (replying && repliesInWords)
+      ? "Voice cannot take what goes with this message. Send it in Chat, or remove it first."
+      : undefined
+  const inVoice =
+    voiceActive || (voiceChosen && voiceAvailable && !voiceUnavailable)
+  const [voiceOpening, setVoiceOpening] = useState(false)
+  // A typed message is starting a call, and stays in the box until it is sent.
+  const openingCall = voiceOpening && voiceSnap.phase === "connecting"
   const voiceClientRef = useRef<VoiceClient | null>(null)
   const voiceThreadRef = useRef("")
   const onThreadRef = useRef(onThread)
@@ -1404,13 +1415,18 @@ export function Conversation({
     setVoiceSnap(INITIAL_VOICE_SNAPSHOT)
   }
 
-  async function startVoice() {
+  // `opening` is a message that starts the call: the microphone stays off,
+  // and the text stays in the box until the call can take it.
+  async function startVoice(opening?: string) {
     if (!agentId || !voiceChoice || voiceActive) return
     const session = sessionRequest()
     await voiceClientRef.current?.stop()
     if (!session.active()) return
     voiceThreadRef.current = current
+    setVoiceOpening(Boolean(opening))
+    let unsaid = opening
     const vc = new VoiceClient({
+      muted: Boolean(opening),
       client: new SubstrateClient(
         window.location.origin,
         session.token ?? undefined
@@ -1442,6 +1458,13 @@ export function Conversation({
             onThreadRef.current(next.threadId)
           }
           void client.invalidateQueries({ queryKey: THREAD_LISTS_KEY })
+        }
+        if (unsaid && next.sessionId) {
+          const message = unsaid
+          // Sending changes the state again.
+          unsaid = undefined
+          if (vc.sendText(message) && draftRef.current.trim() === message)
+            onDraft("")
         }
       },
     })
@@ -1876,6 +1899,14 @@ export function Conversation({
         onSpoke?.()
         if (text === draft) onDraft("")
       }
+      return
+    }
+    // The live model needs no key of the chat's model. A turn that runs is
+    // still joined where it is, as a typed one.
+    if (inVoice && !again && !canQueue) {
+      if (turnBlocked || !voiceChoice) return
+      onSpoke?.()
+      void startVoice(message)
       return
     }
     if (!to || effectiveKeylessProvider) return
@@ -2513,7 +2544,6 @@ export function Conversation({
       ? [{ label: "Accounts it may use", value: String(pinnedAccounts) }]
       : []),
   ]
-  const inVoice = voiceActive || (voiceChosen && voiceAvailable)
   const composerNode = (
     <Composer
       variant={isLanding ? "landing" : "docked"}
@@ -2572,10 +2602,12 @@ export function Conversation({
               model: voiceChoice,
               onPickModel: setVoicePick,
               onStart: () => void startVoice(),
+              unavailable: voiceUnavailable,
               call: voiceActive
                 ? {
                     phase: voiceSnap.phase,
                     muted: voiceSnap.muted,
+                    opening: openingCall,
                     readLevel: () =>
                       voiceClientRef.current?.getSnapshot().audioLevel ?? 0,
                     onStop: () => void stopVoice(),
@@ -2662,7 +2694,9 @@ export function Conversation({
   )
 
   return (
-    <QuestionReplyContext.Provider value={questionReply}>
+    // What is typed into a call answers no question, so the card offers its
+    // choices alone meanwhile.
+    <QuestionReplyContext.Provider value={voiceActive ? null : questionReply}>
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* The header names the chat. Who answers it, on which model and with
          * which settings, is the composer's to say. */}
@@ -2718,10 +2752,9 @@ export function Conversation({
                           <button
                             key={prompt}
                             type="button"
+                            disabled={openingCall}
                             onClick={() => {
                               onDraft(prompt)
-                              // A prompt is a typed message.
-                              setVoiceChosen(false)
                               setComposerFocus((n) => n + 1)
                             }}
                             className="cursor-pointer rounded-xl border border-border bg-panel/60 px-3.5 py-2 text-left text-[13px] text-foreground/85 transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"

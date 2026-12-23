@@ -46,6 +46,13 @@ const (
 	// The tool name a delegation stands for. Without it the session has no
 	// backend, and a delegation is answered in place.
 	openAILiveDelegateTool = "ask_moss"
+	// The session's clock runs on the audio it is sent, and it answers
+	// nothing while the clock stands: a muted caller who types would wait
+	// for good. Past openAILiveSilenceAfter without audio, silence is sent
+	// at the pace of speech. The wait is longer than a late packet, so
+	// silence rarely lands inside a word.
+	openAILiveSilenceAfter = 300 * time.Millisecond
+	openAILiveSilenceEvery = 100 * time.Millisecond
 )
 
 // openAILiveTurnGap is how long speech must stop arriving before a turn
@@ -68,6 +75,7 @@ type openAILiveSession struct {
 	delegates bool
 
 	mu         sync.Mutex
+	audioAt    time.Time
 	heard      strings.Builder
 	speaking   bool
 	cut        bool
@@ -113,6 +121,7 @@ func dialOpenAILive(ctx context.Context, cfg Config) (*openAILiveSession, error)
 		readDone:   make(chan struct{}),
 		delegation: map[string]bool{},
 		turnGap:    openAILiveTurnGap,
+		audioAt:    time.Now(),
 	}
 	for _, t := range cfg.Tools {
 		if t.Name == openAILiveDelegateTool {
@@ -128,6 +137,7 @@ func dialOpenAILive(ctx context.Context, cfg Config) (*openAILiveSession, error)
 		return nil, err
 	}
 	go s.readLoop()
+	go s.fillSilence()
 	return s, nil
 }
 
@@ -232,10 +242,43 @@ func (s *openAILiveSession) SendAudio(ctx context.Context, pcm16 []byte) error {
 	if len(pcm) == 0 {
 		return nil
 	}
+	s.mu.Lock()
+	s.audioAt = time.Now()
+	s.mu.Unlock()
+	return s.appendAudio(pcm)
+}
+
+func (s *openAILiveSession) appendAudio(pcm []byte) error {
 	return s.writeJSON(map[string]any{
 		"type":  "session.input_audio.append",
 		"audio": base64.StdEncoding.EncodeToString(pcm),
 	})
+}
+
+// fillSilence keeps the session's clock running while its caller sends no
+// audio.
+func (s *openAILiveSession) fillSilence() {
+	tick := time.NewTicker(openAILiveSilenceEvery)
+	defer tick.Stop()
+	silence := make([]byte, 2*openAILiveRate*int(openAILiveSilenceEvery/time.Millisecond)/1000)
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-s.readDone:
+			return
+		case <-tick.C:
+		}
+		s.mu.Lock()
+		due := !s.closing && time.Since(s.audioAt) >= openAILiveSilenceAfter
+		s.mu.Unlock()
+		if !due {
+			continue
+		}
+		if err := s.appendAudio(silence); err != nil {
+			return
+		}
+	}
 }
 
 // SendAudioEnd has nothing to send: the service decides turns from the
@@ -254,7 +297,12 @@ func (s *openAILiveSession) SendText(ctx context.Context, text string, turnCompl
 	if text == "" {
 		return nil
 	}
-	content := fmt.Sprintf("The owner typed: %q.", text)
+	// A delegation names no task, so what was typed is part of the next one.
+	s.mu.Lock()
+	s.heard.WriteString("\n" + text + "\n")
+	s.mu.Unlock()
+	// Leave room for the words around it, which a long text would push out.
+	content := clipRunes(fmt.Sprintf("The owner typed: %q.", text), openAILiveMaxContextRunes-40)
 	if turnComplete {
 		content += " Reply aloud now."
 	}

@@ -1147,6 +1147,85 @@ func TestVoiceOperatorKeepsPreviousMossModel(t *testing.T) {
 	}
 }
 
+// A muted caller sends nothing, so the agent's work and an answer still being
+// heard keep a call open, and a bill does not.
+func TestVoiceIdleTimeoutWaitsForWorkAndNotForUsage(t *testing.T) {
+	var up *fakeLiveSession
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(func(_ context.Context, cfg live.Config) (live.Session, error) {
+		up = newFakeLiveSession(cfg)
+		return up, nil
+	}))
+	ctx := context.Background()
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, typeProvider, "gemini", substrate.PatchInput{Properties: map[string]any{"apiKey": "test-gemini"}}); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossID, substrate.VoiceSessionRequest{
+		ClientTools: []substrate.VoiceClientTool{{Name: "show_card"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sess.Close() }()
+	vs := sess.(*voiceSession)
+	quietSince := func(ago time.Duration) time.Time {
+		at := time.Now().Add(-ago)
+		vs.turnStateMu.Lock()
+		vs.lastActivityAt = at
+		vs.turnStateMu.Unlock()
+		return at
+	}
+	up.push(live.Event{Kind: live.EventToolCall, Calls: []live.ToolCall{{ID: "card", Name: "show_card"}}})
+	readClientEventsUntil(t, sess.Events(), 3*time.Second, func(ev map[string]any) bool { return ev["type"] == "tool.call" })
+	was := quietSince(time.Hour)
+	waitDeadline := time.Now().Add(5 * time.Second)
+	for {
+		vs.turnStateMu.Lock()
+		last := vs.lastActivityAt
+		vs.turnStateMu.Unlock()
+		if last.After(was) {
+			break
+		}
+		if time.Now().After(waitDeadline) || vs.sessionCtx.Err() != nil {
+			t.Fatal("work in progress did not count as activity")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := sess.SendControl(map[string]any{"type": "tool.result", "callId": "card", "output": map[string]any{"ok": true}}); err != nil {
+		t.Fatal(err)
+	}
+	for vs.toolsRunning() {
+		if time.Now().After(waitDeadline) {
+			t.Fatal("the tool never settled")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	// Ninety seconds of answer, sent at once, are heard long after the last
+	// of them arrived.
+	up.push(live.Event{Kind: live.EventAudioOut, PCM: make([]byte, 90*2*defaultLiveOutputSampleRate)})
+	for audio := false; !audio; {
+		select {
+		case f := <-sess.Events():
+			audio = f.Binary
+		case <-time.After(3 * time.Second):
+			t.Fatal("no audio reached the client")
+		}
+	}
+	quietSince(time.Hour)
+	select {
+	case <-vs.sessionCtx.Done():
+		t.Fatal("the call ended while its answer was being heard")
+	case <-time.After(2500 * time.Millisecond):
+	}
+	if err := sess.SendControl(map[string]any{"type": "barge_in", "playedMs": 100}); err != nil {
+		t.Fatal(err)
+	}
+	quietSince(time.Hour)
+	up.push(live.Event{Kind: live.EventUsage, Usage: &live.Usage{Seconds: 1}})
+	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
+		return ev["reason"] == "idle_timeout" && ev["message"] != nil
+	})
+}
+
 func TestVoiceConcurrentDeviceCallsAndCancellation(t *testing.T) {
 	var up *fakeLiveSession
 	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(func(_ context.Context, cfg live.Config) (live.Session, error) {

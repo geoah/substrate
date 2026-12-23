@@ -675,6 +675,10 @@ type voiceSession struct {
 	totalTokens      int64
 	startedAt        time.Time
 	lastActivityAt   time.Time
+	// playsUntil is when the audio sent so far has been heard: a provider
+	// sends an answer faster than it is spoken, and only some clients report
+	// what they play.
+	playsUntil time.Time
 
 	opRes           *operatorReservation
 	maxCeilingCents float64
@@ -923,7 +927,10 @@ loop:
 }
 
 func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
-	vs.touchActivity()
+	// A session priced by time reports its usage while nobody is there.
+	if ev.Kind != live.EventUsage {
+		vs.touchActivity()
+	}
 	switch ev.Kind {
 	case live.EventInputTranscript:
 		if ev.Text == "" && !ev.Final && !ev.Replace {
@@ -985,6 +992,10 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 			preview = vs.modelTranscript.String()
 		}
 		vs.modelAudioBytes += len(ev.PCM)
+		if now := vs.ds.svc.now(); vs.playsUntil.Before(now) {
+			vs.playsUntil = now
+		}
+		vs.playsUntil = vs.playsUntil.Add(time.Duration(live.PCM16DurationMs(len(ev.PCM), defaultLiveOutputSampleRate)) * time.Millisecond)
 		if vs.vcfg.storeAudio {
 			vs.modelAudioBuf = append(vs.modelAudioBuf, ev.PCM...)
 		}
@@ -1112,6 +1123,7 @@ func (vs *voiceSession) handleBargeIn(playedMs, expectedEpoch int, fromClient bo
 	vs.modelInterrupted = vs.modelAudioBytes > 0 || vs.modelTranscript.Len() > 0
 	hasOutput := vs.modelInterrupted
 	vs.lastTurnEpoch = newEpoch
+	vs.playsUntil = time.Time{}
 	emittedMs := live.PCM16DurationMs(vs.modelAudioBytes, defaultLiveOutputSampleRate)
 	if playedMs < 0 {
 		playedMs = 0
@@ -1867,6 +1879,12 @@ func (vs *voiceSession) touchActivity() {
 	vs.turnStateMu.Unlock()
 }
 
+func (vs *voiceSession) toolsRunning() bool {
+	vs.clientCallsMu.Lock()
+	defer vs.clientCallsMu.Unlock()
+	return len(vs.toolCancels) > 0
+}
+
 func (vs *voiceSession) enforceTimeouts() {
 	defer vs.wg.Done()
 	tick := time.NewTicker(time.Second)
@@ -1879,21 +1897,33 @@ func (vs *voiceSession) enforceTimeouts() {
 			vs.turnStateMu.Lock()
 			started := vs.startedAt
 			last := vs.lastActivityAt
+			if vs.playsUntil.After(last) {
+				last = vs.playsUntil
+			}
 			vs.turnStateMu.Unlock()
 			if vs.vcfg.maxSession > 0 && now.Sub(started) >= vs.vcfg.maxSession {
 				vs.emitClientJSON(map[string]any{
-					"type":   "error",
-					"reason": "max_session_duration",
-					"fatal":  true,
+					"type":    "error",
+					"reason":  "max_session_duration",
+					"message": "The call ended because it reached its longest time.",
+					"fatal":   true,
 				})
 				vs.cancelSession()
 				return
 			}
+			// A muted caller sends nothing while the agent works on what they
+			// asked for, and a wire may be as quiet. Work bounds itself, and
+			// the longest session bounds that.
+			if vs.toolsRunning() {
+				vs.touchActivity()
+				continue
+			}
 			if vs.vcfg.idleTimeout > 0 && now.Sub(last) >= vs.vcfg.idleTimeout {
 				vs.emitClientJSON(map[string]any{
-					"type":   "error",
-					"reason": "idle_timeout",
-					"fatal":  true,
+					"type":    "error",
+					"reason":  "idle_timeout",
+					"message": "The call ended because nothing was said or typed for a while.",
+					"fatal":   true,
 				})
 				vs.cancelSession()
 				return

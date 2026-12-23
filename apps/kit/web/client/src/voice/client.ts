@@ -104,6 +104,9 @@ export interface VoiceClientOptions {
   provider?: string
   model?: string
   voice?: string
+  /** Starts with the microphone closed, for a session begun by typing. The
+   * browser is asked for it when it is first unmuted. */
+  muted?: boolean
   clientTools?: VoiceClientTool[]
   onClientTool?: (
     name: string,
@@ -115,6 +118,9 @@ export interface VoiceClientOptions {
   webSocketFactory?: (url: string) => WebSocket
   audioFactory?: typeof openVoiceAudio
 }
+
+const NO_MICROPHONE =
+  "The microphone could not be opened. Allow it in your browser, or keep typing."
 
 /** Owns one live connection. Audio telemetry can be sampled independently of
  * turn changes so microphone activity never drives transcript rendering. */
@@ -128,6 +134,7 @@ export class VoiceClient {
   private playing = false
   private lastPlaybackPosSentAt = 0
   private closed = false
+  private wantsMuted = false
   private generation = 0
   private snapshot = INITIAL_VOICE_SNAPSHOT
 
@@ -147,7 +154,7 @@ export class VoiceClient {
     this.playing = false
     this.lastPlaybackPosSentAt = 0
     this.snapshot = INITIAL_VOICE_SNAPSHOT
-    this.update({ phase: "connecting" })
+    this.update({ phase: "connecting", muted: this.opts.muted ?? false })
 
     const wsFactory = this.opts.webSocketFactory ?? ((u) => new WebSocket(u))
     const audioFactory = this.opts.audioFactory ?? openVoiceAudio
@@ -155,6 +162,7 @@ export class VoiceClient {
     try {
       if (!client.token) throw new Error("Not signed in")
       const audio = await audioFactory({
+        muted: this.snapshot.muted,
         onCapturePCM: (pcm) => {
           if (
             attempt !== this.generation ||
@@ -234,7 +242,7 @@ export class VoiceClient {
         return
       }
       this.audio = audio
-      audio.setMuted(this.snapshot.muted)
+      this.setMuted(this.snapshot.muted)
       // Permission prompts can stay open longer than a ticket is valid.
       const { ticket } = await client.json<VoiceTicketResponse>(
         "POST",
@@ -306,8 +314,30 @@ export class VoiceClient {
 
   setMuted(muted: boolean): void {
     this.speechFrames = 0
-    this.audio?.setMuted(muted)
-    this.update({ muted })
+    this.wantsMuted = muted
+    const audio = this.audio
+    const opening = audio?.setMuted(muted)
+    if (!opening) {
+      this.update({ muted })
+      return
+    }
+    // The first unmute asks for the microphone, and the session stays muted
+    // until it is given.
+    this.update({ muted: true })
+    opening.then(
+      () => {
+        if (this.audio !== audio) return
+        const { notice } = this.snapshot
+        this.update({
+          muted: this.wantsMuted,
+          notice: notice === NO_MICROPHONE ? undefined : notice,
+        })
+      },
+      () => {
+        if (this.audio === audio)
+          this.update({ muted: true, notice: NO_MICROPHONE })
+      }
+    )
   }
 
   bargeIn(): void {
