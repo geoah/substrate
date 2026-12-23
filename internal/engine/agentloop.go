@@ -999,16 +999,15 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 		if in.handoffFrom != "" {
 			return nil, nil, fmt.Errorf("%w: handoffFrom only opens a new thread", substrate.ErrValidation)
 		}
-		if in.modelRecord != "" && in.modelRecord != storedModel {
-			return nil, nil, fmt.Errorf("%w: thread %s keeps its pinned model; start a new thread to change models", substrate.ErrValidation, in.threadID)
-		}
 		if in.environment != "" && in.environment != storedEnv {
 			return nil, nil, fmt.Errorf("%w: thread %s keeps its pinned environment; start a new thread to change environments", substrate.ErrValidation, in.threadID)
 		}
 		if in.accountsRestricted && (len(storedAccounts) == 0 || !slices.Equal(in.accounts, storedAccounts)) {
 			return nil, nil, fmt.Errorf("%w: thread %s keeps its pinned accounts; start a new thread to change accounts", substrate.ErrValidation, in.threadID)
 		}
-		in.modelRecord = storedModel
+		if in.modelRecord == "" {
+			in.modelRecord = storedModel
+		}
 		if in.reasoningEffort == "" {
 			in.reasoningEffort = storedReasoning
 		}
@@ -2320,8 +2319,7 @@ func (l *agentLoop) claimThread(ctx context.Context) error {
 		if agent := referenceID(row.Props["agent"]); agent != l.ag.Identity() {
 			return fmt.Errorf("%w: thread %s belongs to agent %q — open a new thread", substrate.ErrValidation, l.in.threadID, agent)
 		}
-		if propString(row, "modelRecord") != l.in.modelRecord ||
-			threadEnvironment(row) != l.in.environment ||
+		if threadEnvironment(row) != l.in.environment ||
 			!slices.Equal(normalizeAccounts(anyStrings(row.Props["accounts"])), l.in.accounts) {
 			return fmt.Errorf("%w: thread %s session configuration changed", substrate.ErrValidation, l.in.threadID)
 		}
@@ -2376,6 +2374,9 @@ func (l *agentLoop) claimThread(ctx context.Context) error {
 			return fmt.Errorf("%w: sandbox destination changed", substrate.ErrForbidden)
 		} else if stored == "" && l.in.environmentBinding != "" {
 			props["environmentBinding"] = l.in.environmentBinding
+		}
+		if l.in.modelRecord != "" && l.in.modelRecord != propString(row, "modelRecord") {
+			props["modelRecord"] = l.in.modelRecord
 		}
 		if l.in.reasoningEffort != "" && l.in.reasoningEffort != propString(row, "reasoningEffort") {
 			props["reasoningEffort"] = l.in.reasoningEffort

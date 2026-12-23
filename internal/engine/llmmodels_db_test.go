@@ -536,6 +536,49 @@ func runsOnChatFixture(t *testing.T) (*dataset, *fakeLLM, string) {
 	return ds, fake, id
 }
 
+// A turn on an existing thread may name another model and another reasoning
+// effort: the history stays, the turn runs on the new model, the thread keeps
+// it, and a later turn that names none stays on it.
+func TestAThreadSwitchesModelAndEffortBetweenTurns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds, fake, id := runsOnChatFixture(t)
+	chat := func(in substrate.ChatInput) (*substrate.AgentResult, error) {
+		return ds.ChatAgent(ctx, substrate.ActorPerson, id, in, nil)
+	}
+
+	fake.script("m1", fakeTurn{content: "one"})
+	res, err := chat(substrate.ChatInput{Message: "hi"})
+	if err != nil {
+		t.Fatalf("turn 1: %v", err)
+	}
+	fake.script("m2", fakeTurn{content: "two"})
+	if _, err := chat(substrate.ChatInput{Thread: res.Thread, Message: "switch", Model: "second:m2", ReasoningEffort: "high"}); err != nil {
+		t.Fatalf("turn 2 on another model: %v", err)
+	}
+	if len(fake.requestsOf("m1")) != 1 || len(fake.requestsOf("m2")) != 1 {
+		t.Fatalf("m1 sent %d times and m2 %d, want 1 and 1", len(fake.requestsOf("m1")), len(fake.requestsOf("m2")))
+	}
+	thread, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: res.Thread})
+	if err != nil || thread == nil {
+		t.Fatalf("the thread: %v, %v", thread, err)
+	}
+	if got := propString(thread, "modelRecord"); got != "second:m2" {
+		t.Fatalf("the thread keeps model %q, want second:m2", got)
+	}
+	if got := propString(thread, "reasoningEffort"); got != "high" {
+		t.Fatalf("the thread keeps effort %q, want high", got)
+	}
+
+	fake.script("m2", fakeTurn{content: "three"})
+	if _, err := chat(substrate.ChatInput{Thread: res.Thread, Message: "again"}); err != nil {
+		t.Fatalf("turn 3: %v", err)
+	}
+	if got := len(fake.requestsOf("m2")); got != 2 {
+		t.Fatalf("m2 sent %d times, want the thread to stay on the model it switched to", got)
+	}
+}
+
 func TestRepositoryAgentModel(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -628,9 +628,6 @@ func (ds *dataset) sentMessage(ctx context.Context, actor substrate.Actor, ag *v
 			return taken("was sent with another reasoning effort")
 		}
 	} else {
-		if in.Model != "" && in.Model != propString(trow, "modelRecord") {
-			return taken("was sent with another model")
-		}
 		if in.Environment != "" && in.Environment != threadEnvironment(trow) {
 			return taken("was sent with another environment")
 		}
