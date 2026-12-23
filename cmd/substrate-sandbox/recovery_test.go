@@ -72,6 +72,11 @@ func TestWorktreeRecoveryBeforeAndAfterDispatch(t *testing.T) {
 	if again, err := f.call(scope, "workspace_publish", a); err != nil || !reflect.DeepEqual(again, first) {
 		t.Fatalf("the pending publication became %+v, %v", again, err)
 	}
+	// Whoever asks for it again may word it anew. The patch stays the same.
+	a.Title, a.Body = "docs: update notes", "Checked again"
+	if again, err := f.call(scope, "workspace_publish", a); err != nil || !reflect.DeepEqual(again, first) {
+		t.Fatalf("in other words the pending publication became %+v, %v", again, err)
+	}
 	runTestGit(t, f.remote, "reset", "--hard", "HEAD~1")
 	runTestGit(t, f.remote, "commit", "--amend", "--allow-empty", "-m", "Rewritten during publication")
 	if _, err = f.call(scope, "workspace_publish", a); err == nil || !strings.Contains(err.Error(), "workspace_ci") {

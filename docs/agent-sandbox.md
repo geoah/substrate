@@ -558,12 +558,18 @@ review includes its number, prior head and old and new base commits.
 The broker appends a merge commit to that same branch without force.
 A rewritten base or unexpected branch head stops the update.
 
-An interrupted publication freezes the draft. Read status and use
-`workspace_ci` to reconcile the original request. The broker verifies
-the exact parents and tested tree against the frozen delta. A different
-head or patch leaves the draft frozen. Older pending attempts without a
-digest support inspection only through CI. Reconcile with the original
-approved request and check the remote state before any further action.
+An interrupted publication freezes the draft's patch until the broker knows
+that GitHub has it. Publish again to finish it: that needs its own approval,
+keeps what GitHub has of the first try and makes the rest. The title and body
+may be other ones. An open PR of the first try gets them, in place of what
+somebody wrote there since. A commit that is there already keeps its message,
+and a follow-up still leaves the words of the PR alone. Where the server
+publishes, `workspace_ci` reconciles too, without writing to GitHub. That is
+the way for a follow-up whose PR was merged or closed meanwhile, which a new
+try refuses. Either way the broker verifies the exact parents and tested
+tree against the frozen delta. A different head or patch leaves the draft
+frozen. Older pending attempts without a digest support inspection only
+through CI. Check the remote state before any further action on those.
 The broker finds `substrate/<task id>` and existing PRs before writing. Once confirmed open,
 further verified edits push follow-up commits onto the same branch instead
 of opening a second PR. A follow-up leaves the PR's title and body as they
@@ -939,7 +945,7 @@ interrupted commands. Checks have a separate limit. After a restart, read
 `workspace_status` before retrying. An interrupted command requires a new
 check. If the base was rewritten, preserve the patch and test it in a new
 task before seeking approval again. If publication was already dispatched, use
-`workspace_ci` to reconcile the original pull request first.
+`workspace_ci` to reconcile the original pull request first, or publish again.
 
 With `threadIdle: true`, new drafts expire after `draftHours` of
 inactivity: a whole number from 24 to 720, and 24 when absent. The worker

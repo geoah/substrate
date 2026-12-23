@@ -81,6 +81,7 @@ type api struct {
 	after      Files
 	counts     map[string]int
 	remoteHead string
+	title      string // what a publication calls its commit and pull request
 	pulls      []pull
 	fault      func(*http.Request, string) (int, any)
 	link       string // the next answer's Link header
@@ -97,7 +98,7 @@ func setup(t *testing.T) (*Client, *api) {
 		t.Fatal(err)
 	}
 	api := &api{
-		t: t, files: source(), counts: map[string]int{}, pulls: []pull{}, wantToken: "test-token",
+		t: t, files: source(), counts: map[string]int{}, pulls: []pull{}, wantToken: "test-token", title: "change",
 		after: Files{
 			"pkg.txt": {Data: []byte("abc"), Executable: true},
 			"pkg/run": {Data: []byte("echo changed\n"), Executable: true},
@@ -193,15 +194,16 @@ func (a *api) respond(r *http.Request, key string) (int, any) {
 		}})
 		return 201, object{SHA: treeID(a.after)}
 	case "POST /git/commits":
-		a.checkBody(r, map[string]any{"message": "change", "tree": treeID(a.after), "parents": []string{baseSHA}})
+		a.checkBody(r, map[string]any{"message": a.title, "tree": treeID(a.after), "parents": []string{baseSHA}})
 		return 201, a.head()
 	case "POST /git/refs":
 		a.checkBody(r, map[string]string{"ref": "refs/heads/" + branch, "sha": headSHA})
 		a.remoteHead = headSHA
 		return 201, reference{Ref: "refs/heads/" + branch, Object: object{SHA: headSHA, Type: "commit"}}
 	case "POST /pulls":
-		a.checkBody(r, map[string]string{"head": branch, "base": "main", "title": "change", "body": "reviewed"})
+		a.checkBody(r, map[string]string{"head": branch, "base": "main", "title": a.title, "body": "reviewed"})
 		a.pulls = []pull{a.pull("open")}
+		a.pulls[0].Title, a.pulls[0].Body = a.title, "reviewed"
 		return 201, a.pulls[0]
 	}
 	for _, file := range a.files {
@@ -256,7 +258,11 @@ func TestPinnedCheckoutAndReviewedPull(t *testing.T) {
 			t.Fatalf("pull = %+v, %v", got, err)
 		}
 	}
-	if a.counts["POST /git/refs"] != 1 || a.counts["POST /pulls"] != 1 {
+	// One that was merged or closed meanwhile keeps its words.
+	if got, err := c.Publish(ctx, taskID, baseSHA, files, a.after, "other", "reviewed"); err != nil || got.State != "closed" {
+		t.Fatalf("a closed pull = %+v, %v", got, err)
+	}
+	if a.counts["POST /git/refs"] != 1 || a.counts["POST /pulls"] != 1 || a.counts["PATCH /pulls/23"] != 0 {
 		t.Fatalf("duplicated a write %v", a.counts)
 	}
 }
@@ -278,6 +284,151 @@ func TestPublishReconcilesLostAnswers(t *testing.T) {
 	if got, err := c.Publish(t.Context(), taskID, baseSHA, a.files, a.after, "change", "reviewed"); err != nil || got.Number != 23 ||
 		a.counts["POST /git/refs"] != 1 || a.counts["POST /pulls"] != 1 {
 		t.Fatalf("reconciliation = %+v, %v, calls %v", got, err, a.counts)
+	}
+}
+
+// cutAt stops whoever publishes at request n, as a server that ends does.
+// Nothing after that request reaches GitHub, and the request itself only where
+// taken is set, without its answer. resume ends the cut. made counts what
+// GitHub did, before the cut and after.
+func (a *api) cutAt(n int, taken bool) (made map[string]int, resume func()) {
+	made = map[string]int{}
+	requests, cut, inner := 0, true, a.fault
+	var answer func(*http.Request, string) (int, any)
+	answer = func(r *http.Request, key string) (int, any) {
+		if requests++; cut && (requests > n || requests == n && !taken) {
+			return 0, nil
+		}
+		a.fault = inner
+		code, value := a.respond(r, key)
+		a.fault = answer
+		if made[key]++; cut && requests == n {
+			return 0, nil
+		}
+		return code, value
+	}
+	a.fault = answer
+	return made, func() { cut = false }
+}
+
+// A try that gives the pull request of an earlier one its words may be cut off
+// as well. The next one goes on from there, and the last words count.
+func TestAPublicationCutTwiceIsFinishedByTheThird(t *testing.T) {
+	t.Parallel()
+	for _, taken := range []bool{false, true} {
+		for n := 1; ; n++ {
+			c, a := setup(t)
+			made, _ := a.cutAt(1000, false)
+			try := func(title string) error {
+				a.title = title
+				_, err := c.Publish(t.Context(), taskID, baseSHA, a.files, a.after, title, "reviewed")
+				return err
+			}
+			// The pull request opens, and its opener never hears of it.
+			if err := try("change"); err != nil {
+				t.Fatal(err)
+			}
+			a.pulls[0].Body = "somebody added to it"
+			a.fault = nil
+			again, resume := a.cutAt(n, taken)
+			if err := try("fix: change"); err == nil {
+				if again["PATCH /pulls/23"] != 1 {
+					t.Errorf("a second try took %d requests: %v", n-1, again)
+				}
+				break
+			}
+			resume()
+			if err := try("fix: the change"); err != nil || made["POST /pulls"] != 1 || again["POST /pulls"]+again["POST /git/refs"] != 0 {
+				t.Fatalf("cut again at request %d, taken %t: %v after %v and %v", n, taken, err, made, again)
+			}
+			if p := a.pulls[0]; p.Title != "fix: the change" || p.Body != "reviewed" {
+				t.Fatalf("cut again at request %d, taken %t: the pull request says %q, %q", n, taken, p.Title, p.Body)
+			}
+		}
+	}
+}
+
+// The server may stop at any request of a publication, before GitHub has it or
+// after. The publication is asked for again, maybe in other words, and ends with
+// one branch and one pull request in those words.
+func TestAPublicationCutAtAnyRequestIsFinishedByTheNext(t *testing.T) {
+	t.Parallel()
+	want := PullRequest{State: "open", Number: 23, URL: "https://github.com/org/project/pull/23", Branch: branch, Commit: headSHA}
+	for _, taken := range []bool{false, true} {
+		for n := 1; ; n++ {
+			c, a := setup(t)
+			made, resume := a.cutAt(n, taken)
+			publish := func() (PullRequest, error) {
+				return c.Publish(t.Context(), taskID, baseSHA, a.files, a.after, a.title, "reviewed")
+			}
+			if _, err := publish(); err == nil {
+				if n < 12 || made["POST /pulls"] != 1 {
+					t.Errorf("a publication took %d requests: %v", n-1, made)
+				}
+				break
+			}
+			resume()
+			a.title = "fix: change"
+			if got, err := publish(); err != nil || got != want || made["POST /git/refs"] != 1 || made["POST /pulls"] != 1 {
+				t.Fatalf("cut at request %d, taken %t: %+v, %v after %v", n, taken, got, err, made)
+			}
+			if p := a.pulls[0]; p.Title != a.title || p.Body != "reviewed" {
+				t.Fatalf("cut at request %d, taken %t: the pull request says %q, %q", n, taken, p.Title, p.Body)
+			}
+		}
+	}
+}
+
+// The same holds for the commit that a later revision adds to it.
+func TestAFollowUpCutAtAnyRequestIsFinishedByTheNext(t *testing.T) {
+	t.Parallel()
+	next := strings.Repeat("8", 40)
+	want := PullRequest{State: "open", Number: 23, URL: "https://github.com/org/project/pull/23", Branch: branch, Commit: next}
+	for _, taken := range []bool{false, true} {
+		for n := 1; ; n++ {
+			c, a := setup(t)
+			live := headSHA
+			followUp := commit{SHA: next, Tree: object{SHA: treeID(a.after)}, Parents: []object{{SHA: headSHA}}}
+			a.fault = func(r *http.Request, key string) (int, any) {
+				switch key {
+				case "GET /pulls":
+					p := a.pull("open")
+					p.Head.SHA = live
+					return 200, []pull{p}
+				case "GET /git/ref/heads/" + branch:
+					return 200, reference{Ref: "refs/heads/" + branch, Object: object{SHA: live, Type: "commit"}}
+				case "GET /compare/" + baseSHA + "..." + headSHA:
+					return 200, map[string]any{"status": "ahead", "behind_by": 0}
+				case "GET /git/commits/" + headSHA:
+					return 200, commit{SHA: headSHA, Tree: object{SHA: strings.Repeat("3", 40)}, Parents: []object{{SHA: baseSHA}}}
+				case "GET /git/commits/" + next:
+					return 200, followUp
+				case "POST /git/commits":
+					a.checkBody(r, map[string]any{"message": a.title, "tree": treeID(a.after), "parents": []string{headSHA}})
+					return 201, followUp
+				case "PATCH /git/refs/heads/" + branch:
+					a.checkBody(r, map[string]any{"sha": next, "force": false})
+					live = next
+					return 200, reference{Ref: "refs/heads/" + branch, Object: object{SHA: next, Type: "commit"}}
+				}
+				return -1, nil
+			}
+			made, resume := a.cutAt(n, taken)
+			publish := func() (PullRequest, error) {
+				return c.UpdatePullRequest(t.Context(), taskID, baseSHA, headSHA, a.files, a.after, a.title)
+			}
+			if _, err := publish(); err == nil {
+				if n < 10 || made["PATCH /git/refs/heads/"+branch] != 1 {
+					t.Errorf("a follow-up took %d requests: %v", n-1, made)
+				}
+				break
+			}
+			resume()
+			a.title = "fix: change"
+			if got, err := publish(); err != nil || got != want || made["PATCH /git/refs/heads/"+branch] != 1 {
+				t.Fatalf("cut at request %d, taken %t: %+v, %v after %v", n, taken, got, err, made)
+			}
+		}
 	}
 }
 
@@ -340,7 +491,7 @@ func TestDescribePullRequestReconcilesALostAnswer(t *testing.T) {
 		return 0, nil
 	}
 	published := PullRequest{Number: 23, Commit: headSHA}
-	if _, err := c.DescribePullRequest(t.Context(), taskID, published, "fix: change", "Checked"); err == nil || !strings.Contains(err.Error(), "publish again with identical arguments") {
+	if _, err := c.DescribePullRequest(t.Context(), taskID, published, "fix: change", "Checked"); err == nil || !strings.Contains(err.Error(), "publish again") {
 		t.Fatalf("a lost answer = %v", err)
 	}
 	if got, err := c.DescribePullRequest(t.Context(), taskID, published, "fix: change", "Checked"); err != nil || got.Number != 23 || a.counts["PATCH /pulls/23"] != 1 {

@@ -1309,9 +1309,9 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 	if err != nil || a.Review != review {
 		return nil, errors.New("review does not match the current patch and base")
 	}
-	if w.PublishIntent != "" && w.PublishIntent != intent {
-		return nil, errors.New("a different publication is pending. Inspect the existing branch before continuing")
-	}
+	// A publication that was cut off, by a restart or by GitHub, goes out again
+	// until a receipt confirms it. Its patch is frozen and its words are not:
+	// whoever asks again was not told to repeat them.
 	if w.PR != nil && w.PR.State != "" && w.PR.State != "open" {
 		return nil, errors.New("pull request is no longer open. Open a new task to start another pull request")
 	}

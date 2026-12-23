@@ -20,7 +20,7 @@ import (
 type workspaceSource struct {
 	fetches, attempts    int
 	task, sha, directory string
-	described            []string
+	titles, described    []string
 }
 
 func (g *workspaceSource) Preflight(_ context.Context, dir string) (agentgithub.SourceInfo, error) {
@@ -64,7 +64,8 @@ func (g *workspaceSource) PublishDirectoryDelta(_ context.Context, dir string, d
 
 func (g *workspaceSource) Publish(_ context.Context, task, sha string, original, files agentgithub.Files, title, body string) (agentgithub.PullRequest, error) {
 	g.attempts++
-	if g.task != "" && g.task != task || sha != g.sha || string(original["src/file"].Data) != "old line\n" || string(files["src/file"].Data) != "new line\n" || title != "Change" || body != "Tests passed" {
+	g.titles = append(g.titles, title)
+	if g.task != "" && g.task != task || sha != g.sha || string(original["src/file"].Data) != "old line\n" || string(files["src/file"].Data) != "new line\n" || body != "Tests passed" {
 		return agentgithub.PullRequest{}, errors.New("unexpected publication")
 	}
 	if g.task == "" {
@@ -272,18 +273,17 @@ func TestWorkspaceRestartAndReviewedPublication(t *testing.T) {
 	f.refuse("close", workspaceArgs{Task: a.Task, Revision: a.Revision, Scope: a.Scope, IdleOnly: true})
 	f.refuse("edit", a)
 	f.refuse("check", a)
-	tamper = a
-	tamper.Title = "Changed"
 	f.refuse("publish", tamper)
 	if f.git.attempts != 1 {
-		t.Fatal("uncertain publication was replayed with a changed request")
+		t.Fatal("uncertain publication was replayed with a changed patch")
 	}
+	a.Title = "Changed"
 	f.call("publish", a)
 	f.restart()
 	f.call("publish", a)
 	cp = f.call("status", a).(map[string]any)["checkpoint"].(checkpoint)
-	if cp.PR == nil || cp.PR.Number != 12 || cp.PR.Branch != "substrate/"+a.Task || f.git.attempts != 2 || cp.PublishAttempts != 2 {
-		t.Fatalf("reconciled = %+v, attempts=%d", cp, f.git.attempts)
+	if cp.PR == nil || cp.PR.Number != 12 || cp.PR.Branch != "substrate/"+a.Task || !slices.Equal(f.git.titles, []string{"Change", "Changed"}) || cp.PublishAttempts != 2 {
+		t.Fatalf("reconciled = %+v, attempts=%q", cp, f.git.titles)
 	}
 }
 
