@@ -165,7 +165,8 @@ type Config struct {
 	// parked, since its newest ok run, before the dispatcher opens the
 	// trigger's `trigger.failing/<trigger id>` alert and its status reads
 	// `failing`. The next ok delivery resolves the alert whatever the window.
-	// One hour by default; zero or negative is refused.
+	// An MCP connection's `connection.failing/<record id>` alert opens after
+	// the same time. One hour by default; zero or negative is refused.
 	HealthFailingAfter time.Duration `envconfig:"SUBSTRATE_HEALTH_FAILING_AFTER" default:"1h"`
 
 	// InsecureDisableTOTP takes the SECOND FACTOR OFF the whole door: login,

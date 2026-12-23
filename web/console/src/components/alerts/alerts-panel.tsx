@@ -1,7 +1,8 @@
 /** The open alerts about one place's records (decision record 0148): a
- * provider's, an agent's or a tool's page passes the record paths it stands
- * for, and the panel lists the open alerts whose `about` names any of them.
- * Nothing renders while nothing is wrong, so a healthy page is unchanged. */
+ * provider's, an agent's, a tool's or an MCP connection's page passes the
+ * record paths it stands for, and the panel lists the open alerts whose
+ * `about` names any of them. Nothing renders while nothing is wrong, so a
+ * healthy page is unchanged. */
 
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
@@ -58,8 +59,8 @@ export function AlertRecordLink({
   )
 }
 
-function AlertRow({ alert }: { alert: Alert }) {
-  const detail = detailLine(alert)
+function AlertRow({ alert, error }: { alert: Alert; error: boolean }) {
+  const detail = error && detailLine(alert)
   return (
     <div data-slot="alert-row" className="px-3 py-2.5 text-[13px]">
       <div className="flex items-start gap-2">
@@ -104,11 +105,14 @@ function AlertRow({ alert }: { alert: Alert }) {
 
 export function AlertsPanel({
   refs,
+  error = true,
   className,
 }: {
   /** The record paths this page stands for: the alerts whose `about` names
    * any of them are listed. */
   refs: readonly string[]
+  /** Each alert says its last error; off on a page that shows it already. */
+  error?: boolean
   className?: string
 }) {
   const alerts = useQuery(openAlertsAboutQueryOptions(refs))
@@ -137,7 +141,7 @@ export function AlertsPanel({
       />
       <RowList>
         {open.map((a) => (
-          <AlertRow key={a.id} alert={a} />
+          <AlertRow key={a.id} alert={a} error={error} />
         ))}
       </RowList>
     </section>

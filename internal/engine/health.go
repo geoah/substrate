@@ -198,7 +198,7 @@ func (ds *dataset) resolveStaleFailing(ctx context.Context, triggerID, reason st
 func (ds *dataset) resolveGoneTriggerAlerts(ctx context.Context, loaded map[string]bool) error {
 	gone := map[string]bool{}
 	for _, prefix := range []string{alertKeyTriggerFailing, alertKeyTriggerParked} {
-		open, err := openTriggerAlerts(ctx, ds.db, prefix)
+		open, err := openAlerts(ctx, ds.db, prefix)
 		if err != nil {
 			return err
 		}
@@ -235,10 +235,10 @@ func (ds *dataset) resolveGoneTriggerAlerts(ctx context.Context, loaded map[stri
 	return errors.Join(errs...)
 }
 
-// openTriggerAlerts reads the open alerts whose key starts with prefix, a
-// trigger's id following it: the trigger id to the alert's firstSeenAt, zero
-// when it does not parse.
-func openTriggerAlerts(ctx context.Context, q dbx, prefix string) (map[string]time.Time, error) {
+// openAlerts reads the open alerts whose key starts with prefix, the id of a
+// trigger or a connection following it: that id to the alert's firstSeenAt,
+// zero when it does not parse.
+func openAlerts(ctx context.Context, q dbx, prefix string) (map[string]time.Time, error) {
 	rows, err := q.QueryContext(ctx, `
 		SELECT props->>'key', props->>'firstSeenAt' FROM records
 		WHERE kind = $1 AND deleted_at IS NULL AND props->>'state' = $2
@@ -412,7 +412,7 @@ type triggerHealth struct {
 func (ds *dataset) readTriggerHealth(ctx context.Context) (triggerHealth, error) {
 	h := triggerHealth{lastOK: map[string]time.Time{}}
 	// An unparseable firstSeenAt still reads as failing, with no instant.
-	failing, err := openTriggerAlerts(ctx, ds.db, alertKeyTriggerFailing)
+	failing, err := openAlerts(ctx, ds.db, alertKeyTriggerFailing)
 	if err != nil {
 		return h, err
 	}

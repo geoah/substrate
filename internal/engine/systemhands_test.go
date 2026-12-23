@@ -144,6 +144,7 @@ var systemHands = map[string]string{
 	"agentschedule.go:dispatchScheduleCancel":                                                             "decides: agent cancellation of a scheduled action created by the calling agent or thread through core/schedule",
 	"agentschedule.go:dispatchScheduleCreate":                                                             "carries: a validated scheduledaction payload into system-owned properties; held to the calling agent's writes, non-control target, policy check, and heldTo",
 	"mcp.go:patchMCPServerSystem":                                                                         "decides: cached MCP tool discovery state, server metadata, and lastError on llm/mcpserver",
+	"mcpalerts.go:settleConnectionAlert":                                                                  "decides: the alert of an MCP connection that stopped working, opened and resolved",
 	"mcp_oauth.go:patchMCPOAuthSystem":                                                                    "decides: MCP server OAuth session metadata, DCR client secret, and tokens on llm/mcpserver",
 	"scheduledactions.go:claimScheduledAction":                                                            "decides: scheduled action CAS claim to running state",
 	"scheduledactions.go:recoverStaleScheduledActions":                                                    "decides: interrupted scheduled actions settled failed on open",

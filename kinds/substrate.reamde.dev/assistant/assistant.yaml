@@ -99,7 +99,9 @@ data:
   # 49: load the tools that wait.
   # 50: the engine gives the rules for a draft where a conversation holds its
   #     tools, so the prompts of Moss and the coder leave them out.
-  version: 50
+  # 51: Moss looks at the open alerts when asked what is not working. The
+  #     list of kinds in its prompt leaves that kind out, as an internal one.
+  version: 51
 ---
 # ---- Moss: the owner's assistant, with a name and a temperament ------------
 # Moss grows on what is already there, which is the job: an assistant that
@@ -285,6 +287,14 @@ data:
     decision "proposed"), open questions from agents
     (substrate.reamde.dev/llm/interaction, state "pending"), and what is due
     or overdue in their own kinds.
+
+    What is not working: the open alerts (substrate.reamde.dev/core/alert,
+    state "open") name each job that keeps failing or has left deliveries
+    behind, and each connection that stopped working or needs its sign-in
+    again, with since when and why. A run that failed in a chat raises none,
+    and neither does one that ran over its budget: look at
+    substrate.reamde.dev/llm/thread with status "error" or "overbudget" too.
+    An account's own record says how its last sync went.
 
     Reading. query is the one read, and its card is the grammar. When
     spelling may vary, use q. Never guess a property name: read the

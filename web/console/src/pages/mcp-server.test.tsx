@@ -16,6 +16,7 @@ import {
   ConsolePreferencesContext,
   type ConsolePreferencesContextValue,
 } from "@/hooks/use-console-preferences"
+import { ALERT_KIND } from "@/lib/alerts"
 import type { MCPPreset, SubstrateRecord } from "@/lib/api/types"
 import { DEFAULT_SETTINGS } from "@/lib/console-preferences"
 import { MCP_SERVER_KIND } from "@/lib/core-kinds"
@@ -156,6 +157,8 @@ const PRESETS: MCPPreset[] = [
 ]
 
 let serverRecord: SubstrateRecord
+/** The open alerts about the connection, as the server lists them. */
+let alerts: SubstrateRecord[]
 let writes: Array<{ method: string; url: string; body?: unknown }>
 
 function renderPage(ui: ReactNode) {
@@ -187,6 +190,7 @@ beforeEach(() => {
   route.newSearch = { preset: "ashby" }
   route.detailSearch = {}
   route.navigate.mockReset()
+  alerts = []
   writes = []
   serverRecord = {
     id: "srv-ashby",
@@ -240,6 +244,16 @@ beforeEach(() => {
 
       if (url.endsWith("/api/v1/mcp/presets")) {
         return new Response(JSON.stringify({ items: PRESETS }), { status: 200 })
+      }
+      const filter = new URL(url, "https://example.test").searchParams.get(
+        "filter"
+      )
+      if (filter?.includes(ALERT_KIND)) {
+        const about = JSON.parse(filter).referencing
+        const asked =
+          about?.property === "about" &&
+          about.refs.includes(`${MCP_SERVER_KIND}/srv-ashby`)
+        return Response.json({ records: asked ? alerts : [] })
       }
       if (url.endsWith("/api/v1/records") && method === "POST") {
         writes.push({ method, url, body })
@@ -439,6 +453,98 @@ describe("MCPServerDetailPage", () => {
     expect(mcpServerStanding(serverRecord).line).toBe(
       "Needs OAuth sign-in to connect"
     )
+  })
+
+  function openAlert(summary: string, error: string): SubstrateRecord {
+    const at = new Date(Date.now() - 5 * 60_000).toISOString()
+    return {
+      id: "connection.failing/srv-ashby",
+      kind: ALERT_KIND,
+      version: 1,
+      labels: {},
+      createdAt: at,
+      updatedAt: at,
+      properties: {
+        key: "connection.failing/srv-ashby",
+        level: "error",
+        state: "open",
+        summary,
+        detail: `${error}\n\nCheck it under Providers, MCP servers.`,
+        firstSeenAt: at,
+        lastSeenAt: at,
+        about: [{ ref: `${MCP_SERVER_KIND}/srv-ashby` }],
+      },
+    }
+  }
+
+  it("lists the alert about a connection that stopped working, and its error once", async () => {
+    Object.assign(serverRecord.properties, {
+      label: "Mail",
+      status: "error",
+      lastError: "discovery: connection refused",
+    })
+    alerts = [
+      openAlert(
+        'Connection "Mail" has stopped working',
+        "discovery: no route to host"
+      ),
+    ]
+    renderPage(<MCPServerDetailPage />)
+    const section = await screen.findByRole("region", {
+      name: "Needs attention",
+    })
+    expect(
+      within(section).getByText('Connection "Mail" has stopped working')
+    ).toBeTruthy()
+    // The page says what is wrong now, not what it was when the alert opened.
+    expect(screen.getByText("discovery: connection refused")).toBeTruthy()
+    expect(section.textContent).not.toContain("no route to host")
+  })
+
+  it("says in the alert what fails where a sandbox's page leaves it out", async () => {
+    const error = "discovery: connection refused"
+    Object.assign(serverRecord.properties, {
+      label: "Mail",
+      preset: "sandbox",
+      status: "error",
+      lastError: error,
+    })
+    alerts = [openAlert('Connection "Mail" has stopped working', error)]
+    renderPage(<MCPServerDetailPage />)
+    const section = await screen.findByRole("region", {
+      name: "Needs attention",
+    })
+    expect(within(section).getByText(error)).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Developer details" }))
+    expect(screen.getAllByText(error)).toHaveLength(1)
+    expect(section.textContent).not.toContain(error)
+  })
+
+  it("says in the alert why a connection needs its sign-in again", async () => {
+    Object.assign(serverRecord.properties, {
+      label: "Mail",
+      status: "authorizing",
+      lastError: "oauth refresh failed: invalid_grant",
+    })
+    alerts = [
+      openAlert(
+        'Connection "Mail" needs its sign-in again',
+        "oauth refresh failed: invalid_grant"
+      ),
+    ]
+    renderPage(<MCPServerDetailPage />)
+    const section = await screen.findByRole("region", {
+      name: "Needs attention",
+    })
+    expect(
+      within(section).getByText("oauth refresh failed: invalid_grant")
+    ).toBeTruthy()
+    expect(
+      screen.getAllByText("oauth refresh failed: invalid_grant")
+    ).toHaveLength(1)
+    expect(
+      screen.getByRole("button", { name: "Sign in with Mail" })
+    ).toBeTruthy()
   })
 
   it.each([

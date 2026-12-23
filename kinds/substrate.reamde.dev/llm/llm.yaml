@@ -73,7 +73,8 @@ data:
   # next run waits at (decision record 0349).
   # Version 25 says anew what the breakpoints of a provider's `cache` mark.
   # Version 26 keeps when an agent last saved a task, changed or not.
-  version: 26
+  # Version 27 keeps when an MCP connection stopped working.
+  version: 27
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not

@@ -484,7 +484,9 @@ first consent.
 
 `substratectl alerts` lists the open [alerts](functions.md#driving-triggers),
 newest first: one line per ongoing problem with its key (such as
-`trigger.parked/<trigger id>`, or `secret.left-behind/<record path>/<property>`
+`trigger.parked/<trigger id>`, `connection.failing/<record id>` for an
+[MCP connection](agents.md) that stopped working, or
+`secret.left-behind/<record path>/<property>`
 for a value an import without secrets left behind, which putting a value
 back resolves), level, state, count, when it was first and last seen, and
 its summary. `--all` adds the resolved ones, and `-o json` or

@@ -98,8 +98,20 @@ func (ds *dataset) RefreshMCPServer(ctx context.Context, actor substrate.Actor, 
 }
 
 // RefreshMCPServers runs background discovery refresh for all enabled
-// llm/mcpserver records whose refresh interval has elapsed.
+// llm/mcpserver records whose refresh interval has elapsed or that stopped
+// working, and then settles the alerts of those that stopped.
 func (ds *dataset) RefreshMCPServers(ctx context.Context) (int, error) {
+	refreshed, err := ds.refreshDueMCPServers(ctx)
+	// After the refreshes, so that no alert speaks of a connection that was
+	// not tried again, and outside their budget, which one slow server can use
+	// up.
+	if err := ds.settleConnectionAlerts(ctx); err != nil {
+		ds.svc.log.Warn("substrate: settle the alerts of the mcp servers", "error", err)
+	}
+	return refreshed, err
+}
+
+func (ds *dataset) refreshDueMCPServers(ctx context.Context) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, mcpRefreshPassBudget)
 	defer cancel()
 	rows, err := ds.liveRowsOf(ctx, vocabulary.KindLLMMCPServer)
@@ -119,8 +131,13 @@ func (ds *dataset) RefreshMCPServers(ctx context.Context) (int, error) {
 		if propString(row, "status") == mcpStatusAuthorizing {
 			continue
 		}
+		// Nor ask a provider twice a minute that the token pass has just asked
+		// in vain.
+		if propString(row, "status") == mcpStatusError && mcpTokenDue(row, now) {
+			continue
+		}
 		refreshMin := mcpRefreshMinutes(row)
-		if last := propString(row, "discoveredAt"); last != "" {
+		if last := propString(row, "discoveredAt"); last != "" && propString(row, "failingSince") == "" {
 			if t, err := time.Parse(time.RFC3339Nano, last); err == nil {
 				if t.Add(time.Duration(refreshMin) * time.Minute).After(now) {
 					continue
@@ -250,6 +267,7 @@ func (ds *dataset) refreshOneMCPServer(ctx context.Context, row *erow) (*substra
 		"status":          mcpStatusConnected,
 		"serverInfo":      serverInfoMap,
 		"discoveredAt":    discoveredAt,
+		"failingSince":    nil,
 		"lastError":       nil,
 		"discoveredTools": storedTools,
 	}
@@ -288,6 +306,9 @@ func (ds *dataset) patchMCPServerSystem(ctx context.Context, expected *erow, pro
 		// publish tools if the destination and grant still match.
 		if row == nil || row.DeletedAt != nil || mcpConnectionDigest(row) != mcpConnectionDigest(expected) {
 			return fmt.Errorf("%w: MCP connection changed during discovery", substrate.ErrConflict)
+		}
+		if s := props["status"]; s == mcpStatusError || s == mcpStatusAuthorizing {
+			markFailing(row, props, t.now)
 		}
 		_, err = t.patch(ref, substrate.PatchInput{Properties: props})
 		return err
@@ -732,7 +753,7 @@ func (t *txn) withdrawMCPGrant(sp *applySpec, before, row *erow, accepted []stri
 			withdrawn = clear(key) || withdrawn
 		}
 	}
-	for _, key := range []string{"serverInfo", "discoveredAt", "discoveredTools"} {
+	for _, key := range []string{"serverInfo", "discoveredAt", "discoveredTools", "failingSince"} {
 		clear(key)
 	}
 	// The reply to the edit says a credential went. Otherwise the last error

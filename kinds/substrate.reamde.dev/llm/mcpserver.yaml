@@ -12,7 +12,8 @@ data:
     A remote MCP server providing tools to agents: endpoint, transport, sealed
     auth credentials, safety policy, and cached discovered tools.
   # Version 4 binds grants to the reviewed connection settings.
-  version: 4
+  # Version 5 keeps when a connection stopped working.
+  version: 5
   purpose: internal
   names:
     singular: mcpserver
@@ -247,6 +248,11 @@ data:
       type: datetime
       writer: system
       description: when tools were last successfully discovered
+    failingSince:
+      type: datetime
+      writer: system
+      description: when the connection stopped working, after it had worked;
+        empty again once its server answers
     lastError:
       type: text
       writer: system
