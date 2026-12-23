@@ -1,5 +1,278 @@
 [
   {
+    "version": "0.145.0",
+    "date": "2026-12-23",
+    "inputs": {
+      "#1774@b2bcc14b762b": "0a7c9c9f0bccf844",
+      "#1757@078bc5ee5fa3": "d00a71bc03d77a5f",
+      "#1311@73d14c6d28ea": "c1fea4ced8ef6c53",
+      "#1787@e489483d69f8": "c3e9de8ee38a56e1",
+      "#1793@0e316af854c2": "048cfb9a2784911d",
+      "#1791@8aa876a95713": "fcef96aaca43ed47",
+      "#1796@8339f96d4b81": "de8577acee7a6920",
+      "#1750@e40b90c568b5": "5c6f876002d1f016",
+      "#1638@32006aadf789": "c904396e87844175",
+      "#1755@697d7f02e365": "d6ef9b076036283c",
+      "#1784@40811cd2ca64": "15e9cfddf0438cd9",
+      "#1756@a9939f41a751": "cbb9d553dc7c533e",
+      "#1558@9bb82209ddd9": "b1c369d7ed0aae41",
+      "#1559@14f25af3057d": "49fd6bc7d50fdb19",
+      "#1778@21403fd61f8d": "d00fb5241ea058c5",
+      "#1777@3c430d0cdf8d": "3ebd61b7e7cb3fe6",
+      "#1782@fcf0317d90c9": "15d32c440fca3dbc",
+      "#1751@c0dae318130b": "0cc8f9e427ebc7fb",
+      "#1748@70bf59d0bbcc": "d5f2cbb1afc7b6e9",
+      "#1783@1ea4372834d5": "423a159e57d7072d",
+      "#1800@1c379b9cd2fc": "7d3508ca3002d94c",
+      "#1804@64a2b765febc": "d3c85ea6a4959f2a",
+      "#1801@8dd2924eecf5": "0649f39d5a2dcebd",
+      "#1788@d7b2cc897587": "7c263511da854a4d",
+      "#1790@a1471c26617d": "9ded60203b953b34",
+      "#1798@47c925c74139": "48c1c38c37526eb9",
+      "#1806@8be78517f7a1": "2e6387026f79b203",
+      "#1802@d84caac19835": "4084ed09aa3365dd",
+      "#1789@93b4639e6180": "47e155467af4e56a",
+      "#1753@77be2592112d": "cda6717d3a7c4502",
+      "#1794@588de2a95904": "6d6c19a703f78753",
+      "#1754@4bee050ace04": "c257fe8e352f637a",
+      "#1786@ac231f681ba1": "77841ca64ec95d0e"
+    },
+    "omitted": [
+      "#1797@fdb0eb08e2d5",
+      "#1792@f438b0a9a170",
+      "#1803@fb39e189fa39"
+    ],
+    "added": [
+      {
+        "scope": "Agents",
+        "text": "Agents now follow a published pull request until it is merged or closed, reporting checks, reviews, conflicts, merges, and closings for up to 14 days.",
+        "sources": [
+          "#1774@b2bcc14b762b"
+        ]
+      },
+      {
+        "scope": "Account",
+        "text": "Tokens minted or approved by an app now expire with that app's token and are revoked together, improving token lifecycle and security.",
+        "sources": [
+          "#1757@078bc5ee5fa3"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Each repository now reports CPU, memory, processes, and disk usage of its functions in metrics, helping operators monitor resource use.",
+        "sources": [
+          "#1750@e40b90c568b5"
+        ]
+      },
+      {
+        "scope": "Providers",
+        "text": "You can sync bank accounts and transactions through Synci, which mirrors UK and European bank data into the banking catalogue.",
+        "sources": [
+          "#1638@32006aadf789"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Operators can limit which hosts function packages install from by setting allowed hosts, improving control over package sources.",
+        "sources": [
+          "#1755@697d7f02e365"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Schedules that outlive their permissions now raise alerts, and can be paused automatically when enforced to prevent unauthorized actions.",
+        "sources": [
+          "#1756@a9939f41a751"
+        ]
+      },
+      {
+        "scope": "Tasks",
+        "text": "The Android Tasks app now draws steps under tasks and supports lists nested inside lists, with new menu options for managing them.",
+        "sources": [
+          "#1558@9bb82209ddd9"
+        ]
+      },
+      {
+        "scope": "Tasks",
+        "text": "The Tasks web app now displays steps under tasks and lists inside lists, supports nesting and moving steps with tasks, and wraps long values in choice rows.",
+        "sources": [
+          "#1559@14f25af3057d"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Beeper owners can now edit, delete, react to, and mark messages as read or unread, with agent actions requiring owner approval.",
+        "sources": [
+          "#1311@73d14c6d28ea"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Agents can now run draft commands in a writable, prepared copy of the repository, enabling formatters, generators, linters, and tests that need a database to work properly.",
+        "sources": [
+          "#1784@40811cd2ca64"
+        ]
+      },
+      {
+        "scope": "Chat",
+        "text": "Chats now pause when a daily spend cap is reached and automatically resume when the cap allows, showing 'Paused' in the chat list and explaining the pause reason.",
+        "sources": [
+          "#1787@e489483d69f8"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Agents now list kinds by name under their package, reducing repetition and fitting within size limits while keeping descriptions.",
+        "sources": [
+          "#1791@8aa876a95713"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Agents now load their largest tool sources only when needed, reducing initial data and improving efficiency during conversations.",
+        "sources": [
+          "#1793@0e316af854c2"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "New chats now send a shorter, optimized list of kinds and tool information to improve performance before the first word appears.",
+        "sources": [
+          "#1796@8339f96d4b81"
+        ]
+      }
+    ],
+    "fixed": [
+      {
+        "scope": "Agents",
+        "text": "Agents now keep write limits across follow-up runs and refuse scheduled follow-ups that exceed their caller's permissions, preventing unauthorized data writes.",
+        "sources": [
+          "#1777@3c430d0cdf8d",
+          "#1751@c0dae318130b"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Callers who hit rate limits remain throttled even during floods of new keys, ensuring fair usage and stable memory use.",
+        "sources": [
+          "#1748@70bf59d0bbcc"
+        ]
+      },
+      {
+        "scope": "Providers",
+        "text": "Saved MCP credentials now persist correctly when editing connection details on the same host, and allowed servers can connect over plain HTTP names safely.",
+        "sources": [
+          "#1753@77be2592112d"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Function working directories are fully cleaned up after execution without leaving behind files or exhausting server resources, improving reliability and security.",
+        "sources": [
+          "#1754@4bee050ace04"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Sandbox chats now use the agent's high-effort limits and ask for a plan earlier to keep work progressing smoothly.",
+        "sources": [
+          "#1778@21403fd61f8d"
+        ]
+      },
+      {
+        "scope": "Console",
+        "text": "In the console sidebar, Settings now opens and folds like Sandboxes, highlighting only the selected page's row and fixing tab underline and scrolling issues.",
+        "sources": [
+          "#1783@1ea4372834d5"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "You can now publish a tested draft even if its base branch has moved on, avoiding unnecessary full rechecks and approvals.",
+        "sources": [
+          "#1782@fcf0317d90c9"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Stopped fetches now fully clean up all temporary files and processes, preventing leftover data from blocking drafts or filling storage.",
+        "sources": [
+          "#1786@ac231f681ba1"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "File cleanup now checks file references using an index, speeding up writes and reducing delays when saving chat messages in large repositories.",
+        "sources": [
+          "#1788@d7b2cc897587"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "The server now moves GIN index pending entries every 10 seconds without locking, reducing write delays on large repositories.",
+        "sources": [
+          "#1790@a1471c26617d"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Recomputations during transactions now skip unnecessary work, reducing lock times and speeding up syncs with many messages and senders.",
+        "sources": [
+          "#1789@93b4639e6180"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Answers arriving just before a server-sent event stream ends are now reliably received without errors.",
+        "sources": [
+          "#1794@588de2a95904"
+        ]
+      },
+      {
+        "scope": "Chat",
+        "text": "Chats now resume correctly from cache across multiple runs, avoiding repeated payment for the entire conversation each time.",
+        "sources": [
+          "#1798@47c925c74139"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Agents now keep track of when a plan was last saved, allowing work to continue past run limits if the plan was saved since the last user message.",
+        "sources": [
+          "#1801@8dd2924eecf5"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Agents read any listed skill covering their work before starting and send edits one after another to avoid conflicts in draft repositories.",
+        "sources": [
+          "#1802@d84caac19835"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Agents now save and update their task plans after finishing work, so you see accurate step statuses without outdated pending items.",
+        "sources": [
+          "#1800@1c379b9cd2fc"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Upgrades now relink only the mappings that have actually changed, reducing server startup time during core package updates.",
+        "sources": [
+          "#1806@8be78517f7a1"
+        ]
+      },
+      {
+        "scope": "Chat",
+        "text": "Chats now compact correctly when runs leave out results, preventing unnecessary prompt cache growth and ensuring accurate token counting and retries after refusals.",
+        "sources": [
+          "#1804@64a2b765febc"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.144.0",
     "date": "2026-12-22",
     "inputs": {
