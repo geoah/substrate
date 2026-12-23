@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/geoah/substrate/internal/runner"
+	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
@@ -35,6 +36,11 @@ func TestOnlyAFunctionThatRunsNoAgentWaitsForTheWalk(t *testing.T) {
 		{"a function's temporary failure", fn(vocabulary.FunctionCaps{}), temporary, 1, true},
 		{"its last wait", fn(vocabulary.FunctionCaps{}), temporary, len(temporaryRetryGaps), true},
 		{"past its waits", fn(vocabulary.FunctionCaps{}), temporary, len(temporaryRetryGaps) + 1, false},
+		{"a lost version race", fn(vocabulary.FunctionCaps{}), fmt.Errorf("run: %w", &substrate.VersionConflictError{Want: 1, Have: 2}), 3, true},
+		{"a lost version race past its waits", fn(vocabulary.FunctionCaps{}), fmt.Errorf("run: %w", &substrate.VersionConflictError{Want: 1, Have: 2}), len(temporaryRetryGaps) + 1, false},
+		{"a lost version race of a function granted an agent", fn(vocabulary.FunctionCaps{Agents: []string{"a.example.com/p/agent"}}), &substrate.VersionConflictError{Want: 1, Have: 2}, 3, false},
+		{"another conflict than a lost version race", fn(vocabulary.FunctionCaps{}), fmt.Errorf("run: %w: the record is held", substrate.ErrConflict), 3, false},
+		{"a conflict met on the first try", fn(vocabulary.FunctionCaps{}), fmt.Errorf("run: %w: the record is held", substrate.ErrConflict), 1, false},
 		{"a failure of its own", fn(vocabulary.FunctionCaps{}), fmt.Errorf("run: the body is broken"), 1, false},
 		{"a function granted an agent", fn(vocabulary.FunctionCaps{Agents: []string{"a.example.com/p/agent"}}), temporary, 1, false},
 		{"a function granted a call", fn(vocabulary.FunctionCaps{Call: []string{"a.example.com/p/helper"}}), temporary, 1, false},

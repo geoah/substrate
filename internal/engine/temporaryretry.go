@@ -51,13 +51,23 @@ const temporaryRetryMark = "temporary, retried automatically at "
 // (errAgentThreadOpened), and a function granted an agent, or a call to
 // another function, may run one on any attempt.
 func (ds *dataset) parkedError(tr *trigger, cause error, attempts int, now time.Time) (string, time.Time, bool) {
-	if !autoRetryable(tr) || errors.Is(cause, errAgentThreadOpened) || !runner.Temporary(cause) ||
+	if !autoRetryable(tr) || errors.Is(cause, errAgentThreadOpened) || !waitsForRetry(cause) ||
 		attempts < 1 || attempts > len(temporaryRetryGaps) {
 		return cause.Error(), now, false
 	}
 	at := ds.svc.retryNow().UTC()
 	due := at.Add(temporaryRetryGaps[attempts-1])
 	return temporaryRetryMark + due.Format(time.RFC3339) + ": " + cause.Error(), at, true
+}
+
+// waitsForRetry reports whether a failure is one a later attempt may not
+// meet: a temporary failure, or a guarded write that lost its version race
+// (substrate.VersionConflictError) on every attempt of the pass. Two
+// deliveries changing one record at once settle on a later try, so the row
+// waits for the walk rather than for a person.
+func waitsForRetry(cause error) bool {
+	var cas *substrate.VersionConflictError
+	return runner.Temporary(cause) || errors.As(cause, &cas)
 }
 
 // autoRetryable reports whether the trigger's callable, as it stands, is one

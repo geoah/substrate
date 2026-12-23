@@ -273,6 +273,56 @@ func TestATemporaryFailurePastItsRetriesIsSetAside(t *testing.T) {
 	}
 }
 
+// raceSource writes a task under ifVersion 1 while the outage gadget's wire
+// reads "down", and plainly otherwise: a delivery that loses its version
+// race on every try (no onConflict: yield, so it is a failure and no skip).
+var raceSource = fmt.Sprintf(`
+def main(input, host):
+    flag = host.records.get(%q, %q)
+    env = input["envelope"]
+    effect = {"action": "put", "kind": %q,
+              "id": "t-" + env["change"]["id"],
+              "properties": {"name": "delivered"}}
+    if flag and flag["properties"].get("wire") == "down":
+        effect["ifVersion"] = 1
+    return {"effects": [effect]}
+`, gadgetType, fid("outage"), taskType)
+
+// A delivery that loses its version race on all three quick tries waits for
+// the walk like a temporary failure: parked at once at attempt 3 with no
+// alert, due a minute later (the wait for the third attempt), and landed
+// once by the walk when the race is over.
+func TestADeliveryThatLosesItsVersionRaceWaitsAndLands(t *testing.T) {
+	t.Parallel()
+	ds, clock := outageDataset(t, raceSource)
+	// The task the delivery writes does not exist yet, so ifVersion 1 loses.
+	mustPut(t, ds, fnActor, substrate.PutInput{
+		Kind: widgetType, ID: fid("w1"), Properties: map[string]any{"name": "w1"},
+	})
+	rows := passUntil(t, ds, "the delivery to park", func(rows []substrate.TriggerFailure) bool { return len(rows) == 1 })
+	if !strings.HasPrefix(rows[0].LastError, "temporary, retried automatically at ") || rows[0].Attempts != 3 {
+		t.Fatalf("the lost race parked as %+v, want a waiting row at attempt 3", rows[0])
+	}
+	if parkedAlert(t, ds) {
+		t.Fatal("a delivery the server retries by itself raised the parked alert")
+	}
+	setOutage(t, ds, "up")
+	clock.Advance(59 * time.Second)
+	process(t, ds)
+	time.Sleep(300 * time.Millisecond)
+	if rows := parkedRows(t, ds); len(rows) != 1 || rows[0].Attempts != 3 {
+		t.Fatalf("the retry ran before its minute: %+v", rows)
+	}
+	clock.Advance(time.Second)
+	passUntil(t, ds, "the retry that lands", func(rows []substrate.TriggerFailure) bool { return len(rows) == 0 })
+	if !deliveredTask(t, ds) {
+		t.Fatal("the row retired and the delivery's task is not there")
+	}
+	if parkedAlert(t, ds) {
+		t.Fatal("the parked alert was raised for a delivery nobody had to retry")
+	}
+}
+
 // A row waiting for its retry whose function is changed meanwhile to one that
 // may run an agent is set aside when the retry falls due, not run: the walk
 // reads the callable as it stands then.

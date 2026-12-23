@@ -523,6 +523,16 @@ A delivery that fails is either temporary or the body's own:
   aside for a person like any other park, and the alert is raised. Nothing
   waits in the meantime: the parked row is the schedule, so a restart or a
   restore picks it up.
+- **A lost version race.** A write of the body's that carries `ifVersion`
+  and, without `onConflict: yield`, finds the record at another version.
+  Two deliveries changing one record at the same moment do this, and a
+  later try goes through, so it is retried like a temporary failure. The
+  delivery is first tried twice more within an eighth of a second; when all
+  three tries lose, it parks at once with the temporary error text and no
+  alert. The first wait is one minute from that park, as it follows the
+  three tries, then 2, 4, 8, 16 and 32 minutes. Past the last wait the row
+  is set aside for a person. Any other conflict, one that is not a lost
+  version race, is the body's own.
 - **The body's own.** Any other exception. The delivery is tried twice more
   within an eighth of a second, for a conflict that clears at once, then set
   aside for a person under `…/parked`. A failure a retry would reproduce, a
