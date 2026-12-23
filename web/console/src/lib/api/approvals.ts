@@ -56,6 +56,13 @@ export interface ApprovalView {
   error?: string
 }
 
+/** Waiting for the owner, or approved and not ended yet. */
+const OPEN_STATES: readonly ApprovalState[] = ["pending", "approved", "running"]
+
+export function isOpenApproval(state: ApprovalState): boolean {
+  return OPEN_STATES.includes(state)
+}
+
 const STATES: readonly ApprovalState[] = [
   "pending",
   "approved",
@@ -166,8 +173,8 @@ export function decideApproval(
   )
 }
 
-/** The approvals asked on one conversation and still waiting. */
-export function pendingApprovalsQueryOptions(thread: string) {
+/** The approvals asked on one conversation that are still open. */
+export function openApprovalsQueryOptions(thread: string) {
   return recordsQueryOptions({
     kinds: [APPROVAL_KIND],
     filter: {
@@ -175,7 +182,7 @@ export function pendingApprovalsQueryOptions(thread: string) {
         ref: `${LLM_PACKAGE}/thread/${thread}`,
         property: "thread",
       },
-      properties: { state: { eq: "pending" } },
+      properties: { state: { in: [...OPEN_STATES] } },
     },
     first: 20,
   })

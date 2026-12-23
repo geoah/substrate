@@ -1187,9 +1187,10 @@ even with standing consent for foreground checks. The start receipt
 returns `running`, the task and the new revision. It provides no proof
 that a check passed. A worker accepts one active check. Read the draft
 or diff while waiting. Editing, checkpointing and publishing that draft
-are blocked. Call `workspace_cancel` (or click **Cancel** in the console's
-workspace status bar or Sandboxes page) to abort the running process while
-keeping draft edits, or close the draft to discard everything.
+are blocked. Call `workspace_cancel` (or click **Cancel** in the panel above
+the chat's message box or on the console's Sandboxes page) to abort the
+running process while keeping draft edits, or close the draft to discard
+everything.
 
 When the server has a public URL and `agents` feature revision 13+, starting
 `workspace_check(background: true)` or `workspace_exec(background: true)`
@@ -1220,13 +1221,13 @@ for its single execution slot. A canceled waiter never starts a check.
 Approval results identify the requesting helper thread so the parent can
 record the correct outcome on its plan.
 
-In the console (`agents` rev 13+), pending `workspace_publish` approvals render
-a structured **WorkspaceDiffViewer** (unified/split toggle, collapsible file
-cards, lazy Shiki syntax highlighting, PR Markdown preview/raw toggle, and an
-expanded dialog view), a live **WorkspaceStatusBar** sits above the chat
-composer showing repo/branch, task phase, active watches, and published PR links,
-and the Sandboxes page supports inline **Review & decide** plus **Active
-watches** management.
+In the console, a `workspace_publish` approval names the pull request on its
+card and opens the whole change on a page of its own, with the description,
+the files and the decision
+([the chat](console.md#agents)). The panel above the message box shows the
+draft's repository and branch, its phase, what runs in it and its pull
+request (`agents` rev 13+). The Sandboxes page offers **Review & decide** and
+the **Active watches** as well.
 
 Read `workspace_status` again after a manual run. Require the same task and
 revision, `checkRunning: false`, `checkpoint.verified: true` and

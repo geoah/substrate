@@ -1154,15 +1154,28 @@ opens the agent's panel as a sheet.
   and applies the suggestion. Deciding writes a message into the thread and
   resumes the agent. Questions the agent asks are cards too, answered in
   place.
-- **Approvals** are cards under the tool row that asked: a call of a
-  function that waits for the owner (a send, a calendar change) says which
-  agent asks, the tool, and each argument it would run with, and offers
-  **Approve** and **Decline**. Once decided, the card follows the call
-  (**Approved, running**, **Approved and done**, **Approved, but it didn't
-  work** with the error, **Declined**), and the outcome line the engine
-  writes into the thread resumes the agent. A sub-agent's call waits after
-  the transcript, since its own tool rows are in its own thread
-  ([agents](agents.md#approvals)).
+- **Approvals** are cards for a call that waits for the owner (a send, a
+  calendar change): which agent asks, the tool, and each argument it would
+  run with, with **Approve** and **Decline**. An open one is the last thing
+  in the chat, under the agent's reply, where the chat opens. While you read
+  further up, the button down to the end says **Waiting for your approval**.
+  An approved call keeps its card there while it runs (**Approved,
+  running**). Then the card moves to the tool row that asked and says how the
+  call ended: **Approved and done**, **Approved, but it didn't work** with
+  the error, or **Declined**. The outcome line the engine writes into the
+  thread resumes the agent. A sub-agent's call waits at the end too, though
+  its tool rows are in its own thread ([agents](agents.md#approvals)).
+- **A proposed pull request** is named on its approval's card: the title, the
+  repository and branch it goes into, the GitHub account, how many files and
+  lines change, and whether the checks passed. **Review the change** opens
+  all of it on a page over the chat, which fills a phone's screen: the
+  description, then every file, each folding to its name and opening again.
+  The decision stays at the bottom of that page. Back closes it.
+- **The plans and the sandbox** of a chat share one line above the message
+  box: the step the agent is at and how many are done. It opens to every
+  unfinished plan with its steps, the latest finished one, and the sandbox
+  with its pull request and what still runs in it, and folds again. A chat
+  starts with it folded, or, on a wide screen, as you last left it.
 - **The panel** says what the agent runs on (**Runs on OpenAI, gpt-5**, the
   AI model linking to its card on [Providers](#providers)), what it can see,
   change and ask, what it is always allowed to do (each rule with
@@ -1175,7 +1188,8 @@ The address names what is open: `?thread=<id>` opens one conversation,
 `?agent=<id>` opens a new chat with that agent, and `?prompt=<text>` fills a
 new chat's message box, which is how other pages hand over a question;
 `?send=1` beside it sends that question as soon as the agent can take it,
-once. A bare `/agents` opens a new chat with the primary agent, never the last
+once. `?review=<approval id>` beside a thread opens the change that approval
+proposes. A bare `/agents` opens a new chat with the primary agent, never the last
 conversation. A conversation loads its newest 80 messages; **Load earlier
 messages** at the top reads the next hundred.
 

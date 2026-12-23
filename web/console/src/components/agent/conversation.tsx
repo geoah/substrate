@@ -68,7 +68,9 @@ import {
 
 import { AgentMark } from "@/components/agent/agent-mark"
 import { reviewOption } from "@/components/agent/review-options"
-import { PendingApprovals } from "@/components/agent/approval-card"
+import { OpenApprovals } from "@/components/agent/approval-card"
+import { ApprovalsBelowContext } from "@/components/agent/approvals-below"
+import { ChatWork } from "@/components/agent/chat-work"
 import { HandoffDialog } from "@/components/agent/handoff-dialog"
 import { AddKeyButton } from "@/components/agent/model-key-link"
 import {
@@ -79,8 +81,6 @@ import { Composer } from "@/components/agent/composer"
 import { DesktopSessions } from "@/components/agent/desktop-sessions"
 import { ThreadHeading } from "@/components/agent/thread-heading"
 import { ContextChips, Transcript } from "@/components/agent/transcript"
-import { ThreadPlans } from "@/components/agent/thread-plans"
-import { WorkspaceStatusBar } from "@/components/agent/workspace-status-bar"
 import { Pill } from "@/components/identity/pill"
 import { Button } from "@/components/ui/button"
 import { Callout } from "@/components/ui/callout"
@@ -156,11 +156,12 @@ import {
   type ChatRequest,
   voiceCapabilitiesQueryOptions,
 } from "@/lib/api/agents"
-import { pendingApprovalsQueryOptions } from "@/lib/api/approvals"
+import { openApprovalsQueryOptions } from "@/lib/api/approvals"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
 import { CORE_AUTHORITY, LLM_PACKAGE, LLM_PACKAGE_NAME } from "@/lib/api/http"
 import { recordsQueryOptions } from "@/lib/api/records"
 import {
+  approvalIdOf,
   dropQueued,
   EMPTY_OVERLAY,
   hasWaiting,
@@ -1125,14 +1126,18 @@ export function Conversation({
     }
   }, [thread, voiceActive])
 
-  // A sub-agent's call that waits for the owner is asked on this
-  // conversation, but its tool row is in the sub-agent's own thread, which
-  // the transcript does not inline: it waits after the transcript instead
-  // (decision record 0254). The feed re-reads it as approvals come and go.
+  // The calls that wait for the owner, a sub-agent's among them (decision
+  // record 0254). The feed re-reads them as approvals come and go.
   const approvals = useQuery({
-    ...pendingApprovalsQueryOptions(current ?? ""),
+    ...openApprovalsQueryOptions(current ?? ""),
     enabled: Boolean(current),
   })
+  const openApprovals = (approvals.data?.records ?? []).filter(
+    (r) => r.kind === APPROVAL_KIND
+  )
+  const waitsForApproval = openApprovals.some(
+    (r) => r.properties.state === "pending"
+  )
   // The same watch hears the thread itself: a run an answer, an approval, a
   // decision or a background job resumes claims the thread, and the page
   // attaches to it as it would to a turn it sent; a turn running elsewhere
@@ -1169,10 +1174,6 @@ export function Conversation({
       : [],
     liveInvalidate
   )
-  const subagentApprovals = (approvals.data?.records ?? [])
-    .filter((r) => Boolean(r.properties.requestedIn))
-    .map((r) => r.id)
-
   const [earlier, setEarlier] = useState<{
     forThread: string
     records: SubstrateRecord[]
@@ -1302,6 +1303,13 @@ export function Conversation({
     voiceSnap
   )
   const turns = voiceMerged.turns
+  // Every approval that can be open: the ones read as open, whose rows may
+  // not be loaded or belong to a sub-agent, and the ones the turns name,
+  // which that read may not hold yet. Each card knows whether it is.
+  const approvalsBelow = new Set([
+    ...openApprovals.map((r) => r.id),
+    ...turns.flatMap((t) => t.tools.flatMap((c) => approvalIdOf(c) ?? [])),
+  ])
   // A run that has settled but whose rows have not arrived is still busy: a
   // send in that window would push onto an overlay the refetch is about to
   // duplicate.
@@ -1397,6 +1405,8 @@ export function Conversation({
     }
     const follow = new ResizeObserver(() => {
       if (stickRef.current) el.scrollTop = el.scrollHeight
+      // What arrived may be out of view without the reader having scrolled.
+      else onScroll()
     })
     el.addEventListener("scroll", onScroll, { passive: true })
     follow.observe(content)
@@ -2752,12 +2762,14 @@ export function Conversation({
                     </Button>
                   </div>
                 )}
-                <Transcript
-                  turns={turns}
-                  liveKey={liveKey}
-                  agentId={agentId}
-                  agent={agent}
-                />
+                <ApprovalsBelowContext.Provider value={approvalsBelow}>
+                  <Transcript
+                    turns={turns}
+                    liveKey={liveKey}
+                    agentId={agentId}
+                    agent={agent}
+                  />
+                </ApprovalsBelowContext.Provider>
                 {waitingCount > 0 && (
                   <p
                     role="status"
@@ -2768,7 +2780,7 @@ export function Conversation({
                       : `${name} reads your ${waitingCount} messages at its next step. If you stop it first, they stay here and are read when you continue.`}
                   </p>
                 )}
-                <PendingApprovals ids={subagentApprovals} />
+                <OpenApprovals ids={approvalsBelow} />
                 {background && (
                   <p role="status" className="text-sm text-muted-foreground">
                     {name} is working on this chat in the background. Its answer
@@ -2836,7 +2848,7 @@ export function Conversation({
           {!isLanding && scrolledUp && (
             <button
               type="button"
-              aria-label="Jump to latest"
+              aria-label={waitsForApproval ? undefined : "Jump to latest"}
               onClick={() => {
                 const el = scrollRef.current
                 if (!el) return
@@ -2844,10 +2856,12 @@ export function Conversation({
                 setScrolledUp(false)
                 el.scrollTo({ top: el.scrollHeight, behavior: "smooth" })
               }}
-              className="absolute bottom-3 left-1/2 z-10 inline-flex -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background px-3 py-1 text-xs font-medium text-foreground shadow-card transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+              className="absolute bottom-3 left-1/2 z-10 inline-flex -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background px-3 py-1 text-xs font-medium whitespace-nowrap text-foreground shadow-card transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none [@media(pointer:coarse)]:min-h-9"
             >
               <ArrowDownIcon className="size-3.5" />
-              <span>Latest</span>
+              <span>
+                {waitsForApproval ? "Waiting for your approval" : "Latest"}
+              </span>
             </button>
           )}
         </div>
@@ -2865,23 +2879,18 @@ export function Conversation({
                   "agents",
                   CHAT_AUTONOMY_REVISION
                 ) && (
-                  <>
-                    <ThreadPlans
-                      key={current}
-                      thread={current}
-                      paused={Boolean(ended)}
-                    />
-                    <WorkspaceStatusBar
-                      manageWorkspace={
-                        hasCatalog &&
-                        Boolean(threadRecord?.properties.environmentBinding) &&
-                        threadRecord?.properties.status !== "running"
-                      }
-                      thread={current}
-                      environmentId={pinnedEnvId || undefined}
-                      watchesEnabled={watchesEnabled}
-                    />
-                  </>
+                  <ChatWork
+                    key={current}
+                    thread={current}
+                    paused={Boolean(ended)}
+                    manageWorkspace={
+                      hasCatalog &&
+                      Boolean(threadRecord?.properties.environmentBinding) &&
+                      threadRecord?.properties.status !== "running"
+                    }
+                    environmentId={pinnedEnvId || undefined}
+                    watchesEnabled={watchesEnabled}
+                  />
                 )}
               {keylessBanner && (
                 <div className="px-3.5 pt-2 sm:px-4 md:px-6">

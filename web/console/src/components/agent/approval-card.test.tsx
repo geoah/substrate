@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /** The approval card: a waiting call shows which agent asks, what would run
  * with exactly what, and Approve and Decline; approving sends the state
- * alone, against the version read. A decided call shows where it ended. */
+ * alone, against the version read. A decided call shows where it ended. A
+ * chat shows an open one after its transcript and an ended one at its row. */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import {
@@ -10,10 +11,14 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react"
+import { NuqsTestingAdapter } from "nuqs/adapters/testing"
+import type { ReactNode } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
-import { ApprovalCard } from "./approval-card"
+import { ApprovalCard, OpenApprovals } from "./approval-card"
+import { ApprovalsBelowContext } from "./approvals-below"
 import type { SubstrateRecord } from "@/lib/api/types"
 
 const fetchMock = vi.fn<typeof fetch>()
@@ -21,6 +26,7 @@ beforeEach(() => vi.stubGlobal("fetch", fetchMock))
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   fetchMock.mockReset()
 })
 
@@ -76,16 +82,22 @@ function serve(record: SubstrateRecord) {
   })
 }
 
-function renderCard() {
+function renderCard(card: ReactNode = <ApprovalCard id="a1" />) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   render(
-    <QueryClientProvider client={client}>
-      <ApprovalCard id="a1" />
-    </QueryClientProvider>
+    <NuqsTestingAdapter hasMemory>
+      <QueryClientProvider client={client}>{card}</QueryClientProvider>
+    </NuqsTestingAdapter>
   )
 }
+
+/** The bodies of the decisions sent. */
+const patches = () =>
+  fetchMock.mock.calls
+    .filter(([, init]) => init?.method === "PATCH")
+    .map(([, init]) => JSON.parse(String(init?.body)))
 
 function workerApproval(
   tool: string,
@@ -286,52 +298,166 @@ it("shows where a decided call ended, and offers nothing", async () => {
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
 })
 
-it("renders the structured diff viewer and publish CTA for sandbox workspace_publish", async () => {
-  const review = [
-    "Repository acme/widgets",
-    "Base main at 0123456789abcdef0123456789abcdef01234567",
-    "Branch substrate/task123",
-    "Revision 3",
-    "Verified true",
-    "Check output SHA-256 " + "c".repeat(64),
-    "",
-    'File "src/app.ts" (100644 to 100644)',
-    "@@ -1,1 +1,2 @@",
-    '  "const x = 1"',
-    '+ "const unsafe = \\"<script>alert(1)</script>\\""',
-  ].join("\n")
-  serve(
-    approval("pending", {
-      function: undefined,
-      tool: "coder_workspace_publish",
-      mcp: {
-        server: { ref: "substrate.reamde.dev/llm/mcpserver/worker-1" },
-        sandbox: true,
-        tool: "workspace_publish",
-      },
-      arguments: {
-        task: "task123",
-        revision: 3,
-        title: "Add widget safety check",
-        body: "**Checked** locally",
-        review,
-      },
-    })
-  )
+const ACCOUNT_DIGEST = "a1b2c3d4".repeat(8)
+
+function publication(state: string, extra: Record<string, unknown> = {}) {
+  return approval(state, {
+    function: undefined,
+    tool: "coder_workspace_publish",
+    mcp: {
+      server: { ref: "substrate.reamde.dev/llm/mcpserver/worker-1" },
+      sandbox: true,
+      tool: "workspace_publish",
+    },
+    arguments: {
+      task: "task123",
+      revision: 3,
+      title: "Add widget safety check",
+      body: "**Checked** locally",
+      githubAccount: `ada-github (${ACCOUNT_DIGEST})`,
+      review: [
+        "Repository acme/widgets",
+        "Base main at 0123456789abcdef0123456789abcdef01234567",
+        "Branch substrate/task123",
+        "Revision 3",
+        "Verified true",
+        "Check output SHA-256 " + "c".repeat(64),
+        "",
+        'File "src/app.ts" (100644 to 100644)',
+        "@@ -1,1 +1,2 @@",
+        '  "const x = 1"',
+        '+ "const unsafe = \\"<script>alert(1)</script>\\""',
+      ].join("\n"),
+    },
+    ...extra,
+  })
+}
+
+it("names a proposed pull request beside its decision, and keeps what pins the draft under the details", async () => {
+  serve(publication("pending"))
   renderCard()
   expect(
     await screen.findByText("https://github.com/acme/widgets.git")
   ).toBeTruthy()
-  expect(screen.getByText("src/app.ts")).toBeTruthy()
   expect(screen.getByText("Add widget safety check")).toBeTruthy()
-  expect(screen.getByText("Checked").tagName).toBe("STRONG")
+  expect(screen.getByText("ada-github")).toBeTruthy()
   expect(screen.getByRole("button", { name: "Open pull request" })).toBeTruthy()
-  const injected = screen.getByText(
+  expect(screen.getByRole("button", { name: "Decline" })).toBeTruthy()
+  // The change itself is a press away, never between the reader and the
+  // decision.
+  expect(screen.queryByText("src/app.ts")).toBeNull()
+  const details = screen.getByText("Developer details").closest("details")!
+  expect(details.open).toBe(false)
+  expect(details.textContent).toContain("task123")
+  expect(details.textContent).toContain(ACCOUNT_DIGEST)
+
+  fireEvent.click(screen.getByRole("button", { name: "Review the change" }))
+  const page = within(await screen.findByRole("dialog"))
+  expect(page.getByText("src/app.ts")).toBeTruthy()
+  expect(page.getByText("Checked").tagName).toBe("STRONG")
+  const injected = page.getByText(
     (_, el) =>
       el?.tagName === "TD" &&
       el.textContent?.trim() === 'const unsafe = "<script>alert(1)</script>"'
   )
   expect(injected.querySelector("script")).toBeNull()
+})
+
+it.each([
+  ["Open pull request", "approved"],
+  ["Decline", "denied"],
+])(
+  "%s on the review page sends the state alone and closes the page",
+  async (name, state) => {
+    const back = vi.spyOn(window.history, "back").mockImplementation(() => {})
+    serve(publication("pending"))
+    renderCard()
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Review the change" })
+    )
+    const page = within(await screen.findByRole("dialog"))
+    fireEvent.click(page.getByRole("button", { name }))
+    await waitFor(() => expect(back).toHaveBeenCalledTimes(1))
+    expect(patches()).toEqual([{ properties: { state }, ifVersion: 4 }])
+  }
+)
+
+it("keeps the review page open, and says why, when the decision is refused", async () => {
+  const back = vi.spyOn(window.history, "back").mockImplementation(() => {})
+  serve(publication("pending"))
+  const answer = fetchMock.getMockImplementation()!
+  fetchMock.mockImplementation(async (input, init) =>
+    init?.method === "PATCH"
+      ? Response.json(
+          { error: { code: "conflict", message: "it changed meanwhile" } },
+          { status: 409 }
+        )
+      : answer(input, init)
+  )
+  renderCard()
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Review the change" })
+  )
+  const page = within(await screen.findByRole("dialog"))
+  fireEvent.click(page.getByRole("button", { name: "Open pull request" }))
+  expect((await page.findByRole("alert")).textContent).toContain(
+    "it changed meanwhile"
+  )
+  expect(page.getByRole("button", { name: "Open pull request" })).toBeTruthy()
+  expect(back).not.toHaveBeenCalled()
+})
+
+it("still shows the change once it was decided, with nothing left to decide", async () => {
+  serve(publication("done"))
+  renderCard()
+  fireEvent.click(await screen.findByRole("button", { name: "See the change" }))
+  const page = within(await screen.findByRole("dialog"))
+  expect(page.getByText("src/app.ts")).toBeTruthy()
+  expect(page.queryByRole("button", { name: "Open pull request" })).toBeNull()
+  expect(page.queryByRole("button", { name: "Decline" })).toBeNull()
+})
+
+/** A chat with the call's row in its transcript and the card after it. */
+function renderChat() {
+  renderCard(
+    <ApprovalsBelowContext.Provider value={new Set(["a1"])}>
+      <div data-testid="row">
+        <ApprovalCard id="a1" />
+      </div>
+      <OpenApprovals ids={["a1"]} />
+    </ApprovalsBelowContext.Provider>
+  )
+}
+
+it.each([
+  ["pending", "Waiting for your approval"],
+  ["approved", "Approved, starting"],
+  ["running", "Approved, running"],
+])("shows a %s call after the transcript alone", async (state, heading) => {
+  serve(approval(state))
+  renderChat()
+  await screen.findByText(heading)
+  const below = screen.getByRole("region", { name: "Approvals" })
+  expect(within(below).getByText(heading)).toBeTruthy()
+  expect(screen.getByTestId("row").textContent).toBe("")
+})
+
+it.each([
+  ["done", "Approved and done"],
+  ["failed", "Approved, but it didn’t work"],
+  ["denied", "Declined"],
+])("shows a %s call at its row alone", async (state, heading) => {
+  serve(approval(state))
+  renderChat()
+  expect(await screen.findByText(heading)).toBeTruthy()
+  expect(within(screen.getByTestId("row")).getByText(heading)).toBeTruthy()
+  expect(screen.getByRole("region", { name: "Approvals" }).textContent).toBe("")
+})
+
+it("shows an open call at its row where nothing shows it below", async () => {
+  serve(approval("pending"))
+  renderCard()
+  expect(await screen.findByRole("button", { name: "Approve" })).toBeTruthy()
 })
 
 it("shows a PR link on decided sandbox workspace_publish and Background pill on background exec", async () => {
