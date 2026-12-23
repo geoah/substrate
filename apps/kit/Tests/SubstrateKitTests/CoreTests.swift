@@ -128,6 +128,32 @@ import Testing
     }
 }
 
+/// One record as the API serves it, and as a device keeps it.
+@Suite(.timeLimit(.minutes(10))) struct ServedRecords {
+    @Test func aRecordKeepsItsLabels() throws {
+        let served = #"""
+            {"id":"t9","kind":"samples.substrate.reamde.dev/tasks/task","properties":{"name":"Buy milk"},
+             "labels":{"owner/starred":true,"owner/shelf":"dairy","owner/row":4},"version":4}
+            """#
+        let record = try JSONDecoder().decode(Record.self, from: Data(served.utf8))
+        #expect(record.labels == ["owner/starred": true, "owner/shelf": "dairy", "owner/row": 4])
+        #expect(try JSONDecoder().decode(Record.self, from: JSONEncoder().encode(record)) == record)
+        #expect(
+            record
+                == Record(
+                    id: "t9", kind: "samples.substrate.reamde.dev/tasks/task", properties: ["name": "Buy milk"], version: 4,
+                    labels: ["owner/starred": true, "owner/shelf": "dairy", "owner/row": 4]))
+    }
+
+    /// One a device kept before it kept labels has none, and one whose
+    /// labels are no map is still the record.
+    @Test(arguments: [#"{"id":"t9","version":4}"#, #"{"id":"t9","version":4,"labels":null}"#, #"{"id":"t9","version":4,"labels":["x"]}"#])
+    func aRecordWithoutLabelsIsStillRead(kept: String) throws {
+        let record = try JSONDecoder().decode(Record.self, from: Data(kept.utf8))
+        #expect(record.id == "t9" && record.version == 4 && record.labels == nil)
+    }
+}
+
 /// One RFC 3339 reader and writer for the server's stamps and every
 /// datetime property.
 @Suite(.timeLimit(.minutes(10))) struct Timestamps {
