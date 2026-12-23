@@ -1173,6 +1173,9 @@ mise run android:build       # every Android module, the Tasks app's :tasks amon
 
 ## Mneme
 
+Deprecated: Mneme goes on outside this repository, from a copy of this code.
+Nothing more is added or released here ([today/README.md](today/README.md)).
+
 A sixth app, built on the kit, in `today/`: `SubstrateToday` (bundle id
 `dev.reamde.substrate.today`) on iPhone, iPad and Mac from one target, with
 its home-screen widgets on iPhone and iPad
