@@ -31,6 +31,7 @@ struct SettingsView: View {
                         SettingsSectionView(section, send: send)
                         if section.id == .app("notifications") {
                             voice(settings)
+                            if let live = settings.liveVoice { liveVoice(live) }
                             SpeechSettingsSections(store: SpeechSettingsStore(), keys: .app(), substrate: host.speech.substrate)
                         }
                     }
@@ -184,6 +185,49 @@ struct SettingsView: View {
             Text(
                 "Dictate puts what you say in the message, to change before you send it. Talk and Send sends it when you tap Send or let go. "
                     + "On this device, a language is downloaded the first time you use it.")
+        }
+    }
+
+    /// The default assistant's live voice, saved for the repository: the
+    /// options and what each says are the presenter's.
+    private func liveVoice(_ section: LiveVoiceSection) -> some View {
+        Section {
+            LabeledContent(section.agent.label, value: section.agent.value)
+            Picker(
+                section.modelLabel,
+                selection: Binding(
+                    get: { section.modelChoice },
+                    set: { host.send(.settings(.choose(row: .app("liveVoiceModel"), option: $0))) })
+            ) {
+                ForEach(section.models) { group in
+                    Section(group.title) {
+                        ForEach(group.options) { Text($0.label).tag($0.id) }
+                    }
+                }
+            }
+            .disabled(!section.enabled)
+            Picker(
+                section.voiceLabel,
+                selection: Binding(
+                    get: { section.voiceChoice },
+                    set: { host.send(.settings(.choose(row: .app("liveVoiceVoice"), option: $0))) })
+            ) {
+                ForEach(section.voices) { Text($0.label).tag($0.id) }
+            }
+            .disabled(!section.enabled)
+            if let status = section.status {
+                Text(status).ink(.quiet, on: .form)
+            }
+            if let problem = section.problem {
+                FailureView(failure: problem) { if $0 == .readLiveVoice { host.send(.readLiveVoice) } }
+            }
+            if let problem = section.saveProblem {
+                Text(problem).font(ChatType.caption).ink(.tone(.critical), on: .form)
+            }
+        } header: {
+            Text(section.title)
+        } footer: {
+            Text(section.footer)
         }
     }
 

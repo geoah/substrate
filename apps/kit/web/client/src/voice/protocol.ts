@@ -32,6 +32,7 @@ export interface VoiceProviderCapability {
   defaultModel?: string
   defaultVoice?: string
   models?: string[]
+  voices?: string[]
   source: string
   ready: boolean
   problem?: string

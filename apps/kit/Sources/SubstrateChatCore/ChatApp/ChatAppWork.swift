@@ -566,6 +566,32 @@ extension ChatApp {
                 }
             }
 
+        case .readLiveVoice:
+            return .once {
+                guard let client = await source.current() else { return nil }
+                do {
+                    async let capabilities = client.voiceCapabilities()
+                    async let overrides = client.listAll(ListQuery(kinds: [Kinds.agentOverride], first: 200))
+                    return Event(.liveVoice(.read(try await capabilities, overrides: try await overrides.records)))
+                } catch {
+                    return Task.isCancelled ? nil : Event(.liveVoice(.readFailed(failed(.liveVoice, error, client))))
+                }
+            }
+        case let .writeLiveVoice(agent, properties, over):
+            return .once {
+                guard let client = await source.current() else { return nil }
+                do {
+                    if let over {
+                        return Event(.liveVoice(.written(try await client.patch(over.kind, over.id, properties: properties, ifVersion: over.version))))
+                    }
+                    var created = properties.filter { $0.value != .null }
+                    created["agent"] = .object(["ref": .string("\(Kinds.agent)/\(agent)")])
+                    return Event(.liveVoice(.written(try await client.create(Kinds.agentOverride, properties: created))))
+                } catch {
+                    return Event(.liveVoice(.writeFailed(failed(.liveVoiceChange, error, client))))
+                }
+            }
+
         case let .notify(request):
             return Self.device(notifications) { await $0.schedule(request) }
         case let .notifyCard(request, categories):

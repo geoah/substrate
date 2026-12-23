@@ -184,6 +184,7 @@ enum ChatAppStep: Codable, Equatable, Sendable {
     case clearAsked
     case forget(Bool)
     case guidance(GuidanceStep)
+    case liveVoice(LiveVoiceStep)
 
     // A conversation's report
     case conversation(ChildKey, Report)
@@ -198,6 +199,20 @@ enum ChatAppStep: Codable, Equatable, Sendable {
         case written(Record)
         case deleted(RecordReference)
         case writeFailed(RecordReference, Failure, before: Record)
+    }
+
+    /// Settings → Voice's live voice choice: read, and written to the
+    /// owner's override of the default agent.
+    enum LiveVoiceStep: Codable, Equatable, Sendable {
+        case asked
+        case read(LiveVoiceCapabilitiesResponse, overrides: [Record])
+        case readFailed(Failure)
+        /// A model, as `<provider>/<model>`, or a voice, empty for the
+        /// provider's default, was chosen.
+        case modelChosen(String)
+        case voiceChosen(String)
+        case written(Record)
+        case writeFailed(Failure)
     }
 
     /// What the device held for a repository when it was opened.

@@ -506,7 +506,9 @@ extension ChatApp {
             next.asks.append(.readPermission)
             if let disk = next.disk { next.asks.append(.readUsage(disk)) }
             guidance(&next, .asked)
+            liveVoice(&next, .asked)
         case let .guidance(step): guidance(&next, step)
+        case let .liveVoice(step): liveVoice(&next, step)
         case .clearAsked:
             guard let disk = next.disk else { break }
             for thread in Array(next.transcripts.keys) where !next.owned(thread) {
@@ -1417,6 +1419,8 @@ extension ChatApp {
             // A tap always does something: it is the microphone's one way in.
             if let action = MicAction(rawValue: option), action != .off { state.preferences.micTap = action }
         case let ("micHold", _, option?): state.preferences.micHold = MicAction(rawValue: option) ?? state.preferences.micHold
+        case let ("liveVoiceModel", _, option?): liveVoice(&state, .modelChosen(option))
+        case let ("liveVoiceVoice", _, option?): liveVoice(&state, .voiceChosen(option))
         case let (row, on?, _) where row.hasPrefix("agent:"):
             state.preferences.setOffered(String(row.dropFirst("agent:".count)), on, defaults: defaults)
         default:

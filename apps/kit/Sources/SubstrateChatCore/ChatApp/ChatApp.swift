@@ -88,6 +88,8 @@ public struct ChatApp: LinkedApp {
         case readSettings
         /// The memories or the instructions shown: read again.
         case readGuidance
+        /// Settings → Voice's live voice choice: read again.
+        case readLiveVoice
         case changeGuidance(RecordReference, GuidanceChange)
         case clearSavedChats
         /// Whether the sign-out that follows forgets the saved chats.
@@ -227,6 +229,7 @@ public struct ChatApp: LinkedApp {
             }
         case .readSettings: return [Event(.settingsOpened)]
         case .readGuidance: return [Event(.guidance(.asked))]
+        case .readLiveVoice: return [Event(.liveVoice(.asked))]
         case let .changeGuidance(reference, change):
             // The text is required: an empty one is not sent.
             if case let .text(text) = change {
@@ -312,6 +315,7 @@ public struct ChatApp: LinkedApp {
         case let .pageFailed(_, _, failure, _), let .searchFailed(_, _, failure, _): failure.report
         case let .feedApplied(feed): feed.failure?.report
         case let .guidance(.readFailed(failure)), let .guidance(.writeFailed(_, failure, _)): failure.report
+        case let .liveVoice(.readFailed(failure)), let .liveVoice(.writeFailed(failure)): failure.report
         default: nil
         }
     }
@@ -437,6 +441,8 @@ public struct ChatApp: LinkedApp {
         case let .readOwn(thread, _): "own:\(thread)"
         case .readGuidance: "guidance"
         case let .writeGuidance(reference, _, _), let .deleteGuidance(reference, _): "guidance:\(reference.path)"
+        case .readLiveVoice: "liveVoice"
+        case .writeLiveVoice: "liveVoiceWrite"
         case .followRuns: "runs"
         case .followResponses: "responses"
         case .backgroundRefresh: "background"

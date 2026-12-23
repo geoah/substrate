@@ -24,13 +24,45 @@ const (
 	defaultGeminiLiveAudioModel = live.DefaultGeminiModel
 	defaultSonioxOmnioModel     = live.DefaultSonioxOmnioModel
 	defaultSonioxOmnioVoice     = live.DefaultSonioxOmnioVoice
+	defaultOpenAILiveModel      = live.DefaultOpenAILiveModel
+	defaultOpenAILiveVoice      = live.DefaultOpenAILiveVoice
 	defaultLiveInputSampleRate  = 16000
 	defaultLiveOutputSampleRate = 24000
 	voiceEventChannelBuffer     = 128
 	voiceHistoryReplayRunes     = 32000
 	voiceFallbackCentsPerMinute = 5.0
 	sonioxCentsPerMinute        = 4.0
+	// OpenAI bills a Live session by the second, the same rate for every
+	// gpt-live model with audio alone.
+	openAILiveCentsPerMinute = 5.0
 )
+
+// liveWireActive is whether this build speaks wire.
+func liveWireActive(wire string) bool {
+	switch wire {
+	case substrate.VoiceWireGeminiLive, substrate.VoiceWireSonioxOmnio, substrate.VoiceWireOpenAILive:
+		return true
+	}
+	return false
+}
+
+// liveVoicesForWire are the voices a wire is known to take, default first.
+func liveVoicesForWire(wire string) []string {
+	if wire == substrate.VoiceWireOpenAILive {
+		return slices.Clone(live.OpenAILiveVoices)
+	}
+	return nil
+}
+
+func defaultModelForWire(wire string) string {
+	switch wire {
+	case substrate.VoiceWireSonioxOmnio:
+		return defaultSonioxOmnioModel
+	case substrate.VoiceWireOpenAILive:
+		return defaultOpenAILiveModel
+	}
+	return defaultGeminiLiveAudioModel
+}
 
 type resolvedVoiceConfig struct {
 	provider      *providerConfig
@@ -60,15 +92,18 @@ func inferLiveWire(provID, explicitLiveWire, textWire string) string {
 	case "soniox":
 		return substrate.VoiceWireSonioxOmnio
 	case "openai":
-		return substrate.VoiceWireOpenAIRealtime
+		return substrate.VoiceWireOpenAILive
 	default:
 		return strings.TrimSpace(textWire)
 	}
 }
 
 func defaultVoiceForWire(wire string) string {
-	if wire == substrate.VoiceWireSonioxOmnio {
+	switch wire {
+	case substrate.VoiceWireSonioxOmnio:
 		return defaultSonioxOmnioVoice
+	case substrate.VoiceWireOpenAILive:
+		return defaultOpenAILiveVoice
 	}
 	return vocabulary.DefaultAgentVoiceName
 }
@@ -180,11 +215,20 @@ func (ds *dataset) resolveVoiceConfigWithOverrides(ctx context.Context, ag *voca
 		if out.voice == "" || (strings.TrimSpace(ov.voice) == "" && strings.TrimSpace(reqVoice) == "" && out.voice == vocabulary.DefaultAgentVoiceName) {
 			out.voice = defaultSonioxOmnioVoice
 		}
+	case substrate.VoiceWireOpenAILive:
+		if out.model == "" {
+			out.model = defaultOpenAILiveModel
+		}
+		// A voice the declaration left to Gemini's default is no OpenAI voice.
+		if out.voice == "" || (strings.TrimSpace(ov.voice) == "" && strings.TrimSpace(reqVoice) == "" && out.voice == vocabulary.DefaultAgentVoiceName) {
+			out.voice = defaultOpenAILiveVoice
+		}
+		out.voice = strings.ToLower(out.voice)
 	}
 
 	switch {
-	case wire != substrate.VoiceWireGeminiLive && wire != substrate.VoiceWireSonioxOmnio:
-		out.problem = fmt.Sprintf("live wire %q is not active in this build (geminilive and sonioxomnio supported)", wire)
+	case !liveWireActive(wire):
+		out.problem = fmt.Sprintf("live wire %q is not active in this build (geminilive, sonioxomnio and openailive supported)", wire)
 	case pc.operator != nil:
 		m, allowed := pc.operator.Model(out.model)
 		// The seeded agent upgrades at boot. An operator who only offers
@@ -288,14 +332,11 @@ func (ds *dataset) voiceProviderCapabilities(ctx context.Context) ([]substrate.V
 		if pc != nil {
 			wire = inferLiveWire(row.ID, pc.liveWire, string(pc.wire))
 		}
-		if wire != substrate.VoiceWireGeminiLive && wire != substrate.VoiceWireSonioxOmnio {
+		if !liveWireActive(wire) {
 			continue
 		}
 
-		defaultModel := defaultGeminiLiveAudioModel
-		if wire == substrate.VoiceWireSonioxOmnio {
-			defaultModel = defaultSonioxOmnioModel
-		}
+		defaultModel := defaultModelForWire(wire)
 		defaultVoice := defaultVoiceForWire(wire)
 
 		capItem := substrate.VoiceProviderCapability{
@@ -304,6 +345,7 @@ func (ds *dataset) voiceProviderCapabilities(ctx context.Context) ([]substrate.V
 			Wire:         wire,
 			DefaultModel: defaultModel,
 			DefaultVoice: defaultVoice,
+			Voices:       liveVoicesForWire(wire),
 			Source:       "owner",
 		}
 
@@ -424,7 +466,7 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 		return nil, err
 	}
 
-	prompt, err := ds.buildVoiceSystemPrompt(writeCtx, ag, threadID, loc)
+	prompt, err := ds.buildVoiceSystemPrompt(writeCtx, ag, threadID, loc, vcfg)
 	if err != nil {
 		settleReservation(0)
 		return nil, err
@@ -1009,6 +1051,9 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 		if ev.Usage != nil {
 			u := ev.Usage
 			cost := liveCostUSD(vs.vcfg.provider.pricing[vs.vcfg.model], u)
+			if perMinute, ok := liveCentsPerMinute(vs.vcfg.wire); ok && u.Seconds > 0 {
+				cost += float64(u.Seconds) / 60 * perMinute / 100
+			}
 			tokens := max(u.TotalTokens, u.InputTokens+u.OutputTokens, u.InputAudioTokens+u.OutputAudioTokens, 0)
 			vs.turnStateMu.Lock()
 			vs.totalTokens += int64(tokens)
@@ -1612,7 +1657,7 @@ func (ds *dataset) loadVoiceHistory(ctx context.Context, threadID string) ([]liv
 	return turns, nil
 }
 
-func (ds *dataset) buildVoiceSystemPrompt(ctx context.Context, ag *vocabulary.Agent, threadID string, loc *time.Location) (string, error) {
+func (ds *dataset) buildVoiceSystemPrompt(ctx context.Context, ag *vocabulary.Agent, threadID string, loc *time.Location, vcfg resolvedVoiceConfig) (string, error) {
 	// Use the same scoped snapshot and prompt composition as a typed turn.
 	row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: threadID})
 	if err != nil {
@@ -1637,13 +1682,31 @@ func (ds *dataset) buildVoiceSystemPrompt(ctx context.Context, ag *vocabulary.Ag
 	if err != nil {
 		return "", err
 	}
+	dualBrain := cmp.Or(vcfg.mode, vocabulary.AgentVoiceModeDualBrain) == vocabulary.AgentVoiceModeDualBrain
+	if vcfg.wire == substrate.VoiceWireOpenAILive {
+		return composeSystem(l.system(), plans, renderTurnContext(ds.svc.now(), loc, nil).text, openAILiveVoicePrompt(dualBrain)), nil
+	}
 	voice := `You are speaking live with your owner. Keep your usual personality and follow the same owner instructions. Answer everyday conversation directly and briefly. Never read record paths, raw tool results or markdown aloud.
 When the owner asks to stop listening or clearly signs off (for example, a standalone “okay, thank you” after an answer), say a brief goodbye and call end_session in the same turn. Do not ask a follow-up. Keep listening if thanks are part of another request, a quotation, or an acknowledgement while work is pending.
 Before starting a search or handing off work, say one short, concrete sentence about what you are checking, for example “Let me check your earlier recipes.” Start the call in the same turn. Announce the task once, not each step. Skip preambles for greetings and immediate answers. Keep listening while work runs. Acknowledge a change of subject without repeating the previous request. When the result arrives, give the answer or explain what failed. Never claim success before the result. Approval requires explicit owner confirmation of the specific action.`
-	if cmp.Or(ag.Voice.Mode, vocabulary.AgentVoiceModeDualBrain) == vocabulary.AgentVoiceModeDualBrain {
+	if dualBrain {
 		voice += "\nUse query or neighborhood for a single small lookup. Hand off multi-step searches, earlier conversations, uncertain lookups, writes, proposals, external services and longer work to ask_moss immediately. The full Moss agent can use your other tools on this thread. After one inconclusive lookup, delegate instead of chaining searches. Send the complete request once and do not repeat the handoff while it runs."
 	}
 	return composeSystem(l.system(), plans, renderTurnContext(ds.svc.now(), loc, nil).text, voice), nil
+}
+
+// openAILiveVoicePrompt is the live voice guidance for a model that calls no
+// functions: it delegates, and the result comes back as context to speak.
+func openAILiveVoicePrompt(dualBrain bool) string {
+	voice := `You are speaking live with your owner. Keep your usual personality and follow the same owner instructions. Answer everyday conversation directly and briefly. Never read record paths, raw results or markdown aloud.
+When the owner signs off, say a brief goodbye. Do not ask a follow-up.
+Approval requires explicit owner confirmation of the specific action.`
+	if dualBrain {
+		voice += "\nYou cannot look anything up or act yourself. Delegate anything that needs the owner's data, earlier conversations, a lookup, a write, a proposal, an outside service or careful thought: the full Moss agent takes it on this same chat thread. Before delegating, say one short, concrete sentence about what you are checking. Delegate once per request and keep listening while it runs. When the result arrives, give the answer or explain what failed. Never claim success before the result."
+	} else {
+		voice += "\nNo deeper help is available in this session: answer from the conversation, and say plainly when something needs the chat instead."
+	}
+	return voice
 }
 
 func (ds *dataset) resolveVoiceLocation(ctx context.Context, tz string) (*time.Location, string, error) {
@@ -1889,13 +1952,24 @@ func estimateVoiceCeilingCents(wire string, p modelPrice, maxSession time.Durati
 	usd := mins * voiceTokensPerMinute * (p.inAudioPer1M + p.outAudioPer1M) / 1e6
 	cents := usd * 100.0
 	fallback := mins * voiceFallbackCentsPerMinute
-	if wire == substrate.VoiceWireSonioxOmnio {
-		fallback = mins * sonioxCentsPerMinute
+	if perMinute, ok := liveCentsPerMinute(wire); ok {
+		fallback = mins * perMinute
 	}
 	if cents < fallback {
 		return fallback
 	}
 	return cents
+}
+
+// liveCentsPerMinute is the rate of a wire priced by duration, not tokens.
+func liveCentsPerMinute(wire string) (float64, bool) {
+	switch wire {
+	case substrate.VoiceWireSonioxOmnio:
+		return sonioxCentsPerMinute, true
+	case substrate.VoiceWireOpenAILive:
+		return openAILiveCentsPerMinute, true
+	}
+	return 0, false
 }
 
 func summarizeShort(s string, maxRunes int) string {

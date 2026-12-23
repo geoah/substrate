@@ -1,3 +1,4 @@
+import SubstrateAPI
 import SubstrateCore
 import SubstrateLocal
 import SubstrateScreens
@@ -80,7 +81,75 @@ extension ChatApp {
         }
         return ChatSettingsPresentation(
             assistants: assistants, guidance: guidance(state), sections: sections, notificationsDenied: denied,
-            voiceLocale: prefs.voiceLocale, micTap: prefs.micTap, micHold: prefs.micHold)
+            voiceLocale: prefs.voiceLocale, micTap: prefs.micTap, micHold: prefs.micHold, liveVoice: liveVoice(state))
+    }
+
+    /// The default assistant's live voice, or nil where there is none to
+    /// choose: no live voice on the server, no assistant, or one a live
+    /// session does not talk to.
+    func liveVoice(_ state: State) -> LiveVoiceSection? {
+        guard state.session != nil, state.voiceListed, let agent = state.defaultAgent else { return nil }
+        let held = state.liveVoice
+        let footer = "For live conversations with \(agent.name), the default for new chats. Your choice applies on every device signed in here."
+        var section = LiveVoiceSection(
+            title: "Live Voice", agent: LabeledValue("Assistant", agent.name), modelLabel: "Live Model", modelChoice: "", models: [],
+            voiceLabel: "Live Voice", voiceChoice: "", voices: [], enabled: false, status: nil, problem: nil,
+            saveProblem: held.failed.map { FailurePresenter.line($0) }, footer: footer)
+        guard held.read, let shown = state.liveVoiceShown(agent.id) else {
+            if held.read { return nil }
+            // Nothing read yet: the pickers hold one line saying why.
+            let status = held.problem == nil ? "Loading…" : "Not available"
+            section.models = [LiveVoiceModelGroup(id: "", title: "", options: [SettingsOption(id: "", label: status)])]
+            section.voices = [SettingsOption(id: "", label: status)]
+            section.status = held.problem == nil ? "Loading the live voice settings…" : nil
+            section.problem = held.problem.map { problem in
+                var context = FailurePresenter.Context()
+                context.busy = held.reading
+                return FailurePresenter.present(problem, context)
+            }
+            return section
+        }
+        let providers = held.capabilities?.providers ?? []
+        section.models = Self.liveModels(providers, shown: shown)
+        section.modelChoice = "\(shown.provider)/\(shown.model)"
+        section.voices = Self.liveVoices(providers.first { $0.id == shown.provider }, shown: shown)
+        section.voiceChoice = shown.voice
+        section.enabled = held.pending == nil
+        section.status = held.pending == nil ? nil : "Saving…"
+        return section
+    }
+
+    /// The ready providers' models, a group each, and the one shown where
+    /// none of them lists it.
+    static func liveModels(_ providers: [VoiceProviderCapability], shown: LiveVoiceShown) -> [LiveVoiceModelGroup] {
+        func label(_ provider: String) -> String { providers.first { $0.id == provider }?.label ?? provider }
+        var groups = providers.filter(\.ready).map { provider in
+            let models = provider.models.isEmpty ? provider.defaultModel.map { [$0] } ?? [] : provider.models
+            return LiveVoiceModelGroup(
+                id: provider.id, title: provider.label,
+                options: models.map { SettingsOption(id: "\(provider.id)/\($0)", label: "\(provider.label) · \($0)") })
+        }
+        let current = "\(shown.provider)/\(shown.model)"
+        if !groups.contains(where: { $0.options.contains { $0.id == current } }) {
+            let option = SettingsOption(id: current, label: "\(label(shown.provider)) · \(shown.model)")
+            if let at = groups.firstIndex(where: { $0.id == shown.provider }) {
+                groups[at].options.append(option)
+            } else {
+                groups.append(LiveVoiceModelGroup(id: shown.provider, title: label(shown.provider), options: [option]))
+            }
+        }
+        return groups
+    }
+
+    /// The provider's default first, then its voices, and the one shown
+    /// where it does not list it.
+    static func liveVoices(_ provider: VoiceProviderCapability?, shown: LiveVoiceShown) -> [SettingsOption] {
+        let first = SettingsOption(id: "", label: provider?.defaultVoice.map { "Default (\($0))" } ?? "Default")
+        var voices = (provider?.voices ?? []).filter { !$0.isEmpty }.map { SettingsOption(id: $0, label: $0) }
+        if !shown.voice.isEmpty, !voices.contains(where: { $0.id == shown.voice }) {
+            voices.append(SettingsOption(id: shown.voice, label: shown.voice))
+        }
+        return [first] + voices
     }
 
     /// How a reply or a question reaches the person while the app is not

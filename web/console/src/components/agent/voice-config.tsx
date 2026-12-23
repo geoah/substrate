@@ -40,11 +40,26 @@ function wireLabel(wire: string | undefined): string {
       return "Soniox Omnio"
     case "geminilive":
       return "Gemini Live"
+    case "openailive":
+      return "OpenAI Live"
     case "openairealtime":
       return "OpenAI Realtime"
     default:
       return wire || "live"
   }
+}
+
+const SELECT_CLASS =
+  "w-full rounded-md border bg-background px-2.5 py-1.5 text-base sm:text-sm"
+
+/** The provider's list, deduplicated, with the stored value appended when the
+ * list lacks it, so a custom value stays selectable instead of being dropped
+ * on the next save. */
+function listed(values: readonly string[], current: string): string[] {
+  const out = Array.from(new Set(values.filter((v) => v.trim() !== "")))
+  const held = current.trim()
+  if (held && !out.includes(held)) out.push(held)
+  return out
 }
 
 function providerIdFromRecord(record: SubstrateRecord | undefined): string {
@@ -160,14 +175,17 @@ export function AgentVoiceConfig({
               ),
             ],
             [
-              "Model",
+              "Live model",
               activeModel ? (
                 <span className="font-mono text-[13px]">{activeModel}</span>
               ) : (
                 <EmptyValue>Provider default</EmptyValue>
               ),
             ],
-            ["Voice", activeVoice || <EmptyValue>Provider default</EmptyValue>],
+            [
+              "Synthetic voice",
+              activeVoice || <EmptyValue>Provider default</EmptyValue>,
+            ],
             ["Mode", activeMode === "direct" ? "Direct" : "Dual-brain"],
             ...(cap
               ? ([
@@ -239,12 +257,15 @@ function VoiceEditor({
   const [mode, setMode] = useState<VoiceMode>(initialMode)
 
   const selectedProv = providers.find((p) => p.id === provider)
-  const modelSuggestions = Array.from(
-    new Set([
-      ...(selectedProv?.models ?? []),
+  const modelOptions = listed(
+    [
       ...(selectedProv?.defaultModel ? [selectedProv.defaultModel] : []),
-    ])
+      ...(selectedProv?.models ?? []),
+    ],
+    model
   )
+  const providerVoices = selectedProv?.voices ?? []
+  const voiceOptions = listed(providerVoices, voice)
 
   const reread = async () => {
     await Promise.all([
@@ -335,7 +356,7 @@ function VoiceEditor({
         <select
           id="agent-voice-provider"
           aria-label="Live voice provider"
-          className="w-full rounded-md border bg-background px-2.5 py-1.5 text-base sm:text-sm"
+          className={SELECT_CLASS}
           value={provider}
           disabled={busy}
           onChange={(e) => onProviderChange(e.target.value)}
@@ -358,34 +379,61 @@ function VoiceEditor({
 
       <Field>
         <FieldLabel htmlFor="agent-voice-model">Live model</FieldLabel>
-        <Input
+        <select
           id="agent-voice-model"
-          list="agent-voice-models"
+          aria-label="Live model"
+          className={`${SELECT_CLASS} font-mono`}
           value={model}
-          placeholder={selectedProv?.defaultModel || "omnio-v1"}
-          className="font-mono"
           disabled={busy}
           onChange={(e) => setModel(e.target.value)}
-        />
-        <datalist id="agent-voice-models">
-          {modelSuggestions.map((m) => (
-            <option key={m} value={m} />
+        >
+          {!model.trim() && <option value="">Provider default</option>}
+          {modelOptions.map((m) => (
+            <option key={m} value={m}>
+              {m === selectedProv?.defaultModel ? `${m} (default)` : m}
+            </option>
           ))}
-        </datalist>
+        </select>
+        <FieldDescription>
+          The models this provider offers for live speech.
+        </FieldDescription>
       </Field>
 
       <Field>
         <FieldLabel htmlFor="agent-voice-name">Synthetic voice</FieldLabel>
-        <Input
-          id="agent-voice-name"
-          value={voice}
-          placeholder={selectedProv?.defaultVoice || "Emma"}
-          disabled={busy}
-          onChange={(e) => setVoice(e.target.value)}
-        />
+        {providerVoices.length > 0 ? (
+          <select
+            id="agent-voice-name"
+            aria-label="Synthetic voice"
+            className={SELECT_CLASS}
+            value={voice}
+            disabled={busy}
+            onChange={(e) => setVoice(e.target.value)}
+          >
+            <option value="">
+              {selectedProv?.defaultVoice
+                ? `Provider default (${selectedProv.defaultVoice})`
+                : "Provider default"}
+            </option>
+            {voiceOptions.map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <Input
+            id="agent-voice-name"
+            value={voice}
+            placeholder={selectedProv?.defaultVoice || "Provider default"}
+            disabled={busy}
+            onChange={(e) => setVoice(e.target.value)}
+          />
+        )}
         <FieldDescription>
-          Leave blank to use the provider’s default voice (for example Emma or
-          Marcus on Soniox Omnio, Aoede on Gemini Live).
+          {providerVoices.length > 0
+            ? "The voices this provider lists. Provider default leaves the choice to the provider."
+            : "This provider lists no voices: type a name it accepts, or leave blank for its default."}
         </FieldDescription>
       </Field>
 

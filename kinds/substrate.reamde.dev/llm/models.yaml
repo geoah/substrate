@@ -192,3 +192,29 @@ data:
       inputAudioPer1M: "3"
       outputAudioPer1M: "12"
     contextWindow: 131072
+---
+# GPT-Live is billed by the second, not by the token, so the record carries
+# no token pricing; the engine prices its sessions by duration.
+kind: substrate.reamde.dev/llm/model
+metadata:
+  id: openai:gpt-live-1.2
+data:
+  properties:
+    provider:
+      ref: substrate.reamde.dev/llm/provider/openai
+    model: gpt-live-1.2
+    label: GPT-Live 1.2
+    live: true
+    contextWindow: 128000
+---
+kind: substrate.reamde.dev/llm/model
+metadata:
+  id: openai:gpt-live-1.1
+data:
+  properties:
+    provider:
+      ref: substrate.reamde.dev/llm/provider/openai
+    model: gpt-live-1.1
+    label: GPT-Live 1.1
+    live: true
+    contextWindow: 128000

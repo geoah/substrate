@@ -248,6 +248,7 @@ struct FailureActions {
         case let .newChat(agent): host.send(.newChat(agent: agent, listen: false, scene: scene))
         case let .retryCard(reference): host.send(.retryCard(reference))
         case .readGuidance: host.send(.readGuidance)
+        case .readLiveVoice: host.send(.readLiveVoice)
         }
     }
 }

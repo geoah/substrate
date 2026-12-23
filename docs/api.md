@@ -1293,7 +1293,7 @@ them:
 | `publishing` | `experimental` | Publishing one of the repository's own packages under an authority it proved: `POST /api/v1/packages/publish`, `POST /api/v1/packages/release` (a package's next release, not a record's `…/release`, which is the marks'), `GET /api/v1/packages/releases`, and the document and closures another server installs from under `/published/` ([publishing](publishing.md)). |
 | `neighborhood` | `experimental` | `POST /api/v1/neighborhood`: 1- or 2-hop temporally filtered subgraph traversal over record references. |
 | `mcpClients` | `experimental` | Remote MCP client presets, tool discovery refresh, and OAuth start: `GET /api/v1/mcp/presets`, `POST /api/v1/mcp/servers/{id}/refresh`, and `POST /api/v1/mcp/servers/{id}/oauth/start`. Revision 2 uses the same [pairing and confirmation](bundles.md#the-oauth-facility) as provider accounts. |
-| `voice` | `experimental` | `GET /api/v1/voice`, `POST /api/v1/voice/tickets`, `GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice` and `GET /api/v1/voice/control`: live bidirectional audio sessions and proactive control events. Revision 2 adds [session speech preferences and per-call progress](#live-conversation-events). |
+| `voice` | `experimental` | `GET /api/v1/voice`, `POST /api/v1/voice/tickets`, `GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice` and `GET /api/v1/voice/control`: live bidirectional audio sessions and proactive control events. Revision 2 adds [session speech preferences and per-call progress](#live-conversation-events). Revision 4 lists each live provider's `voices` and adds the `openailive` wire (OpenAI's GPT-Live models). |
 
 Every entry lists the `rest` surface except `mcp`, which lists `mcp` alone.
 
@@ -2636,6 +2636,17 @@ discard audio from that epoch. Apply the new epoch in `turn.interrupted`.
 Revision 2 ignores a delayed stop for an old epoch. A stop without an
 epoch still applies to the current reply. Stopping audio does not cancel
 a tool or reverse an action.
+
+`GET /api/v1/voice` lists each live provider with its `wire`, its
+`models` and, where the wire publishes them, its `voices`, default first.
+A row named `openai` speaks `openailive`, OpenAI's GPT-Live sessions
+(`gpt-live-1.2` by default, voice `marin`). That model calls no tools: in
+dual-brain mode it delegates, the engine hands what the owner said since
+the last delegation to the full agent, and the agent's answer is spoken
+back. It has no `end_session`, so a session ends from the client or at
+its idle timeout. It reports no turn boundaries, so a reply's turn ends
+after a short pause in its speech, and the session is priced by the
+second it reports.
 
 ### Work in progress
 

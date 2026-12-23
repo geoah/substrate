@@ -889,6 +889,9 @@ struct SeededRun {
         case .readGuidance:
             steps.append("presses Try Again on the memories")
             await rig.harness.send(.readGuidance)
+        case .readLiveVoice:
+            steps.append("presses Try Again on the live voice settings")
+            await rig.harness.send(.readLiveVoice)
         case .rename, .addKey, .open:
             steps.append("presses a button that leaves the chat")
         }
