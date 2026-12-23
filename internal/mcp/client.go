@@ -822,10 +822,13 @@ func idMatches(got any, want int64) bool {
 // --- Legacy SSE transport ----------------------------------------------------
 
 type sseSession struct {
-	client   *Client
-	postURL  string
+	client  *Client
+	postURL string
+	// The reader closes messages when the stream ends, so an answer that came
+	// just before the end is still taken first. ended says why it ended and is
+	// set before the close.
 	messages chan jsonRPCResp
-	errs     chan error
+	ended    error
 	cancel   context.CancelFunc
 }
 
@@ -859,7 +862,6 @@ func (c *Client) openSSE(ctx context.Context) (*sseSession, error) {
 	sess := &sseSession{
 		client:   c,
 		messages: make(chan jsonRPCResp, 16),
-		errs:     make(chan error, 1),
 		cancel:   cancel,
 	}
 	go func() {
@@ -908,19 +910,22 @@ func (c *Client) openSSE(ctx context.Context) (*sseSession, error) {
 			}
 		}
 		emit()
-		if err := scanner.Err(); err != nil && streamCtx.Err() == nil {
-			sess.errs <- err
-		} else {
-			sess.errs <- io.EOF
+		sess.ended = io.EOF
+		if err := scanner.Err(); err != nil {
+			sess.ended = err
 		}
+		close(endpointCh)
+		close(sess.messages)
 	}()
 
 	var rawEndpoint string
 	select {
-	case rawEndpoint = <-endpointCh:
-	case err := <-sess.errs:
-		cancel()
-		return nil, fmt.Errorf("mcp client: sse stream closed before endpoint event: %w", err)
+	case endpoint, open := <-endpointCh:
+		if !open {
+			cancel()
+			return nil, fmt.Errorf("mcp client: sse stream closed before endpoint event: %w", sess.ended)
+		}
+		rawEndpoint = endpoint
 	case <-streamCtx.Done():
 		cancel()
 		return nil, streamCtx.Err()
@@ -977,15 +982,16 @@ func (s *sseSession) call(ctx context.Context, method string, params any) (json.
 	}
 	for {
 		select {
-		case msg := <-s.messages:
+		case msg, open := <-s.messages:
+			if !open {
+				return nil, fmt.Errorf("mcp client: %s: sse closed: %w", method, s.ended)
+			}
 			if idMatches(msg.ID, id) {
 				if msg.Error != nil {
 					return nil, fmt.Errorf("mcp client: %s: RPC error %d: %s", method, msg.Error.Code, msg.Error.Message)
 				}
 				return msg.Result, nil
 			}
-		case err := <-s.errs:
-			return nil, fmt.Errorf("mcp client: %s: sse closed: %w", method, err)
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
