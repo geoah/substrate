@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -221,4 +222,107 @@ func TestScheduledActionsLifecycleDBFlow(t *testing.T) {
 	if closedAct.States["state"] != schedStateSkipped || propString(closedAct, "lastOutcome") != "subjectClosed" {
 		t.Fatalf("expected skipped state for closed subject, got states=%v props=%v", closedAct.States, closedAct.Props)
 	}
+}
+
+// The owner's hands on a schedule, the ones the Console's page offers: hold
+// it, let it go on, and end it, also while a run of it is under way.
+func TestAnOwnerPausesResumesAndStopsASchedule(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds, fake := followupRepository(t)
+	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{followupAgent("writer", map[string]any{
+		"permissions": map[string]any{"writes": []any{followupTaskKind}},
+	})}); err != nil {
+		t.Fatalf("add the agent that writes: %v", err)
+	}
+	task, patch := followupTask(t, ds)
+	storeSchedule(t, ds, "daily", "writer", []any{followupTaskKind}, patch)
+	storeSchedule(t, ds, "asks", "narrow", nil, map[string]any{"followup": map[string]any{"agent": followupPkg + "/reader", "prompt": "hi"}})
+	change := func(id string, props map[string]any) error {
+		version := scheduleRow(t, ds, id).Version
+		_, err := ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindCoreScheduledAction, id,
+			substrate.PatchInput{IfVersion: &version, Properties: props})
+		return err
+	}
+	must := func(id string, props map[string]any) {
+		t.Helper()
+		if err := change(id, props); err != nil {
+			t.Fatalf("change %s to %v: %v", id, props, err)
+		}
+	}
+	pause, resume := map[string]any{"enabled": false}, map[string]any{"enabled": true}
+	stop := map[string]any{"state": schedStateCanceled, "enabled": false}
+
+	must("daily", pause)
+	must("asks", pause)
+	fireSchedules(t, ds, 0)
+	if got := followupTaskName(t, ds, task); got != "before" {
+		t.Errorf("a paused schedule wrote %q", got)
+	}
+
+	// It was overdue, so it runs at the next pass, then waits for its next
+	// time.
+	must("daily", resume)
+	fireSchedules(t, ds, 1)
+	if got := followupTaskName(t, ds, task); got != "after" {
+		t.Errorf("the resumed schedule wrote %q", got)
+	}
+	row := scheduleRow(t, ds, "daily")
+	next, err := parseScheduleTime(row.Props["runAt"])
+	if err != nil || !next.After(nowUTC()) || row.States["state"] != schedStateScheduled || row.Props["enabled"] != true {
+		t.Errorf("after its run: state %q, enabled %v, next %v (%v), want it waiting for its next time", row.States["state"], row.Props["enabled"], next, err)
+	}
+
+	must("daily", stop)
+	if err := change("daily", map[string]any{"state": schedStateScheduled, "enabled": true}); err == nil {
+		t.Error("a stopped schedule was brought back")
+	}
+	must("daily", map[string]any{"enabled": true, "runAt": nowUTC().Add(-time.Second).Format(time.RFC3339Nano)})
+	fireSchedules(t, ds, 0)
+
+	// The run under way goes on to its end, is on the record like any other,
+	// and is the last. Its chat is told so.
+	fake.script("narrow", fakeTurn{content: "Scheduled."})
+	chat, err := ds.CallAgent(ctx, followupPkg+"/narrow", "ask it later")
+	if err != nil {
+		t.Fatalf("open the chat it comes from: %v", err)
+	}
+	if err := ds.inTx(ctx, substrate.ActorSystem, true, func(tx *txn) error {
+		_, err := tx.patch(eref{Kind: vocabulary.KindCoreScheduledAction, ID: "asks"}, substrate.PatchInput{Properties: map[string]any{
+			"notifyPolicy": "always", "originThread": vocabulary.RecordPath(typeThread, chat.Thread),
+		}})
+		return err
+	}); err != nil {
+		t.Fatalf("name the chat it comes from: %v", err)
+	}
+	due := scheduleRow(t, ds, "asks").Props["runAt"]
+	arrived, release := make(chan struct{}), make(chan struct{})
+	fake.script("reader", fakeTurn{content: "ok", arrived: arrived, release: release})
+	must("asks", resume)
+	ran := make(chan int, 1)
+	go func() {
+		n, _ := ds.ProcessScheduledActions(ctx)
+		ran <- n
+	}()
+	waitArrived(t, arrived, "the follow-up")
+	must("asks", stop)
+	close(release)
+	if n := <-ran; n != 1 {
+		t.Errorf("the pass ran %d schedules, want the one under way", n)
+	}
+	row = scheduleRow(t, ds, "asks")
+	if row.States["state"] != schedStateCanceled || row.Props["enabled"] != false || row.Props["runAt"] != due {
+		t.Errorf("stopped while it ran: state %q, enabled %v, next %v, want it stopped where it was", row.States["state"], row.Props["enabled"], row.Props["runAt"])
+	}
+	if intFrom(row.Props["runs"]) != 1 || propString(row, "lastRunAt") == "" || propString(row, "lastOutcome") != "done" || propRefID(row.Props["lastThread"]) == "" {
+		t.Errorf("the run it was stopped in left %v runs, last %v (%v) in %v", row.Props["runs"], row.Props["lastRunAt"], row.Props["lastOutcome"], row.Props["lastThread"])
+	}
+	if told := systemMessages(t, ds, chat.Thread); len(told) != 1 || !strings.Contains(fmt.Sprint(told[0]["content"]), `"state":"canceled"`) {
+		t.Errorf("its chat was told %v, want one notice of a stopped schedule", told)
+	}
+	// Its agent may not start `reader` by itself. That needs nobody any more.
+	if state, _, _ := scheduleAlert(t, ds, "asks"); state != "" {
+		t.Errorf("a stopped schedule raised an alert, now %s", state)
+	}
+	fireSchedules(t, ds, 0)
 }

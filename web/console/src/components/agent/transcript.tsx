@@ -37,7 +37,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
-import { agentName, resolveTool } from "@/lib/agent-chat"
+import { agentName, resolveTool, scheduledIdOf } from "@/lib/agent-chat"
 import { HOST_FUNCTIONS, HOST_FUNCTION_WRITE } from "@/lib/agent-grants"
 import { thinkingLabel } from "@/lib/thinking-time"
 import {
@@ -385,6 +385,7 @@ function isRoutineToolCall(
   if (call.changes?.length || call.subagentWrites?.records) return false
   const resolved = resolveTool(agent, call.name, call.callable)
   if (resolved.function === HOST_FUNCTION_WRITE) return false
+  if (scheduledIdOf(call, resolved)) return false
   if (
     resolved.function &&
     !HOST_FUNCTIONS.includes(resolved.function) &&

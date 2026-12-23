@@ -52,11 +52,13 @@ const KINDS = [
   kind("providers.substrate.reamde.dev/google/drivefile"),
 ]
 
+let kinds: KindInfo[]
 const searches: string[] = []
 const filters: (string | null)[] = []
 
 beforeEach(() => {
   localStorage.clear()
+  kinds = KINDS
   searches.length = 0
   filters.length = 0
   vi.stubGlobal(
@@ -84,7 +86,7 @@ beforeEach(() => {
         })
       }
       // the kind registry, in its flat shape
-      return Response.json({ records: KINDS })
+      return Response.json({ records: kinds })
     })
   )
 })
@@ -111,6 +113,7 @@ function renderMenu(onOpenChange: (open: boolean) => void = () => {}) {
     [
       "/data",
       "/agents",
+      "/scheduled",
       "/tools",
       "/providers",
       "/history",
@@ -253,6 +256,29 @@ describe("CommandMenu", () => {
     // "lisb" is not in "Drive files", however its letters are spread
     await type("lisb")
     await waitFor(() => expect(headings()).not.toContain("Collections"))
+  })
+
+  it("offers what is scheduled only where agents can schedule", async () => {
+    renderMenu()
+    await screen.findByRole("group", { name: "Health" })
+    await type("sched")
+    await waitFor(() => expect(headings()).toContain("Search"))
+    expect(screen.queryByRole("option", { name: "Scheduled" })).toBeNull()
+    cleanup()
+
+    kinds = [...KINDS, kind("substrate.reamde.dev/core/scheduledaction")]
+    const router = renderMenu()
+    await screen.findByRole("group", { name: "Health" })
+    // The pages stand as the sidebar has them.
+    const pages = within(screen.getByRole("group", { name: "Pages" }))
+      .getAllByRole("option")
+      .map((page) => page.textContent)
+    expect(pages.slice(pages.indexOf("Agents"))[1]).toBe("Scheduled")
+    await type("sched")
+    fireEvent.click(await screen.findByRole("option", { name: "Scheduled" }))
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/scheduled")
+    )
   })
 
   it("finds a package's collections by the package's name, and names it beside each", async () => {

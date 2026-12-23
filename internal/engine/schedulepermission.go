@@ -114,7 +114,7 @@ func (t *txn) settleScheduleAlert(row *erow, nextState string, out schedOutcome)
 			return nil
 		}
 		return t.resolveAlert(actor, raise.key, nil)
-	case nextState == schedStateDone || nextState == schedStateSkipped:
+	case nextState == schedStateDone || nextState == schedStateSkipped || nextState == schedStateCanceled:
 		return nil
 	case out.held:
 		raise.summary = fmt.Sprintf("Schedule %q is paused: %s", label, out.lapse.problem)

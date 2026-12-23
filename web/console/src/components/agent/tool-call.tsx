@@ -6,8 +6,9 @@
  * spelling the rows are stamped with, and adds the request and the response
  * verbatim.
  *
- * Changes link directly to their records below the line. A read of one
- * record keeps the link in the details. Several results show as chips.
+ * Changes link directly to their records below the line, and a schedule to
+ * the page of all of them. A read of one record keeps the link in the
+ * details. Several results show as chips.
  *
  * A live card and the same card replayed off the records are one component:
  * `ToolCallView` (lib/api/transcript.ts) is filled from the stream while the
@@ -19,6 +20,7 @@ import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import {
+  CalendarClockIcon,
   CheckIcon,
   ChevronRightIcon,
   CircleAlertIcon,
@@ -45,6 +47,7 @@ import {
   callableOf,
   resolveTool,
   runningToolWords,
+  scheduledIdOf,
   toolDetails,
   toolSubject,
   toolSummary,
@@ -304,12 +307,16 @@ function ToolCall({
     resolved.function && !HOST_FUNCTIONS.includes(resolved.function)
       ? toolResult(call)
       : undefined
+  // What it scheduled is on the page of everything that is, linked below.
+  const scheduled = scheduledIdOf(call, resolved)
   // The request and the interaction render as their own cards, so their
   // stamps are not listed again.
   const all = toolDetails(
     call,
     resolved,
-    [proposed, asked, approval].filter((id): id is string => Boolean(id))
+    [proposed, asked, approval, scheduled].filter((id): id is string =>
+      Boolean(id)
+    )
   ).filter((detail) => !(known && detail.type === "output"))
   // Keep a direct link even for a single change. The summary is a
   // disclosure button, so the links belong beside it, outside the button.
@@ -459,6 +466,15 @@ function ToolCall({
         ) : detail.type === "changed" ? (
           <ChangeChips key={`changed:${i}`} changes={detail.changes} />
         ) : null
+      )}
+      {scheduled && (
+        <Link
+          to="/scheduled"
+          className="hit-area flex items-center gap-1.5 self-start rounded-sm pl-1 text-[12.5px] text-primary-text outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <CalendarClockIcon aria-hidden className="size-3.5" />
+          See what is scheduled
+        </Link>
       )}
       {proposed && <ProposalCard id={proposed} />}
       {asked && <InteractionCard id={asked} />}

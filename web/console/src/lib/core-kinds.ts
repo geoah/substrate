@@ -58,6 +58,10 @@ export const CONTACT_KIND = `${CORE_PACKAGE}/contact`
 /** A repository's override of one kind's retention (decision 0282). */
 export const RETENTION_KIND = `${CORE_PACKAGE}/retention`
 
+/** Work an agent put off with its `schedule` tool, to do once later or again
+ * and again. */
+export const SCHEDULED_ACTION_KIND = `${CORE_PACKAGE}/scheduledaction`
+
 /** The package declaration, which states the retention its kinds fall back
  * to. */
 export const PACKAGE_KIND = `${CORE_PACKAGE}/package`

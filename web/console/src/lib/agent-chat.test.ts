@@ -31,6 +31,8 @@ import {
   providerName,
   requestThreadId,
   resolveTool,
+  runningToolWords,
+  scheduledIdOf,
   sinceWords,
   tallyWords,
   threadActiveAt,
@@ -38,6 +40,7 @@ import {
   threadTally,
   threadTitle,
   toolRoute,
+  toolSubject,
   toolSummary,
   verdictWords,
   withArticle,
@@ -623,6 +626,88 @@ describe("what a tool call did", () => {
     )
   })
 
+  it("says what it scheduled, stopped or looked up in words", () => {
+    const schedule = { function: "substrate.reamde.dev/core/schedule" }
+    const did = (args: object, output: object, over = {}) =>
+      call({
+        name: "schedule",
+        arguments: JSON.stringify(args),
+        output: JSON.stringify(output),
+        ...over,
+      })
+    const made = did(
+      { op: "create", label: " Say what is due ", runAt: "2026-12-24" },
+      { id: "s1", state: "scheduled" }
+    )
+    expect(toolSummary(made, schedule)).toBe("Scheduled “Say what is due”")
+    expect(scheduledIdOf(made, schedule)).toBe("s1")
+    expect(toolSummary(did({ op: "create" }, { id: "s1" }), schedule)).toBe(
+      "Scheduled something"
+    )
+
+    const stopped = did({ op: "cancel", actionId: "s1" }, { id: "s1" })
+    expect(toolSummary(stopped, schedule)).toBe("Stopped something scheduled")
+    expect(
+      toolSummary(stopped, { ...schedule, title: "Say what is due" })
+    ).toBe("Stopped “Say what is due”")
+    // A schedule without a label is titled by its id, which names nothing.
+    expect(toolSummary(stopped, { ...schedule, title: "s1" })).toBe(
+      "Stopped something scheduled"
+    )
+    expect(scheduledIdOf(stopped, schedule)).toBe("s1")
+    const late = did(
+      { op: "cancel", actionId: "s1" },
+      { id: "s1", state: "done", status: "already done" }
+    )
+    expect(toolSummary(late, schedule)).toBe(
+      "Found that something scheduled had already ended"
+    )
+    expect(toolSummary(late, { ...schedule, title: "Say what is due" })).toBe(
+      "Found that “Say what is due” had already ended"
+    )
+
+    const looked = did({ op: "list" }, { actions: [], count: 0 })
+    expect(toolSummary(looked, schedule)).toBe(
+      "Looked at what is scheduled, found 0"
+    )
+    expect(toolSummary(did({ op: "list" }, {}), schedule)).toBe(
+      "Looked at what is scheduled"
+    )
+    // A list names no one schedule, and another tool's record is none.
+    expect(scheduledIdOf(looked, schedule)).toBeUndefined()
+    const read = call({
+      arguments: "{}",
+      output: JSON.stringify({ record: { kind: "~/tasks/task", id: "t1" } }),
+    })
+    const query = { function: "substrate.reamde.dev/core/query" }
+    expect(toolSubject(read, query)?.id).toBe("t1")
+    expect(scheduledIdOf(read, query)).toBeUndefined()
+  })
+
+  it("never says that something is scheduled or stopped before it is", () => {
+    const schedule = { function: "substrate.reamde.dev/core/schedule" }
+    const refused = (op: string) =>
+      call({
+        name: "schedule",
+        arguments: JSON.stringify({ op, label: "Say what is due" }),
+        output: '{"error":"runAt is required"}',
+        ok: false,
+      })
+    expect(toolSummary(refused("create"), schedule)).toBe(
+      "Requested to schedule something"
+    )
+    expect(toolSummary(refused("cancel"), schedule)).toBe(
+      "Requested to stop something scheduled"
+    )
+    expect(scheduledIdOf(refused("create"), schedule)).toBeUndefined()
+
+    const running = (op: string) =>
+      runningToolWords("schedule", schedule, JSON.stringify({ op }))
+    expect(running("create")).toBe("Scheduling something…")
+    expect(running("cancel")).toBe("Stopping something scheduled…")
+    expect(running("list")).toBe("Checking what is scheduled…")
+  })
+
   it("reads any other function by its description, else its name", () => {
     expect(
       toolSummary(call({}), {
@@ -690,6 +775,30 @@ describe("what an agent may see and change", () => {
     expect(canChange(proposer)).toBe(
       "Nothing on its own; it suggests changes and you approve each one"
     )
+    // What it schedules it writes itself, only later.
+    expect(
+      canChange(
+        record({
+          properties: {
+            tools: [fn("substrate.reamde.dev/core/schedule")],
+            permissions: { writes: ["~/tasks/task"] },
+          },
+        })
+      )
+    ).toBe("Tasks")
+    // The tools alone change nothing: what they may write is granted.
+    expect(
+      canChange(
+        record({
+          properties: {
+            tools: [
+              fn("substrate.reamde.dev/core/write"),
+              fn("substrate.reamde.dev/core/schedule"),
+            ],
+          },
+        })
+      )
+    ).toBe("Nothing")
     expect(canChange(record({}))).toBe("Nothing")
     expect(
       canChange(record({ properties: { tools: [fn("~/notes/savenote")] } }))

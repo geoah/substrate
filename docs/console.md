@@ -80,7 +80,7 @@ The sidebar holds, top to bottom:
 - the repository name, which opens the account menu: **Appearance** and
   **Sign out…**, which asks first;
 - a search button that opens ⌘K;
-- the places: **Home**, **Agents** and
+- the places: **Home**, **Agents**, [**Scheduled**](#scheduled) and
   [**Observations**](#observations), the last only where some kind records
   measurements;
 - **Favorites**;
@@ -1028,8 +1028,9 @@ opens the agent's panel as a sheet.
   as one line saying what it did and whether it worked. A call that worked on
   one record names it ("Changed the description of “Dune”", "Looked up
   “Ada”"). A read of one record links it inside the expanded line. A write
-  links the changed record directly below the line. A call that found or
-  changed several shows the first three as chips under its line,
+  links the changed record directly below the line, and work an agent
+  scheduled or stopped links [Scheduled](#scheduled) there. A call that found
+  or changed several shows the first three as chips under its line,
   without opening it, and the rest on **and N more**. A web search shows its
   results as numbered source pills and a page read shows the page as one,
   each opening in a new tab; a finished reply lists the pages it cites as a
@@ -1237,6 +1238,33 @@ fail, with **Add your _Provider_ key**, which opens that card's key form
 `substrate.reamde.dev/llm/provider` collection, and
 [registering one](agents.md#registering-a-provider) is an ordinary record
 write that adds a card.
+
+## Scheduled
+
+**Scheduled** (`/scheduled`) lists the work your agents put off with the
+[`core/schedule`](agents.md#tools) tool: a request an agent is given later, or
+a change to one record, once or again and again. A row says in words how often
+it runs and when it is due next, which agent scheduled it and in which chat,
+and when it last ran, with a link to the chat that run had. One whose last run
+failed says so, and why.
+
+**Active** holds what is still to come, **Ended** what is done, was skipped,
+failed or was stopped, and **All** both. The list can be narrowed by words, by
+how often a row runs, by the agent that scheduled it and to those with
+trouble, grouped by chat or by agent, and ordered by the next run, the last
+one, the newest or the name. The address keeps the view
+(`/scheduled?show=all&group=chat`).
+
+A row opens to the request or the change in full, what ends it (a number of
+runs, a date, its record being closed) and what its chat is told. **Pause**
+holds it until **Resume**. One whose time passed meanwhile then runs right
+away; made with `missed: skip`, it leaves that run out once the next one's
+time has passed too. **Stop for good** asks first, and a run already under way
+goes on to its end. The page does not change when a row runs or what it does:
+ask the agent for a new one.
+
+What a package's own triggers run on a schedule is not listed here. A
+[tool](#tools)'s page says when that tool runs.
 
 ## Tools
 

@@ -364,8 +364,9 @@ the schedule fires with nothing lost, or is canceled or deleted.
 A paused schedule keeps its place: it stays `scheduled` with `enabled: false`,
 and the held fire does not count against its runs. To start it again, its owner
 brings the agent back, or adds the agent it runs to the `subagents` of the
-agent that made it, and sets `enabled: true` on the scheduled action. Or they
-cancel it and ask an agent to make it again.
+agent that made it, and resumes it on the console's
+[Scheduled](console.md#scheduled) page (`enabled: true` on the scheduled
+action). Or they stop it there and ask an agent to make it again.
 
 Two things this setting does not change. A single `patch` is always held to
 the writes its agent has now. And whether an expired token ends a schedule

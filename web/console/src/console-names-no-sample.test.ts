@@ -261,6 +261,8 @@ const OWN_WORDS: Record<string, readonly string[]> = {
   // A range preset: the day so far.
   "./lib/observations-time.ts": ["the catalogue today"],
   "./lib/observations.ts": ["the catalogue today"],
+  // The day a run is due.
+  "./lib/scheduled.ts": ["the catalogue today"],
 }
 
 describe("the console's source", () => {
