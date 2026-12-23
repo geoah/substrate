@@ -21,6 +21,13 @@ import SubstrateCore
 /// and refuses every change, each of which reads the file again first, as
 /// a flush does, until a read succeeds; only `reset`, which forgets the
 /// queue anyway, keeps the file aside instead.
+///
+/// The file is written whole, with the version of every record in it. An app
+/// that follows the watch all day names a `pace`: the versions of what it
+/// reads then wait that long at most, or until the queue changes, which is
+/// always written at once. A version the file lacks after a crash is seen
+/// again as the watch reads on, and a guarded write that asserts an older one
+/// until then meets a conflict, reads the version and goes again.
 public actor Outbox {
     /// The file's `format`. Workouts' outbox wrote this one with each batch
     /// under `session`, which an entry still reads and writes. A file at an
@@ -86,6 +93,13 @@ public actor Outbox {
     public let folder: RepositoryFolder
     public let name: String
     public let area: FolderArea
+    /// How long the versions of records read may wait to be written; zero
+    /// writes them at once.
+    public let pace: Duration
+    /// How the wait passes; a test replaces it so nothing sleeps.
+    private let pause: @Sendable (Duration) async throws -> Void
+    /// The write of versions that waits for its moment.
+    private var waiting: Task<Void, Never>?
     private let upgrade: OutboxUpgrade?
     private var file: File
     private var flushing = false
@@ -119,12 +133,15 @@ public actor Outbox {
     ///   cannot read.
     public init(
         folder: RepositoryFolder, name: String = "outbox.json", area: FolderArea = .outbox, now: Date = Date(),
-        upgrade: OutboxUpgrade? = nil
+        upgrade: OutboxUpgrade? = nil, pace: Duration = .zero,
+        pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.folder = folder
         self.name = name
         self.area = area
         self.upgrade = upgrade
+        self.pace = pace
+        self.pause = pause
         do {
             let opened = try Self.open(folder, name: name, area: area, at: now, upgrade: upgrade)
             file = opened.file
@@ -289,11 +306,38 @@ public actor Outbox {
     }
 
     /// Records the versions the server answered for records read rather than
-    /// written, as `kind/id`.
+    /// written, as `kind/id`: written at once, or at the outbox's `pace`.
+    /// Versions it holds already write nothing, unless the last save failed.
     public func saw(_ seen: [String: Int]) throws {
         guard !seen.isEmpty else { return }
-        try change(queues: false) { file in
-            for (key, version) in seen { file.versions[key] = version }
+        guard readAgain() else { throw OutboxNotSaved(reason: unavailable ?? "") }
+        let news = seen.filter { file.versions[$0.key] != $0.value }
+        guard !news.isEmpty || saveProblem != nil else { return }
+        guard pace > .zero else {
+            return try change(queues: false) { $0.versions.merge(news) { _, new in new } }
+        }
+        file.versions.merge(news) { _, new in new }
+        saveSoon()
+    }
+
+    /// Writes the versions that still wait, now: the app leaves the front,
+    /// and the system may end it there without a word.
+    public func saveVersions() {
+        guard waiting != nil else { return }
+        waiting?.cancel()
+        waiting = nil
+        let problem = saveProblem
+        try? save()
+        if saveProblem != problem { announce() }
+    }
+
+    /// The first version sets the moment of the write, and a later one does
+    /// not move it.
+    private func saveSoon() {
+        guard waiting == nil else { return }
+        waiting = Task { [pace, pause] in
+            guard (try? await pause(pace)) != nil, !Task.isCancelled else { return }
+            saveVersions()
         }
     }
 
@@ -781,6 +825,8 @@ public actor Outbox {
             try Self.write(file, to: folder, name: name, area: area)
             saveProblem = nil
             landedUnsaved = false
+            waiting?.cancel()
+            waiting = nil
         } catch {
             saveProblem = error.localizedDescription
             throw error
