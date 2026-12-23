@@ -92,9 +92,17 @@ func TestWorktreeRecoveryBeforeAndAfterDispatch(t *testing.T) {
 		}
 	}
 	f.restart()
-	prior, err := f.call(scope, "workspace_publish", a)
-	if err != nil || prior.(*agentgithub.PullRequest).Number != 11 {
-		t.Fatalf("repeated publication: %v %v", prior, err)
+	// The pull request has the revision. Its words are the server's to change,
+	// and the note says what is so where no server does.
+	for retitle, note := range map[bool]string{false: "Pass retitle=true to change them.", true: "no GitHub account publishes for this sandbox."} {
+		a.Retitle = retitle
+		prior, err := f.call(scope, "workspace_publish", a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := prior.(publishReceipt); got.PullRequest != *a.PullRequest || got.PublishedBase != cp.SHA || !strings.HasSuffix(got.Note, note) {
+			t.Fatalf("repeated publication, retitle %t: %+v", retitle, got)
+		}
 	}
 	a.PullRequest.Number = 12
 	if _, err = f.call(scope, "workspace_confirm", a); err == nil {

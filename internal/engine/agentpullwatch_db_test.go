@@ -248,8 +248,8 @@ func pullTool(name string, run func(args map[string]any) (any, error)) mcp.Tool 
 }
 
 // publish is what a call of workspace_publish does once GitHub has the pull
-// request, and answers what the model reads.
-func (p *pullWatchTest) publish(t *testing.T, number, revision int, confirmed bool) map[string]any {
+// request, and answers what the model reads. said is the worker's own note.
+func (p *pullWatchTest) publish(t *testing.T, number, revision int, confirmed bool, said ...string) map[string]any {
 	t.Helper()
 	receipt := map[string]any{
 		"number": number, "url": "https://github.com/org/project/pull/88", "state": "open", "merged": false,
@@ -257,6 +257,9 @@ func (p *pullWatchTest) publish(t *testing.T, number, revision int, confirmed bo
 	}
 	if confirmed {
 		receipt["publishedBase"] = p.pull.base
+	}
+	if len(said) > 0 {
+		receipt["note"] = said[0]
 	}
 	out := p.loop.registerWorkspaceWatches(p.ctx, p.server, &resolvedMCPTool{remoteName: "workspace_publish"},
 		map[string]any{"task": pullTestTask, "revision": revision}, toolJSON(receipt), nil)
@@ -295,6 +298,19 @@ func workerAway(t *testing.T) mcp.Tool {
 		t.Error("the worker was asked")
 		return nil, errors.New("not asked")
 	})
+}
+
+func TestARevisionPublishedAgainKeepsItsWatchAndTheWorkersNote(t *testing.T) {
+	t.Parallel()
+	p := openPullWatchTest(t, workerAway(t))
+	first := p.publish(t, 88, 4, true)
+	again := p.publish(t, 88, 4, true, "It keeps its title.")
+	if again["watch"] == nil || again["watch"] != first["watch"] || again["note"] != "It keeps its title. "+pullFollowedNote {
+		t.Fatalf("published again = %v, first %v", again, first)
+	}
+	if w := watchRow(t, p.dataset, again["watch"].(string)); propString(w, "baseSha") != p.pull.base {
+		t.Fatalf("the watch lost its base: %v", w.Props)
+	}
 }
 
 func TestPublishedPullRequestIsFollowedToItsMergeWithoutTheWorker(t *testing.T) {

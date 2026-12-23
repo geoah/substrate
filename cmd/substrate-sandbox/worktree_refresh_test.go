@@ -110,8 +110,8 @@ func TestWorktreeRefreshPublishedConflict(t *testing.T) {
 	}
 	pr.Commit = strings.Repeat("c", 40)
 	cp = call("confirm", workspaceArgs{PullRequest: pr}).(checkpoint)
-	if got := call("publish", approved).(*agentgithub.PullRequest); got.Commit != pr.Commit {
-		t.Fatal("replayed update")
+	if got := call("publish", approved).(publishReceipt); got.Commit != pr.Commit || got.PublishedBase != base {
+		t.Fatalf("replayed update: %+v", got)
 	}
 	cp = call("edit", workspaceArgs{RefreshBase: newer}).(checkpoint)
 	cp = call("edit", workspaceArgs{Path: "README.md", KeepBase: true}).(checkpoint)

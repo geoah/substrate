@@ -447,7 +447,7 @@ persisting it. A different task cannot replace a live draft.
 | `workspace_exec` | When `"allowExec": true` (and optional `"allowedExecPrefixes"`), run an offline command against current edits without changing check verification. Supports `background: true` with durable watch wakeup. In a [prepared sandbox](#prepare-a-sandbox-with-a-repositorys-tools), `keep: true` takes the files that the command changed into the draft. |
 | `workspace_cancel` | Cancel a running background check or command on the task without discarding draft edits or closing the workspace. |
 | `workspace_ci` | Read GitHub check runs, commit statuses and PR state, plus the newest reviews and comments with `includeReviews: true`. A published PR is followed without it. Pass `watch: true` with `on` (`ci\|reviews\|all`) and `timeoutMinutes` to follow one again. |
-| `workspace_publish` | Review the base, context-bounded patch, title and body in chat. Approving creates a PR or pushes a follow-up commit to an open task PR, and the conversation is told how the PR goes until it is merged or closed. |
+| `workspace_publish` | Review the base, context-bounded patch, title and body in chat. Approving creates a PR or pushes a follow-up commit to an open task PR, with the title as its message. With `retitle: true` the PR itself gets this title and body too. The conversation is told how the PR goes until it is merged or closed. |
 | `workspace_close` | Approve deletion of the private draft and artifacts. The remote branch and PR remain. |
 
 Use the current task id and revision on every operation that accesses a
@@ -544,8 +544,14 @@ digest support inspection only through CI. Reconcile with the original
 approved request and check the remote state before any further action.
 The broker finds `substrate/<task id>` and existing PRs before writing. Once confirmed open,
 further verified edits push follow-up commits onto the same branch instead
-of opening a second PR. It never updates a branch moved outside the task or
-reopens a closed PR. Check GitHub for subsequent reviews, or read
+of opening a second PR. A follow-up leaves the PR's title and body as they
+are, unless it is published with `retitle: true`. That also works for the
+revision that the PR has already, without a commit, and replaces what somebody
+wrote there on GitHub. Without it, publishing such a revision again changes
+nothing. If the commit goes through and the edit fails, the answer says so, and
+publishing that revision again with `retitle: true` repeats the edit alone. The
+broker never updates a branch or a PR that has commits from
+outside the task, and never reopens a closed PR. Check GitHub for subsequent reviews, or read
 `workspace_ci` with `includeReviews: true`.
 
 ### Limits

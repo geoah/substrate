@@ -148,7 +148,7 @@ func TestWorktreeProcessCrash(t *testing.T) {
 	}
 	f.restart()
 	prior, err := f.call(scope, "workspace_publish", a)
-	if err != nil || prior.(*agentgithub.PullRequest).Number != 11 {
+	if err != nil || prior.(publishReceipt).Number != 11 {
 		t.Fatalf("duplicate publication %v %v", prior, err)
 	}
 	w, err := f.store.load(scope)

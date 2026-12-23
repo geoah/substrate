@@ -58,6 +58,7 @@ type workspaceArgs struct {
 	CallbackToken   string                   `json:"callbackToken"`
 	Watch           bool                     `json:"watch"`
 	Keep            bool                     `json:"keep"`
+	Retitle         bool                     `json:"retitle"`
 	On              string                   `json:"on"`
 	TimeoutMinutes  int                      `json:"timeoutMinutes"`
 }
@@ -69,7 +70,7 @@ func workInput(required, optional string) map[string]any {
 		switch field {
 		case "revision", "offset", "startLine", "endLine", "timeoutMinutes":
 			kind = "integer"
-		case "keepBase", "previous", "executable", "delete", "background", "idleOnly", "list", "includeReviews", "watch", "keep":
+		case "keepBase", "previous", "executable", "delete", "background", "idleOnly", "list", "includeReviews", "watch", "keep", "retitle":
 			kind = "boolean"
 		case "pullRequest":
 			kind = "object"
@@ -205,7 +206,7 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	add("workspace_diff", diffDesc, current, diffOpts, true)
 	if s.config.AllowPullRequests {
 		add("workspace_ci", "Read GitHub check runs (and reviews/comments with includeReviews=true) for this task's published branch and commit. Do not poll it: the answer of workspace_publish says whether the pull request is followed for you until it is merged or closed. Pass watch=true to follow it again, with on=all (the default), reviews, or ci to wait for the checks alone. A base that only moved on needs nothing. A conflict does.", current, "includeReviews watch on timeoutMinutes", true)
-		add("workspace_publish", "Open or update the task pull request from a verified task. Give the title the form that the repository's guide or latest commits have. The server attaches the exact diff to the approval. Reconcile uncertain publication with identical arguments.", current+" title body", "", false)
+		add("workspace_publish", "Open or update the task pull request from a verified task. Give the title the form that the repository's guide or latest commits have. On an open pull request, a new revision becomes a commit with the title as its message. Pass retitle=true to give the pull request itself this title and body too, also where it has the revision already. The server attaches the exact diff to the approval. Reconcile uncertain publication with identical arguments.", current+" title body", "retitle", false)
 		add("workspace_confirm", "Internal: record confirmed pull request commit after broker publication.", current+" pullRequest", "", false)
 	}
 	add("workspace_close", "Discard this task's private workspace, progress and artifacts. The remote pull request remains. Pass idleOnly=true to refuse if a command is running or publication has started.", current, "idleOnly", false)

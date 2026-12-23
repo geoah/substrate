@@ -170,15 +170,21 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, mcpClient *mcp.Client, 
 		SHA            string                   `json:"sha"`
 		IncludeReviews bool                     `json:"includeReviews"`
 		ExpectedHead   string                   `json:"expectedHead"`
+		PublishedBase  string                   `json:"publishedBase"`
+		Note           string                   `json:"note"`
 	}
 	if json.Unmarshal([]byte(content), &response) != nil {
 		return "", errors.New("missing workspace broker response")
 	}
+	// The worker's receipt of a PR that has the revision already.
+	var receipt *agentgithub.PullRequest
 	if tool.remoteName == "workspace_publish" && response.Delta == nil && response.Proposal == nil {
-		if _, bound := args["githubAccount"]; bound {
+		if _, bound := args["githubAccount"]; !bound {
+			return content, nil // A self-contained worker returns its own PR receipt.
+		}
+		if json.Unmarshal([]byte(content), &receipt) != nil || receipt == nil || receipt.Number <= 0 {
 			return "", errors.New("missing workspace broker response")
 		}
-		return content, nil // A self-contained worker returns its own PR receipt.
 	}
 	g := l.githubGrant(ctx, row)
 	if tool.remoteName == "workspace_ci" && g == nil && response.PullRequest != nil {
@@ -240,45 +246,64 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, mcpClient *mcp.Client, 
 		if e != nil {
 			return "", e
 		}
+		task, _ := args["task"].(string)
 		review, _ := args["review"].(string)
 		title, _ := args["title"].(string)
 		body, _ := args["body"].(string)
-		var base string
-		if response.Delta != nil {
+		var pr agentgithub.PullRequest
+		var base, until, note string
+		switch {
+		case response.Delta != nil:
 			delta := *response.Delta
 			base = delta.SHA
 			if delta.Task != args["task"] || delta.Revision != intFrom(args["revision"]) {
 				return "", errors.New("proposal does not match approved task")
 			}
 			if response.ExpectedHead != "" {
-				result, err = client.UpdateDirectoryDelta(ctx, g.Directory, delta, response.ExpectedHead, review, title)
+				pr, err = client.UpdateDirectoryDelta(ctx, g.Directory, delta, response.ExpectedHead, review, title)
 			} else {
-				result, err = client.PublishDirectoryDelta(ctx, g.Directory, delta, review, title, body)
+				pr, err = client.PublishDirectoryDelta(ctx, g.Directory, delta, review, title, body)
 			}
-		} else {
+		case response.Proposal != nil:
 			patch := *response.Proposal
 			base = patch.SHA
 			if patch.Task != args["task"] || patch.Revision != intFrom(args["revision"]) {
 				return "", errors.New("proposal does not match approved task")
 			}
-			result, err = client.PublishDirectory(ctx, g.Directory, patch, review, title, body)
+			pr, err = client.PublishDirectory(ctx, g.Directory, patch, review, title, body)
+		default:
+			// Nothing is left to publish, and GitHub says whether that is so.
+			base, note = response.PublishedBase, response.Note
+			pr, err = client.PublishedPullRequest(ctx, task, *receipt)
 		}
-		if err == nil {
-			if pr, ok := result.(agentgithub.PullRequest); ok {
-				// A confirmed publication renews the draft. The answer
-				// carries the new deadline into the task's record, and the
-				// base a watch reads GitHub with.
-				until, confirmed := confirmWorkspace(ctx, mcpClient, args, pr)
-				if !confirmed {
-					base = ""
-				}
-				result = struct {
-					agentgithub.PullRequest
-					ExpiresAt     string `json:"expiresAt,omitempty"`
-					PublishedBase string `json:"publishedBase,omitempty"`
-				}{pr, until, base}
+		if err == nil && receipt == nil {
+			// A confirmed publication renews the draft. The answer
+			// carries the new deadline into the task's record, and the
+			// base a watch reads GitHub with.
+			var confirmed bool
+			if until, confirmed = confirmWorkspace(ctx, mcpClient, args, pr); !confirmed {
+				base = ""
 			}
 		}
+		// Last, so that a retry finds the commit there and has only this to do.
+		// A PR that this publication opened has the words already.
+		if err == nil && args["retitle"] == true && (receipt != nil || response.ExpectedHead != "") {
+			described, e := client.DescribePullRequest(ctx, task, pr, title, body)
+			switch {
+			case e == nil:
+				pr, note = described, ""
+			case receipt != nil:
+				err = e
+			default:
+				note = "The commit is published. Giving the pull request its title and body failed: " + e.Error() + "."
+			}
+		}
+		result = struct {
+			agentgithub.PullRequest
+			ExpiresAt     string `json:"expiresAt,omitempty"`
+			PublishedBase string `json:"publishedBase,omitempty"`
+			Note          string `json:"note,omitempty"`
+		}{pr, until, base, note}
 	}
 	if err != nil {
 		return "", err

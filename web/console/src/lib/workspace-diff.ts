@@ -54,9 +54,13 @@ export interface ProposedChange {
   body?: string
   /** The GitHub account that opens it, without the digest that pins it. */
   account?: string
-  /** The open pull request that it adds a commit to. Null opens a new one,
-   * undefined where that is not known. */
+  /** The open pull request that it goes to. Null opens a new one, undefined
+   * where that is not known. */
   updates?: number | null
+  /** That pull request has this revision of the draft already. */
+  published?: boolean
+  /** That pull request gets this title and description for its own. */
+  rewords?: boolean
 }
 
 export interface PublishedPullRequest {
@@ -398,6 +402,37 @@ export function publishWords(updates: ProposedChange["updates"]): {
   return { action: "Publish a change", button: "Publish the change" }
 }
 
+/** What it does to the pull request that the draft has, on its card and on its
+ * page. A commit alone leaves the words of the pull request as they are. One
+ * that rewords it says so even where the pull request is not known. */
+export function updateWords({
+  updates,
+  published,
+  rewords,
+}: ProposedChange): { card: string; page: string } | null {
+  if (!updates) {
+    if (!rewords) return null
+    const card = "Gives the pull request this title and description"
+    return { card, page: `${card}.` }
+  }
+  const pull = `PR #${updates}`
+  if (published && rewords) {
+    const card = `Changes the title and description of ${pull}`
+    return { card, page: `${card}, which has these files already.` }
+  }
+  if (published)
+    return {
+      card: `${pull} has this change already`,
+      page: `${pull} has these files already and keeps its title and description, so nothing changes.`,
+    }
+  const card = `Adds a commit to ${pull}`
+  if (rewords) {
+    const both = `${card} and changes its title and description`
+    return { card: both, page: `${both}.` }
+  }
+  return { card, page: `${card}, which keeps its title and description.` }
+}
+
 /** Null where the arguments hold no review, or one this parser cannot read:
  * the caller then shows them as they are. */
 export function proposedChange(
@@ -416,6 +451,7 @@ export function proposedChange(
     account: word(args.githubAccount)?.replace(/ \([0-9a-f]{64}\)$/, ""),
     // The review names the pull request only where the base branch moved.
     updates: review.baseUpdate?.number,
+    rewords: args.retitle === true,
   }
 }
 

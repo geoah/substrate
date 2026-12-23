@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,7 @@ import (
 type workspaceSource struct {
 	fetches, attempts    int
 	task, sha, directory string
+	described            []string
 }
 
 func (g *workspaceSource) Preflight(_ context.Context, dir string) (agentgithub.SourceInfo, error) {
@@ -78,6 +80,14 @@ func (g *workspaceSource) UpdatePullRequest(_ context.Context, _, _, _ string, _
 
 func (g *workspaceSource) UpdateDirectoryDelta(_ context.Context, _ string, _ agentgithub.Delta, _, _, _ string) (agentgithub.PullRequest, error) {
 	return agentgithub.PullRequest{Number: 34, Commit: g.sha}, nil
+}
+
+func (g *workspaceSource) DescribePullRequest(_ context.Context, task string, published agentgithub.PullRequest, title, body string) (agentgithub.PullRequest, error) {
+	if title == "Refused" {
+		return agentgithub.PullRequest{}, errors.New("pull request is no longer open")
+	}
+	g.described = append(g.described, fmt.Sprintf("%s %d %s: %s, %s", task, published.Number, published.Commit, title, body))
+	return published, nil
 }
 
 type projectFixture struct {
@@ -522,7 +532,8 @@ func (g *iterativeGitHub) Publish(_ context.Context, task, sha string, _, _ agen
 func (g *iterativeGitHub) UpdatePullRequest(_ context.Context, task, _, expectedHead string, _, files agentgithub.Files, message string) (agentgithub.PullRequest, error) {
 	g.updateCalls++
 	g.gotExpectedHead = expectedHead
-	if expectedHead != g.commit1 || message != "Commit two" || !strings.Contains(string(files["src/file"].Data), "commit2") {
+	want := map[string]string{"Commit two": g.commit1, "Commit three": g.commit2, "Refused": g.commit2}[message]
+	if want == "" || expectedHead != want || !strings.Contains(string(files["src/file"].Data), "commit2") {
 		return agentgithub.PullRequest{}, fmt.Errorf("unexpected UpdatePullRequest: head=%s msg=%q", expectedHead, message)
 	}
 	return agentgithub.PullRequest{Number: 77, State: "open", Branch: "substrate/" + task, Commit: g.commit2}, nil
@@ -669,7 +680,7 @@ func TestWorkspaceReadRangeSearchExecAndDockerPRIteration(t *testing.T) {
 
 	pub1 := a
 	pub1.Title, pub1.Body = "Commit one", "Initial fix"
-	pub1.Review = fullDiff(a)
+	pub1.Review, pub1.Retitle = fullDiff(a), true // It opens with these words, so nothing is left to change.
 	pr1 := f.call("publish", pub1).(agentgithub.PullRequest)
 	if pr1.Commit != iterGit.commit1 {
 		t.Fatalf("commit 1 = %+v", pr1)
@@ -684,6 +695,75 @@ func TestWorkspaceReadRangeSearchExecAndDockerPRIteration(t *testing.T) {
 	pr2 := f.call("publish", pub2).(agentgithub.PullRequest)
 	if pr2.Commit != iterGit.commit2 || iterGit.updateCalls != 1 || iterGit.gotExpectedHead != iterGit.commit1 {
 		t.Fatalf("commit 2 = %+v calls=%d expectedHead=%s", pr2, iterGit.updateCalls, iterGit.gotExpectedHead)
+	}
+
+	// The pull request has the revision now. Publishing it again changes nothing
+	// there, which a retry after a lost answer counts on.
+	words := pub2
+	words.Title, words.Body = "Both commits", "Why"
+	for _, again := range []workspaceArgs{pub2, words} {
+		got := f.call("publish", again).(publishReceipt)
+		if got.PullRequest != pr2 || got.PublishedBase != strings.Repeat("a", 40) || !strings.Contains(got.Note, "keeps its title and body. Pass retitle=true") {
+			t.Fatalf("published revision again = %+v, want %+v", got, pr2)
+		}
+	}
+	if len(iterGit.described) != 0 {
+		t.Fatalf("the pull request's words changed unasked: %q", iterGit.described)
+	}
+	// Unless the agent asks for its words to change, however often it does.
+	words.Retitle = true
+	want := []string{}
+	for range 2 {
+		got := f.call("publish", words).(publishReceipt)
+		want = append(want, fmt.Sprintf("%s 77 %s: Both commits, Why", a.Task, iterGit.commit2))
+		if got.PullRequest != pr2 || got.Note != "" || !slices.Equal(iterGit.described, want) {
+			t.Fatalf("retitled %+v with %q, want %q", got, iterGit.described, want)
+		}
+		var receipt agentgithub.PullRequest
+		if raw, err := json.Marshal(got); err != nil || json.Unmarshal(raw, &receipt) != nil || receipt != pr2 {
+			t.Fatalf("the answer is no receipt: %s", raw)
+		}
+	}
+	words.Title = "Refused"
+	f.refuse("publish", words)
+	words.Title, words.Review = "Another", "another review"
+	f.refuse("publish", words)
+	if iterGit.updateCalls != 1 || !slices.Equal(iterGit.described, want) {
+		t.Fatalf("%d commits and %q", iterGit.updateCalls, iterGit.described)
+	}
+
+	// A commit brings new words along where the agent asks for it.
+	a.Content = new("commit2 and 3\n")
+	a.Revision = f.call("edit", a).(checkpoint).Revision
+	a.Revision = f.call("check", a).(map[string]any)["revision"].(int)
+	pub3 := a
+	pub3.Title, pub3.Body, pub3.Review, pub3.Retitle = "Commit three", "All of it", fullDiff(a), true
+	want = append(want, fmt.Sprintf("%s 77 %s: Commit three, All of it", a.Task, iterGit.commit2))
+	if pr := f.call("publish", pub3).(agentgithub.PullRequest); pr != pr2 || iterGit.updateCalls != 2 || !slices.Equal(iterGit.described, want) {
+		t.Fatalf("commit 3 = %+v, %d commits and %q, want %q", pr, iterGit.updateCalls, iterGit.described, want)
+	}
+	// One that GitHub has without its words is published all the same.
+	a.Content = new("commit2, 3 and 4\n")
+	a.Revision = f.call("edit", a).(checkpoint).Revision
+	a.Revision = f.call("check", a).(map[string]any)["revision"].(int)
+	pub4 := a
+	pub4.Title, pub4.Body, pub4.Review, pub4.Retitle = "Refused", "All of it", fullDiff(a), true
+	if got := f.call("publish", pub4).(publishReceipt); got.PullRequest != pr2 || iterGit.updateCalls != 3 ||
+		got.Note != "The commit is published. Giving the pull request its title and body failed: pull request is no longer open." {
+		t.Fatalf("commit 4 = %+v after %d commits", got, iterGit.updateCalls)
+	}
+	pub4.Title = "Commit four"
+	want = append(want, fmt.Sprintf("%s 77 %s: Commit four, All of it", a.Task, iterGit.commit2))
+	if got := f.call("publish", pub4).(publishReceipt); got.PullRequest != pr2 || got.Note != "" || iterGit.updateCalls != 3 || !slices.Equal(iterGit.described, want) {
+		t.Fatalf("commit 4 again = %+v after %d commits", got, iterGit.updateCalls)
+	}
+	for _, tool := range f.store.tools() {
+		props, _ := tool.Input["properties"].(map[string]any)
+		retitle, _ := props["retitle"].(map[string]any)
+		required, _ := tool.Input["required"].([]string)
+		if publish := tool.Name == "workspace_publish"; publish != (retitle["type"] == "boolean") || slices.Contains(required, "retitle") {
+			t.Fatalf("%s takes %v and needs %v", tool.Name, props, required)
+		}
 	}
 
 	ci := f.call("ci", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, IncludeReviews: true}).(mcp.LargeResult).Value.(map[string]any)

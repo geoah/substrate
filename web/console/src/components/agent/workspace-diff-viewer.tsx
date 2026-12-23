@@ -16,13 +16,14 @@ import { Segmented } from "@/components/ui/segmented"
 import { githubCloneUrl } from "@/lib/sandbox-catalog"
 import type { CodeToken } from "@/lib/shiki"
 import { cn } from "@/lib/utils"
-import type {
-  DiffFile,
-  DiffFileStatus,
-  DiffHunk,
-  DiffLine,
-  ParsedWorkspaceReview,
-  ProposedChange,
+import {
+  updateWords,
+  type DiffFile,
+  type DiffFileStatus,
+  type DiffHunk,
+  type DiffLine,
+  type ParsedWorkspaceReview,
+  type ProposedChange,
 } from "@/lib/workspace-diff"
 
 type DiffLayout = "unified" | "split"
@@ -458,11 +459,9 @@ function repositoryUrl(review: ParsedWorkspaceReview): string {
 }
 
 /** What the pull request will say, then every file. */
-function WholeChange({
-  change: { review, rawReview, title, body, updates },
-}: {
-  change: ProposedChange
-}) {
+function WholeChange({ change }: { change: ProposedChange }) {
+  const { review, rawReview, title, body } = change
+  const words = updateWords(change)
   const [layout, setLayout] = useState<DiffLayout>("unified")
   const [bodyView, setBodyView] = useState<BodyView>("preview")
   const [expandedFiles, setExpandedFiles] = useState<Set<number>>(
@@ -530,10 +529,8 @@ function WholeChange({
           The diff shows your changes against the new base.
         </p>
       )}
-      {updates && (
-        <p className="text-sm [overflow-wrap:anywhere]">
-          Adds a commit to PR #{updates}, which keeps its title and description.
-        </p>
+      {words && (
+        <p className="text-sm [overflow-wrap:anywhere]">{words.page}</p>
       )}
       {body && (
         <section
@@ -602,7 +599,7 @@ function WholeChange({
 /** A proposed pull request on its card: what it is called, where it goes and
  * how big it is. The change itself is a press away, on a page of its own. */
 export function WorkspaceChange({
-  change: { review, title, account, updates },
+  change,
   decided,
   onOpen,
 }: {
@@ -611,6 +608,8 @@ export function WorkspaceChange({
   decided: boolean
   onOpen: () => void
 }) {
+  const { review, title, account, updates, rewords } = change
+  const words = updateWords(change)
   return (
     <div className="flex min-w-0 flex-col items-start gap-1.5">
       {title && (
@@ -624,15 +623,16 @@ export function WorkspaceChange({
         </span>{" "}
         into <span className="font-mono text-foreground">{review.base}</span>
       </p>
-      {updates && (
+      {words && (
         <p className="text-xs [overflow-wrap:anywhere] text-foreground">
           {review.baseUpdate ? (
             <>
               Updates PR #{updates} and merges the newer{" "}
               <span className="font-mono">{review.base}</span> into it
+              {rewords && ", and changes its title and description"}
             </>
           ) : (
-            <>Adds a commit to PR #{updates}</>
+            words.card
           )}
         </p>
       )}

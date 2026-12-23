@@ -166,6 +166,13 @@ func (a *api) respond(r *http.Request, key string) (int, any) {
 		return 200, a.pulls
 	case "GET /pulls/23":
 		return 200, a.pulls[0]
+	case "PATCH /pulls/23":
+		var in map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || len(in) != 2 {
+			a.t.Errorf("wrong pull request edit %v, %v", in, err)
+		}
+		a.pulls[0].Title, a.pulls[0].Body = in["title"], in["body"]
+		return 200, a.pulls[0]
 	case "GET /commits/" + headSHA + "/status":
 		return 200, map[string]any{"statuses": []any{}}
 	case "GET /git/ref/heads/" + branch:
@@ -271,6 +278,116 @@ func TestPublishReconcilesLostAnswers(t *testing.T) {
 	if got, err := c.Publish(t.Context(), taskID, baseSHA, a.files, a.after, "change", "reviewed"); err != nil || got.Number != 23 ||
 		a.counts["POST /git/refs"] != 1 || a.counts["POST /pulls"] != 1 {
 		t.Fatalf("reconciliation = %+v, %v, calls %v", got, err, a.counts)
+	}
+}
+
+func TestDescribePullRequest(t *testing.T) {
+	t.Parallel()
+	c, a := setup(t)
+	a.pulls, a.remoteHead = []pull{a.pull("open")}, headSHA
+	a.pulls[0].Title, a.pulls[0].Body = "change", "reviewed"
+	published := PullRequest{State: "open", Number: 23, URL: "https://github.com/org/project/pull/23", Branch: branch, Commit: headSHA}
+	// GitHub lists the commit before for a moment after a push.
+	a.pulls[0].Head.SHA = baseSHA
+	if got, err := c.PublishedPullRequest(t.Context(), taskID, published); err != nil || got != published {
+		t.Fatalf("published = %+v, %v", got, err)
+	}
+	edits := 0
+	for _, w := range []struct {
+		title, body string
+		writes      int
+	}{
+		{"fix: change", "Checked", 1},
+		// A retry, also with the spaces that GitHub drops, writes nothing.
+		{"fix: change", "Checked", 0},
+		{" fix: change ", "Checked", 0},
+		{"fix: change", "Checked twice", 1},
+		{"fix: the change", "Checked twice", 1},
+	} {
+		got, err := c.DescribePullRequest(t.Context(), taskID, published, w.title, w.body)
+		edits += w.writes
+		if err != nil || got != published || a.counts["PATCH /pulls/23"] != edits {
+			t.Fatalf("%q, %q = %+v, %v after %d edits, want %d", w.title, w.body, got, err, a.counts["PATCH /pulls/23"], edits)
+		}
+		if p := a.pulls[0]; p.Title != strings.TrimSpace(w.title) || p.Body != w.body {
+			t.Fatalf("the pull request says %q, %q, want %q, %q", p.Title, p.Body, w.title, w.body)
+		}
+	}
+	// A merged one that says so already is no fault either. Its branch is gone.
+	a.pulls[0].State, a.pulls[0].MergedAt, a.pulls[0].Head.SHA, a.remoteHead = "closed", "2026-06-13T10:00:00Z", headSHA, ""
+	receipt := published
+	published.State, published.Merged = "closed", true
+	if got, err := c.DescribePullRequest(t.Context(), taskID, receipt, "fix: the change", "Checked twice"); err != nil || got != published {
+		t.Fatalf("the retry after the merge = %+v, %v", got, err)
+	}
+	if got, err := c.PublishedPullRequest(t.Context(), taskID, receipt); err != nil || got != published {
+		t.Fatalf("published = %+v, %v", got, err)
+	}
+	if a.counts["PATCH /pulls/23"] != edits {
+		t.Fatalf("%d edits, want %d", a.counts["PATCH /pulls/23"], edits)
+	}
+}
+
+func TestDescribePullRequestReconcilesALostAnswer(t *testing.T) {
+	t.Parallel()
+	c, a := setup(t)
+	a.pulls, a.remoteHead = []pull{a.pull("open")}, headSHA
+	a.fault = func(_ *http.Request, key string) (int, any) {
+		if key != "PATCH /pulls/23" {
+			return -1, nil
+		}
+		a.pulls[0].Title, a.pulls[0].Body = "fix: change", "Checked"
+		return 0, nil
+	}
+	published := PullRequest{Number: 23, Commit: headSHA}
+	if _, err := c.DescribePullRequest(t.Context(), taskID, published, "fix: change", "Checked"); err == nil || !strings.Contains(err.Error(), "publish again with identical arguments") {
+		t.Fatalf("a lost answer = %v", err)
+	}
+	if got, err := c.DescribePullRequest(t.Context(), taskID, published, "fix: change", "Checked"); err != nil || got.Number != 23 || a.counts["PATCH /pulls/23"] != 1 {
+		t.Fatalf("the retry = %+v, %v after %d edits", got, err, a.counts["PATCH /pulls/23"])
+	}
+}
+
+func TestDescribePullRequestLeavesOthersAlone(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(*api){
+		"none":           func(a *api) { a.pulls = []pull{} },
+		"two":            func(a *api) { a.pulls = append(a.pulls, a.pull("closed")) },
+		"another commit": func(a *api) { a.remoteHead = baseSHA },
+		"no branch":      func(a *api) { a.remoteHead = "" },
+		"another number": func(a *api) { a.pulls[0].Number = 24 },
+		"a fork's":       func(a *api) { a.pulls[0].Head.Repo.FullName = "fork/project" },
+		"another base":   func(a *api) { a.pulls[0].Base.Ref = "other" },
+		"closed":         func(a *api) { a.pulls[0].State = "closed" },
+		"closed, moved":  func(a *api) { a.pulls[0].State, a.pulls[0].Head.SHA = "closed", baseSHA },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, a := setup(t)
+			a.pulls, a.remoteHead = []pull{a.pull("open")}, headSHA
+			change(a)
+			receipt := PullRequest{Number: 23, Commit: headSHA}
+			if got, err := c.DescribePullRequest(t.Context(), taskID, receipt, "fix: change", "Checked"); err == nil {
+				t.Errorf("described %+v", got)
+			}
+			if got, err := c.PublishedPullRequest(t.Context(), taskID, receipt); (err == nil) != (name == "closed") {
+				t.Errorf("published = %+v, %v", got, err)
+			}
+			if a.counts["PATCH /pulls/23"] != 0 || a.counts["PATCH /pulls/24"] != 0 {
+				t.Errorf("requests %v", a.counts)
+			}
+		})
+	}
+	c, a := setup(t)
+	for _, title := range []string{"", " ", "two\nlines", strings.Repeat("x", 257)} {
+		if _, err := c.DescribePullRequest(t.Context(), taskID, PullRequest{Number: 23, Commit: headSHA}, title, "Checked"); err == nil {
+			t.Errorf("accepted the title %q", title)
+		}
+	}
+	if _, err := c.PublishedPullRequest(t.Context(), "../main", PullRequest{Number: 23, Commit: headSHA}); err == nil {
+		t.Error("accepted a task that is none")
+	}
+	if len(a.counts) != 0 {
+		t.Errorf("requests %v for what nobody can have", a.counts)
 	}
 }
 

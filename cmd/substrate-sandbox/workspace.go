@@ -62,6 +62,7 @@ type source interface {
 	PublishDirectoryDelta(context.Context, string, agentgithub.Delta, string, string, string) (agentgithub.PullRequest, error)
 	UpdatePullRequest(context.Context, string, string, string, agentgithub.Files, agentgithub.Files, string) (agentgithub.PullRequest, error)
 	UpdateDirectoryDelta(context.Context, string, agentgithub.Delta, string, string, string) (agentgithub.PullRequest, error)
+	DescribePullRequest(context.Context, string, agentgithub.PullRequest, string, string) (agentgithub.PullRequest, error)
 }
 
 func (p project) editableDirectory() string {
@@ -1286,19 +1287,29 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 		review, err = s.review(w)
 	}
 	intent := digest([]byte(a.Title + "\x00" + a.Body + "\x00" + a.Review))
-	// A confirmed merge consumes its base-update metadata. An exact
-	// replay of the approved request returns the receipt without a write.
-	if err == nil && w.PR != nil && w.PublishIntent == "" && w.PublishedRevision == w.Revision && w.ConfirmedIntent == intent {
-		return w.PR, nil
+	// The PR has this revision already. A confirmed merge consumes its
+	// base-update metadata, after which only the intent tells a replay of its
+	// approved request.
+	if err == nil && w.PR != nil && w.PublishIntent == "" && w.PublishedRevision == w.Revision && (a.Review == review || w.ConfirmedIntent == intent) {
+		out := publishReceipt{PullRequest: *w.PR, PublishedBase: w.publishedBase()}
+		switch {
+		case !a.Retitle:
+			out.Note = "The pull request has this revision already and keeps its title and body. Pass retitle=true to change them."
+		case s.brokerPublish():
+			// The server that publishes does it, and then drops this note.
+			out.Note = "The pull request has this revision already and keeps its title and body: no GitHub account publishes for this sandbox."
+		default:
+			if out.PullRequest, err = s.retitle(ctx, a, w.Task, out.PullRequest, locked); err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
 	}
 	if err != nil || a.Review != review {
 		return nil, errors.New("review does not match the current patch and base")
 	}
 	if w.PublishIntent != "" && w.PublishIntent != intent {
 		return nil, errors.New("a different publication is pending. Inspect the existing branch before continuing")
-	}
-	if w.PR != nil && w.PublishIntent == "" && w.PublishedRevision == w.Revision {
-		return w.PR, nil
 	}
 	if w.PR != nil && w.PR.State != "" && w.PR.State != "open" {
 		return nil, errors.New("pull request is no longer open. Open a new task to start another pull request")
@@ -1431,5 +1442,30 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 	current.PublishRevision = 0
 	current.Phase = "published"
 	s.renewDraft(current)
-	return pr, s.save(a.Scope, current)
+	if err := s.save(a.Scope, current); err != nil || !a.Retitle || expectedHead == "" {
+		return pr, err // One that it opened has the words already.
+	}
+	described, err := s.retitle(ctx, a, task, pr, locked)
+	if err != nil {
+		return publishReceipt{PullRequest: pr, Note: "The commit is published. Giving the pull request its title and body failed: " + err.Error() + "."}, nil
+	}
+	return described, nil
+}
+
+// publishReceipt is a PR with what else there is to say about it.
+type publishReceipt struct {
+	agentgithub.PullRequest
+	PublishedBase string `json:"publishedBase,omitempty"`
+	Note          string `json:"note,omitempty"`
+}
+
+// retitle gives the PR the title and body of a publication for its own.
+func (s *workspaceStore) retitle(ctx context.Context, a workspaceArgs, task string, published agentgithub.PullRequest, locked *bool) (agentgithub.PullRequest, error) {
+	*locked = false
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		*locked = true
+	}()
+	return s.github.DescribePullRequest(ctx, task, published, a.Title, a.Body)
 }
