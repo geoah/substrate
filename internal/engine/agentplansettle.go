@@ -4,9 +4,9 @@ package engine
 // its work in the plan it keeps (agenttask.go). An agent that has finished
 // writes its report and forgets the plan, whose steps then wait for nothing.
 // So a run that ends with a reply is asked for its plan once more before it
-// settles, where it did or was told anything since it saved one. A message
-// that it only answered is no such news: its person would pay for the call
-// after every word on something else.
+// settles, where it did or was told anything since it saved one. A message to
+// an idle conversation that it only answers is no such news: its person would
+// pay for the call after every word on something else.
 //
 // The call and its answer are no part of the conversation: the reply stays its
 // last word, and a later run is shown the plan as it stands (showPlans).
@@ -17,9 +17,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/geoah/substrate/internal/llm"
+	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
@@ -83,8 +85,10 @@ func (l *agentLoop) askForPlanAgain(ctx context.Context, plan string, messages [
 	}
 	for _, call := range res.ToolCalls {
 		c := &toolRun{call: call, tool: l.byName[call.Name]}
-		if c.tool.builtin != vocabulary.AgentToolThreadTask || json.Unmarshal([]byte(call.Arguments), &c.args) != nil ||
-			c.args["op"] != "plan" || c.args["name"] != plan {
+		if c.tool.builtin != vocabulary.AgentToolThreadTask || json.Unmarshal([]byte(call.Arguments), &c.args) != nil {
+			continue
+		}
+		if name, _ := c.args["name"].(string); c.args["op"] != "plan" || strings.TrimSpace(name) != plan {
 			continue
 		}
 		if out, ok := l.dispatch(ctx, c); !ok {
@@ -115,19 +119,48 @@ func (l *agentLoop) planLeftBehind(ctx context.Context) (string, error) {
 }
 
 // wakesSoon reports whether something starts the thread's next run before
-// long: what this run put to its person, a job, or what a sandbox runs. That
-// run can save the plan. A decision counts though it came already, since the
-// settle starts that run for it. A followed pull request does not, since it
-// can take days, and neither does what an earlier run left undecided.
-func (l *agentLoop) wakesSoon(ctx context.Context) (bool, error) {
+// long, which can then save the plan: a job, a report this run has not read,
+// something it put to its person that is still open, or what a sandbox runs. A
+// followed pull request does not, since it can take days, and neither does
+// what an earlier run left open.
+func (l *agentLoop) wakesSoon(ctx context.Context) (soon bool, err error) {
 	if l.ag.Resume == vocabulary.AgentResumeNever {
 		return false, nil
 	}
-	if len(l.raisedItems()) > 0 || l.ds.jobs.working(l.threadID) {
+	// First, since a job stops working once its report is written.
+	if l.ds.jobs.working(l.threadID) {
 		return true, nil
 	}
-	watches, err := l.ds.liveRowsOf(ctx, vocabulary.KindLLMWatch)
-	return slices.ContainsFunc(watches, func(w *erow) bool {
-		return propRefID(w.Props["thread"]) == l.threadID && propString(w, "state") == watchStateActive && propString(w, "kind") != watchKindGitHubCI
-	}), err
+	err = l.ds.pushRead(ctx, func(t *txn) error {
+		// As the settle finds the report it starts the next run from.
+		unread, _, err := t.firstResolution(l.threadID, l.unreadFrom, l.consumedRows())
+		if soon = unread != ""; soon || err != nil {
+			return err
+		}
+		for _, item := range l.raisedItems() {
+			if soon, err = t.stillOpen(item); soon || err != nil {
+				return err
+			}
+		}
+		watches, err := l.ds.liveRowsOn(ctx, t.tx, vocabulary.KindLLMWatch)
+		soon = slices.ContainsFunc(watches, func(w *erow) bool {
+			return propRefID(w.Props["thread"]) == l.threadID && propString(w, "state") == watchStateActive && propString(w, "kind") != watchKindGitHubCI
+		})
+		return err
+	})
+	return soon, err
+}
+
+// stillOpen reports whether what a run put to its person has yet to report
+// back, as an approval has until its call ended.
+func (t *txn) stillOpen(item substrate.PushItem) (bool, error) {
+	row, err := t.loadRow(eref{Kind: item.Kind, ID: item.ID}, false)
+	if err != nil || row == nil || row.DeletedAt != nil {
+		return false, err
+	}
+	if item.Kind == vocabulary.KindLLMApproval {
+		return propString(row, "reportedAt") == "", nil
+	}
+	w := waitingKinds[item.Kind]
+	return row.States[w.machine] == w.state, nil
 }

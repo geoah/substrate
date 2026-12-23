@@ -6,7 +6,10 @@ package engine
 // nothing of.
 
 import (
+	"bytes"
 	"context"
+	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -355,23 +358,81 @@ func TestAResumedRunIsAskedForThePlan(t *testing.T) {
 			t.Fatalf("the plan is %q after the answer", got)
 		}
 	})
-	t.Run("an answer while it worked", func(t *testing.T) {
-		t.Parallel()
-		ds, fake := openShopper(t)
-		held, release := heldTurn(t)
-		works := looksUp
-		works.arrived, works.release = make(chan struct{}), held
-		fake.script("cbuyer", savesPlan("working"), fakeTurn{calls: []fakeCall{{"ask", askArgs}}}, works, says("Which one?"), says("Red it is."), savesPlan("done"))
-		turn := startChat(ds, planner, substrate.ChatInput{Message: "Plan dinner"})
-		waitArrived(t, works.arrived, "the call beside the question")
-		thread := turn.log.waitFor(t, substrate.AgentEventThread).Thread
-		answer(t, ds, onlyInteraction(t, ds))
-		release()
-		settledOn(t, ds, thread, threadOK, "Red it is.")
-		if got := dinner(t, ds, thread); got != "completed" || len(fake.requestsOf("cbuyer")) != 6 {
-			t.Fatalf("the plan is %q after %d model calls", got, len(fake.requestsOf("cbuyer")))
-		}
-	})
+	for name, tc := range map[string]struct {
+		does  func(t *testing.T, p *pausable, question *substrate.Record)
+		after []fakeTurn
+		reply string
+	}{
+		"an answer while it worked": {func(t *testing.T, p *pausable, question *substrate.Record) {
+			t.Helper()
+			answer(t, p.ds, question)
+		}, []fakeTurn{says("Red it is."), savesPlan("done")}, "Red it is."},
+		"a question dismissed for a message": {func(t *testing.T, p *pausable, question *substrate.Record) {
+			t.Helper()
+			p.queues(t, p.person, substrate.ActorPerson, "q1", "You choose")
+			if _, err := p.ds.Patch(p.person, substrate.ActorPerson, question.Kind, question.ID, substrate.PatchInput{
+				Properties: map[string]any{"state": interactionDismissed}, IfVersion: &question.Version,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}, []fakeTurn{savesPlan("done")}, "Which one?"},
+		"a question deleted while it worked": {func(t *testing.T, p *pausable, question *substrate.Record) {
+			t.Helper()
+			if _, err := p.ds.Delete(p.person, substrate.ActorPerson, question.Kind, question.ID, substrate.DeleteInput{}); err != nil {
+				t.Fatal(err)
+			}
+		}, []fakeTurn{savesPlan("done")}, "Which one?"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ds, fake := openShopper(t)
+			held, release := heldTurn(t)
+			works := looksUp
+			works.arrived, works.release = make(chan struct{}), held
+			script := append([]fakeTurn{savesPlan("working"), {calls: []fakeCall{{"ask", askArgs}}}, works, says("Which one?")}, tc.after...)
+			fake.script("cbuyer", script...)
+			turn := startChat(ds, planner, substrate.ChatInput{Message: "Plan dinner"})
+			waitArrived(t, works.arrived, "the call beside the question")
+			thread := turn.log.waitFor(t, substrate.AgentEventThread).Thread
+			tc.does(t, &pausable{ds: ds, fake: fake, person: context.Background(), agent: planner, model: "cbuyer", thread: thread}, onlyInteraction(t, ds))
+			release()
+			settledOn(t, ds, thread, threadOK, tc.reply)
+			if got := dinner(t, ds, thread); got != "completed" || len(fake.requestsOf("cbuyer")) != len(script) {
+				t.Fatalf("the plan is %q after %d model calls", got, len(fake.requestsOf("cbuyer")))
+			}
+		})
+	}
+	for name, lands := range map[string]func(t *testing.T, ds *dataset, thread string){
+		"a job's end beside the reply": func(t *testing.T, ds *dataset, thread string) {
+			t.Helper()
+			row, err := putReport(ds, thread, heldOf(threadProps(t, ds, thread)[propHeldTo]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ds.deliverJob(&agentJob{thread: thread, systemRow: row, ok: true}, `{"event":"toolCompleted","output":"done"}`)
+		},
+		"an earlier question answered beside the reply": func(t *testing.T, ds *dataset, _ string) {
+			t.Helper()
+			answer(t, ds, onlyInteraction(t, ds))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ds, fake, thread := start(t, savesPlan("working"), fakeTurn{calls: []fakeCall{{"ask", askArgs}}}, says("Which one?"))
+			held, release := heldTurn(t)
+			reply := says("I go on.")
+			reply.arrived, reply.release = make(chan struct{}), held
+			fake.script("cbuyer", looksUp, reply, says("Red it is."), savesPlan("done"))
+			startChat(ds, planner, substrate.ChatInput{Thread: thread, Message: "Go on"})
+			waitArrived(t, reply.arrived, "the reply's call")
+			lands(t, ds, thread)
+			release()
+			settledOn(t, ds, thread, threadOK, "Red it is.")
+			if got := dinner(t, ds, thread); got != "completed" || len(fake.requestsOf("cbuyer")) != 7 {
+				t.Fatalf("the plan is %q after %d model calls", got, len(fake.requestsOf("cbuyer")))
+			}
+		})
+	}
 	t.Run("work beside a question left open", func(t *testing.T) {
 		t.Parallel()
 		ds, fake, thread := start(t, savesPlan("working"), fakeTurn{calls: []fakeCall{{"ask", askArgs}}}, says("Which one?"))
@@ -417,6 +478,63 @@ func TestAResumedRunIsAskedForThePlan(t *testing.T) {
 			t.Fatalf("the plan is %q after it", got)
 		}
 	})
+}
+
+// A call its person approves reports back once, to the run at work by then or
+// as the start of the next one. The run that hears of it is asked.
+func TestTheRunThatHearsOfAnApprovedCallIsAskedForThePlan(t *testing.T) {
+	t.Parallel()
+	for name, meanwhile := range map[string]bool{"while it works": true, "after its reply": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ds, fake, _ := provisionMCPAgent(t)
+			filing, files := heldTurn(t)
+			server := ds.svc.mcpHTTPClient.Transport
+			ds.svc.mcpHTTPClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					return nil, err
+				}
+				if bytes.Contains(body, []byte("create_issue")) {
+					<-filing
+				}
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				return server.RoundTrip(r)
+			})
+			held, release := heldTurn(t)
+			works := fakeTurn{calls: []fakeCall{{"mcp_demo_list_issues", `{}`}}, arrived: make(chan struct{}), release: held}
+			fake.script("mcp", savesPlan("working"), fakeTurn{calls: []fakeCall{{"mcp_demo_create_issue", `{"title":"Rice"}`}}}, works)
+			turn := startChat(ds, mcpTestPackage+"/helper", substrate.ChatInput{Message: "Plan dinner"})
+			waitArrived(t, works.arrived, "the call beside the approval")
+			thread := turn.log.waitFor(t, substrate.AgentEventThread).Thread
+			if err := decideApproval(t, ds, substrate.ActorPerson, approvalsOf(t, ds, thread)[0].ID, approvalApproved); err != nil {
+				t.Fatal(err)
+			}
+			calls := 5
+			if !meanwhile {
+				calls++
+				fake.script("mcp", says("It is on its way."))
+				release()
+				settledOn(t, ds, thread, threadOK, "It is on its way.")
+			}
+			fake.script("mcp", says("It is filed."), savesPlan("done"))
+			files()
+			if meanwhile {
+				waitFor(t, "the report to reach the run", func() bool {
+					v, _ := ds.runningThreads.Load(thread)
+					l := v.(*agentLoop)
+					l.jobMu.Lock()
+					defer l.jobMu.Unlock()
+					return len(l.jobInbox) == 1
+				})
+				release()
+			}
+			settledOn(t, ds, thread, threadOK, "It is filed.")
+			if got := dinner(t, ds, thread); got != "completed" || len(fake.requestsOf("mcp")) != calls {
+				t.Fatalf("the plan is %q after %d model calls, want %d", got, len(fake.requestsOf("mcp")), calls)
+			}
+		})
+	}
 }
 
 // A message that waits is not kept waiting, and the run it starts is asked.
@@ -469,6 +587,7 @@ func TestOnlyThePlanIsSavedAfterTheReply(t *testing.T) {
 	notes := fakeCall{"threadtask", `{"op":"save","name":"dinner","goal":"Keep notes","artifact":"rice"}`}
 	wine := fakeCall{"threadtask", `{"op":"plan","name":"wine","goal":"Buy wine","steps":[{"label":"Buy","status":"done"}]}`}
 	asks := fakeCall{"ask", strings.Replace(askArgs, "{", `{"op":"plan","name":"dinner",`, 1)}
+	padded := fakeCall{"threadtask", strings.Replace(savesPlan("done").calls[0].args, `"dinner"`, `" dinner "`, 1)}
 	for name, tc := range map[string]struct {
 		turn   fakeTurn
 		phase  string
@@ -477,6 +596,7 @@ func TestOnlyThePlanIsSavedAfterTheReply(t *testing.T) {
 		"words":                   {fakeTurn{content: "All done.", promptTokens: 50}, "active", 80},
 		"another call":            {fakeTurn{calls: []fakeCall{notes, {"query", `{"first":1}`}}, promptTokens: 50}, "active", 80},
 		"another call beside it":  {fakeTurn{calls: []fakeCall{notes, savesPlan("done").calls[0]}, promptTokens: 50}, "completed", 80},
+		"its name with spaces":    {fakeTurn{calls: []fakeCall{padded}, promptTokens: 50}, "completed", 80},
 		"another plan":            {fakeTurn{calls: []fakeCall{wine}, promptTokens: 50}, "active", 80},
 		"another tool":            {fakeTurn{calls: []fakeCall{asks}, promptTokens: 50}, "active", 80},
 		"a call that is no JSON":  {fakeTurn{calls: []fakeCall{{"threadtask", `{"op":"plan"`}}, promptTokens: 50}, "active", 80},

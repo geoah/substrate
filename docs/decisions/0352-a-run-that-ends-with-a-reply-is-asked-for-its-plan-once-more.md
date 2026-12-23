@@ -34,14 +34,15 @@ are there already and were not followed.
 - **When.** A chat's run that ended with a whole reply, where the agent did or
   was told anything since it saved a plan. It asks for the newest plan that is
   not finished. What started a run by itself, such as an approval or a job's
-  end, counts as told, and so does a message read while the run worked. One
-  that the run only answered does not, or the person would pay for the call
-  after every word on something else.
+  end, counts as told, and so does a message that came while a run worked. One
+  to an idle conversation that is only answered does not, or the person would
+  pay for the call after every word on something else.
 - **When not.** Where another run is about to start and can save it: for a
-  queued message, for what this run put to its person, a job or what a sandbox
-  runs. A followed pull request does not count, since it can take days, nor
-  does what an earlier run left undecided. Also not in a chat that only plans,
-  or where the person reviews every write and would have to approve this one.
+  queued message, a report this run has not read, a job, what a sandbox runs, or
+  what this run put to its person and is still open. A followed pull request
+  does not count, since it can take days, nor does what an earlier run left
+  open. Also not in a chat that only plans, or where the person reviews every
+  write and would have to approve this one.
 - **What is sent.** The run's last request, the reply and the question, so the
   provider reads all but the end from its cache. Where the last turn had its
   tools withheld it reads the tools and the system prompt alone from there. The
@@ -53,8 +54,7 @@ are there already and were not followed.
 - **What bounds it.** One call of at most a minute, before the run settles. A
   provider's failure, a refused save or an answer without one leaves the plan as
   it was, with a line in the server's log. A stop ends it and keeps the reply.
-  A server that dies meanwhile takes the work up again as after any crash, and
-  that run can save the plan.
+  So does a crash, after which the plan is saved only if its work goes on.
 
 ### Consequences
 
@@ -64,7 +64,7 @@ are there already and were not followed.
 - Bad, because the run stays `running` for the seconds the call takes after the
   reply could be read, and a message sent meanwhile waits for it.
 - Bad, because a conversation with an open plan pays for the call after every
-  run that used a tool, also where that run was about something else.
+  run that used a tool or was told more, also about something else.
 - Bad, because the transcript does not show the call. What it cost is only in
   the totals.
 
@@ -74,7 +74,9 @@ are there already and were not followed.
 `TestAPlanLeftBehindIsSavedAfterTheReply`,
 `TestAPlanThatNeedsNoSaveIsNotAskedFor`,
 `TestOnlyASaveAfterTheWorkKeepsUpWithIt`,
-`TestAResumedRunIsAskedForThePlan`, `TestAQueuedMessageGoesBeforeThePlan`,
+`TestAResumedRunIsAskedForThePlan`,
+`TestTheRunThatHearsOfAnApprovedCallIsAskedForThePlan`,
+`TestAQueuedMessageGoesBeforeThePlan`,
 `TestAMessageReadWhileItWorkedDoesNotHoldBackThePlan`,
 `TestOnlyThePlanIsSavedAfterTheReply`,
 `TestAStopWhileThePlanIsAskedForKeepsTheReply` and

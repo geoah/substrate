@@ -708,11 +708,12 @@ While a step is `pending` or `working`, work that outlasts a run
 [goes on in a next one](#work-longer-than-one-run).
 
 A chat's run that ends with a reply is asked for its open plan once more if
-the agent did or was told anything since it saved one. A message that it only
-answered does not count. The conversation keeps the saved plan and nothing else
-of that call, whose cost is in its totals. Nobody is asked while a queued
-message, a decision this run asked for, a job or a sandbox's command will start
-a next run, or where the person reviews every write.
+the agent did or was told anything since it saved one. A message to an idle
+conversation that it only answers does not count. The conversation keeps the
+saved plan and nothing else of that call, whose cost is in its totals. Nobody
+is asked where a queued message, an unread report, a decision this run asked
+for, a job or a sandbox's command will start a next run, or where the person
+reviews every write.
 
 The plan belongs to the conversation and creates no personal to-do.
 A simple answer needs no plan. On resumption, `list` returns up to
