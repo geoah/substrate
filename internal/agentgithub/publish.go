@@ -62,7 +62,9 @@ func (p publication) matches(got commit) bool {
 
 // Publish creates one new branch and pull request for an approved change.
 // A retry reconciles both resources, including a closed PR whose branch
-// was deleted. The worker never updates refs, merges, or reopens a PR.
+// was deleted, and gives an open PR its own title and body, whatever the PR
+// says by then: they are what was approved last. The worker never updates
+// refs, merges, or reopens a PR.
 func (c *Client) Publish(ctx context.Context, taskID, sha string, before, after Files, title, body string) (PullRequest, error) {
 	return c.publish(ctx, taskID, sha, before, after, title, body, "")
 }
@@ -135,6 +137,10 @@ func (c *Client) DescribePullRequest(ctx context.Context, taskID string, receipt
 	if err != nil {
 		return PullRequest{}, err
 	}
+	return c.describe(ctx, pr, got, title, body)
+}
+
+func (c *Client) describe(ctx context.Context, pr PullRequest, got pull, title, body string) (PullRequest, error) {
 	// A retry finds what it asked for and writes nothing. GitHub keeps no
 	// space around a title.
 	title = strings.TrimSpace(title)
@@ -145,7 +151,7 @@ func (c *Client) DescribePullRequest(ctx context.Context, taskID string, receipt
 		return PullRequest{}, errors.New("pull request is no longer open")
 	}
 	if err := c.patch(ctx, fmt.Sprintf("/pulls/%d", pr.Number), map[string]string{"title": title, "body": body}, new(pull)); err != nil {
-		return PullRequest{}, fmt.Errorf("pull request title and body unconfirmed, publish again with identical arguments: %w", err)
+		return PullRequest{}, fmt.Errorf("pull request title and body unconfirmed, publish again: %w", err)
 	}
 	return pr, nil
 }
@@ -231,7 +237,7 @@ func (c *Client) validatePublishInputs(taskID, sha, title, body string) error {
 }
 
 func (c *Client) publishTree(ctx context.Context, sha string, p publication, subtreeSHA string, entries []treeSpec, title, body string) (PullRequest, error) {
-	if prior, err := c.findPull(ctx, p); err != nil || prior.Number != 0 {
+	if prior, err := c.findPull(ctx, p, title, body); err != nil || prior.Number != 0 {
 		return prior, err
 	}
 	if err := c.checkTestedBase(ctx, sha); err != nil {
@@ -256,7 +262,7 @@ func (c *Client) publishTree(ctx context.Context, sha string, p publication, sub
 	if err := c.request(ctx, "/pulls", input, &created); err != nil {
 		// A failed response can follow a successful POST. Only read back
 		// the task's branch here. Never retry a write on an ambiguous result.
-		if prior, lookupErr := c.findPull(ctx, p); lookupErr == nil && prior.Number != 0 {
+		if prior, lookupErr := c.findPull(ctx, p, title, body); lookupErr == nil && prior.Number != 0 {
 			return prior, nil
 		}
 		return PullRequest{}, fmt.Errorf("GitHub PR unconfirmed, reconcile this task before retrying: %w", err)
@@ -298,7 +304,9 @@ func (c *Client) lookupTaskPull(ctx context.Context, branchName string) (pull, e
 	return results[0], nil
 }
 
-func (c *Client) findPull(ctx context.Context, p publication) (PullRequest, error) {
+// findPull answers with the task's pull request, or none where there is none.
+// One that a try before this one opened gets the words of this one.
+func (c *Client) findPull(ctx context.Context, p publication, title, body string) (PullRequest, error) {
 	got, err := c.lookupTaskPull(ctx, p.branch)
 	if err != nil || got.Number == 0 {
 		return PullRequest{}, err
@@ -306,7 +314,11 @@ func (c *Client) findPull(ctx context.Context, p publication) (PullRequest, erro
 	if err := c.verifyHead(ctx, p, got.Head.SHA); err != nil {
 		return PullRequest{}, err
 	}
-	return c.result(p, got)
+	pr, err := c.result(p, got)
+	if err != nil || pr.State != "open" {
+		return pr, err
+	}
+	return c.describe(ctx, pr, got, title, body)
 }
 
 func (c *Client) updateBranchTree(ctx context.Context, taskID, baseSHA, expectedHead, directory, baseTree, rootAfter, subtreeSHA string, specs []treeSpec, message string, update *BaseUpdate) (PullRequest, error) {
