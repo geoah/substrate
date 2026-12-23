@@ -1200,15 +1200,17 @@ func (t *txn) purgeIfThere(ref eref) error {
 // copiesOf is every record a mapping copied a value of ref into: its marks
 // name ref, by any of ids (idsOf), as a source (derivedFrom), or ref's
 // mapping points at it as its subject. Read before ref's purge, which takes
-// both away.
+// both away. The marks are read through records_derived_from (migration
+// 0037), because under row level security no index finds a mark by its
+// source, and this runs under the changelog lock.
 func (t *txn) copiesOf(ref eref, ids []string) ([]eref, error) {
 	paths := make([]string, 0, len(ids))
 	for _, id := range ids {
 		paths = append(paths, vocabulary.RecordPath(ref.Kind, id))
 	}
 	out, err := t.refsOf(`
-		SELECT DISTINCT record_kind, record_id FROM property_marks
-		WHERE derived_from ?| $1 ORDER BY 1, 2`, paths)
+		SELECT record_kind, record_id FROM records_derived_from($1)
+		ORDER BY record_kind COLLATE "C", record_id COLLATE "C"`, paths)
 	if err != nil {
 		return nil, err
 	}
