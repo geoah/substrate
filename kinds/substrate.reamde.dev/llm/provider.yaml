@@ -39,7 +39,8 @@ data:
   # 17: `liveWire` and `liveBaseURL` for live bidirectional voice models.
   # 18: add `sonioxomnio` to `liveWire`.
   # 19: what the breakpoints of `cache` mark, in words that still hold.
-  version: 19
+  # 20: add `openailive` to `liveWire`, which a row named openai now infers.
+  version: 20
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -83,9 +84,11 @@ data:
           label: Soniox Omnio
         - value: openairealtime
           label: OpenAI Realtime
+        - value: openailive
+          label: OpenAI Live
       description: the live bidirectional audio wire protocol the endpoint
         speaks; inferred from the provider row id for gemini, soniox and openai
-        when absent
+        (openailive) when absent
     liveBaseURL:
       type: url
       description: the WebSocket endpoint for live audio sessions; defaults

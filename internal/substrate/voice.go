@@ -16,6 +16,7 @@ const (
 	VoiceWireGeminiLive     = "geminilive"
 	VoiceWireSonioxOmnio    = "sonioxomnio"
 	VoiceWireOpenAIRealtime = "openairealtime"
+	VoiceWireOpenAILive     = "openailive"
 )
 
 // Binary voice WebSocket frame codec bytes ([1B kind][4B uint32 BE epoch][payload]).
@@ -90,9 +91,12 @@ type VoiceProviderCapability struct {
 	DefaultModel string   `json:"defaultModel,omitempty"`
 	DefaultVoice string   `json:"defaultVoice,omitempty"`
 	Models       []string `json:"models,omitempty"`
-	Source       string   `json:"source"`
-	Ready        bool     `json:"ready"`
-	Problem      string   `json:"problem,omitempty"`
+	// Voices are the voice names the wire is known to take, default first;
+	// absent means the wire publishes no list.
+	Voices  []string `json:"voices,omitempty"`
+	Source  string   `json:"source"`
+	Ready   bool     `json:"ready"`
+	Problem string   `json:"problem,omitempty"`
 }
 
 // VoiceAgentCapability describes one voice-capable agent.

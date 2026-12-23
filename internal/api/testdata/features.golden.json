@@ -327,7 +327,7 @@
   {
     "name": "voice",
     "stability": "experimental",
-    "revision": 3,
+    "revision": 4,
     "routes": [
       "GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice",
       "GET /api/v1/voice",

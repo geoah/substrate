@@ -1,5 +1,5 @@
 // Package live implements provider-neutral bidirectional realtime voice
-// sessions (Gemini Live, Soniox Omnio, OpenAI Realtime). Like internal/llm, it
+// sessions (Gemini Live, Soniox Omnio, OpenAI Live). Like internal/llm, it
 // is a pure protocol package with zero database or engine dependencies.
 package live
 
@@ -19,12 +19,16 @@ const (
 	WireGeminiLive     Wire = "geminilive"
 	WireSonioxOmnio    Wire = "sonioxomnio"
 	WireOpenAIRealtime Wire = "openairealtime"
+	WireOpenAILive     Wire = "openailive"
 
 	DefaultGeminiModel      = "gemini-4-live"
 	DefaultGeminiLiveURL    = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 	DefaultSonioxOmnioModel = "omnio-v1"
 	DefaultSonioxOmnioURL   = "wss://interactions-rt.soniox.com/v1/interactions-websocket"
 	DefaultSonioxOmnioVoice = "Emma"
+	DefaultOpenAILiveModel  = "gpt-live-1.2"
+	DefaultOpenAILiveURL    = "wss://api.openai.com/v1/live/sessions"
+	DefaultOpenAILiveVoice  = "marin"
 )
 
 // Scheduling controls when the live model integrates an asynchronous
@@ -93,6 +97,9 @@ type Usage struct {
 	InputAudioTokens  int
 	OutputAudioTokens int
 	TotalTokens       int
+	// Seconds is billable session time since the previous report, for wires
+	// priced by duration rather than by token.
+	Seconds int
 }
 
 // EventKind identifies one event received from a live session.
@@ -170,8 +177,10 @@ func Dial(ctx context.Context, cfg Config) (Session, error) {
 		return dialGemini(ctx, cfg)
 	case WireSonioxOmnio:
 		return dialSoniox(ctx, cfg)
+	case WireOpenAILive:
+		return dialOpenAILive(ctx, cfg)
 	case WireOpenAIRealtime:
-		return nil, fmt.Errorf("llm/live: wire %q is declared for future use; %q and %q are implemented in this build", cfg.Wire, WireGeminiLive, WireSonioxOmnio)
+		return nil, fmt.Errorf("llm/live: wire %q is declared for future use; %q, %q and %q are implemented in this build", cfg.Wire, WireGeminiLive, WireSonioxOmnio, WireOpenAILive)
 	default:
 		return nil, fmt.Errorf("llm/live: unknown wire %q", cfg.Wire)
 	}
