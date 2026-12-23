@@ -50,7 +50,8 @@ type VerifyReport struct {
 	// HeadHash is the head entry's checksum, hex.
 	HeadHash string `json:"headHash,omitempty"`
 	// CompactedUpTo is the highest seq a line holding a state entry stands
-	// at (compact.go), 0 where nothing was ever compacted, and Absent how
+	// at (compact.go), the walk's head where a server beside the verify wrote
+	// that line since, 0 where nothing was ever compacted, and Absent how
 	// many seqs at or below it the table holds no line of. A compaction
 	// removes a line only below a state that stands for it, so a seq absent
 	// at or below CompactedUpTo is one a compaction may have taken and no
@@ -206,8 +207,7 @@ func (s *service) VerifyRepositoryWith(ctx context.Context, repository string, o
 	expected := int64(1)
 	prog := s.progress("verifying the changelog table", "repository", repo.ID)
 	var (
-		checkedCompacted    bool
-		compactedRewrite    int64
+		compactedRewrite    int64 = -1 // no gap met yet
 		openTxn             int64
 		openTxnStart        int64
 		openTxnFromPrevPage bool
@@ -227,30 +227,26 @@ func (s *service) VerifyRepositoryWith(ctx context.Context, repository string, o
 		}
 		for _, row := range page {
 			if seq := row.entry.Seq; seq != expected {
-				if !checkedCompacted {
-					compactedRewrite, err = readRewriteCounter(ctx, db)
+				if seq-1 > report.CompactedUpTo {
+					rewrite, err := readRewriteCounter(ctx, db)
 					if err != nil {
 						return report, err
 					}
-					report.CompactedUpTo, err = findCompactedUpTo(ctx, db, 0, tableHead)
-					if err != nil {
-						return report, err
-					}
-					checkedCompacted = true
-				} else if seq-1 > report.CompactedUpTo {
-					rew, err := readRewriteCounter(ctx, db)
-					if err != nil {
-						return report, err
-					}
-					if rew != compactedRewrite {
-						compactedRewrite = rew
-						upTo, err := findCompactedUpTo(ctx, db, report.CompactedUpTo, tableHead)
+					if rewrite != compactedRewrite {
+						compactedRewrite = rewrite
+						// Up to the head as it is now, not the one the walk
+						// ends at: a server beside the verify may have erased
+						// a record since the walk began, and the state that
+						// stands for its lines is on the delete's own line.
+						head, err := tableChangelogHead(ctx, db)
 						if err != nil {
 							return report, err
 						}
-						if upTo > report.CompactedUpTo {
-							report.CompactedUpTo = upTo
+						upTo, err := findCompactedUpTo(ctx, db, report.CompactedUpTo, head)
+						if err != nil {
+							return report, err
 						}
+						report.CompactedUpTo = max(report.CompactedUpTo, min(upTo, tableHead))
 					}
 				}
 				compacted := min(seq-1, report.CompactedUpTo)

@@ -24,6 +24,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/geoah/substrate/internal/archive"
 	"github.com/geoah/substrate/internal/changelogfile"
 	"github.com/geoah/substrate/internal/substrate"
@@ -897,5 +899,136 @@ func TestVerifyHandlesConcurrentCompactionAcrossTablePageBoundary(t *testing.T) 
 	settled, err = recheckOpenTxn(ctx, db, startSeq, endSeq)
 	if err != nil || !settled {
 		t.Fatalf("reframed txn [%d..%d]: settled=%v err=%v, want true", startSeq, endSeq, settled, err)
+	}
+}
+
+// changelogPages runs before ahead of each page of the changelog a verify
+// reads, given the seq the page follows. An erasure reads such pages too: the
+// ones before itself sends are passed.
+type changelogPages struct {
+	before atomic.Pointer[func(after int64)]
+	inside atomic.Bool
+}
+
+func (p *changelogPages) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	before := p.before.Load()
+	if before == nil || !strings.HasSuffix(d.SQL, "FROM changelog WHERE seq > $1 AND seq <= $2 ORDER BY seq LIMIT $3") ||
+		!p.inside.CompareAndSwap(false, true) {
+		return ctx
+	}
+	defer p.inside.Store(false)
+	// The driver's own options may stand before the arguments.
+	(*before)(d.Args[len(d.Args)-3].(int64))
+	return ctx
+}
+
+func (*changelogPages) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// A record a server beside the verify deletes for good loses its lines, and
+// the state that stands for them is on the delete's own line, above the head
+// the walk ends at. The seqs it leaves absent are the erasure's and no
+// damage, whether they are the first gap the walk meets or stand on a page
+// after one an earlier erasure left.
+func TestVerifyHandlesAnErasureWhileItWalksTheTable(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		earlier bool
+	}{
+		{"the first gap it meets", false},
+		{"after the gap of an earlier one", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			pages := &changelogPages{}
+			d := openInternalDataset(t, WithTestQueryTracer(pages), WithCompactionInterval(-1))
+			purge := func(id string) error {
+				_, err := d.Delete(ctx, substrate.ActorPerson, ledgerTask, id, substrate.DeleteInput{Purge: true})
+				return err
+			}
+			// A record of three lines, and the seq of its first.
+			written := func() (string, int64) {
+				t.Helper()
+				rec, err := d.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: ledgerTask, Properties: map[string]any{"name": "written"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, name := range []string{"again", "and again"} {
+					if _, err := d.Patch(ctx, substrate.ActorPerson, ledgerTask, rec.ID, substrate.PatchInput{Properties: map[string]any{"name": name}}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var first int64
+				if err := d.db.QueryRowContext(ctx, `SELECT min(seq) FROM changelog WHERE kind = $1 AND record_id = $2`, ledgerTask, rec.ID).Scan(&first); err != nil {
+					t.Fatal(err)
+				}
+				return rec.ID, first
+			}
+
+			if tc.earlier {
+				id, _ := written()
+				if err := purge(id); err != nil {
+					t.Fatal(err)
+				}
+				// The lines after it fill the page its gap is on.
+				if err := d.inTx(ctx, substrate.ActorPerson, false, func(tx *txn) error {
+					for n := range rebuildBatch {
+						if _, err := tx.put(substrate.PutInput{Kind: ledgerTask, Properties: map[string]any{"name": fmt.Sprintf("another %d", n)}}); err != nil {
+							return err
+						}
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			id, first := written()
+			// The lines end above the ones it loses.
+			if _, err := d.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: ledgerTask, Properties: map[string]any{"name": "after it"}}); err != nil {
+				t.Fatal(err)
+			}
+			var head int64
+			if err := d.db.QueryRowContext(ctx, `SELECT max(seq) FROM changelog`).Scan(&head); err != nil {
+				t.Fatal(err)
+			}
+
+			// The record goes ahead of the page its lines stand on: this
+			// walk's pages are rebuildBatch lines.
+			var erased, read int
+			var failed error
+			erase := func(after int64) {
+				read++
+				if erased == 0 && first <= after+rebuildBatch {
+					failed = purge(id)
+					erased = read
+				}
+			}
+			pages.before.Store(&erase)
+			report, err := d.svc.VerifyRepositoryWith(ctx, testdb.Repository(t), VerifyOptions{Recanonicalize: true})
+			if err != nil || failed != nil {
+				t.Fatalf("verify: %v, the delete beside it: %v", err, failed)
+			}
+			if erased == 0 || (tc.earlier && erased == 1) {
+				t.Fatalf("the record was deleted ahead of page %d: the test proves nothing", erased)
+			}
+			if !report.OK || len(report.Findings) != 0 {
+				t.Fatalf("an erasure beside the verify is a finding: %v", report.Findings)
+			}
+			if report.Head != head {
+				t.Fatalf("the walk ended at seq %d, want the head it began with, %d", report.Head, head)
+			}
+			var absent, lines int64
+			if err := d.db.QueryRowContext(ctx, `
+				SELECT $1 - count(*), count(*) FILTER (WHERE seq >= $2 AND seq < $2 + 3) FROM changelog WHERE seq <= $1`, head, first).Scan(&absent, &lines); err != nil {
+				t.Fatal(err)
+			}
+			if lines != 0 {
+				t.Fatalf("the table holds %d of the deleted record's three lines: the test proves nothing", lines)
+			}
+			if report.Absent != absent || report.CompactedUpTo != head {
+				t.Fatalf("the report counts %d absent seqs up to %d, want %d up to %d", report.Absent, report.CompactedUpTo, absent, head)
+			}
+		})
 	}
 }
