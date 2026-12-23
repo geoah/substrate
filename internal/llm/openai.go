@@ -442,7 +442,7 @@ func (c *openaiClient) complete(ctx context.Context, req Request, onDelta func(D
 	if req.DisableTools && len(oreq.Tools) > 0 {
 		oreq.ToolChoice = "none"
 	}
-	c.patchCache(patch, req, len(messages), len(oreq.Tools))
+	c.patchCache(patch, req, messages, len(oreq.Tools))
 	if onDelta == nil {
 		var body []byte
 		patch.response = &body
@@ -461,12 +461,13 @@ func (c *openaiClient) complete(ctx context.Context, req Request, onDelta func(D
 // patchCache adds what the row opted into for a request that asks for a
 // cache. prompt_cache_key is OpenAI's routing hint: requests carrying one key
 // land where that prefix is already cached. The breakpoints are Anthropic's
-// cache_control at the keys LiteLLM reads: on the last tool, and on the
-// system message and those of Cache.Ends as a whole, which LiteLLM moves onto
-// the message's content (litellm_core_utils/prompt_templates/factory.py,
+// cache_control at the keys LiteLLM reads: on the last tool, on the system
+// message and on those of Cache.Ends. LiteLLM moves a message's own onto the
+// block it makes of the text, and reads none but the parts' own on a message
+// in parts (litellm_core_utils/prompt_templates/factory.py,
 // llms/anthropic/chat/transformation.py). Nothing here reaches a row that did
 // not opt in, so an endpoint that refuses unknown keys never sees one.
-func (c *openaiClient) patchCache(patch *bodyPatch, req Request, messages, tools int) {
+func (c *openaiClient) patchCache(patch *bodyPatch, req Request, messages []openai.ChatCompletionMessage, tools int) {
 	if req.Cache == nil {
 		return
 	}
@@ -490,14 +491,33 @@ func (c *openaiClient) patchCache(patch *bodyPatch, req Request, messages, tools
 		if patch.messages[i] == nil {
 			patch.messages[i] = map[string]json.RawMessage{}
 		}
+		if parts := messages[i].MultiContent; len(parts) > 0 {
+			patch.messages[i]["content"] = markLastPart(parts, cc)
+			return
+		}
 		patch.messages[i]["cache_control"] = cc
 	}
 	if req.System != "" {
 		mark(0)
 	}
 	for _, i := range req.Cache.ends(len(req.Messages)) {
-		mark(messages - len(req.Messages) + i)
+		mark(len(messages) - len(req.Messages) + i)
 	}
+}
+
+// markLastPart is the content of a message in parts whose last one carries cc.
+func markLastPart(parts []openai.ChatMessagePart, cc json.RawMessage) json.RawMessage {
+	last := len(parts) - 1
+	content := make([]any, len(parts))
+	for i, part := range parts {
+		content[i] = part
+	}
+	content[last] = struct {
+		openai.ChatMessagePart
+		CacheControl json.RawMessage `json:"cache_control"`
+	}{parts[last], cc}
+	raw, _ := json.Marshal(content)
+	return raw
 }
 
 // oneShot reads body, the reply the bodyDoer captured, for whether it

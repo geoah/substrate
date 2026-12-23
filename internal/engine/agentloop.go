@@ -4308,7 +4308,9 @@ func (l *agentLoop) cacheEnds(messages []llm.Message) []int {
 // previousStart is the message that the run before the one messages open set
 // out from, or -1: the last of those between two runs, after the reply that
 // ended one and before the first turn of the other. Work that goes on ends a
-// run without a reply, and the row the next one starts from says so.
+// run without a reply, and the row the next one starts from says so. A run
+// that a stop or a failure cut off before its reply reads as part of the one
+// before it, and the run after it writes its turns to the cache once more.
 func previousStart(messages []llm.Message) int {
 	i := len(messages) - 1
 	for i >= 0 && messages[i].Role == llm.RoleUser {

@@ -213,6 +213,7 @@ func TestCompactionAtSettleWritesSummaryAndReplaysIt(t *testing.T) {
 func TestCompactionAtOpenUsesTheEstimate(t *testing.T) {
 	t.Parallel()
 	ds, fake := openAgentDataset(t)
+	log := logRequests(ds)
 	// Long questions, short replies, and the fake's default context size: no
 	// settle check fires, while the replayed history estimates past 800.
 	long1, long2 := "L1"+strings.Repeat("l", 2000), "L2"+strings.Repeat("l", 2000)
@@ -234,6 +235,10 @@ func TestCompactionAtOpenUsesTheEstimate(t *testing.T) {
 	if len(msgs) != 5 || !strings.Contains(msgs[1]["content"].(string), "OPEN SUMMARY") ||
 		msgText(msgs[2]) != long2 || msgText(msgs[4]) != "short question" {
 		t.Fatalf("the completion after the open-time compaction: %d messages", len(msgs))
+	}
+	// The new message is stored too, after the history that was compacted.
+	if sent := log.all(); !slices.Equal(sent[len(sent)-1].Cache.Ends, []int{1, 3}) {
+		t.Fatalf("the cache ends at %v", sent[len(sent)-1].Cache.Ends)
 	}
 	if events[0].Kind != substrate.AgentEventThread {
 		t.Fatalf("the stream did not start with the thread: %+v", events[0])

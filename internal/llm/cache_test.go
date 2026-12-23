@@ -299,8 +299,9 @@ func TestOpenAISendsTheCacheFieldsOnlyWhereTheRowOptsIn(t *testing.T) {
 		"the key": {
 			cfg: Config{CacheKey: true}, cache: true, key: `"thread-1"`, marks: map[string]string{},
 		},
-		// LiteLLM reads a whole message's cache_control and a tool's own,
-		// and moves each onto the Anthropic block it builds.
+		// LiteLLM reads a tool's own cache_control and that of a message
+		// whose content is a string, and moves each onto the Anthropic block
+		// it builds.
 		"the breakpoints": {
 			cfg: Config{CacheBreakpoints: true}, cache: true,
 			marks: map[string]string{".tools[1]": mark, ".messages[0]": mark, ".messages[3]": mark},
@@ -330,15 +331,16 @@ func TestOpenAISendsTheCacheFieldsOnlyWhereTheRowOptsIn(t *testing.T) {
 }
 
 // A gateway is told the same messages, by their place on its wire, where the
-// system prompt is one more in front.
+// system prompt is one more in front. Of a message in parts it reads the
+// parts' marks alone.
 func TestOpenAIMarksTheMessagesItsCallerNames(t *testing.T) {
 	const mark = `{"type":"ephemeral"}`
 	for name, tc := range map[string]struct {
 		system string
 		want   map[string]string
 	}{
-		"after a system prompt": {"you keep records", map[string]string{".tools[1]": mark, ".messages[0]": mark, ".messages[1]": mark, ".messages[6]": mark}},
-		"with none":             {"", map[string]string{".tools[1]": mark, ".messages[0]": mark, ".messages[5]": mark}},
+		"after a system prompt": {"you keep records", map[string]string{".tools[1]": mark, ".messages[0]": mark, ".messages[1].content[1]": mark, ".messages[6].content[1]": mark}},
+		"with none":             {"", map[string]string{".tools[1]": mark, ".messages[0].content[1]": mark, ".messages[5].content[1]": mark}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := newRawServer(t, WireOpenAI)
@@ -346,6 +348,11 @@ func TestOpenAIMarksTheMessagesItsCallerNames(t *testing.T) {
 			req.System, req.Cache.Ends = tc.system, []int{0, 5}
 			complete(t, openaiClientAt(t, srv.srv.URL, Config{CacheBreakpoints: true}), req)
 			sameMarks(t, marks(t, srv.bodies[0]), tc.want)
+			var sent []struct{ Content json.RawMessage }
+			if err := json.Unmarshal(srv.last(t)["messages"], &sent); err != nil {
+				t.Fatal(err)
+			}
+			sameJSON(t, "the message in parts", sent[len(sent)-2].Content, `[{"type":"text","text":"approved"},{"type":"text","text":"at one","cache_control":`+mark+`}]`)
 		})
 	}
 }

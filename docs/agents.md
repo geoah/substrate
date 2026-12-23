@@ -2377,11 +2377,12 @@ compaction call asks for nothing, since nothing reads its prompt back.
 - On the `anthropic` wire the prefix is always marked, with all four of the
   wire's breakpoints (`cache_control`): on the last tool that the run sent
   from its start, on the system prompt and on two messages. One is the last
-  message the thread held when the run started, because the thread's next run
-  is sent the conversation again up to there, but not this run's thinking or
-  the plan it was shown. The other is the last message, which the run's next
-  call repeats. A run's first call marks the message that started the run
-  before instead, to read what that run left in the cache.
+  message that the thread's next run is sent again as it is. The next run gets
+  neither this run's thinking nor the plan it was shown, so that is the message
+  this run started from, or the one before a plan that stands ahead of it. The
+  other is the last message, which the run's next call repeats. A run's first
+  call marks the message that started the run before instead, to read what that
+  run left in the cache.
 - `ttl` is how long an entry lives, `fiveminutes` or `onehour`. Absent, a chat thread asks
   for an hour, because it waits on a person between turns, and every other
   run for five minutes, because it calls again as soon as a tool answers. An
@@ -2393,10 +2394,10 @@ compaction call asks for nothing, since nothing reads its prompt back.
   because an endpoint on that wire may refuse a field it does not know.
 - `breakpoints: true` marks the same places with Anthropic's
   `cache_control` on the `openai` and `azure` wires, for a gateway that hands
-  them to an Anthropic model: LiteLLM reads a message's and a tool's own
-  `cache_control`, and `ttl` rides inside it. The row says so; nothing infers
-  it from a model id, because the row cannot know which models a gateway
-  sends to Anthropic.
+  them to an Anthropic model: LiteLLM reads the `cache_control` of a tool, of a
+  message or of a message's part, and `ttl` rides inside it. The row says so;
+  nothing infers it from a model id, because the row cannot know which models a
+  gateway sends to Anthropic.
 
 OpenAI caches a long prefix on its own without either key, and the thread's
 `cacheReadTokens` and `cacheWriteTokens` say what any wire actually cached.
