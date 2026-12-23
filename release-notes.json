@@ -4,8 +4,6 @@
     "date": "2026-12-23",
     "inputs": {
       "#1774@b2bcc14b762b": "0a7c9c9f0bccf844",
-      "#1757@078bc5ee5fa3": "d00a71bc03d77a5f",
-      "#1311@73d14c6d28ea": "c1fea4ced8ef6c53",
       "#1787@e489483d69f8": "c3e9de8ee38a56e1",
       "#1793@0e316af854c2": "048cfb9a2784911d",
       "#1791@8aa876a95713": "fcef96aaca43ed47",
@@ -44,17 +42,24 @@
     ],
     "added": [
       {
+        "scope": "Account",
+        "text": "A token you make in the Console on a Mac or iPhone now ends when that Console signs out or its access ends. For one that lasts, make it in a browser under Settings. Tokens you already have keep working.",
+        "sources": [
+          "#1757@078bc5ee5fa3"
+        ]
+      },
+      {
+        "scope": "Providers",
+        "text": "Beeper can now edit and delete your messages, react to them and mark chats as read or unread. An agent can do this only if you name these functions in its definition, and each use waits for your approval.",
+        "sources": [
+          "#1311@73d14c6d28ea"
+        ]
+      },
+      {
         "scope": "Agents",
         "text": "Agents now follow a published pull request until it is merged or closed, reporting checks, reviews, conflicts, merges, and closings for up to 14 days.",
         "sources": [
           "#1774@b2bcc14b762b"
-        ]
-      },
-      {
-        "scope": "Account",
-        "text": "Tokens minted or approved by an app now expire with that app's token and are revoked together, improving token lifecycle and security.",
-        "sources": [
-          "#1757@078bc5ee5fa3"
         ]
       },
       {
@@ -97,13 +102,6 @@
         "text": "The Tasks web app now displays steps under tasks and lists inside lists, supports nesting and moving steps with tasks, and wraps long values in choice rows.",
         "sources": [
           "#1559@14f25af3057d"
-        ]
-      },
-      {
-        "scope": "Agents",
-        "text": "Beeper owners can now edit, delete, react to, and mark messages as read or unread, with agent actions requiring owner approval.",
-        "sources": [
-          "#1311@73d14c6d28ea"
         ]
       },
       {
