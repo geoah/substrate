@@ -208,6 +208,96 @@ struct RecordCacheTests {
         #expect(await reloaded.record("example.com/tasks/task", "c")?.version == 2)
         #expect(await reloaded.record("example.com/tasks/task", "b") == nil)
     }
+
+    /// An app that runs all day hears of thousands of changes, and the file is written whole.
+    @Test func aRunOfChangesIsWrittenOnceAtItsPace() async throws {
+        let folder = try RepositoryFolder(root: temporaryFolder())
+        let (clock, cache) = paced(folder)
+        await cache.listed(RecordPage(records: [record("a", version: 1), record("b", version: 1)], head: 10, generation: "g1"), kinds: [kind])
+        #expect(await versions(folder) == ["a": 1, "b": 1] && clock.deadlines.isEmpty, "what was read whole is kept at once")
+
+        // The watch opens where the list ended, which sets the moment of the write.
+        await cache.bookmark(WatchCursor(seq: 10, generation: "g1"))
+        try await until { clock.sleeping == 1 }
+        await change("a", to: 2, at: 11, in: cache)
+        clock.advance(by: 40)
+        await change("b", to: 5, at: 12, in: cache)
+        #expect(await cache.record(kind, "b")?.version == 5)
+        #expect(await versions(folder) == ["a": 1, "b": 1])
+        // As old as its records, so an app that ends here reads on from there.
+        #expect(await RecordCache(folder: folder).cursor == WatchCursor(seq: 10, generation: "g1"))
+        // The second change did not put the write off.
+        #expect(clock.sleeping == 1)
+        clock.advance(by: 20)
+        try await until { await versions(folder) == ["a": 2, "b": 5] }
+        #expect(await RecordCache(folder: folder).cursor == WatchCursor(seq: 12, generation: "g1"))
+
+        // The next change waits again.
+        await change("a", to: 3, at: 13, in: cache)
+        try await until { clock.sleeping == 1 }
+        #expect(await versions(folder) == ["a": 2, "b": 5])
+        clock.advance(by: 60)
+        try await until { await versions(folder) == ["a": 3, "b": 5] }
+    }
+
+    @Test func whatWaitsIsWrittenAsTheAppLeavesTheFront() async throws {
+        let folder = try RepositoryFolder(root: temporaryFolder())
+        let (clock, cache) = paced(folder)
+        await cache.listed(RecordPage(records: [record("a", version: 1)], head: 10, generation: "g1"), kinds: [kind])
+        await change("a", to: 2, at: 11, in: cache)
+        try await until { clock.sleeping == 1 }
+        await cache.flush()
+        #expect(await versions(folder) == ["a": 2])
+        try await until { clock.sleeping == 0 }
+
+        // Nothing waits: the file stays as it is, also where another wrote it.
+        try folder.write(Data("{}".utf8), to: "records.json", in: .records)
+        await cache.flush()
+        clock.advance(by: 60)
+        #expect(try folder.read("records.json", in: .records) == Data("{}".utf8))
+    }
+
+    @Test func whatIsWrittenAtOnceTakesTheWaitingWriteAlong() async throws {
+        let folder = try RepositoryFolder(root: temporaryFolder())
+        let (clock, cache) = paced(folder)
+        await cache.listed(RecordPage(records: [record("a", version: 1)], head: 10, generation: "g1"), kinds: [kind])
+        await change("a", to: 2, at: 11, in: cache)
+        try await until { clock.sleeping == 1 }
+        await cache.clear()
+        #expect(await versions(folder).isEmpty)
+        try await until { clock.sleeping == 0 }
+        clock.advance(by: 60)
+        #expect(await versions(folder).isEmpty, "what the owner cleared does not come back")
+    }
+
+    private var kind: String { "example.com/tasks/task" }
+
+    /// A cache that waits a minute, on a clock the test moves.
+    private func paced(_ folder: RepositoryFolder) -> (TestClock, RecordCache) {
+        let clock = TestClock()
+        let cache = RecordCache(folder: folder, pace: .seconds(60)) {
+            try await clock.sleep(until: clock.now.addingTimeInterval(TimeInterval($0.components.seconds)))
+        }
+        return (clock, cache)
+    }
+
+    private func change(_ id: String, to version: Int, at seq: Int, in cache: RecordCache) async {
+        await cache.applyBatch([WatchRow(seq: seq, kind: kind, recordID: id, op: "patch")])
+        await cache.refreshedBatch([(kind, id, record(id, version: version))])
+    }
+
+    /// What a launch would find.
+    private func versions(_ folder: RepositoryFolder) async -> [String: Int] {
+        Dictionary(uniqueKeysWithValues: await RecordCache(folder: folder).records(of: kind).map { ($0.id, $0.version) })
+    }
+
+    private func until(_ done: () async -> Bool) async throws {
+        for _ in 0 ..< 500 {
+            if await done() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("it never came to that")
+    }
 }
 
 @Suite("A package the repository holds", .timeLimit(.minutes(10)))

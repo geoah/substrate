@@ -8,6 +8,12 @@ import SubstrateCore
 /// the cursor; the app reads the stale ones again and stores what it read.
 /// All of it is the server's and can be read again, so a file that does not
 /// decode is set aside and the cache starts empty.
+///
+/// The file is written whole. An app that follows the watch all day, in the
+/// background too, names a `pace`: what the watch brings then waits that long
+/// at most, and a run of changes is written once. The file is never wrong for
+/// it, only older: its cursor is as old as its records, so an app that ends
+/// before the write reads on from there.
 public actor RecordCache {
     public static let fileFormat = 1
 
@@ -20,15 +26,26 @@ public actor RecordCache {
 
     public let folder: RepositoryFolder
     public let name: String
+    /// How long what the watch brings may wait to be written; zero writes it at once.
+    public let pace: Duration
+    /// How the wait passes; a test replaces it so nothing sleeps.
+    private let pause: @Sendable (Duration) async throws -> Void
+    /// The write that waits for its moment.
+    private var waiting: Task<Void, Never>?
     private var file: File
     /// The file that was there at open and could not be read, set aside.
     public private(set) var unreadable: SetAsideFile?
     /// Why the last save failed, until one succeeds.
     public private(set) var saveProblem: String?
 
-    public init(folder: RepositoryFolder, name: String = "records.json", now: Date = Date()) {
+    public init(
+        folder: RepositoryFolder, name: String = "records.json", now: Date = Date(), pace: Duration = .zero,
+        pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) {
         self.folder = folder
         self.name = name
+        self.pace = pace
+        self.pause = pause
         let loaded = try? folder.load(File.self, from: name, in: .records, at: now)
         file = loaded?.value.flatMap { $0.format == Self.fileFormat ? $0 : nil } ?? File()
         unreadable = loaded?.aside
@@ -82,7 +99,7 @@ public actor RecordCache {
     /// listed under a head (an app token's lists carry none).
     public func bookmark(_ cursor: WatchCursor) {
         if file.cursor?.generation != cursor.generation || file.cursor == nil { file.cursor = cursor }
-        save()
+        saveSoon()
     }
 
     /// One watch row: a removal drops the record, anything else marks it to
@@ -114,7 +131,7 @@ public actor RecordCache {
         if let cursor = file.cursor {
             file.cursor = WatchCursor(seq: max(cursor.seq, maxSeq), generation: cursor.generation)
         }
-        save()
+        saveSoon()
         return needsRead
     }
 
@@ -131,7 +148,7 @@ public actor RecordCache {
             file.records[key] = record.flatMap { $0.deletedAt == nil ? $0 : nil }
             file.stale.remove(key)
         }
-        save()
+        saveSoon()
     }
 
     /// The cursor addresses no history the server holds (a 410, or a
@@ -149,7 +166,26 @@ public actor RecordCache {
         save()
     }
 
+    /// Writes what still waits, now: the app leaves the front, and the system
+    /// may end it there without a word.
+    public func flush() {
+        if waiting != nil { save() }
+    }
+
+    /// The first change sets the moment of the write, and a later one does
+    /// not move it.
+    private func saveSoon() {
+        guard pace > .zero else { return save() }
+        guard waiting == nil else { return }
+        waiting = Task { [pace, pause] in
+            guard (try? await pause(pace)) != nil, !Task.isCancelled else { return }
+            save()
+        }
+    }
+
     private func save() {
+        waiting?.cancel()
+        waiting = nil
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
