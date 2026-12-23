@@ -639,6 +639,14 @@ func (ds *dataset) settleScheduledAction(ctx context.Context, row *erow, now tim
 		if err != nil || cur == nil || cur.DeletedAt != nil {
 			return err
 		}
+		if cur.States["state"] == schedStateCanceled {
+			// Stopped while this run was under way: the run is still on its
+			// record, and is the last.
+			nextState = schedStateCanceled
+			delete(patchProps, "state")
+			delete(patchProps, "enabled")
+			delete(patchProps, "runAt")
+		}
 		if _, err = t.patch(ref, substrate.PatchInput{Properties: patchProps}); err != nil {
 			return err
 		}
