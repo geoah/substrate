@@ -275,6 +275,10 @@ func (l *agentLoop) prepareCall(c *toolRun, pending int) {
 		settle(toolError("unknown tool: " + c.call.Name))
 		return
 	}
+	if l.choice.bringsTool(c.call.Name) {
+		settle(toolError(l.choice.first(c.call.Name)))
+		return
+	}
 	if l.waiting.withheld(c.call.Name) {
 		settle(toolError(fmt.Sprintf("%s waits until you load it. Call %s with its name, read its card, and call it on your next turn", c.call.Name, l.waiting.name)))
 		return

@@ -142,8 +142,8 @@ func TestAWaitingFunctionIsLoadedCalledAndKeptDB(t *testing.T) {
 		}
 	}
 	system := reqs[0].System
-	if !strings.Contains(system, "\nbulky.test.dev/bulky\n- bulky_f00: Answers as f00.\n- bulky_f01: ") ||
-		strings.Contains(system, "offers_today") || strings.Contains(system, "at length") {
+	if !strings.Contains(system, "\nbulky.test.dev/bulky\n- bulky_f00, bulky_f01, bulky_f02, ") ||
+		strings.Contains(system, "offers_today") || strings.Contains(system, "Answers as") {
 		t.Fatalf("the system prompt = %s", system)
 	}
 	wire := fake.requestsOf("offered")
@@ -156,6 +156,41 @@ func TestAWaitingFunctionIsLoadedCalledAndKeptDB(t *testing.T) {
 	}
 	if got := toolAnswers(wire[5], "bulky_f07"); len(got) != 4 || !strings.Contains(got[2], `"said":"f07"`) || !strings.Contains(got[3], `"said":"f07"`) {
 		t.Fatalf("after it: %q", got)
+	}
+}
+
+// The cards are chosen once the conversation has read its owner's
+// instructions, and a tool they name is sent with the first request. The
+// conversation keeps the instructions it opened with, so it keeps the cards.
+func TestAToolTheOwnersInstructionsNameIsSentDB(t *testing.T) {
+	t.Parallel()
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	ds, fake := provisionBulkyTools(t)
+	const asst = askerPackage + "/asst"
+	putInstruction(t, ds, asst, "For my day call bulky_f07 first.", nil)
+	chat := func(thread string) (string, []string) {
+		t.Helper()
+		fake.script("offered", fakeTurn{calls: []fakeCall{{"bulky_f07", "{}"}}}, fakeTurn{content: "done"})
+		res, err := ds.ChatAgent(ctx, substrate.ActorPerson, asst, substrate.ChatInput{Thread: thread, Message: "my day"}, nil)
+		if err != nil || res.Status != threadOK {
+			t.Fatalf("chat = %+v, %v", res, err)
+		}
+		reqs := fake.requestsOf("offered")
+		if got := toolAnswers(reqs[len(reqs)-1], "bulky_f07"); len(got) == 0 || !strings.Contains(got[len(got)-1], `"said":"f07"`) {
+			t.Fatalf("the named tool answered %q", got)
+		}
+		return res.Thread, toolNamesSent(t, reqs[len(reqs)-2])
+	}
+	thread, sent := chat("")
+	if !slices.Contains(sent, "bulky_f07") || slices.Contains(sent, "bulky_f08") || !slices.Contains(sent, loadToolsBuiltin) {
+		t.Fatalf("the first request carries %v", sent)
+	}
+	putInstruction(t, ds, asst, "And bulky_f08 after it.", nil)
+	if _, again := chat(thread); !slices.Equal(again, sent) {
+		t.Fatalf("a later message carries %v, the first carried %v", again, sent)
+	}
+	if _, next := chat(""); !slices.Contains(next, "bulky_f08") {
+		t.Fatalf("the next conversation carries %v", next)
 	}
 }
 

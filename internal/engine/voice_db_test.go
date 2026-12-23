@@ -178,7 +178,7 @@ func TestVoiceDailyRollingThreadAndTextContinuation(t *testing.T) {
 
 	if up1.cfg.Model != "gemini-4-live" || !strings.Contains(up1.cfg.SystemPrompt, "Use short date formats.") || !strings.Contains(up1.cfg.SystemPrompt, engineGuidance) ||
 		!strings.Contains(up1.cfg.SystemPrompt, "America/New_York") || !strings.Contains(up1.cfg.SystemPrompt, "ask_moss") ||
-		!strings.Contains(up1.cfg.SystemPrompt, kindsCatalogue(ds.registry().Kinds(), mossAg.Reads.Kinds)) {
+		!strings.Contains(up1.cfg.SystemPrompt, kindsCatalogue(ds.registry().Kinds(), mossAg.Reads.Kinds, true)) {
 		t.Fatal("live configuration is missing Moss context or voice guidance")
 	}
 	for _, decl := range up1.cfg.Tools {

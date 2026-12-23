@@ -491,3 +491,4 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0348](0348-a-sandbox-command-runs-in-a-copy-of-an-image-that-the-worker-prepared-for-its-repository.md) | A sandbox command runs in a copy of an image that the worker prepared for its repository | accepted |
 | [0349](0349-a-spend-cap-counts-each-hours-cost-and-a-run-it-refuses-waits-on-its-thread.md) | A spend cap counts each hour's cost, and a run it refuses waits on its thread | accepted |
 | [0350](0350-an-agents-largest-tool-sources-wait-until-the-model-loads-them.md) | An agent's largest tool sources wait until the model loads them | accepted |
+| [0351](0351-a-new-chat-carries-what-most-of-its-requests-use.md) | A new chat carries what most of its requests use | accepted |

@@ -1626,7 +1626,7 @@ func (ds *dataset) buildVoiceSystemPrompt(ctx context.Context, ag *vocabulary.Ag
 		return "", err
 	}
 	if ag.Reads != nil {
-		l.catalogue = kindsCatalogue(ds.registry().Kinds(), ag.Reads.Kinds)
+		l.catalogue = kindsCatalogue(ds.registry().Kinds(), ag.Reads.Kinds, true)
 	}
 	l.composeSystemPrompt()
 	open, err := l.currentPlans(ctx)

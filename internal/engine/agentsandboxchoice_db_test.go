@@ -99,8 +99,10 @@ func TestAgentOpensTheSandboxARequestNeeds(t *testing.T) {
 	fake := newFakeLLM(t)
 	ds := setupSessionSandboxes(t, fake)
 	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
-	// A model list keeps env-a out of every conversation not bound to it.
-	limitModels(t, ds, "env-a", "alpha:model-a", "beta:model-b")
+	// A model list keeps a sandbox out of every conversation not bound to it.
+	for _, env := range []string{"env-a", "env-b"} {
+		limitModels(t, ds, env, "alpha:model-a", "beta:model-b")
+	}
 
 	fake.script(leadModel,
 		chooseTurn("env-ungranted"),
@@ -123,7 +125,8 @@ func TestAgentOpensTheSandboxARequestNeeds(t *testing.T) {
 		strings.Contains(words, "team/repo-c") || strings.Contains(words, "team/repo-d") {
 		t.Fatalf("card says %s", words)
 	}
-	if slices.Contains(toolNamesSent(t, reqs[0]), envATool) || strings.Contains(systemSent(reqs[0]), "team/repo-a") {
+	if system := systemSent(reqs[0]); slices.Contains(toolNamesSent(t, reqs[0]), envATool) ||
+		strings.Contains(system, "team/repo-a") || strings.Contains(system, "<sandbox>") {
 		t.Fatal("the sandbox was open before the choice")
 	}
 
@@ -141,6 +144,9 @@ func TestAgentOpensTheSandboxARequestNeeds(t *testing.T) {
 		!strings.Contains(got[2], "already works in sandbox env-a") {
 		t.Fatalf("the choices answered %q", got)
 	}
+	if system := systemOf(t, opened); !strings.Contains(system, engineGuidance+"\n\n<sandbox>\n"+draftGuidance+"\n</sandbox>\n\n") {
+		t.Fatalf("the instructions lack the rules for a draft: %s", system)
+	}
 	for _, want := range []string{"<session_environment", "team/repo-a", "Review team A"} {
 		if !strings.Contains(systemSent(opened), want) {
 			t.Fatalf("the instructions lack %q: %s", want, systemSent(opened))
@@ -152,6 +158,9 @@ func TestAgentOpensTheSandboxARequestNeeds(t *testing.T) {
 	child := toolNamesSent(t, fake.requestsOf(childModel)[0])
 	if !slices.Contains(child, envATool) || slices.Contains(child, envBTool) || slices.Contains(child, chooseSandboxBuiltin) {
 		t.Fatalf("helper's tools: %v", child)
+	}
+	if !strings.Contains(systemSent(fake.requestsOf(childModel)[0]), "<sandbox>") {
+		t.Fatal("a sub-agent with the tools for a draft lacks their rules")
 	}
 
 	row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: res.Thread})
@@ -522,8 +531,12 @@ func TestSandboxChoiceKeepsLoadedTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	reqs := fake.requestsOf(leadModel)
-	if got, want := toolNamesSent(t, reqs[1]), []string{"threadtask", "child", "other_ping", envATool, envBTool, loadToolsBuiltin, chooseSandboxBuiltin, "mcp_library_shelf_07"}; !slices.Equal(got, want) {
+	if got, want := toolNamesSent(t, reqs[1]), []string{"threadtask", "child", chooseSandboxBuiltin, "other_ping", envATool, envBTool, loadToolsBuiltin, "mcp_library_shelf_07"}; !slices.Equal(got, want) {
 		t.Fatalf("tools before the choice: %v, want %v", got, want)
+	}
+	// Tools that are sent before the choice can be called before it.
+	if !strings.Contains(systemSent(reqs[1]), "<sandbox>") {
+		t.Fatal("the rules for a draft wait for a choice its tools do not wait for")
 	}
 	if got, want := toolNamesSent(t, reqs[2]), []string{"threadtask", "child", "other_ping", envATool, loadToolsBuiltin, "mcp_library_shelf_07"}; !slices.Equal(got, want) {
 		t.Fatalf("tools after the choice: %v, want %v", got, want)
@@ -531,6 +544,47 @@ func TestSandboxChoiceKeepsLoadedTools(t *testing.T) {
 	books, env := toolAnswers(reqs[3], "mcp_library_shelf_07"), toolAnswers(reqs[3], envATool)
 	if len(books) != 1 || !strings.Contains(books[0], `{\"books\":7}`) || len(env) != 1 || !strings.Contains(env[0], `{\"env\":\"A\"}`) {
 		t.Fatalf("the tools answered %q and %q", books, env)
+	}
+}
+
+// The choice is the one way to a draft's tools whose cards wait: before it a
+// call is refused, a load answers with it, and nothing brings their rules.
+func TestADraftsWaitingToolsComeWithTheChoice(t *testing.T) {
+	fake := newFakeLLM(t)
+	ds := setupSessionSandboxes(t, fake)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	for _, id := range []string{"env-a", "env-b"} {
+		ref := eref{Kind: vocabulary.KindLLMMCPServer, ID: id}
+		row, err := ds.loadRowDB(ctx, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tools := mcpAnySlice(row.Props["discoveredTools"])
+		tools[0].(map[string]any)["description"] = strings.Repeat("x", maxOfferBytes)
+		if err := ds.patchTestMCPServer(ctx, ref, map[string]any{"discoveredTools": tools}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fake.script(leadModel,
+		fakeTurn{calls: []fakeCall{{envATool, `{}`}}},
+		chooseTurn("env-a"),
+		fakeTurn{calls: []fakeCall{{envATool, `{}`}}},
+		fakeTurn{content: "Done."})
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, leadAgent, substrate.ChatInput{Message: "Fix it"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	reqs := fake.requestsOf(leadModel)
+	if got, want := toolNamesSent(t, reqs[0]), []string{"threadtask", "child", chooseSandboxBuiltin}; !slices.Equal(got, want) || strings.Contains(systemSent(reqs[0]), "<sandbox>") {
+		t.Fatalf("before the choice the run has %v and reads %s", got, systemSent(reqs[0]))
+	}
+	if got := toolAnswers(reqs[1], envATool); len(got) != 1 || !strings.Contains(got[0], "For "+envATool+" call choose_sandbox first.") {
+		t.Fatalf("a call before the choice answers %q", got)
+	}
+	if got, want := toolNamesSent(t, reqs[2]), []string{"threadtask", "child", envATool}; !slices.Equal(got, want) || !strings.Contains(systemSent(reqs[2]), "<sandbox>") {
+		t.Fatalf("after the choice the run has %v and reads %s", got, systemSent(reqs[2]))
+	}
+	if got := toolAnswers(reqs[3], envATool); len(got) != 2 || !strings.Contains(got[1], `{\"env\":\"A\"}`) {
+		t.Fatalf("the sandbox answered %q", got)
 	}
 }
 

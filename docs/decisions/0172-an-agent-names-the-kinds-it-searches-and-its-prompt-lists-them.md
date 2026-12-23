@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-11-13
 decision-makers: George Antoniadis
+amended-by: 0351
 ---
 
 # 0172. An agent names the kinds it searches, and its prompt lists them
