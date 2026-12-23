@@ -1147,8 +1147,8 @@ func TestVoiceOperatorKeepsPreviousMossModel(t *testing.T) {
 	}
 }
 
-// A muted caller sends nothing, so the agent's work keeps a call open and a
-// bill does not.
+// A muted caller sends nothing, so the agent's work and an answer still being
+// heard keep a call open, and a bill does not.
 func TestVoiceIdleTimeoutWaitsForWorkAndNotForUsage(t *testing.T) {
 	var up *fakeLiveSession
 	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(func(_ context.Context, cfg live.Config) (live.Session, error) {
@@ -1198,6 +1198,26 @@ func TestVoiceIdleTimeoutWaitsForWorkAndNotForUsage(t *testing.T) {
 			t.Fatal("the tool never settled")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	// Ninety seconds of answer, sent at once, are heard long after the last
+	// of them arrived.
+	up.push(live.Event{Kind: live.EventAudioOut, PCM: make([]byte, 90*2*defaultLiveOutputSampleRate)})
+	for audio := false; !audio; {
+		select {
+		case f := <-sess.Events():
+			audio = f.Binary
+		case <-time.After(3 * time.Second):
+			t.Fatal("no audio reached the client")
+		}
+	}
+	quietSince(time.Hour)
+	select {
+	case <-vs.sessionCtx.Done():
+		t.Fatal("the call ended while its answer was being heard")
+	case <-time.After(2500 * time.Millisecond):
+	}
+	if err := sess.SendControl(map[string]any{"type": "barge_in", "playedMs": 100}); err != nil {
+		t.Fatal(err)
 	}
 	quietSince(time.Hour)
 	up.push(live.Event{Kind: live.EventUsage, Usage: &live.Usage{Seconds: 1}})

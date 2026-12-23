@@ -675,6 +675,10 @@ type voiceSession struct {
 	totalTokens      int64
 	startedAt        time.Time
 	lastActivityAt   time.Time
+	// playsUntil is when the audio sent so far has been heard: a provider
+	// sends an answer faster than it is spoken, and only some clients report
+	// what they play.
+	playsUntil time.Time
 
 	opRes           *operatorReservation
 	maxCeilingCents float64
@@ -988,6 +992,10 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 			preview = vs.modelTranscript.String()
 		}
 		vs.modelAudioBytes += len(ev.PCM)
+		if now := vs.ds.svc.now(); vs.playsUntil.Before(now) {
+			vs.playsUntil = now
+		}
+		vs.playsUntil = vs.playsUntil.Add(time.Duration(live.PCM16DurationMs(len(ev.PCM), defaultLiveOutputSampleRate)) * time.Millisecond)
 		if vs.vcfg.storeAudio {
 			vs.modelAudioBuf = append(vs.modelAudioBuf, ev.PCM...)
 		}
@@ -1115,6 +1123,7 @@ func (vs *voiceSession) handleBargeIn(playedMs, expectedEpoch int, fromClient bo
 	vs.modelInterrupted = vs.modelAudioBytes > 0 || vs.modelTranscript.Len() > 0
 	hasOutput := vs.modelInterrupted
 	vs.lastTurnEpoch = newEpoch
+	vs.playsUntil = time.Time{}
 	emittedMs := live.PCM16DurationMs(vs.modelAudioBytes, defaultLiveOutputSampleRate)
 	if playedMs < 0 {
 		playedMs = 0
@@ -1888,6 +1897,9 @@ func (vs *voiceSession) enforceTimeouts() {
 			vs.turnStateMu.Lock()
 			started := vs.startedAt
 			last := vs.lastActivityAt
+			if vs.playsUntil.After(last) {
+				last = vs.playsUntil
+			}
 			vs.turnStateMu.Unlock()
 			if vs.vcfg.maxSession > 0 && now.Sub(started) >= vs.vcfg.maxSession {
 				vs.emitClientJSON(map[string]any{

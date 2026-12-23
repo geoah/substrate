@@ -1090,6 +1090,8 @@ export function Conversation({
   const inVoice =
     voiceActive || (voiceChosen && voiceAvailable && !voiceUnavailable)
   const [voiceOpening, setVoiceOpening] = useState(false)
+  // A typed message is starting a call, and stays in the box until it is sent.
+  const openingCall = voiceOpening && voiceSnap.phase === "connecting"
   const voiceClientRef = useRef<VoiceClient | null>(null)
   const voiceThreadRef = useRef("")
   const onThreadRef = useRef(onThread)
@@ -2605,7 +2607,7 @@ export function Conversation({
                 ? {
                     phase: voiceSnap.phase,
                     muted: voiceSnap.muted,
-                    opening: voiceOpening && voiceSnap.phase === "connecting",
+                    opening: openingCall,
                     readLevel: () =>
                       voiceClientRef.current?.getSnapshot().audioLevel ?? 0,
                     onStop: () => void stopVoice(),
@@ -2692,7 +2694,9 @@ export function Conversation({
   )
 
   return (
-    <QuestionReplyContext.Provider value={questionReply}>
+    // What is typed into a call answers no question, so the card offers its
+    // choices alone meanwhile.
+    <QuestionReplyContext.Provider value={voiceActive ? null : questionReply}>
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* The header names the chat. Who answers it, on which model and with
          * which settings, is the composer's to say. */}
@@ -2748,6 +2752,7 @@ export function Conversation({
                           <button
                             key={prompt}
                             type="button"
+                            disabled={openingCall}
                             onClick={() => {
                               onDraft(prompt)
                               setComposerFocus((n) => n + 1)

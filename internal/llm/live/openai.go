@@ -302,7 +302,7 @@ func (s *openAILiveSession) SendText(ctx context.Context, text string, turnCompl
 	s.heard.WriteString("\n" + text + "\n")
 	s.mu.Unlock()
 	// Leave room for the words around it, which a long text would push out.
-	content := fmt.Sprintf("The owner typed: %q.", clipRunes(text, openAILiveMaxContextRunes-200))
+	content := clipRunes(fmt.Sprintf("The owner typed: %q.", text), openAILiveMaxContextRunes-40)
 	if turnComplete {
 		content += " Reply aloud now."
 	}

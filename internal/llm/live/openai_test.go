@@ -306,7 +306,7 @@ func TestOpenAILiveSendsTypedTurnsAndUpdatesAsContext(t *testing.T) {
 	if typed["delegation_id"] != nil || typed["content"] != `The owner typed: "buy milk". Reply aloud now.` {
 		t.Errorf("typed = %v", typed)
 	}
-	if err := s.SendText(context.Background(), strings.Repeat("word ", 1000), true); err != nil {
+	if err := s.SendText(context.Background(), strings.Repeat("{\"a\":\n1} ", 1000), true); err != nil {
 		t.Fatal(err)
 	}
 	if long, _ := f.next(t, "session.thinking.append")["content"].(string); !strings.HasSuffix(long, "Reply aloud now.") {
