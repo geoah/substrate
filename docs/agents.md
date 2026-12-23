@@ -1833,7 +1833,9 @@ count against the [spend cap](#the-daily-spend-cap) like a turn's. The call runs
 never waits on it; a failed or empty answer leaves the first message as the
 subject, and nothing retries it. A later turn never titles again. The
 thread's `title` renders the subject, and a thread without one (a triggered
-run, a thread older than the property) renders its agent. To rename a
+run, a thread older than the property) renders its agent. A chat opened by a
+voice call is named "Voice" and the date until something is said in it, then
+by that first line, spoken or typed, and no model titles it. To rename a
 thread, patch it:
 
 ```http
@@ -2942,7 +2944,14 @@ sub-agent and a chat that only plans do not. Choosing runs nothing, so it
 asks for no review even under **Ask every time**. Each call in the sandbox
 keeps the review it has.
 The console offers these choices in **Advanced → Environment**. The same
-selection applies when starting in Voice. Returning to Chat keeps the thread.
+selection applies when starting in Voice. Choosing **Voice** in the composer
+offers the live voice models and a **Start** button, and nothing listens until
+it is pressed: the microphone, where **Send** was. Started in a new chat, a call
+opens a new thread. Started in an open chat, it goes on there. During the call
+**Mute** and what the call is doing stand where the Chat and Voice switch was,
+**Stop** ends the call, and a typed message is sent into it. Whether the agent
+speaks background updates is under **Advanced**. Returning to Chat keeps the
+thread.
 The account allowlist remains available through the API. It limits the
 connected accounts available to provider functions and workspace GitHub
 actions within the agent’s existing grants.

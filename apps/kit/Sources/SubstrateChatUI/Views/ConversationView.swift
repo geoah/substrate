@@ -176,7 +176,9 @@ struct ConversationView: View {
                 server: session.server,
                 token: session.secret,
                 agent: agent,
-                threadId: thread
+                threadId: thread,
+                // Without it the server goes on with today's voice chat.
+                newThread: thread == nil
             )
         }
     }

@@ -656,7 +656,9 @@ type voiceSession struct {
 	closed          atomic.Bool
 	ending          atomic.Bool
 	proactiveSpeech atomic.Bool
-	epoch           atomic.Uint32
+	// named is set once this session has tried to name its thread.
+	named atomic.Bool
+	epoch atomic.Uint32
 
 	turnBoundaryMu   sync.Mutex
 	turnStateMu      sync.Mutex
@@ -1181,6 +1183,7 @@ func (vs *voiceSession) saveUserTurn(text, modality string, target pendingVoiceI
 		vs.cancelSession()
 		return
 	}
+	vs.nameThread(text)
 	ev := map[string]any{
 		"type":  "transcript.user",
 		"text":  text,
@@ -1262,6 +1265,56 @@ func (vs *voiceSession) flushAssistantTurnLocked(interrupted bool, spokenMs int)
 }
 
 const roleUserName = "user"
+
+// voiceSubjectPrefix opens the subject a voice thread holds until something
+// is said in it.
+const voiceSubjectPrefix = "Voice · "
+
+// nameThread gives a voice thread the subject a typed one opens with, the
+// first thing said (decision record 0170). It replaces the placeholder alone,
+// as the agent, whose mark a later rename moves: a name the owner gave holds.
+// A failure leaves the placeholder.
+func (vs *voiceSession) nameThread(said string) {
+	subject := firstLineSubject(said)
+	if subject == "" || !vs.named.CompareAndSwap(false, true) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(vs.sessionCtx), 5*time.Second)
+	defer cancel()
+	ctx = substrate.WithoutScopes(ctx)
+	if vs.onBehalfOf != "" {
+		ctx = substrate.WithOnBehalfOf(ctx, vs.onBehalfOf)
+	}
+	err := vs.ds.runRecordTx(ctx, vs.agentActor, exemptConversation, func(t *txn) error {
+		// The order every put takes (claimThread says why).
+		if err := t.lockRegistryDepShared(); err != nil {
+			return err
+		}
+		ref := eref{Kind: typeThread, ID: vs.threadID}
+		if err := t.lockRecord(ref); err != nil {
+			return err
+		}
+		row, err := t.loadRow(ref, true)
+		if err != nil || row == nil || row.DeletedAt != nil {
+			return err
+		}
+		if held, _ := row.Props[propThreadSubject].(string); !strings.HasPrefix(held, voiceSubjectPrefix) {
+			return nil
+		}
+		marks, err := t.marksOf(ref)
+		if err != nil {
+			return err
+		}
+		if m, ok := marks[propThreadSubject]; !ok || m.SetBy != actorID(vs.agentActor) {
+			return nil
+		}
+		_, err = t.patch(ref, substrate.PatchInput{Properties: map[string]any{propThreadSubject: subject}})
+		return err
+	})
+	if err != nil {
+		vs.ds.svc.log.Warn("substrate: voice thread not named", "thread", vs.threadID, "error", err)
+	}
+}
 
 func (vs *voiceSession) persistVoiceMessage(writer substrate.Actor, role, content, modality string, spokenMs int, cutBargeIn bool, rawAudio []byte) (string, error) {
 	// Client disconnect cancels the socket before Close drains its last turn.
@@ -1473,7 +1526,7 @@ func (ds *dataset) resolveOrCreateVoiceThread(ctx context.Context, actor substra
 		"liveVoice":    vcfg.voice,
 		"mode":         agentModeChat,
 		"status":       threadOK,
-		"subject":      "Voice · " + voiceDate,
+		"subject":      voiceSubjectPrefix + voiceDate,
 		"agentDepth":   0,
 		"startedAt":    now.UTC().Format(time.RFC3339Nano),
 	}

@@ -949,7 +949,8 @@ observe:
 ### Live voice
 
 A live voice session belongs to the thread the server names in
-`session.ready`. The app shows partial speech while it arrives. Each final
+`session.ready`. Started in an open chat it goes on there, and started in a
+new chat it opens a new thread. The app shows partial speech while it arrives. Each final
 transcript and the end of the session trigger a fresh read of that thread's
 messages. These reads supersede earlier reads even if the thread watch has
 yet to report a new version. On reopening a chat with a `liveModel`, the app

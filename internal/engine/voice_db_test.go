@@ -220,6 +220,10 @@ func TestVoiceDailyRollingThreadAndTextContinuation(t *testing.T) {
 		t.Fatal("thread voiceDate missing")
 	}
 
+	if th["subject"] != "Morning Moss Moss" {
+		t.Fatalf("thread subject = %v, want the first thing said", th["subject"])
+	}
+
 	// Open session 2 same day with empty ThreadID: should reuse same ThreadID.
 	s2, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, mossAg.Identity(), substrate.VoiceSessionRequest{
 		Timezone: "America/New_York",
@@ -252,6 +256,79 @@ func TestVoiceDailyRollingThreadAndTextContinuation(t *testing.T) {
 	if res.Thread != ready1.ThreadID || !strings.Contains(res.Reply, "picking up right where we left off") {
 		t.Fatalf("unexpected ChatAgent result: %+v", res)
 	}
+}
+
+// A voice thread is named by the first thing said in it, typed or spoken,
+// and neither a later line nor a later call renames it. A name the owner gave
+// before anything was said holds.
+func TestVoiceThreadIsNamedByTheFirstThingSaid(t *testing.T) {
+	dialer := func(_ context.Context, cfg live.Config) (live.Session, error) {
+		return newFakeLiveSession(cfg), nil
+	}
+	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(dialer))
+	ctx := context.Background()
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, typeProvider, "gemini", substrate.PatchInput{
+		Properties: map[string]any{"apiKey": "owner-gemini-key"},
+	}); err != nil {
+		t.Fatalf("patch gemini: %v", err)
+	}
+	moss, err := ds.registry().ResolveAgent("substrate.reamde.dev/assistant/moss")
+	if err != nil {
+		t.Fatalf("resolve moss: %v", err)
+	}
+	open := func(req substrate.VoiceSessionRequest) (string, func(string)) {
+		t.Helper()
+		s, err := ds.OpenVoiceSession(ctx, substrate.ActorPerson, moss.Identity(), req)
+		if err != nil {
+			t.Fatalf("OpenVoiceSession: %v", err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		return s.Ready().ThreadID, func(text string) {
+			t.Helper()
+			if err := s.SendControl(map[string]any{"type": "text", "text": text}); err != nil {
+				t.Fatalf("send %q: %v", text, err)
+			}
+		}
+	}
+	thread := func(id string) *substrate.Record {
+		t.Helper()
+		rec, err := ds.Get(ctx, typeThread, id)
+		if err != nil {
+			t.Fatalf("get thread %s: %v", id, err)
+		}
+		return rec
+	}
+	wantSubject := func(id, want string) {
+		t.Helper()
+		if got := thread(id).Properties[propThreadSubject]; got != want {
+			t.Fatalf("subject = %v, want %q", got, want)
+		}
+	}
+
+	id, say := open(substrate.VoiceSessionRequest{NewThread: true})
+	if got, _ := thread(id).Properties[propThreadSubject].(string); !strings.HasPrefix(got, voiceSubjectPrefix) {
+		t.Fatalf("subject before anything was said = %q, want the placeholder", got)
+	}
+	say("What is on **tomorrow**?")
+	wantSubject(id, "What is on tomorrow?")
+	if by, want := subjectManager(thread(id)), actorID(substrate.Actor(moss.Actor())); by != want {
+		t.Fatalf("subject set by %q, want the agent %q", by, want)
+	}
+	say("And the day after?")
+	wantSubject(id, "What is on tomorrow?")
+	_, again := open(substrate.VoiceSessionRequest{ThreadID: id})
+	again("One more thing")
+	wantSubject(id, "What is on tomorrow?")
+
+	id, say = open(substrate.VoiceSessionRequest{NewThread: true})
+	const owners = voiceSubjectPrefix + "with the plumber"
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, typeThread, id, substrate.PatchInput{
+		Properties: map[string]any{propThreadSubject: owners},
+	}); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	say("The tap still leaks")
+	wantSubject(id, owners)
 }
 
 func TestVoiceAskMossDualBrain(t *testing.T) {
