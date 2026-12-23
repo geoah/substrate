@@ -163,7 +163,7 @@ public enum ChatPush {
                 guard race.live else { return false }
                 return await ChatPush.holds(acceptance, push, accepting)
             }
-            return await resolve(push, client: client, race: race)
+            return await resolve(push, client: client, holding: acceptance.grants, race: race)
         }
         let shown = await checkedLast(content, push, first.value, accepting, until: deadline)
         expiry?.settle(shown)
@@ -228,9 +228,9 @@ public enum ChatPush {
         return seconds > 0.5 ? seconds : nil
     }
 
-    /// What the push is about, read with `client`, each request sent only
-    /// while `race` is undecided.
-    private static func resolve(_ push: PushPayload, client: SubstrateClient, race: Deadline.Race) async -> PushContent {
+    /// What the push is about, read with `client`, whose session holds
+    /// `grants`, each request sent only while `race` is undecided.
+    private static func resolve(_ push: PushPayload, client: SubstrateClient, holding grants: Grants?, race: Deadline.Race) async -> PushContent {
         do {
             guard let time = left(race), let info = try await client.pushEvent(push.eventID, timeout: time), info.thread == push.thread,
                 let item = info.item
@@ -266,7 +266,8 @@ public enum ChatPush {
                     record.version == item.version
                 else { return .fallback(dropsBadge: false) }
                 let row = try? await read(Kinds.thread, info.thread)
-                return .shown(card(record, thread: info.thread, row: row.map(ChatThread.init(record:)), actions: info.actions == true))
+                return .shown(
+                    card(record, thread: info.thread, row: row.map(ChatThread.init(record:)), actions: info.actions == true, holding: grants))
             default:
                 return .fallback(dropsBadge: false)
             }
@@ -290,14 +291,16 @@ public enum ChatPush {
     /// A card's notification, as the app posts one: the same words and
     /// `userInfo`, with the record's version in it, and the actions only
     /// this item allows, and only while the server says it is still
-    /// pending now (`actions`): an approval Approve and Decline; a question
+    /// pending now (`actions`): an approval Approve and Decline, where the
+    /// server takes them from the sign-in, which holds `grants`; a question
     /// only Open Chat, since its options are a category the app registers
     /// at run time and an extension's push may arrive before it is; a
     /// suggestion none, and is opened to decide.
-    static func card(_ record: Record, thread: String, row: ChatThread?, actions: Bool) -> NotificationRequest {
+    static func card(_ record: Record, thread: String, row: ChatThread?, actions: Bool, holding grants: Grants? = nil) -> NotificationRequest {
         let asker = record.kind == Kinds.approval ? referent(record["agent"], pin: Kinds.agent) : nil
         let who = agentName(asker ?? row?.agentID ?? record["proposer"]?.string ?? "Your agent")
-        var request = ChatNotifications.attention(record: record, thread: thread, agent: who, title: row?.title(opening: nil) ?? "A chat")
+        var request = ChatNotifications.attention(
+            record: record, thread: thread, agent: who, title: row?.title(opening: nil) ?? "A chat", holding: grants)
         let pending = actions && ChatApp.waits(record)
         switch record.kind {
         case Kinds.approval:

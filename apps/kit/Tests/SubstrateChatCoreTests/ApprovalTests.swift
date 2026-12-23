@@ -1,5 +1,6 @@
 import Foundation
 import SubstrateCore
+import SubstrateDevice
 import Testing
 
 @testable import SubstrateChatCore
@@ -68,6 +69,28 @@ struct ApprovalRows {
         // An empty argument is left out; the rest in the order the server wrote.
         #expect(card.arguments.map(\.label) == ["Body", "Subject", "To"])
         #expect(card.arguments.map(\.value) == ["Friday works.", "Lunch", "ada@example.com"])
+    }
+
+    /// The server takes the answer from a personal sign-in, and from an app
+    /// whose scope names the agent. Full access names none.
+    @Test func anAppWithFullAccessLeadsToTheServerForTheAnswer() throws {
+        let record = try JSONDecoder().decode(Record.self, from: Data(approvalJSON().utf8))
+        func card(_ grants: Grants?) -> ApprovalCard {
+            CardPresenter.approval(approvalID, card: nil, pending: record, outcome: nil, holding: grants)
+        }
+        #expect(card(nil).reviewThread == nil && card(Grants(["agents:*", "read:*"])).reviewThread == nil)
+        #expect(card(Grants(["full"])).reviewThread == "t1" && card(Grants(["full"])).pending)
+        // It still lists all of what would run.
+        #expect(card(Grants(["full"])).arguments == card(nil).arguments)
+
+        func notice(_ grants: Grants?) -> NotificationRequest {
+            ChatNotifications.attention(record: record, thread: "t1", agent: "Secretary", title: "Lunch", holding: grants)
+        }
+        #expect(notice(nil).category == ChatNotifications.approvalCategory)
+        #expect(notice(Grants(["agents:*"])).category == ChatNotifications.approvalCategory)
+        #expect(notice(Grants(["full"])).category == ChatNotifications.openCategory)
+        #expect(notice(Grants(["full"])).body == "Wants your approval to run gmail_send. Open the chat to review it in Substrate.")
+        #expect(ChatPush.card(record, thread: "t1", row: nil, actions: true, holding: Grants(["full"])).category == ChatNotifications.openCategory)
     }
 
     @Test func aDecidedCardOffersNothingAndSaysWhereItEnded() throws {
@@ -146,6 +169,34 @@ struct ApprovalReads {
         #expect(sent["ifVersion"] == 2)
         // The card follows the call the engine now runs.
         try await rig.harness.until { harness in await harness.state.cards[approvalID]?.record?["state"]?.string == "running" }
+    }
+
+    /// With full access the server refuses both answers: none is sent, from
+    /// the card or from a notification an earlier build showed.
+    @Test func withFullAccessNoAnswerIsSentAndTheCardLeadsToTheServer() async throws {
+        let rig = ChatRig(
+            [.init(method: "GET", path: "/api/v1/records", query: "llm/approval", answer: .json(200, page(approvalJSON(requestedIn: true))))]
+                + baseRoutes(threads: threads),
+            scopes: ["full"])
+        try await rig.signIn()
+        await rig.harness.send(.show(thread: "t1", scene: "s"))
+        let key = try #require(await rig.harness.state.scenes["s"]?.current)
+        try await rig.harness.until { _ in await rig.conversation(key)?.approvals == [approvalID] }
+        #expect(await rig.conversation(key)?.cards[approvalID]?.approval?.reviewThread == "t1")
+
+        await rig.harness.send(.decideApproval(approvalID, approve: true))
+        await rig.harness.send(.decideApproval(approvalID, approve: false))
+        let shown = NotificationResponse(
+            id: ChatNotifications.cardID(approvalID, thread: "t1"), category: ChatNotifications.approvalCategory, action: .named("approve"),
+            userInfo: [ChatNotifications.threadKey: "t1", ChatNotifications.cardKey: approvalID, ChatNotifications.versionKey: "1"])
+        rig.notifications.respond(shown)
+        try await rig.harness.until { _ in rig.notifications.calls.contains { if case .finished = $0 { true } else { false } } }
+        await rig.harness.settle()
+        #expect(rig.server.count("PATCH") == 0)
+        #expect(await rig.harness.state.cards[approvalID]?.busy == nil)
+        #expect(await rig.harness.state.acting.isEmpty)
+        // Said: nothing was decided, and the chat is where to go.
+        #expect(rig.notifications.calls.contains(.schedule(ChatNotifications.refused())))
     }
 
     @Test func aSubagentsAskWaitsAfterTheTranscript() async throws {

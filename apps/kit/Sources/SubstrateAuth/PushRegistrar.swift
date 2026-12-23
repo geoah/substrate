@@ -241,11 +241,15 @@ public struct PushAcceptance: Sendable {
     /// The accepting session's repository, as `Session.identity` names it;
     /// nil unless `accepted`.
     public var identity: String?
+    /// What the accepting session holds; nil for a personal sign-in's, and
+    /// unless `accepted`.
+    public var grants: Grants?
 
-    public init(_ verdict: PushVerdict, client: SubstrateClient? = nil, identity: String? = nil) {
+    public init(_ verdict: PushVerdict, client: SubstrateClient? = nil, identity: String? = nil, grants: Grants? = nil) {
         self.verdict = verdict
         self.client = verdict == .accepted ? client : nil
         self.identity = verdict == .accepted ? identity : nil
+        self.grants = verdict == .accepted ? grants : nil
     }
 }
 
@@ -436,7 +440,8 @@ public struct PushRegistrar: Sendable {
             guard state.tokenID == session.tokenID, !control.isLeaving(session.tokenID), state.accepts(generation, at: now()) else {
                 return PushAcceptance(.refused)
             }
-            return PushAcceptance(.accepted, client: SubstrateClient(session, transport: transport), identity: session.identity)
+            return PushAcceptance(
+                .accepted, client: SubstrateClient(session, transport: transport), identity: session.identity, grants: session.grants)
         case .missing: return PushAcceptance(.refused)
         case .failed: return PushAcceptance(.unknown)
         }

@@ -20,10 +20,11 @@ struct Answering {
 
     /// - Parameter records: 9 for a server that keeps a person's pins and
     ///   archives, 8 for one that keeps their marks alone.
-    init(agents: Int = 7, records: Int = 8) {
+    /// - Parameter scopes: an app's; nil for a personal sign-in.
+    init(agents: Int = 7, records: Int = 8, scopes: [String]? = nil) {
         let clock = TestClock()
         server = SeededServer(seed: 1, clock: clock, revision: agents, records: records)
-        rig = ChatRig([], transport: server.connect(), clock: clock, ids: ids)
+        rig = ChatRig([], scopes: scopes, transport: server.connect(), clock: clock, ids: ids)
         self.agents = agents
     }
 
@@ -1295,6 +1296,18 @@ struct NotificationActions {
         #expect(app.server.card(card.id)?.state == "done" && app.server.card(card.id)?.resolutions == 1)
         #expect(finished(app) == [response] && app.rig.notifications.calls.contains(.cancel(note.id)))
         #expect(!scheduled(app).contains { $0.id == "chat|t1|failed" })
+        app.server.finishTurns()
+    }
+
+    /// The server takes no answer to a call from an app with full access.
+    @Test func withFullAccessItsNotificationOnlyOpensTheChat() async throws {
+        let app = Answering(scopes: ["full"])
+        try await app.signIn()
+        let notes = try await away(app, [.piece(0), .tool(.approve), .call, .piece(0)])
+        let card = try #require(app.server.allCards.first)
+        let note = try #require(notes["chat|t1|card|\(card.id)"])
+        #expect(note.category == ChatNotifications.openCategory)
+        #expect(note.body == "r3.0\nWants your approval to run gmail_send. Open the chat to review it in Substrate.")
         app.server.finishTurns()
     }
 

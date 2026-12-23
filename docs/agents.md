@@ -1335,6 +1335,12 @@ data:
     state: approved
 ```
 
+The answer is a personal sign-in's to give. An app gives one for an ordinary
+call in a chat its `agents:` scope reaches, and never for a sandbox call.
+Full access alone gives none: the write is refused with `403`, so the card in
+the Chat app, which has [full access](apps.md#full-access), leads to the
+console.
+
 Once approved, the engine claims the record (`running`). It checks that
 the tool still resolves to the same function declaration and that each
 parent still delegates to the asking agent. A changed or unverifiable

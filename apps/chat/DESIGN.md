@@ -48,12 +48,13 @@ changed is listed at the end.
   a development-signed Mac, and until then notifies from what it observes.
 - Reply from a notification on a server below `agents` 3. A notification
   is answered where it stands ([Notifications](#notifications)): a reply
-  with a line of text, an approval with Approve or Decline, a single
-  question with one of its options. The reply is a message under an id of
-  its own, sent again if its answer is lost and kept on the device first,
-  which is what makes a send from the background safe; a server that takes
-  no id would leave a reply that expired as an unknown delivery, so there
-  the notification only opens the chat.
+  with a line of text, an approval with Approve or Decline where the
+  sign-in may answer it, a single question with one of its options. The
+  reply is a message under an id of its own, sent again if its answer is
+  lost and kept on the device first, which is what makes a send from the
+  background safe; a server that takes no id would leave a reply that
+  expired as an unknown delivery, so there the notification only opens the
+  chat.
 - Attachments. The chat endpoint takes text.
 
 ## Platforms and target
@@ -753,8 +754,9 @@ and the badge the server counted.
   words); a failure's sentence, an error's and a run over its budget's
   alike; a card with its own `card` and `version` in its `userInfo`. An
   approval offers Approve and Decline only while the resolution says it is
-  pending now; a question only opens its chat, and only then, since its
-  options are a category registered at run time. One deadline on the
+  pending now, and only where the sign-in may answer it; a question only
+  opens its chat, and only then, since its options are a category
+  registered at run time. One deadline on the
   monotonic clock, 20 seconds, started before the Keychain is read, is
   raced against the whole operation: at the deadline the push is delivered
   as it came, and what is still out is cancelled and never waited for. It
@@ -857,6 +859,8 @@ observe:
   (`agents` 3 or more). An approval's takes Approve and Decline, and shows
   the tool and every argument whole; a call longer than a notification
   shows (320 characters) offers only Open Chat, and says to read it there.
+  So does a call the server takes no answer to from this sign-in, and says
+  to review it in Substrate.
   A single question that takes one of three options or fewer, each short
   enough to read on a button, takes its options; any other question opens
   the chat. Each action goes through the path the chat uses: the reply is
@@ -1429,7 +1433,9 @@ bubble is a tinted fill. The transcript softens under the composer with
   from the `propose` call at once; Apply reads the request's version if the
   card holds none, and refuses if the change is no longer the one shown.
 - **Approvals**: a card for a call that waits for the owner: the tool, each
-  argument whole, Approve and Decline.
+  argument whole, Approve and Decline. The server takes no answer from an
+  app with full access, nor a sandbox call's from any app: there the card
+  has Review in Substrate instead, which opens the chat in the console.
 - **A card stands only while it waits.** The call that asked is a row of
   the transcript, and while its card waits the row says so ("Waiting for
   your answer", "Waiting for your approval") with the card under it. Once

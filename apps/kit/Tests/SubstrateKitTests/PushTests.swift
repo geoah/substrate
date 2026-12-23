@@ -1502,8 +1502,10 @@ struct PushRegistrarTests {
         let client = try #require(accepted.client)
         #expect(accepted.verdict == .accepted && client.token == "secret" && client.server.host == "s.example.com")
         #expect(accepted.identity == "https://s.example.com|r.example.com")
+        let holds = try #require(await world.sessions.load()?.grants)
+        #expect(accepted.grants == holds)
         let refused = await world.registrar.acceptance(of: "g0")
-        #expect(refused.verdict == .refused && refused.client == nil && refused.identity == nil)
+        #expect(refused.verdict == .refused && refused.client == nil && refused.identity == nil && refused.grants == nil)
         var other = try #require(await world.sessions.load())
         other.tokenID = "0b5e1a7c33"
         other.secret = "another"

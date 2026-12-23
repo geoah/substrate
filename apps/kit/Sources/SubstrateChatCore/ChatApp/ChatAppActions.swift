@@ -110,6 +110,15 @@ extension ChatApp {
                 state.asks += [.cancel("actWait:\(stamp)"), .finishAction(response, cancel: nil, notify: nil)]
                 return
             }
+            // Shown by an earlier build, it may offer an answer the server
+            // takes from the person alone: the chat leads there.
+            let asked =
+                state.cards[id]?.record ?? state.approvals.first { $0.id == id }
+                ?? Record(id: id, kind: Kinds.approval, properties: [:], version: version)
+            if action == .approve || action == .decline, SandboxReview.required(asked, holding: state.session?.grants) {
+                state.asks += [.cancel("actWait:\(stamp)"), .finishAction(response, cancel: nil, notify: ChatNotifications.refused())]
+                return
+            }
             var reference = CardReference.approval(id)
             var properties: [String: JSONValue] = ["state": .string(action == .approve ? "approved" : "denied")]
             var busy = action == .approve ? "approve" : "decline"

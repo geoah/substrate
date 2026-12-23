@@ -1022,8 +1022,11 @@ Approving mints a token without scopes,
 which is full access, keeping the app's client id and name: the owner sees
 it under Apps, the app revokes it at the revocation endpoint or deletes its
 own record (`token_id`) as a sign-in does, and its writes are the person's,
-with its token beside them, never an app actor's. A token such an app mints,
-and one it approves for another app,
+with its token beside them, never an app actor's. What an agent may do stays
+the person's own to say: the token answers no
+[call that waits for the owner](agents.md#approvals), changes no
+[tool review](agents.md#tool-review) and issues no grant. A token such an app
+mints, and one it approves for another app,
 [ends with the app's own](auth.md#a-token-an-app-makes). A server lists `full` in
 `scopes_supported` when it can
 grant it.
