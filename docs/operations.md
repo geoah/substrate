@@ -2403,12 +2403,12 @@ row-level-security-bound pool a request uses.
 
 The index flush moves what Postgres holds
 [pending for the GIN indexes](https://www.postgresql.org/docs/current/gin.html#GIN-FAST-UPDATE)
-of `records` into them. Without it, the write that finds 4 MB of entries
-pending (`gin_pending_list_limit`) moves them all before it goes on, which
-takes seconds on indexes larger than memory, and every other write of its
-repository waits. It runs as the database user the server connects as, which
-owns the tables. If it fails, the log says `index flush failed` once, and
-`index flush works again` when it does.
+of `records` and `property_marks` into them. Without it, the write that finds
+4 MB of entries pending (`gin_pending_list_limit`) moves them all before it
+goes on, which takes seconds on indexes larger than memory, and every other
+write of its repository waits. It runs as the database user the server
+connects as, which owns the tables. If it fails, the log says `index flush
+failed` once, and `index flush works again` when it does.
 
 **A purge erases the record's sealed material.** When the GC sweep purges a
 tombstone, or `DELETE ?purge=true` purges a record, the record's rows in

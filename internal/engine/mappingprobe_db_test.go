@@ -177,40 +177,13 @@ func TestAnExactProbeSeeksThePropsIndex(t *testing.T) {
 	}
 	analyzeTables(t, ds)
 
-	// The function's own statement, planned the way a SQL function plans it
-	// (generic, its arguments unknown) under the role that owns it.
-	var body, owner string
-	var definer bool
-	if err := ds.svc.maint.QueryRowContext(ctx, `
-		SELECT prosrc, pg_get_userbyid(proowner), prosecdef FROM pg_proc
-		WHERE proname = 'records_containing' AND pronamespace = current_schema()::regnamespace`).Scan(&body, &owner, &definer); err != nil {
-		t.Fatalf("read records_containing: %v", err)
-	}
-	if owner != roleMaint || !definer {
-		t.Fatalf("records_containing owner=%s definer=%v, want %s and SECURITY DEFINER", owner, definer, roleMaint)
-	}
 	plan := func(q loggedQuery) string {
 		t.Helper()
-		tx, err := ds.svc.maint.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = tx.Rollback() }()
-		for _, stmt := range []string{
-			`SELECT set_config('substrate.repository', ` + sqlLiteral(ds.scope.Repository) + `, true)`,
-			`SET LOCAL plan_cache_mode = force_generic_plan`,
-			`PREPARE probe_body(text, jsonb) AS ` + body,
-		} {
-			if _, err := tx.ExecContext(ctx, stmt); err != nil {
-				t.Fatalf("%s: %v", stmt, err)
-			}
-		}
-		defer func() { _, _ = tx.ExecContext(ctx, `DEALLOCATE probe_body`) }()
 		// The probe's own arguments are the last two the driver was handed,
 		// after its result-format option.
 		args := q.args[len(q.args)-2:]
-		return explainPlan(t, ctx, tx, `EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) EXECUTE probe_body(`+
-			sqlLiteral(fmt.Sprintf("%s", args[0]))+`, `+sqlLiteral(fmt.Sprintf("%s", args[1]))+`)`)
+		return definerPlan(t, ds, "records_containing", "text, jsonb",
+			sqlLiteral(fmt.Sprintf("%s", args[0]))+`, `+sqlLiteral(fmt.Sprintf("%s", args[1])))
 	}
 
 	for _, tc := range []struct {

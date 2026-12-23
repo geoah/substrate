@@ -10,6 +10,7 @@ package engine
 // as the role the engine runs under.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -138,7 +139,7 @@ func assertSeeksRefs(t *testing.T, what, plan string, allowed int, indexes ...st
 // predicate is, and an index-only scan as no cheaper than a heap read.
 func analyzeTables(t *testing.T, ds *dataset) {
 	t.Helper()
-	if _, err := ds.svc.admin.ExecContext(context.Background(), `VACUUM ANALYZE records, refs`); err != nil {
+	if _, err := ds.svc.admin.ExecContext(context.Background(), `VACUUM ANALYZE records, refs, property_marks`); err != nil {
 		t.Fatalf("vacuum analyze: %v", err)
 	}
 }
@@ -185,6 +186,160 @@ func dropRefs(t *testing.T, ds *dataset, kind, id string) {
 		`DELETE FROM refs WHERE src_kind = $1 AND src = $2`, kind, id); err != nil {
 		t.Fatalf("drop the refs rows of %s: %v", id, err)
 	}
+}
+
+// definerPlan runs the statement of the SECURITY DEFINER function name under
+// EXPLAIN ANALYZE as the function plans it: generic, its arguments unknown,
+// under the role that owns it. That has to be maint, and the function closed
+// to every role it is not granted to. params are the function's parameter
+// types and args the values it is called with, both as SQL lists.
+func definerPlan(t *testing.T, ds *dataset, name, params, args string) string {
+	t.Helper()
+	ctx := context.Background()
+	var body, owner string
+	var definer, public bool
+	if err := ds.svc.maint.QueryRowContext(ctx, `
+		SELECT prosrc, pg_get_userbyid(proowner), prosecdef,
+		       EXISTS (SELECT 1 FROM aclexplode(coalesce(proacl, acldefault('f', proowner))) WHERE grantee = 0)
+		FROM pg_proc
+		WHERE proname = $1 AND pronamespace = current_schema()::regnamespace`, name).Scan(&body, &owner, &definer, &public); err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	if owner != roleMaint || !definer || public {
+		t.Fatalf("%s owner=%s definer=%v public=%v, want %s, SECURITY DEFINER and closed to PUBLIC", name, owner, definer, public, roleMaint)
+	}
+	tx, err := ds.svc.maint.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, stmt := range []string{
+		`SELECT set_config('substrate.repository', ` + sqlLiteral(ds.scope.Repository) + `, true)`,
+		`SET LOCAL plan_cache_mode = force_generic_plan`,
+		`PREPARE definer_body(` + params + `) AS ` + body,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	defer func() { _, _ = tx.ExecContext(ctx, `DEALLOCATE definer_body`) }()
+	return explainPlan(t, ctx, tx, `EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) EXECUTE definer_body(`+args+`)`)
+}
+
+// A permanent delete asks which records hold a copy of the erased one's
+// values under the changelog lock, which every write waits on. It reads the
+// marks that name the record as a source and none of the others, and it
+// answers what the marks say, for its own repository alone.
+func TestAnErasureReadsOnlyTheMarksThatNameTheRecord(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	log := &queryLog{}
+	ds := openInternalDataset(t, WithTestQueryTracer(log))
+	other := secondRepository(t, ds)
+	importVocabulary(t, other, "tasks")
+
+	// Two people of one repository who each hold what a contact of theirs
+	// gave them, and one of the other repository, whose contact has the first
+	// one's id.
+	copied := func(d *dataset, id, email string) (contact, person eref) {
+		t.Helper()
+		person = shapeRef(shapePut(t, d, substrate.PutInput{Kind: subjPerson, Properties: map[string]any{"emails": []any{email}}}))
+		contact = shapeRef(shapePut(t, d, substrate.PutInput{Kind: shapesContact, ID: id, Properties: map[string]any{"email": email, "name": "Named by contact"}}))
+		return contact, person
+	}
+	installShapes(t, ds)
+	installShapes(t, other)
+	ada, adas := copied(ds, fid("ada"), "ada@example.com")
+	grace, graces := copied(ds, fid("grace"), "grace@example.org")
+	_, elsewhere := copied(other, fid("ada"), "ada@example.com")
+	thing := shapeRef(shapePut(t, ds, substrate.PutInput{Kind: shapesThing, Properties: map[string]any{"name": "nobody's source"}}))
+	// Records no mapping wrote: their marks name no source.
+	if err := ds.inTx(ctx, substrate.ActorPerson, false, func(tx *txn) error {
+		for i := range 500 {
+			if _, err := tx.put(substrate.PutInput{
+				Kind: shapesThing, ID: fid(fmt.Sprintf("noise-%03d", i)), Properties: map[string]any{"name": "noise"},
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("plant the noise: %v", err)
+	}
+	analyzeTables(t, ds)
+
+	for _, tc := range []struct {
+		name string
+		ds   *dataset
+		ref  eref
+		ids  []string
+		want []eref
+	}{
+		{"one contact", ds, ada, []string{ada.ID}, []eref{adas}},
+		{"the other contact", ds, grace, []string{grace.ID}, []eref{graces}},
+		{"a contact and the ids it had", ds, ada, []string{ada.ID, grace.ID}, erefsInOrder(adas, graces)},
+		{"the same id in another repository", other, ada, []string{ada.ID}, []eref{elsewhere}},
+		{"a record nothing was copied from", ds, thing, []string{thing.ID}, nil},
+	} {
+		var got []eref
+		log.sent(t, " records_derived_from($1)", func() {
+			if err := tc.ds.inTx(ctx, substrate.ActorPerson, false, func(tx *txn) (err error) {
+				got, err = tx.copiesOf(tc.ref, tc.ids)
+				return err
+			}); err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+		})
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: the copies are in %v, want %v", tc.name, got, tc.want)
+		}
+		var paths []string
+		for _, id := range tc.ids {
+			paths = append(paths, vocabulary.RecordPath(tc.ref.Kind, id))
+		}
+		if marks := refsIn(t, tc.ds, `
+			SELECT DISTINCT record_kind, record_id FROM property_marks WHERE derived_from ?| $1 ORDER BY 1, 2`, paths); !slices.Equal(got, marks) {
+			t.Errorf("%s: the copies are in %v, the marks say %v", tc.name, got, marks)
+		}
+	}
+
+	// A session that names no repository reads none of them.
+	unscoped, err := ds.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("open the session: %v", err)
+	}
+	defer func() { _ = unscoped.Rollback() }()
+	if _, err := unscoped.ExecContext(ctx, `SELECT set_config('substrate.repository', '', true)`); err != nil {
+		t.Fatalf("leave the repository: %v", err)
+	}
+	var seen int
+	if err := unscoped.QueryRowContext(ctx, `SELECT count(*) FROM records_derived_from($1)`,
+		[]string{vocabulary.RecordPath(ada.Kind, ada.ID)}).Scan(&seen); err != nil || seen != 0 {
+		t.Errorf("in no repository there are %d copies (%v), want none", seen, err)
+	}
+
+	// The index holds every repository's marks, so the one record both name
+	// would show the other's as filtered.
+	plan := definerPlan(t, ds, "records_derived_from", "text[]", `ARRAY[`+sqlLiteral(vocabulary.RecordPath(grace.Kind, grace.ID))+`]`)
+	assertSeeksRefs(t, "an erasure's read of the copies", plan, 0, "property_marks_derived_idx")
+	// An index of every mark would answer as well, at a cost to every write.
+	var holds string
+	if err := ds.svc.maint.QueryRowContext(ctx, `
+		SELECT coalesce(pg_get_expr(indpred, indrelid), 'every mark') FROM pg_index
+		WHERE indexrelid = 'property_marks_derived_idx'::regclass`).Scan(&holds); err != nil {
+		t.Fatalf("read the index: %v", err)
+	}
+	if holds != `(derived_from <> '[]'::jsonb)` {
+		t.Errorf("the index holds %s, want only the marks that name a source", holds)
+	}
+}
+
+// erefsInOrder is refs in the order a read by kind and id answers them.
+func erefsInOrder(refs ...eref) []eref {
+	slices.SortFunc(refs, func(a, b eref) int {
+		return cmp.Or(strings.Compare(a.Kind, b.Kind), strings.Compare(a.ID, b.ID))
+	})
+	return refs
 }
 
 // The five reads that find a thread's messages: the transcript a run and a
