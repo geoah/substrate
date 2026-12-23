@@ -41,6 +41,7 @@ import { ToolPage } from "@/pages/tool"
 import { MCPServerDetailPage, MCPServerNewPage } from "@/pages/mcp-server"
 import { SandboxAccessPage } from "@/pages/sandbox-access"
 import { SandboxesPage, SandboxSectionPage } from "@/pages/sandboxes"
+import { ScheduledPage } from "@/pages/scheduled"
 import { ProvidersPage } from "@/pages/providers"
 import {
   oauthReturnRedirect,
@@ -532,6 +533,13 @@ export const toolRoute = createRoute({
   component: ToolPage,
 })
 
+// Its filters, grouping and order are read through nuqs.
+export const scheduledRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/scheduled",
+  component: ScheduledPage,
+})
+
 export const sandboxesRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/sandboxes",
@@ -674,6 +682,7 @@ const routeTree = rootRoute.addChildren([
     toolsRoute,
     toolRoute,
     providersRoute,
+    scheduledRoute,
     sandboxesRoute,
     ...sandboxEntryRoutes("repositories"),
     ...sandboxEntryRoutes("providers"),

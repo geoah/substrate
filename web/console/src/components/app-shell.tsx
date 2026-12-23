@@ -166,6 +166,8 @@ export function crumbsFor(pathname: string, technical = false): Crumb[] {
       return [{ label: "History" }]
     case "search":
       return [{ label: "Search" }]
+    case "scheduled":
+      return [{ label: "Scheduled", stage: "beta" }]
     case "observations":
       if (rest[0] === "timeline") {
         return [

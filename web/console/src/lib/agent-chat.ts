@@ -23,6 +23,7 @@ import {
   HOST_FUNCTION_EDIT,
   HOST_FUNCTION_PROPOSE,
   HOST_FUNCTION_QUERY,
+  HOST_FUNCTION_SCHEDULE,
   HOST_FUNCTION_VOCABULARY,
   HOST_FUNCTION_WAIT,
   HOST_FUNCTION_WRITE,
@@ -37,6 +38,7 @@ import {
   CORE_PACKAGE,
   FUNCTION_KIND,
   KIND_KIND,
+  SCHEDULED_ACTION_KIND,
 } from "@/lib/core-kinds"
 import type { KindPurpose } from "@/lib/definition"
 import { relativeTime } from "@/lib/format"
@@ -658,6 +660,14 @@ export function toolSubject(
       return one(payload.record)
     case HOST_FUNCTION_EDIT:
       return one(args)
+    case HOST_FUNCTION_SCHEDULE: {
+      // Only a schedule it made or stopped comes back with an id.
+      const { id } = payload
+      if (typeof id !== "string") return undefined
+      const label = typeof args.label === "string" ? args.label.trim() : ""
+      const kind = SCHEDULED_ACTION_KIND
+      return label ? { kind, id, title: label } : { kind, id }
+    }
     case HOST_FUNCTION_QUERY: {
       if ("record" in payload) return one(payload.record)
       const found = payload.records
@@ -667,6 +677,16 @@ export function toolSubject(
     }
   }
   return undefined
+}
+
+/** The schedule a call of the `schedule` tool made or stopped. */
+export function scheduledIdOf(
+  call: ToolCallView,
+  resolved: ResolvedTool
+): string | undefined {
+  return resolved.function === HOST_FUNCTION_SCHEDULE
+    ? toolSubject(call, resolved)?.id
+    : undefined
 }
 
 /** A property name as a line says it: "the description", "the page title". */
@@ -736,6 +756,12 @@ export function runningToolWords(
       return "Waiting for background work…"
     case HOST_FUNCTION_VOCABULARY:
       return "Checking your collections…"
+    case HOST_FUNCTION_SCHEDULE:
+      return input.op === "create"
+        ? "Scheduling something…"
+        : input.op === "cancel"
+          ? "Stopping something scheduled…"
+          : "Checking what is scheduled…"
   }
   if (name === "neighborhood") return "Checking related records…"
   if (name === "list_pending_approvals") return "Checking pending approvals…"
@@ -778,6 +804,9 @@ export function toolSummary(
         return args.op === "view" ? "Requested a record" : "Requested an edit"
       case HOST_FUNCTION_VOCABULARY:
         return "Requested a collection change"
+      case HOST_FUNCTION_SCHEDULE:
+        if (args.op === "create") return "Requested to schedule something"
+        if (args.op === "cancel") return "Requested to stop something scheduled"
     }
   }
   const subject = opts.function
@@ -851,6 +880,17 @@ export function toolSummary(
         ? `Checked a change to your collections${what}`
         : `Changed your collections${what}`
     }
+    case HOST_FUNCTION_SCHEDULE: {
+      // One without a label is titled by its id, which names nothing.
+      const what = title && title !== subject?.id ? named : undefined
+      if (args.op === "create") return `Scheduled ${what ?? "something"}`
+      if (args.op === "cancel")
+        return `Stopped ${what ?? "something scheduled"}`
+      const { count } = parseJSON(call.output)
+      return typeof count === "number"
+        ? `Looked at what is scheduled, found ${count}`
+        : "Looked at what is scheduled"
+    }
   }
   // A function tool whose answer has a shape the console knows (a list of
   // links, a page) is said from that shape.
@@ -901,15 +941,19 @@ export function canSee(agent: SubstrateRecord): string | undefined {
   return kinds.length ? grantWords(kinds) : undefined
 }
 
-/** What an agent may change, as one sentence. Holding the write tool with a
- * write grant is changing things itself; holding only `propose` is asking
- * first, every time. */
+/** What an agent may change, as one sentence. Holding the write tool, or the
+ * one that writes later, with a write grant is changing things itself;
+ * holding only `propose` is asking first, every time. */
 export function canChange(agent: SubstrateRecord): string {
   const tools = agentTools(agent).map((t) => t.function)
   const writes = grantKinds(permissionsOf(agent).writes).filter(
     (k) => !isToolOwnedKind(k)
   )
-  const writesItself = tools.includes(HOST_FUNCTION_WRITE) && writes.length > 0
+  const writesItself =
+    writes.length > 0 &&
+    [HOST_FUNCTION_WRITE, HOST_FUNCTION_SCHEDULE].some((fn) =>
+      tools.includes(fn)
+    )
   const proposes = tools.includes(HOST_FUNCTION_PROPOSE)
   if (writesItself && proposes) {
     return `${grantWords(writes)}. It suggests anything you should decide yourself.`

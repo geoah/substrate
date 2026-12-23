@@ -1,6 +1,7 @@
 /** The sidebar: the workspace menu at the top (appearance, sign out), global
- * search (⌘K), top-level places (Home, Agents, and Observations where
- * measured), favorites, Your data, Providers, and a single Manage footer. */
+ * search (⌘K), top-level places (Home, Agents, Scheduled, and Observations
+ * where measured), favorites, Your data, Providers, and a single Manage
+ * footer. */
 
 import { useMemo, useState, type ReactNode } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -16,6 +17,7 @@ import {
   ArrowUpIcon,
   BotIcon,
   BoxIcon,
+  CalendarClockIcon,
   ChevronDownIcon,
   ChevronsUpDownIcon,
   DatabaseIcon,
@@ -90,7 +92,7 @@ import {
 } from "@/lib/collections"
 import { kindByIdentity } from "@/lib/definition"
 import { displayPlural } from "@/lib/kind-names"
-import { OBSERVED_TRAIT } from "@/lib/core-kinds"
+import { OBSERVED_TRAIT, SCHEDULED_ACTION_KIND } from "@/lib/core-kinds"
 import { stageNote, type Stage } from "@/lib/stage"
 import { kindHasTrait } from "@/lib/sync"
 import { cn } from "@/lib/utils"
@@ -112,6 +114,7 @@ type Place =
   | "/data"
   | "/observations"
   | "/agents"
+  | "/scheduled"
   | "/tools"
   | "/providers"
   | "/sandboxes"
@@ -255,6 +258,20 @@ const SANDBOX_NAV_ITEMS = [
   ...sandboxSections,
   { to: "/sandboxes", label: "Activity" },
 ] as const
+
+/** What agents scheduled, a place only where the server lets them. */
+function ScheduledRow() {
+  const registry = useQuery(kindsQueryOptions)
+  if (!kindByIdentity(registry.data ?? [], SCHEDULED_ACTION_KIND)) return null
+  return (
+    <NavRow
+      to="/scheduled"
+      icon={CalendarClockIcon}
+      label="Scheduled"
+      stage="beta"
+    />
+  )
+}
 
 /** Observations, a place only where something records measurements: a kind
  * binding core's `observed` trait. */
@@ -719,6 +736,7 @@ export function AppSidebar({
         <nav aria-label="Places" className="flex flex-col">
           <NavRow to="/" icon={HomeIcon} label="Home" />
           <NavRow to="/agents" icon={BotIcon} label="Agents" stage="beta" />
+          <ScheduledRow />
           <ObservationsRow />
         </nav>
         <Favorites />

@@ -7,6 +7,7 @@ import { useNavigate } from "@tanstack/react-router"
 import {
   ActivityIcon,
   BotIcon,
+  CalendarClockIcon,
   ChartLineIcon,
   DatabaseIcon,
   HistoryIcon,
@@ -42,11 +43,11 @@ import {
   type CollectionGroup,
 } from "@/lib/collections"
 import { matchesWordPrefixes, typeAheadQuery } from "@/lib/command-match"
-import { kindPurpose } from "@/lib/definition"
+import { kindByIdentity, kindPurpose } from "@/lib/definition"
 import { recordTitle } from "@/lib/format"
 import { displayName, displayPlural } from "@/lib/kind-names"
 import { INCLUDE_SYSTEM_LABEL, searchPurposes } from "@/lib/search"
-import { OBSERVED_TRAIT } from "@/lib/core-kinds"
+import { OBSERVED_TRAIT, SCHEDULED_ACTION_KIND } from "@/lib/core-kinds"
 import { kindHasTrait } from "@/lib/sync"
 
 const pages = [
@@ -57,6 +58,12 @@ const pages = [
   { title: "Providers", to: "/providers", icon: PlugIcon },
   { title: "History", to: "/history", icon: HistoryIcon },
   { title: "Settings", to: "/settings", icon: SlidersHorizontalIcon },
+] as const
+
+/** Offered only where the server lets agents schedule work, after Agents, as
+ * the sidebar places it. */
+const scheduledPages = [
+  { title: "Scheduled", to: "/scheduled", icon: CalendarClockIcon },
 ] as const
 
 /** Offered only where a kind binds core's `observed` trait, after All data,
@@ -183,12 +190,16 @@ export function CommandMenu({
     )
   }
 
-  const observed = (registry.data ?? []).some((k) =>
-    kindHasTrait(k, OBSERVED_TRAIT)
-  )
-  const places = observed
-    ? [...pages.slice(0, 2), ...observationPages, ...pages.slice(2)]
-    : pages
+  const declared = registry.data ?? []
+  const observed = declared.some((k) => kindHasTrait(k, OBSERVED_TRAIT))
+  const schedules = kindByIdentity(declared, SCHEDULED_ACTION_KIND)
+  const places = [
+    ...pages.slice(0, 2),
+    ...(observed ? observationPages : []),
+    ...pages.slice(2, 3),
+    ...(schedules ? scheduledPages : []),
+    ...pages.slice(3),
+  ]
   const matchedPages = places.filter((p) => matchesWordPrefixes(query, p.title))
   const hits = ready ? (records.data?.records ?? []) : []
   const waiting = Boolean(recordQuery) && (!ready || records.isFetching)

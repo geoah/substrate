@@ -281,6 +281,59 @@ describe("the tool line", () => {
     expect(screen.queryByText(/seq 202/)).toBeNull()
   })
 
+  it("links the page of what is scheduled under a schedule it made", () => {
+    const { container } = renderCard(
+      call({
+        name: "schedule",
+        arguments: '{"op":"create","label":"Say what is due"}',
+        output: '{"id":"s1","state":"scheduled"}',
+        changes: [
+          {
+            seq: 203,
+            op: "create",
+            kind: "substrate.reamde.dev/core/scheduledaction",
+            id: "s1",
+          },
+        ],
+      })
+    )
+    screen.getByText("Scheduled “Say what is due”")
+    expect(
+      screen
+        .getByText("See what is scheduled")
+        .closest("a")
+        ?.getAttribute("data-to")
+    ).toBe("/scheduled")
+    // The engine's own record of it is not shown beside that link.
+    expect(
+      container.querySelector('a[data-to="/data/$authority/$pkg/$name/$id"]')
+    ).toBeNull()
+    expect(screen.queryByText("Added")).toBeNull()
+  })
+
+  it("links nothing under a schedule that was refused, or a look at them", () => {
+    const { container } = renderCard(
+      call({
+        name: "schedule",
+        arguments: '{"op":"create","label":"Say what is due"}',
+        output: '{"error":"runAt is required"}',
+        ok: false,
+      })
+    )
+    screen.getByText("Requested to schedule something")
+    expect(container.querySelector("a")).toBeNull()
+    cleanup()
+    const looked = renderCard(
+      call({
+        name: "schedule",
+        arguments: '{"op":"list"}',
+        output: '{"actions":[],"count":0}',
+      })
+    )
+    screen.getByText("Looked at what is scheduled, found 0")
+    expect(looked.container.querySelector("a")).toBeNull()
+  })
+
   it("says what a live write changed before the row is stamped", () => {
     const { container } = renderCard(
       call({

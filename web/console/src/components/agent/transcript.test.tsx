@@ -179,6 +179,41 @@ describe("the transcript", () => {
     ).toEqual(["c", "d", "e"])
   })
 
+  it("keeps what was scheduled outside the read summary, and a look at it inside", () => {
+    const did = (id: string, args: object, output: object) =>
+      turn({
+        key: id,
+        role: "assistant",
+        tools: [
+          {
+            id,
+            name: "schedule",
+            arguments: JSON.stringify(args),
+            output: JSON.stringify(output),
+            ok: true,
+          },
+        ],
+      })
+    render(
+      <Transcript
+        turns={[
+          did("a", { op: "list" }, { actions: [], count: 0 }),
+          did("b", { op: "list" }, { actions: [], count: 0 }),
+          did("c", { op: "create", label: "Say what is due" }, { id: "s1" }),
+          turn({ key: "answer", role: "assistant", content: "Done." }),
+        ]}
+      />
+    )
+    screen.getByRole("button", { name: /Checked 2 steps/ })
+    screen.getByText("Scheduled “Say what is due”")
+    expect(
+      screen
+        .getByText("See what is scheduled")
+        .closest("a")
+        ?.getAttribute("data-to")
+    ).toBe("/scheduled")
+  })
+
   it("renders the records a reply names as their marks", () => {
     const { container } = render(
       <Transcript

@@ -161,6 +161,7 @@ function renderTree(tree: ReactNode, kinds?: KindInfo[], path = "/") {
     [
       "/data",
       "/agents",
+      "/scheduled",
       "/tools",
       "/providers",
       "/sandboxes",
@@ -513,6 +514,18 @@ describe("everyday groups", () => {
 describe("the sidebar navigation structure", () => {
   beforeEach(async () => {
     await saveSession("secret", "ada.example.com", "token-1")
+  })
+
+  it("offers what is scheduled below Agents, where agents can schedule", async () => {
+    const places = async () =>
+      within(await screen.findByRole("navigation", { name: "Places" }))
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("href"))
+    renderGroups([kind("substrate.reamde.dev/core/scheduledaction")])
+    expect(await places()).toEqual(["/", "/agents", "/scheduled"])
+    cleanup()
+    renderGroups()
+    expect(await places()).toEqual(["/", "/agents"])
   })
 
   it("groups places, Your data (with All data first), and Manage in the footer without a technical switch", async () => {
