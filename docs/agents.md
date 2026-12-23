@@ -1888,7 +1888,8 @@ model, with no tools, to summarize the older turns, and writes the answer as
 one `summary` message row. The loop checks at open, at settle and when the
 provider refuses a completion as too long. At settle it counts the final
 request plus the reply, adding back the read results a continuation would
-replay. For prose-only replay it uses the first request plus the reply.
+replay at what the provider counted for them, so a run that left some out
+compacts. For prose-only replay it uses the first request plus the reply.
 The newest `keepRecentTokens` of history stay verbatim. The cut falls only
 before a user turn, or, in work that
 [went on by itself](#work-longer-than-one-run) and so has none, before one of

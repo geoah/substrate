@@ -521,13 +521,58 @@ func TestCompactionFitsOldReadsAndKeepsToolPairs(t *testing.T) {
 		t.Fatal("did not omit the old successful read in the request alone")
 	}
 	l.measureContext(got, &llm.Usage{PromptTokens: 500})
-	if l.pressure.replay <= 500 || !reflect.DeepEqual(l.fitToolResults(messages), got) {
-		t.Fatal("the shorter prompt lost the omitted result's replay cost or restored its content")
+	if l.pressure.replay != 720+messagesTokens(messages[8:])+l.pressure.cardTokens || !reflect.DeepEqual(l.fitToolResults(messages), got) {
+		t.Fatalf("a replay of %d: the shorter prompt lost what the omitted result cost or restored its content", l.pressure.replay)
 	}
 	got[2].Content = raw
 	if !reflect.DeepEqual(got, messages) {
 		t.Fatal("changed the latest batch, protected results, tool pairs or signed reasoning")
 	}
+}
+
+// A result left out costs the next run what the provider counted for it, not
+// what its length suggests, and a later omission adds to that.
+func TestCompactionCountsOmittedReadsAsTheProviderDid(t *testing.T) {
+	t.Parallel()
+	l := &agentLoop{
+		ag:    &vocabulary.Agent{Compaction: vocabulary.AgentCompaction{Enabled: true, ReserveTokens: 200}},
+		model: "m", provider: &providerConfig{pricing: map[string]modelPrice{"m": {contextWindow: 1000}}},
+		defs:   []llm.Tool{{Name: "query"}},
+		byName: map[string]agentTool{"query": {builtin: vocabulary.AgentToolQuery}},
+	}
+	messages := []llm.Message{{Role: llm.RoleUser, Content: "research"}}
+	reads := func(id string) {
+		messages = append(messages,
+			llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: id, Name: "query"}}},
+			llm.Message{Role: llm.RoleTool, ToolCallID: id, ToolName: "query", Content: strings.Repeat("x", 400)})
+	}
+	sends := func(prompt int) {
+		t.Helper()
+		l.measureContext(l.fitToolResults(messages), &llm.Usage{PromptTokens: prompt})
+	}
+	replays := func(want int, why string) {
+		t.Helper()
+		if l.pressure.replay != want {
+			t.Fatalf("%s: a replay of %d, want %d", why, l.pressure.replay, want)
+		}
+	}
+	batch := func() int { return messagesTokens(messages[len(messages)-2:]) }
+
+	reads("a")
+	sends(750)
+	reads("b")
+	whole := 750 + batch()
+	sends(500)
+	replays(whole, "the first omission")
+	sends(450)
+	replays(whole-50, "a prompt shorter for another reason")
+	reads("c")
+	sends(780)
+	replays(whole+280, "a longer prompt")
+	reads("d")
+	whole += 280 + batch()
+	sends(400)
+	replays(whole, "the second omission")
 }
 
 func TestCompactionPressureRespectsWindowAndKeep(t *testing.T) {

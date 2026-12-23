@@ -409,7 +409,8 @@ type toolPressure struct {
 	cards        []llm.Tool
 	cardTokens   int
 	omitted      []int
-	saved        int // estimated tokens the next continuation will replay again
+	saved        int // tokens the next continuation will replay again
+	whole        int // size of the request being sent with what it is the first to omit, or 0
 	replay       int // size before the final reply for the settle-time check
 }
 
@@ -420,6 +421,11 @@ func (l *agentLoop) measureContext(request []llm.Message, usage *llm.Usage) {
 		p.prompt = usage.PromptTokens
 	} else {
 		p.prompt = l.estimateTokens(request) + p.cardTokens
+	}
+	if p.whole > 0 {
+		// The estimate of omitted code or JSON is far too low. By it the chat
+		// would fit again, and each later run would omit the same once more.
+		p.saved, p.whole = max(p.saved, p.whole-p.prompt), 0
 	}
 	if p.sent == 0 || l.replaysTools() {
 		p.replay = p.prompt + p.saved
@@ -457,7 +463,9 @@ func (l *agentLoop) fitToolResults(messages []llm.Message) []llm.Message {
 		size += (len(l.system()) + 3) / 4
 	}
 	if size > window-reserve {
-		l.omitOlderReads(messages, keep)
+		if saved := p.saved; l.omitOlderReads(messages, keep) {
+			p.whole = size + saved
+		}
 	}
 	if len(p.omitted) == 0 {
 		return messages

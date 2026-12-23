@@ -548,13 +548,15 @@ func TestARetriedCompletionsSummedPromptDoesNotCompactTheThread(t *testing.T) {
 	}
 }
 
-// An agent on its first user turn has no history to summarize. Both the
-// proactive check and the one overflow retry can still make room, without
-// dropping a tool pair, paying for a summary or re-running a read.
-func TestCompactionDuringToolRun(t *testing.T) {
-	t.Parallel()
+const researcher = "pressure.example.dev/research/helper"
+
+// openPressureDataset installs the researcher, whose model has a window of
+// 10000 tokens with 2000 in reserve, and a contact for it to read.
+func openPressureDataset(t *testing.T) (*dataset, *fakeLLM) {
+	t.Helper()
 	ctx := context.Background()
 	ds := openInternalDataset(t)
+	ds.skipThreadTitles = true
 	fake := newFakeLLM(t)
 	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
 		Kind: typeProvider, ID: "pressurellm", Properties: map[string]any{
@@ -582,6 +584,16 @@ func TestCompactionDuringToolRun(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	return ds, fake
+}
+
+// An agent on its first user turn has no history to summarize. Both the
+// proactive check and the one overflow retry can still make room, without
+// dropping a tool pair, paying for a summary or re-running a read.
+func TestCompactionDuringToolRun(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds, fake := openPressureDataset(t)
 	query := []fakeCall{{"query", `{"first":1}`}}
 	for _, overflow := range []bool{false, true} {
 		before := len(fake.requestsOf("pressure"))
@@ -594,7 +606,7 @@ func TestCompactionDuringToolRun(t *testing.T) {
 			fake.script("pressure", fakeTurn{calls: query, promptTokens: 7999})
 		}
 		fake.script("pressure", fakeTurn{content: "done"})
-		res, err := ds.CallAgent(ctx, pkg+"/helper", "research")
+		res, err := ds.CallAgent(ctx, researcher, "research")
 		if err != nil || res.Status != threadOK || res.Turns != 3 || res.ToolCalls != 2 {
 			t.Fatalf("overflow=%v: result %+v, err %v", overflow, res, err)
 		}
@@ -610,5 +622,41 @@ func TestCompactionDuringToolRun(t *testing.T) {
 			last[5]["content"] != rows[1]["content"] || !strings.Contains(msgText(first[3]), "Lea") {
 			t.Fatalf("overflow=%v: first %v, final %v, rows %v", overflow, first, last, rows)
 		}
+	}
+}
+
+// The next run replays what this one left out of its requests, so the settle
+// counts it as the provider did. Four characters to a token is far too few for
+// code and JSON: by that estimate the chat fits, and every run after it sends
+// the whole conversation once and then leaves the same results out again.
+func TestAChatThatLeftReadsOutCompactsAtSettle(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds, fake := openPressureDataset(t)
+	say := func(thread, text string) *substrate.AgentResult {
+		t.Helper()
+		res, err := ds.ChatAgent(ctx, substrate.ActorPerson, researcher, substrate.ChatInput{Thread: thread, Message: text}, nil)
+		if err != nil || res.Status != threadOK {
+			t.Fatalf("chat %q: %+v, %v", text, res, err)
+		}
+		return res
+	}
+	fake.script("pressure", fakeTurn{content: "hello", promptTokens: 3000})
+	thread := say("", "hi").Thread
+
+	query := []fakeCall{{"query", `{"first":1}`}}
+	fake.script("pressure", fakeTurn{calls: query, promptTokens: 4000}, fakeTurn{calls: query, promptTokens: 7999},
+		fakeTurn{content: "done", promptTokens: 5000}, fakeTurn{content: "SUMMARY"})
+	say(thread, "research")
+	reqs := fake.requestsOf("pressure")
+	if len(reqs) != 5 || !isSummarizerRequest(reqs[4]) {
+		t.Fatalf("the chat made %d requests, want its four and a summary at the settle", len(reqs))
+	}
+	if last := requestMessages(reqs[3]); last[5]["content"] != omittedReadResult {
+		t.Fatalf("the last request kept the first read, so this proves nothing: %v", last[5])
+	}
+	summaries := summaryRows(compactionRows(t, ds, thread))
+	if len(summaries) != 1 || intProp(summaries[0].props, "tokensBefore") < 8000 {
+		t.Fatalf("summaries: %+v", summaries)
 	}
 }
