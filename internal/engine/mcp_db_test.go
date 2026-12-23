@@ -281,7 +281,7 @@ func TestLoadedRemoteToolsKeepTheirReviewDB(t *testing.T) {
 	if got := toolNamesSent(t, reqs[0]); !slices.Equal(got, []string{"threadtask", loadToolsBuiltin}) {
 		t.Fatalf("initial tools = %v", got)
 	}
-	if system := systemOf(t, reqs[0]); !strings.Contains(system, "\nConnected server \"Demo MCP\"\n- mcp_demo_a00\n") || !strings.Contains(system, "\n- mcp_demo_create_issue: Create an issue\n- mcp_demo_list_issues: List open issues\n") ||
+	if system := systemOf(t, reqs[0]); !strings.Contains(system, "\nConnected server \"Demo MCP\"\n- mcp_demo_a00, mcp_demo_a01, ") || !strings.Contains(system, ", mcp_demo_a31, mcp_demo_create_issue, mcp_demo_list_issues\n") ||
 		strings.Contains(system, "forbidden_issue") {
 		t.Fatalf("the system prompt = %s", system)
 	}

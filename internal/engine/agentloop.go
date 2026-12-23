@@ -841,8 +841,10 @@ type agentLoop struct {
 	offers   []toolOffer
 	waiting  *waitingTools
 	evidence *mcpEvidence
-	// sandboxChosen is set once this run bound its conversation to a sandbox
-	// and until the sandbox's tools replaced the cards (agentsandboxchoice.go).
+	// choice is the run's choose_sandbox, nil where it has none. sandboxChosen
+	// is set once this run bound its conversation to a sandbox and until the
+	// sandbox's tools replaced the cards (agentsandboxchoice.go).
+	choice        *sandboxChoice
 	sandboxChosen bool
 	// systemPrompt is what system() sends, composed once per run after the
 	// thread opens (composeSystemPrompt): the kinds list is tens of
@@ -1126,6 +1128,7 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 	}
 	l.limits = l.ag.Budgets
 	l.sandboxLimits()
+	l.placeOffers()
 	l.composeSystemPrompt()
 	if l.plans, err = l.currentPlans(ctx); err != nil {
 		return nil, nil, err
@@ -2741,8 +2744,10 @@ func (l *agentLoop) putRow(ctx context.Context, actor substrate.Actor, in substr
 
 // buildTools compiles the model-facing tool cards: one per `tools:` entry
 // (description from the resolved function's declaration, alias from the agent's
-// entry), one per sub-agent, then the offered functions `toolsFrom` takes. Definition order is declaration order, so the
-// on-wire schema stays stable across turns.
+// entry), one per sub-agent, then choose_sandbox and threadtask. Definition
+// order is declaration order, so the on-wire schema stays stable across turns.
+// It also takes what `toolsFrom` reaches, whose cards placeOffers adds once the
+// thread is open.
 //
 // THE BUILT-INS TAKE THE SAME PATH AS EVERY OTHER CALLABLE, because they are
 // function records: a built-in's card is the `description` and the
@@ -2805,9 +2810,8 @@ func (l *agentLoop) buildTools(ctx context.Context) error {
 		}
 		add(sub.Name, sub.Description,
 			map[string]any{"type": "object", "properties": map[string]any{
-				"input": map[string]any{"type": "string", "description": "the task for the sub-agent"},
-				"thread": map[string]any{"type": "string", "description": "the thread an earlier call to this sub-agent answered with, to continue " +
-					"that conversation with input (the answers to the questions it asked, say); leave it out to start a fresh one"},
+				"input":  map[string]any{"type": "string", "description": "the task for the sub-agent"},
+				"thread": map[string]any{"type": "string", "description": "to go on from an earlier call, the thread it answered with"},
 			}, "required": []any{"input"}}, agentTool{sub: sub})
 	}
 	if err := l.addOfferedTools(ctx); err != nil {
@@ -2816,7 +2820,6 @@ func (l *agentLoop) buildTools(ctx context.Context) error {
 	if err := l.addMCPTools(ctx); err != nil {
 		return err
 	}
-	l.placeOffers()
 	if err := l.addSandboxChoice(ctx); err != nil {
 		return err
 	}

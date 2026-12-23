@@ -355,6 +355,13 @@ entry could name only a function.
   - task: A thing to do. -> links[] *, owner example.com/people/person, project
   ```
 
+  A list over 16 KiB is rendered short. Each line is then the kind's name and
+  the start of its description, at most 60 characters and cut after a clause
+  where one ends in time. The rest is in the kind's declaration, so an agent
+  whose allowlist does not reach `substrate.reamde.dev/core/kind` keeps the
+  full form
+  ([0351](decisions/0351-a-new-chat-carries-what-most-of-its-requests-use.md)).
+
   The section's opening explains the form and says that a kind's reference is
   the package line and the name together, since every call takes the full one.
   The list sits in a fenced block under a sentence saying the descriptions are
@@ -848,19 +855,25 @@ Every request carries a card for each tool the model can call: its name,
 description and arguments. A large provider or MCP server costs that on every
 turn, whether a chat needs it or not. So a run sends the cards an agent is
 likely to need, and the largest sources wait
-([0350](decisions/0350-an-agents-largest-tool-sources-wait-until-the-model-loads-them.md)).
+([0350](decisions/0350-an-agents-largest-tool-sources-wait-until-the-model-loads-them.md),
+[0351](decisions/0351-a-new-chat-carries-what-most-of-its-requests-use.md)).
 The system prompt lists their tools under **Tools you can load**, each with
-the first sentence of its description. The model calls `load_tools` with the
-names it needs, and can call those tools from its next turn on.
+the start of its description, or by names alone for a source with more than
+eight. The model calls `load_tools` with the names it needs, and can call
+those tools from its next turn on.
 
 A source is a package or a connected server, and it waits as a whole:
 
 - **What the agent names is sent**: its `tools:`, its sub-agents, and every
   package, function, server or remote tool that `toolsFrom` names. So is the
   sandbox the conversation works in.
+- **What your instructions name is sent.** An active
+  [instruction](#owner-instructions) that holds a tool's exact name, such as
+  `feeds_today`, brings that tool's card into every new chat. The rest of its
+  source follows the rules below.
 - **What a pattern takes is sent while it fits.** The sources that `*` or
   `<authority>/*` reaches are added from the smallest to the largest, up to
-  32 KiB of cards.
+  4 KiB of cards.
 - **Connected servers send at most 32 tools together.** A server that would
   pass this waits, named or not. Only the conversation's sandbox is cut to its
   first 32.
@@ -874,6 +887,9 @@ To send a source always, name it beside the pattern:
     - mcp: "*"
     - mcp: tracker                           # waits only past 32 tools
 ```
+
+The list leaves out the tools for working on a repository's draft while the
+agent can still choose a sandbox. `choose_sandbox` brings them.
 
 Waiting changes what the model reads and nothing else. A loaded tool runs
 under the same permissions and the same [review](#tool-review) as one that
@@ -916,6 +932,8 @@ A <current_conversation_plans> block is the substrate's, not the owner's: a snap
 A <turn_context> block on a message is the substrate's, not the owner's: it carries the current time and zone and any records the owner pointed at.
 When several reads do not depend on each other, request them all in the same response.
 The owner sees your tool calls and proposals as cards; do not repeat them as text.
+A tool that answers "waiting for the owner's approval" has not run: the owner sees an approval card with exactly that call. Tell them it waits for them, do not call it again, and do not ask in words. Its outcome arrives later as an approvalDecided message.
+When this conversation has an active or blocked plan, keep it current as work changes. After an approval outcome or any other resumed work, update the plan's step statuses and evidence before your final reply. Before yielding or saying the work is done, update the plan to reflect what actually happened; never mark unverified work done.
 </substrate>
 ```
 
@@ -924,6 +942,12 @@ reply has a strict shape turns it off with `params.engineGuidance: false`, as
 the LLM sample's `substrateJudge` and the notes sample's `titler` do. A run whose reply the engine parses (a policy judge's)
 never gets it, whatever the agent says, and neither do the engine's own
 calls (thread titles, compaction summaries), which carry their own prompts.
+
+A conversation that holds the tools for a repository's draft gets a second
+block, `<sandbox>`: how to open or resume a draft, check it, publish it,
+follow its pull request and refresh it when the base moved. It arrives with
+those tools, once a sandbox is chosen, so an agent's own `prompt` need not
+say it. A sub-agent gets no such block: its prompt says what its part is.
 
 **A reply's record links are checked.** The link spelling is
 [decision 0137](decisions/0137-a-record-link-in-markdown-is-a-substrate-url-of-its-record-path.md)'s,
@@ -2859,8 +2883,8 @@ open pull requests there. One call binds the thread as naming the
 `environment` would, for its lifetime and under the same model, destination
 and grant checks
 ([0345](decisions/0345-an-agent-opens-the-sandbox-a-request-needs.md)). The
-tools and the owner's instructions for that environment reach the model on
-its next turn. While the chat has an open draft or a call waiting for
+tools, the [rules for a draft](#the-engines-guidance) and the owner's
+instructions for that environment reach the model on its next turn. While the chat has an open draft or a call waiting for
 approval in one environment, it can open no other. Only a turn a person
 started has the tool. A turn an app started for them, a trigger, a
 sub-agent and a chat that only plans do not. Choosing runs nothing, so it

@@ -29,7 +29,23 @@ const (
 	// message that started it named none, and a repeat of that message must
 	// still be recognized.
 	propSandboxByAgent = "sandboxByAgent"
+	// workspaceToolPrefix starts the name of every tool that works on a
+	// repository's draft.
+	workspaceToolPrefix = "workspace_"
 )
+
+// sandboxChoice is a run's choose_sandbox: its name on the run's cards and the
+// environments it opens.
+type sandboxChoice struct {
+	name      string
+	sandboxes []string
+}
+
+// opens reports whether the choice is there and opens the environment. An
+// environment and its connection share one id.
+func (c *sandboxChoice) opens(id string) bool {
+	return c != nil && slices.Contains(c.sandboxes, id)
+}
 
 // sandboxOption is one environment as the card names it.
 type sandboxOption struct {
@@ -64,6 +80,7 @@ func (l *agentLoop) addSandboxChoice(ctx context.Context) error {
 	slices.SortFunc(rows, func(a, b *erow) int { return cmp.Compare(a.ID, b.ID) })
 	access := &connectionCatalog{grants: make(map[bool][]*erow)}
 	var options, ids []any
+	choice := &sandboxChoice{}
 	cut := false
 	for _, env := range rows {
 		if keepsAnotherSandbox(inUse, env.ID) {
@@ -85,6 +102,7 @@ func (l *agentLoop) addSandboxChoice(ctx context.Context) error {
 		}
 		options = append(options, describeSandbox(env, tools))
 		ids = append(ids, env.ID)
+		choice.sandboxes = append(choice.sandboxes, env.ID)
 	}
 	if len(options) == 0 {
 		return nil
@@ -100,10 +118,11 @@ func (l *agentLoop) addSandboxChoice(ctx context.Context) error {
 	for name := range l.byName {
 		taken[name] = true
 	}
-	name := uniqueModelToolName(chooseSandboxBuiltin, taken)
-	l.byName[name] = agentTool{builtin: chooseSandboxBuiltin}
+	choice.name = uniqueModelToolName(chooseSandboxBuiltin, taken)
+	l.choice = choice
+	l.byName[choice.name] = agentTool{builtin: chooseSandboxBuiltin}
 	l.defs = append(l.defs, llm.Tool{
-		Name: name,
+		Name: choice.name,
 		Description: "Open the sandbox this conversation works in when a request needs one: to change a repository, " +
 			"run its commands or tests, or open a pull request. Do this before opening a draft, also when you hold " +
 			"workspace tools that serve another repository or directory. Its tools become callable on your next turn. " +
@@ -299,7 +318,7 @@ func (l *agentLoop) chooseSandbox(ctx context.Context, args map[string]any) (str
 	l.sandboxChosen = true
 	return toolJSON(map[string]any{
 		"opened": describeSandbox(env, tools),
-		"next":   "Its tools are callable from your next turn, and the owner's notes for it are in your instructions.",
+		"next":   "Its tools are callable from your next turn. How to work with them and the owner's notes for this sandbox are in your instructions from then on.",
 	}), true
 }
 
@@ -337,7 +356,7 @@ func (l *agentLoop) publishSandboxChoice(ctx context.Context) error {
 	if !l.sandboxChosen {
 		return nil
 	}
-	l.sandboxChosen = false
+	l.sandboxChosen, l.choice = false, nil
 	l.byName = maps.Clone(l.byName)
 	offered := map[string]bool{}
 	for _, o := range l.offers {

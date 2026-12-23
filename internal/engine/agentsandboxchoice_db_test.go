@@ -123,7 +123,8 @@ func TestAgentOpensTheSandboxARequestNeeds(t *testing.T) {
 		strings.Contains(words, "team/repo-c") || strings.Contains(words, "team/repo-d") {
 		t.Fatalf("card says %s", words)
 	}
-	if slices.Contains(toolNamesSent(t, reqs[0]), envATool) || strings.Contains(systemSent(reqs[0]), "team/repo-a") {
+	if system := systemSent(reqs[0]); slices.Contains(toolNamesSent(t, reqs[0]), envATool) ||
+		strings.Contains(system, "team/repo-a") || strings.Contains(system, "<sandbox>") {
 		t.Fatal("the sandbox was open before the choice")
 	}
 
@@ -141,6 +142,9 @@ func TestAgentOpensTheSandboxARequestNeeds(t *testing.T) {
 		!strings.Contains(got[2], "already works in sandbox env-a") {
 		t.Fatalf("the choices answered %q", got)
 	}
+	if system := systemOf(t, opened); !strings.Contains(system, engineGuidance+"\n\n"+sandboxGuidance+"\n\n") {
+		t.Fatalf("the instructions lack the rules for a draft: %s", system)
+	}
 	for _, want := range []string{"<session_environment", "team/repo-a", "Review team A"} {
 		if !strings.Contains(systemSent(opened), want) {
 			t.Fatalf("the instructions lack %q: %s", want, systemSent(opened))
@@ -152,6 +156,9 @@ func TestAgentOpensTheSandboxARequestNeeds(t *testing.T) {
 	child := toolNamesSent(t, fake.requestsOf(childModel)[0])
 	if !slices.Contains(child, envATool) || slices.Contains(child, envBTool) || slices.Contains(child, chooseSandboxBuiltin) {
 		t.Fatalf("helper's tools: %v", child)
+	}
+	if strings.Contains(systemSent(fake.requestsOf(childModel)[0]), "<sandbox>") {
+		t.Fatal("a helper reads the rules for its caller's draft")
 	}
 
 	row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: res.Thread})
@@ -522,7 +529,7 @@ func TestSandboxChoiceKeepsLoadedTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	reqs := fake.requestsOf(leadModel)
-	if got, want := toolNamesSent(t, reqs[1]), []string{"threadtask", "child", "other_ping", envATool, envBTool, loadToolsBuiltin, chooseSandboxBuiltin, "mcp_library_shelf_07"}; !slices.Equal(got, want) {
+	if got, want := toolNamesSent(t, reqs[1]), []string{"threadtask", "child", chooseSandboxBuiltin, "other_ping", envATool, envBTool, loadToolsBuiltin, "mcp_library_shelf_07"}; !slices.Equal(got, want) {
 		t.Fatalf("tools before the choice: %v, want %v", got, want)
 	}
 	if got, want := toolNamesSent(t, reqs[2]), []string{"threadtask", "child", "other_ping", envATool, loadToolsBuiltin, "mcp_library_shelf_07"}; !slices.Equal(got, want) {

@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-12-22
 decision-makers: George Antoniadis
+amended-by: 0351
 ---
 
 # 0345. An agent opens the sandbox a request needs
