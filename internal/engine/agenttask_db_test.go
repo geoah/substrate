@@ -91,6 +91,27 @@ func TestThreadTasksWithoutEnvironment(t *testing.T) {
 	}
 }
 
+// A repository that has not taken the kind's upgrade saves plans without the
+// time of it.
+func TestAPlanIsSavedWhereTheKindIsOlder(t *testing.T) {
+	t.Parallel()
+	ds, fake := openThreadTaskDataset(t)
+	kind, err := ds.registry().Resolve(vocabulary.KindLLMTask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(kind.Props, "savedAt")
+	kind.PropOrder = slices.DeleteFunc(kind.PropOrder, func(name string) bool { return name == "savedAt" })
+	fake.script("cbuyer", savesPlan("done"), fakeTurn{content: "Dinner is planned."})
+	if _, err := ds.ChatAgent(t.Context(), substrate.ActorPerson, planner, substrate.ChatInput{Message: "Plan dinner"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	plans, err := ds.liveRowsOf(t.Context(), vocabulary.KindLLMTask)
+	if err != nil || len(plans) != 1 || propString(plans[0], "phase") != "completed" || plans[0].Props["savedAt"] != nil {
+		t.Fatalf("the plans are %s: %v", toolJSON(plans), err)
+	}
+}
+
 func TestThreadTaskRespectsOfferedAlias(t *testing.T) {
 	ds, _ := openAgentDataset(t)
 	ctx := t.Context()

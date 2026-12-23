@@ -90,9 +90,6 @@ func (l *agentLoop) dispatchThreadTask(ctx context.Context, fn *vocabulary.Funct
 	id := fmt.Sprintf("%x", sha256.Sum256(key))
 	props := map[string]any{
 		"thread": l.threadID, "agent": l.ag.Identity(), "name": name, "operation": operation,
-		// A write of the values a row holds leaves the row's own time as it
-		// was, and a plan saved as it stands was saved all the same (openPlan).
-		"savedAt": nowUTC().Format(time.RFC3339Nano),
 	}
 	if goal, ok := args["goal"].(string); ok {
 		if op == "plan" && strings.TrimSpace(goal) == "" {
@@ -135,6 +132,16 @@ func (l *agentLoop) dispatchThreadTask(ctx context.Context, fn *vocabulary.Funct
 			if props["phase"] == nil {
 				props["phase"] = "active"
 			}
+		}
+		// A write of the values a row holds leaves the row's own time as it
+		// was, and a plan saved as it stands was saved all the same (openPlan).
+		// A repository whose upgrade has not declared the property keeps none.
+		ty, err := t.resolveType(vocabulary.KindLLMTask)
+		if err != nil {
+			return err
+		}
+		if ty.Props["savedAt"] != nil {
+			props["savedAt"] = nowUTC().Format(time.RFC3339Nano)
 		}
 		if output, _ := args["artifact"].(string); output != "" {
 			aid, err := newID()
