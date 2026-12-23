@@ -5,30 +5,35 @@
  * declined. Approving is one CAS'd patch; the engine runs exactly the stored
  * call, never anything this card sends.
  *
+ * The page that shows a card hears its approval move, and mounts the one
+ * `ApprovalReview` a proposed change opens on.
+ *
  * The arguments are MODEL-AUTHORED and render as plain untrusted text. */
 
-import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { useState } from "react"
+import { memo } from "react"
+import { useQuery } from "@tanstack/react-query"
 import { ShieldQuestionIcon } from "lucide-react"
 
 import { ExternalLink } from "@/components/external-link"
+import { ApprovalDecision } from "@/components/agent/approval-decision"
+import { useShownBelow } from "@/components/agent/approvals-below"
 import { ResolvedBy } from "@/components/agent/resolved-by"
-import { WorkspaceDiffViewer } from "@/components/agent/workspace-diff-viewer"
+import { WorkspaceChange } from "@/components/agent/workspace-diff-viewer"
 import { CopyButton } from "@/components/identity/copy-button"
 import { Pill } from "@/components/identity/pill"
 import { StateBadge } from "@/components/identity/state-badge"
 import { StageTag } from "@/components/nav/stage-tag"
-import { Button } from "@/components/ui/button"
-import { Callout } from "@/components/ui/callout"
 import { Spinner } from "@/components/ui/spinner"
-import { useLiveRecords } from "@/hooks/use-live-records"
+import {
+  useProposedChange,
+  useReviewAddress,
+} from "@/hooks/use-proposed-change"
 import {
   agentWord,
   APPROVAL_NAME,
   approvalViewOf,
-  decideApproval,
+  isOpenApproval,
   type ApprovalState,
-  type ApprovalView,
 } from "@/lib/api/approvals"
 import {
   CORE_AUTHORITY,
@@ -38,11 +43,7 @@ import {
 import { recordQueryOptions } from "@/lib/api/records"
 import { sandboxAction } from "@/lib/sandbox"
 import { refId } from "@/lib/tools"
-import { APPROVAL_KIND } from "@/lib/core-kinds"
-import {
-  parsePublishedPullRequest,
-  parseWorkspaceReview,
-} from "@/lib/workspace-diff"
+import { parsePublishedPullRequest, publishWords } from "@/lib/workspace-diff"
 
 const CARD =
   "flex flex-col gap-2.5 rounded-surface border border-border-strong bg-background px-3.5 py-3 text-sm"
@@ -56,91 +57,39 @@ const HEADINGS: Record<ApprovalState, string> = {
   denied: "Declined",
 }
 
+/** The sandbox calls that are approved for their exact input. */
+const EXACT_TOOLS = [
+  "desktop_start",
+  "desktop_action",
+  "workspace_exec",
+  "workspace_publish",
+]
+
 /** The first sentence of a function's description: what the call does. */
 function firstSentence(text: string): string {
   const cut = text.search(/\.(\s|$)/)
   return (cut > 0 ? text.slice(0, cut + 1) : text).trim()
 }
 
-/** Check the engine's sandbox stamp and remote operation. Other MCP
- * servers may offer a tool with the same name and different behaviour. */
-function reviewFor(view: ApprovalView) {
-  if (!view.mcp?.sandbox) return undefined
-  switch (view.mcp.tool) {
-    case "desktop_start":
-      return {
-        button: "Start desktop",
-        note: "The agent can observe this app. Each click, keystroke or typed message needs your approval in chat. You can stop the desktop at any time.",
-      }
-    case "desktop_action":
-      return {
-        button: "Approve action",
-        note: "Approve only this action in the displayed session. Check the target and exact input. Never approve typing passwords or secrets.",
-      }
-    case "workspace_publish":
-      return {
-        button: "Open pull request",
-        note: "Review the exact diff and target branch below before opening or updating this pull request.",
-      }
-    case "workspace_exec":
-      return {
-        button: "Run command",
-        note:
-          view.rawArguments?.keep === true
-            ? "Runs the exact command below inside the sandbox and takes the files it changes into the draft, which then needs a new check."
-            : "Runs the exact command below inside the sandbox working copy without changing check verification.",
-      }
-  }
-  return undefined
-}
-
-function ApprovalDecision({
-  review,
-  deciding,
-  decide,
+export const ApprovalCard = memo(function ApprovalCard({
+  id,
+  below,
 }: {
-  review: ReturnType<typeof reviewFor>
-  deciding: "approve" | "decline" | null
-  decide: (approve: boolean) => Promise<void>
+  id: string
+  /** Shown after the transcript: until the call has ended, or in every state
+   * for one that has no row to go back to yet. */
+  below?: "open" | "always"
 }) {
-  return (
-    <>
-      {review && (
-        <Callout tone="warn" size="compact">
-          {review.note}
-        </Callout>
-      )}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Button
-          size="sm"
-          disabled={deciding !== null}
-          onClick={() => {
-            void decide(true)
-          }}
-        >
-          {deciding === "approve" && <Spinner className="size-3" />}
-          {review?.button ?? "Approve"}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={deciding !== null}
-          onClick={() => void decide(false)}
-        >
-          {deciding === "decline" && <Spinner className="size-3" />}
-          Decline
-        </Button>
-      </div>
-    </>
-  )
-}
-
-export function ApprovalCard({ id }: { id: string }) {
-  const client = useQueryClient()
-  const record = useQuery(
-    recordQueryOptions(CORE_AUTHORITY, LLM_PACKAGE_NAME, APPROVAL_NAME, id)
-  )
-  const view = record.data ? approvalViewOf(record.data) : undefined
+  const shownBelow = useShownBelow(id) && !below
+  const record = useQuery({
+    ...recordQueryOptions(CORE_AUTHORITY, LLM_PACKAGE_NAME, APPROVAL_NAME, id),
+    // An ended call is never read again: nothing about it changes.
+    enabled: ({ state: { data } }) =>
+      !data || isOpenApproval(approvalViewOf(data).state),
+  })
+  const view = record.data && approvalViewOf(record.data)
+  const change = useProposedChange(view)
+  const [, openReview] = useReviewAddress()
   const fn = useQuery({
     ...recordQueryOptions(
       CORE_AUTHORITY,
@@ -150,14 +99,9 @@ export function ApprovalCard({ id }: { id: string }) {
     ),
     enabled: Boolean(view?.function),
   })
-  const [deciding, setDeciding] = useState<"approve" | "decline" | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  // While an approved call runs, the record moves without the owner: the
-  // change feed re-reads it until it ends.
-  const moving = view?.state === "approved" || view?.state === "running"
-  useLiveRecords(moving ? [APPROVAL_KIND] : [], [["record"], ["records"]])
 
   if (record.isPending) {
+    if (below || shownBelow) return null
     return (
       <div className={CARD}>
         <span className="flex items-center gap-1.5 text-muted-foreground">
@@ -167,36 +111,25 @@ export function ApprovalCard({ id }: { id: string }) {
       </div>
     )
   }
-  if (record.isError || !view) return null
+  if (!view) return null
+  if (isOpenApproval(view.state) ? shownBelow : below === "open") return null
 
   const pending = view.state === "pending"
-  const review = reviewFor(view)
-  const action = view.mcp?.sandbox ? sandboxAction(view.mcp.tool) : undefined
+  const publishes =
+    view.mcp?.sandbox === true && view.mcp.tool === "workspace_publish"
+  const action = publishes
+    ? publishWords(change?.updates).action
+    : view.mcp?.sandbox
+      ? sandboxAction(view.mcp.tool)
+      : undefined
   const description =
     typeof fn.data?.properties.description === "string"
       ? firstSentence(fn.data.properties.description)
       : ""
 
   const rawArgs = view.rawArguments
-  const rawReviewText =
-    view.mcp?.sandbox &&
-    view.mcp.tool === "workspace_publish" &&
-    typeof rawArgs?.review === "string"
-      ? rawArgs.review
-      : ""
-  const parsedReview = rawReviewText
-    ? parseWorkspaceReview(rawReviewText)
-    : null
-  const prTitle =
-    typeof rawArgs?.title === "string" && rawArgs.title
-      ? rawArgs.title
-      : undefined
-  const prBody =
-    typeof rawArgs?.body === "string" && rawArgs.body ? rawArgs.body : undefined
   const publishedPR =
-    view.mcp?.sandbox &&
-    view.mcp.tool === "workspace_publish" &&
-    view.state === "done"
+    publishes && view.state === "done"
       ? parsePublishedPullRequest(view.output)
       : null
   const isBackgroundSandboxCall =
@@ -210,83 +143,54 @@ export function ApprovalCard({ id }: { id: string }) {
     ["workspace_exec", "workspace_check", "workspace_run"].includes(
       view.mcp?.tool ?? ""
     )
-  const displayArgs = parsedReview
+  const exact =
+    Boolean(view.mcp?.sandbox) && EXACT_TOOLS.includes(view.mcp?.tool ?? "")
+  // The change shows a pull request's title, text and files. What is left of
+  // the call pins the draft, so it waits under the details.
+  const draftArgs = change
     ? view.arguments.filter(
-        (a) => a.name !== "review" && a.name !== "title" && a.name !== "body"
+        (a) => !["review", "title", "body"].includes(a.name)
       )
-    : view.arguments
+    : []
 
-  const argumentsList = (displayArgs.length > 0 || parsedReview) && (
-    <div className="flex flex-col gap-2">
-      {parsedReview && (
-        <WorkspaceDiffViewer
-          review={parsedReview}
-          rawReview={rawReviewText}
-          title={prTitle}
-          body={prBody}
-        />
-      )}
-      {displayArgs.length > 0 && (
-        <dl className="grid grid-cols-[minmax(5rem,max-content)_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg bg-panel px-3 py-2 text-[13px]">
-          {displayArgs.map((a) => (
-            <div key={a.name} className="contents">
-              <dt className="text-muted-foreground">{a.label}</dt>
-              <dd className="max-h-64 min-w-0 overflow-y-auto [overflow-wrap:anywhere] whitespace-pre-wrap">
-                {isCopyableCommandTool &&
-                ["command", "script"].includes(a.name) ? (
-                  <div className="flex items-start justify-between gap-2 rounded bg-background/70 p-2">
-                    <code className="min-w-0 flex-1 font-mono whitespace-pre-wrap">
-                      {a.value}
-                    </code>
-                    <CopyButton
-                      value={a.value}
-                      label={`Copy ${a.label.toLowerCase()}`}
-                    />
-                  </div>
-                ) : view.mcp &&
-                  (review ||
-                    ["script", "review", "command"].includes(a.name)) ? (
-                  <code className="font-mono whitespace-pre-wrap">
-                    {review &&
-                    view.mcp.tool === "desktop_action" &&
-                    ["text", "label"].includes(a.name)
-                      ? JSON.stringify(a.value)
-                      : a.value}
-                  </code>
-                ) : (
-                  a.value
-                )}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-    </div>
+  const argumentsList = !change && view.arguments.length > 0 && (
+    <dl className="grid grid-cols-[minmax(5rem,max-content)_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg bg-panel px-3 py-2 text-[13px]">
+      {view.arguments.map((a) => (
+        <div key={a.name} className="contents">
+          <dt className="text-muted-foreground">{a.label}</dt>
+          <dd className="max-h-64 min-w-0 overflow-y-auto [overflow-wrap:anywhere] whitespace-pre-wrap">
+            {isCopyableCommandTool && ["command", "script"].includes(a.name) ? (
+              <div className="flex items-start justify-between gap-2 rounded bg-background/70 p-2">
+                <code className="min-w-0 flex-1 font-mono whitespace-pre-wrap">
+                  {a.value}
+                </code>
+                <CopyButton
+                  value={a.value}
+                  label={`Copy ${a.label.toLowerCase()}`}
+                />
+              </div>
+            ) : view.mcp &&
+              (exact || ["script", "review", "command"].includes(a.name)) ? (
+              <code className="font-mono whitespace-pre-wrap">
+                {exact &&
+                view.mcp.tool === "desktop_action" &&
+                ["text", "label"].includes(a.name)
+                  ? JSON.stringify(a.value)
+                  : a.value}
+              </code>
+            ) : (
+              a.value
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
   )
   const failure = view.state === "failed" && view.error && (
     <p className="text-[12.5px] [overflow-wrap:anywhere] text-destructive">
       {view.error}
     </p>
   )
-
-  async function decide(approve: boolean) {
-    if (!view) return
-    setDeciding(approve ? "approve" : "decline")
-    setError(null)
-    try {
-      await decideApproval(view, approve)
-      await client.invalidateQueries()
-      // The call runs and the agent answers after this returns: two more
-      // sweeps catch them without polling forever.
-      setTimeout(() => void client.invalidateQueries(), 3000)
-      setTimeout(() => void client.invalidateQueries(), 8000)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-      void client.invalidateQueries()
-    } finally {
-      setDeciding(null)
-    }
-  }
 
   return (
     <div className={CARD} data-slot="approval-card" data-state={view.state}>
@@ -334,6 +238,11 @@ export function ApprovalCard({ id }: { id: string }) {
               <code className="[overflow-wrap:anywhere]">
                 {view.mcp.server} · {view.mcp.tool}
               </code>
+              {draftArgs.map((a) => (
+                <p key={a.name} className="[overflow-wrap:anywhere]">
+                  {a.label} <code>{a.value}</code>
+                </p>
+              ))}
               {!pending && argumentsList}
               {failure}
             </details>
@@ -362,33 +271,43 @@ export function ApprovalCard({ id }: { id: string }) {
           </span>
         )}
       </div>
+      {change && (
+        <WorkspaceChange
+          change={change}
+          decided={!pending}
+          onOpen={() => void openReview(view.id)}
+        />
+      )}
       {(!action || pending) && argumentsList}
       {!action && failure}
-      {error && (
-        <p className="text-[12.5px] text-destructive">
-          That didn’t go through: {error}
-        </p>
-      )}
-      {pending && (
-        <ApprovalDecision review={review} deciding={deciding} decide={decide} />
-      )}
+      {pending && <ApprovalDecision view={view} change={change} />}
     </div>
   )
-}
+})
 
-/** The approvals a sub-agent asked on this conversation: their own tool rows
- * are in the sub-agent's thread, which the conversation does not inline, so
- * they wait here, after the transcript, until decided. */
-export function PendingApprovals({ ids }: { ids: string[] }) {
-  if (ids.length === 0) return null
+/** The cards a chat shows after its transcript: the open calls of `ids`, its
+ * own and the ones a sub-agent asked on it, and every one of `kept`. */
+export const OpenApprovals = memo(function OpenApprovals({
+  ids,
+  kept,
+}: {
+  ids: ReadonlySet<string>
+  kept?: ReadonlySet<string>
+}) {
+  const all = new Set([...ids, ...(kept ?? [])])
+  if (all.size === 0) return null
   return (
     <section
-      aria-label="Waiting for your approval"
-      className="flex flex-col gap-2"
+      aria-label="Approvals"
+      className="flex flex-col gap-2 empty:hidden"
     >
-      {ids.map((id) => (
-        <ApprovalCard key={id} id={id} />
+      {Array.from(all, (id) => (
+        <ApprovalCard
+          key={id}
+          id={id}
+          below={kept?.has(id) ? "always" : "open"}
+        />
       ))}
     </section>
   )
-}
+})

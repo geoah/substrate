@@ -20,6 +20,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react"
+import { NuqsTestingAdapter } from "nuqs/adapters/testing"
 import { useState, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { VoiceClientOptions } from "@substrate/client"
@@ -138,7 +139,16 @@ import {
   RESEND_DELAYS_MS,
   resetUnsent,
 } from "@/lib/unsent-messages"
-import { Conversation, RELOAD_WAIT_MS } from "./conversation"
+import { Conversation as Chat, RELOAD_WAIT_MS } from "./conversation"
+
+/** The address can name a change to review, so a chat stands in one. */
+function Conversation(props: Parameters<typeof Chat>[0]) {
+  return (
+    <NuqsTestingAdapter hasMemory>
+      <Chat {...props} />
+    </NuqsTestingAdapter>
+  )
+}
 
 // The waits before an unanswered send goes again, shortened for the tests.
 const RESEND_WAITS = [...RESEND_DELAYS_MS]
@@ -2886,6 +2896,319 @@ function runningThread(id: string): SubstrateRecord {
     updatedAt: "2026-10-17T10:00:00Z",
   }
 }
+
+describe("calls that wait for the owner", () => {
+  const APPROVAL = "substrate.reamde.dev/llm/approval"
+  const thread = (id: string) => ({
+    ref: `substrate.reamde.dev/llm/thread/${id}`,
+  })
+
+  function approval(id: string, state: string, more: object = {}) {
+    return {
+      id,
+      kind: APPROVAL,
+      properties: {
+        state,
+        tool: "send_mail",
+        agent: {
+          ref: "substrate.reamde.dev/core/agent/example.com/desk/helper",
+        },
+        thread: thread("t-60"),
+        arguments: { subject: id },
+        ...more,
+      },
+      labels: {},
+      version: 2,
+      createdAt: "2026-10-17T10:00:00Z",
+      updatedAt: "2026-10-17T10:00:00Z",
+    }
+  }
+
+  /** A turn that asked for a call and went on: its row, then the reply. */
+  const rows = [
+    message("m3", 3, "assistant", "It waits for you."),
+    {
+      ...message("m2", 2, "tool", "waits for the owner"),
+      properties: {
+        turn: 2,
+        role: "tool",
+        content: "waits for the owner",
+        toolCallId: "c1",
+        name: "send_mail",
+        changes: [{ seq: 4, op: "put", kind: APPROVAL, id: "own" }],
+      },
+    },
+    {
+      ...message("m1", 1, "assistant", ""),
+      properties: {
+        turn: 1,
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "c1", name: "send_mail", arguments: "{}" }],
+      },
+    },
+    message("m0", 0, "user", "send it"),
+  ]
+
+  /** The chat's rows, and its approvals as they stand now. `listed` is what
+   * the read of the open ones knows of. The answer says that one moved. */
+  function serve(
+    approvals: () => ReturnType<typeof approval>[],
+    { listed = approvals, messages = () => rows } = {}
+  ) {
+    const feeds: ReadableStreamDefaultController<Uint8Array>[] = []
+    const line = (value: unknown) =>
+      new TextEncoder().encode(JSON.stringify(value) + "\n")
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), "https://example.test")
+        if (url.pathname.endsWith("/changes"))
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(feed) {
+                feeds.push(feed)
+                feed.enqueue(line({ bookmark: 1, generation: "g" }))
+              },
+            }),
+            { headers: { "content-type": "application/x-ndjson" } }
+          )
+        const [, id] = url.pathname.split("/llm/approval/")
+        if (id) {
+          const one = approvals().find((a) => a.id === id)
+          return one
+            ? Response.json(one)
+            : Response.json({ error: { code: "not_found" } }, { status: 404 })
+        }
+        const filter = JSON.parse(url.searchParams.get("filter") ?? "{}")
+        const kind = filter.kinds?.[0]
+        const open: string[] = filter.properties?.state?.in ?? []
+        return Response.json({
+          records:
+            kind === APPROVAL
+              ? listed().filter((a) => open.includes(a.properties.state))
+              : kind?.endsWith("/message") || url.pathname.includes("/message")
+                ? messages()
+                : [],
+          head: 1,
+          included: {},
+        })
+      })
+    )
+    return (id: string) =>
+      feeds.forEach((feed) =>
+        feed.enqueue(
+          line({
+            seq: 2,
+            ts: "2026-10-17T10:00:05Z",
+            actor: "act-person",
+            op: "put",
+            kind: APPROVAL,
+            recordId: id,
+          })
+        )
+      )
+  }
+
+  /** Where the first of two words stands against the second. */
+  const comesAfter = (later: Element, earlier: Element) =>
+    Boolean(
+      earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING
+    )
+
+  it("shows an open one after the last reply, where the chat opens, and an ended one at its row", async () => {
+    let state = "pending"
+    serve(() => [approval("own", state)])
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <Harness initialThread="t-60" />
+      </QueryClientProvider>
+    )
+    const approve = await screen.findByRole("button", { name: "Approve" })
+    const reply = screen.getByText("It waits for you.")
+    expect(comesAfter(approve, reply)).toBe(true)
+    expect(screen.getAllByText("Waiting for your approval")).toHaveLength(1)
+
+    state = "done"
+    await act(async () => {
+      await client.invalidateQueries()
+    })
+    const ended = await screen.findByText("Approved and done")
+    expect(comesAfter(screen.getByText("It waits for you."), ended)).toBe(true)
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
+  })
+
+  it("shows one after the last reply before the read of the open ones holds it", async () => {
+    serve(() => [approval("own", "pending")], { listed: () => [] })
+    mount("t-60")
+    const approve = await screen.findByRole("button", { name: "Approve" })
+    expect(comesAfter(approve, screen.getByText("It waits for you."))).toBe(
+      true
+    )
+  })
+
+  it("opens the change that a call proposes over the chat", async () => {
+    serve(() => [
+      approval("own", "pending", {
+        tool: "coder_workspace_publish",
+        mcp: {
+          server: { ref: "substrate.reamde.dev/llm/mcpserver/worker" },
+          sandbox: true,
+          tool: "workspace_publish",
+        },
+        arguments: {
+          task: "task123",
+          title: "Count to two",
+          review: [
+            "Repository acme/widgets",
+            "Base main at 0123456789abcdef0123456789abcdef01234567",
+            "Branch substrate/task123",
+            "Revision 3",
+            "Verified true",
+            "Check output SHA-256 " + "c".repeat(64),
+            "",
+            'File "src/app.ts" (100644 to 100644)',
+            "@@ -1,1 +1,2 @@",
+            '  "const x = 1"',
+            '+ "const y = 2"',
+          ].join("\n"),
+        },
+      }),
+    ])
+    mount("t-60")
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Review the change" })
+    )
+    const page = await screen.findByRole("dialog", {
+      name: "Review the change",
+    })
+    expect(page.textContent).toContain("src/app.ts")
+    expect(page.textContent).toContain("Decline")
+  })
+
+  it("takes the decision away once it was made somewhere else", async () => {
+    let state = "pending"
+    const moved = serve(() => [approval("own", state)])
+    mount("t-60")
+    await screen.findByRole("button", { name: "Approve" })
+    state = "denied"
+    act(() => moved("own"))
+    expect(await screen.findByText("Declined")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
+  })
+
+  it("keeps a call that has ended below until the run that asked it has a row for it", async () => {
+    let approvals: ReturnType<typeof approval>[] = []
+    let messages = rows.slice(-1)
+    const moved = serve(() => approvals, { messages: () => messages })
+    mount("t-60", { threadRecord: runningThread("t-60") })
+    await waitFor(() => expect(attaches).toHaveLength(1))
+    act(() =>
+      attaches[0].onEvent({ kind: "delta", text: "On it.", turn: 1, at: 0 })
+    )
+    const below = () => screen.queryByRole("region", { name: "Approvals" })
+    expect(below()).toBeNull()
+
+    approvals = [approval("own", "pending")]
+    act(() => moved("own"))
+    await screen.findByRole("button", { name: "Approve" })
+    approvals = [approval("own", "failed", { error: "no such address" })]
+    act(() => moved("own"))
+    await screen.findByText("Approved, but it didn’t work")
+    expect(below()?.textContent).toContain("no such address")
+
+    // The run ends and its rows are read: the card is at the call's row.
+    messages = rows
+    act(() => {
+      attaches[0].onEvent({
+        kind: "done",
+        result: { ...settled, thread: "t-60" },
+      })
+      attaches[0].onDone?.()
+    })
+    await screen.findByText("It waits for you.")
+    await waitFor(() => expect(below()?.textContent ?? "").toBe(""))
+    const ended = screen.getByText("Approved, but it didn’t work")
+    expect(comesAfter(screen.getByText("It waits for you."), ended)).toBe(true)
+  })
+
+  it("shows a sub-agent's as well, whose row is in another thread", async () => {
+    serve(() => [
+      approval("own", "pending"),
+      approval("child", "pending", { requestedIn: thread("t-61") }),
+    ])
+    mount("t-60")
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: "Approve" })).toHaveLength(2)
+    )
+    const below = screen.getByRole("region", { name: "Approvals" })
+    expect(below.textContent).toContain("own")
+    expect(below.textContent).toContain("child")
+  })
+
+  it("says that one waits on the button down to it, also when it came while the reader was further up", async () => {
+    let grow = () => {}
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(onResize: () => void) {
+          grow = onResize
+        }
+        observe() {}
+        disconnect() {}
+      }
+    )
+    let approvals: ReturnType<typeof approval>[] = []
+    serve(() => approvals)
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <Harness initialThread="t-60" />
+      </QueryClientProvider>
+    )
+    const reply = await screen.findByText("It waits for you.")
+    const scroller = reply.closest<HTMLElement>(".overflow-y-auto")!
+    const height = { scrollHeight: 1000, clientHeight: 400 }
+    for (const key of ["scrollHeight", "clientHeight"] as const)
+      Object.defineProperty(scroller, key, { get: () => height[key] })
+
+    // A little above the end: nothing worth a button yet.
+    scroller.scrollTop = 500
+    fireEvent.scroll(scroller)
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull()
+
+    approvals = [approval("own", "pending")]
+    await act(async () => {
+      await client.invalidateQueries()
+    })
+    height.scrollHeight = 1300
+    act(() => grow())
+    const down = await screen.findByRole("button", {
+      name: "Waiting for your approval",
+    })
+    const scrolled = vi.fn()
+    scroller.scrollTo = scrolled
+    fireEvent.click(down)
+    expect(scrolled).toHaveBeenCalledWith({ top: 1300, behavior: "smooth" })
+    expect(
+      screen.queryByRole("button", { name: "Waiting for your approval" })
+    ).toBeNull()
+
+    // A call that was approved and still runs asks for nothing.
+    approvals = [approval("own", "running")]
+    await act(async () => {
+      await client.invalidateQueries()
+    })
+    scroller.scrollTop = 0
+    fireEvent.scroll(scroller)
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy()
+  })
+})
 
 describe("session configuration (revision 12)", () => {
   function stubSessionApis() {

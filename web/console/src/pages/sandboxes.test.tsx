@@ -2,6 +2,7 @@
 import type { ReactNode } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import {
+  act,
   cleanup,
   fireEvent,
   waitFor,
@@ -9,9 +10,11 @@ import {
   screen,
   within,
 } from "@testing-library/react"
+import { NuqsTestingAdapter } from "nuqs/adapters/testing"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { SandboxesPage } from "./sandboxes"
+import { useLiveRecords } from "@/hooks/use-live-records"
 import { LLM_PACKAGE } from "@/lib/core-kinds"
 
 vi.mock("@/hooks/use-live-records", () => ({ useLiveRecords: vi.fn() }))
@@ -56,6 +59,9 @@ function row(id: string, properties: Record<string, unknown>) {
   return { id, properties, updatedAt: "2026-12-13T13:45:00Z" }
 }
 
+/** What a change of a record on the page makes it read again. */
+let hear: () => Promise<unknown>
+
 function show(rows: Record<string, unknown[]> = {}, revision = 11) {
   const requests: URL[] = []
   vi.stubGlobal(
@@ -80,6 +86,8 @@ function show(rows: Record<string, unknown[]> = {}, revision = 11) {
             truncated: true,
           })
         )
+      if (url.pathname.includes("/llm/approval/"))
+        return Response.json(rows.approval[0])
       const kind = JSON.parse(url.searchParams.get("filter") ?? "{}")
         .kinds[0].split("/")
         .pop()
@@ -102,10 +110,20 @@ function show(rows: Record<string, unknown[]> = {}, revision = 11) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
+  hear = () =>
+    Promise.all(
+      vi
+        .mocked(useLiveRecords)
+        .mock.lastCall![1].map((queryKey) =>
+          client.invalidateQueries({ queryKey })
+        )
+    )
   render(
-    <QueryClientProvider client={client}>
-      <SandboxesPage />
-    </QueryClientProvider>
+    <NuqsTestingAdapter hasMemory>
+      <QueryClientProvider client={client}>
+        <SandboxesPage />
+      </QueryClientProvider>
+    </NuqsTestingAdapter>
   )
   return requests
 }
@@ -390,9 +408,11 @@ it("expands an inline approval card on Review & decide and manages active watche
     defaultOptions: { queries: { retry: false } },
   })
   render(
-    <QueryClientProvider client={client}>
-      <SandboxesPage />
-    </QueryClientProvider>
+    <NuqsTestingAdapter hasMemory>
+      <QueryClientProvider client={client}>
+        <SandboxesPage />
+      </QueryClientProvider>
+    </NuqsTestingAdapter>
   )
 
   const reviewBtn = await screen.findByRole("button", {
@@ -440,6 +460,57 @@ it("expands an inline approval card on Review & decide and manages active watche
   const oldCalls = show({}, 12)
   expect(await screen.findByText(/No work recorded/)).toBeTruthy()
   expect(oldCalls.some((u) => u.search.includes("/watch"))).toBe(false)
+})
+
+it("opens the change a request proposes on a page of its own", async () => {
+  const review = [
+    "Repository acme/widgets",
+    "Base main at 0123456789abcdef0123456789abcdef01234567",
+    "Branch substrate/task123",
+    "Revision 3",
+    "Verified true",
+    "Check output SHA-256 " + "c".repeat(64),
+    "",
+    'File "src/app.ts" (100644 to 100644)',
+    "@@ -1,1 +1,2 @@",
+    '  "const x = 1"',
+    '+ "const y = 2"',
+  ].join("\n")
+  const request = (state: string) => ({
+    ...row("pub", {
+      thread,
+      agent,
+      state,
+      mcp: { server, sandbox: true, tool: "workspace_publish" },
+      arguments: { title: "Count to two", review },
+    }),
+    version: 4,
+  })
+  const rows = { approval: [request("pending")] }
+  const requests = show(rows)
+  const lists = () =>
+    requests.filter((url) =>
+      url.searchParams.get("filter")?.includes(`"${LLM_PACKAGE}/approval"`)
+    ).length
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Review & decide" })
+  )
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Review the change" })
+  )
+  const page = within(await screen.findByRole("dialog"))
+  expect(page.getByText("src/app.ts")).toBeTruthy()
+  expect(page.getByRole("button", { name: "Open pull request" })).toBeTruthy()
+
+  // Somebody declines it in the chat meanwhile.
+  const read = lists()
+  rows.approval = [request("denied")]
+  await act(hear)
+  expect(lists()).toBeGreaterThan(read)
+  await waitFor(() =>
+    expect(page.queryByRole("button", { name: "Open pull request" })).toBeNull()
+  )
+  expect(page.getByText("src/app.ts")).toBeTruthy()
 })
 
 it("separates catalog management from activity and confirms the exact private workspace before discarding", async () => {

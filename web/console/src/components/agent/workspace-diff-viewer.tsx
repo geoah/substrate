@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react"
-import { ChevronRightIcon, Maximize2Icon } from "lucide-react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { ChevronRightIcon } from "lucide-react"
 
 import { MessageText } from "@/components/agent/message-text"
 import { TokenSpan } from "@/components/code-block"
@@ -22,6 +22,7 @@ import type {
   DiffHunk,
   DiffLine,
   ParsedWorkspaceReview,
+  ProposedChange,
 } from "@/lib/workspace-diff"
 
 type DiffLayout = "unified" | "split"
@@ -45,6 +46,11 @@ interface HighlightState {
 }
 
 const MAX_HIGHLIGHT_LINES = 1500
+/** A change with more lines than this opens with its files folded. */
+const MAX_OPEN_LINES = 1500
+/** A phone has no width for a line of code: it wraps there. */
+const CODE_CELL =
+  "whitespace-pre text-foreground max-sm:[overflow-wrap:anywhere] max-sm:whitespace-pre-wrap"
 
 function indexHunkLines(hunks: DiffHunk[]): {
   oldLines: string[]
@@ -195,13 +201,18 @@ function DiffFileCard({
     file.oldMode !== file.newMode
 
   return (
-    <div className="overflow-hidden rounded-lg border border-border-strong bg-background">
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-panel px-2.5 py-1.5">
+    <div className="shrink-0 rounded-lg border border-border-strong bg-background">
+      <div
+        className={cn(
+          "sticky top-0 z-10 flex items-center justify-between gap-2 bg-panel pr-2.5",
+          expanded ? "rounded-t-lg border-b border-border" : "rounded-lg"
+        )}
+      >
         <button
           type="button"
           onClick={onToggle}
           aria-expanded={expanded}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-1.5 pl-2.5 text-left [@media(pointer:coarse)]:min-h-11"
         >
           <ChevronRightIcon
             aria-hidden
@@ -210,7 +221,7 @@ function DiffFileCard({
               expanded && "rotate-90"
             )}
           />
-          <span className="min-w-0 truncate font-mono text-xs text-foreground">
+          <span className="min-w-0 font-mono text-xs [overflow-wrap:anywhere] text-foreground">
             {file.path}
           </span>
         </button>
@@ -220,7 +231,11 @@ function DiffFileCard({
               {file.oldMode} → {file.newMode}
             </span>
           )}
-          <Pill tone={statusTone} dot={false}>
+          <Pill
+            tone={statusTone}
+            dot={false}
+            className={file.status === "modified" ? "max-sm:hidden" : undefined}
+          >
             {statusLabel}
           </Pill>
           <span className="font-mono text-xs text-ok">+{file.additions}</span>
@@ -231,7 +246,7 @@ function DiffFileCard({
       </div>
 
       {expanded && (
-        <div className="overflow-x-auto border-t border-border">
+        <div className="overflow-x-auto rounded-b-lg">
           {indexed.hunks.length === 0 ? (
             <p className="px-3 py-2 text-xs text-muted-foreground">
               {modeChanged
@@ -310,16 +325,16 @@ function UnifiedHunkRows({
           line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "
         return (
           <tr key={idx} className={rowTone}>
-            <td className="text-faint-text w-9 px-1.5 text-right select-none">
+            <td className="text-faint-text w-9 px-1.5 text-right align-top select-none max-sm:hidden">
               {line.oldLine ?? ""}
             </td>
-            <td className="text-faint-text w-9 border-r border-border px-1.5 text-right select-none">
+            <td className="text-faint-text w-9 border-r border-border px-1.5 text-right align-top select-none">
               {line.newLine ?? ""}
             </td>
-            <td className="w-5 px-1 text-center text-muted-foreground select-none">
+            <td className="w-5 px-1 text-center align-top text-muted-foreground select-none">
               {marker}
             </td>
-            <td className="pr-3 whitespace-pre text-foreground">
+            <td className={cn("pr-3", CODE_CELL)}>
               <TokenizedLine text={line.text} tokens={tokens} />
             </td>
           </tr>
@@ -422,26 +437,41 @@ function SplitHunkRows({
   )
 }
 
-function DiffViewerBody({
-  review,
-  rawReview,
-  title,
-  body,
-  inDialog = false,
-  onExpand,
+function ReviewCounts({ review }: { review: ParsedWorkspaceReview }) {
+  return (
+    <>
+      <span className="text-muted-foreground">
+        {review.files.length} {review.files.length === 1 ? "file" : "files"}
+      </span>
+      <span className="font-mono text-ok">+{review.totalAdditions}</span>
+      <span className="font-mono text-destructive">
+        -{review.totalDeletions}
+      </span>
+      {review.verified === true && <Pill tone="ok">Checks verified</Pill>}
+      {review.verified === false && <Pill tone="warn">Unverified</Pill>}
+    </>
+  )
+}
+
+function repositoryUrl(review: ParsedWorkspaceReview): string {
+  return githubCloneUrl(review.repository) || review.repository
+}
+
+/** What the pull request will say, then every file. */
+function WholeChange({
+  change: { review, rawReview, title, body, updates },
 }: {
-  review: ParsedWorkspaceReview
-  rawReview: string
-  title?: string
-  body?: string
-  inDialog?: boolean
-  onExpand?: () => void
+  change: ProposedChange
 }) {
   const [layout, setLayout] = useState<DiffLayout>("unified")
   const [bodyView, setBodyView] = useState<BodyView>("preview")
   const [expandedFiles, setExpandedFiles] = useState<Set<number>>(
     () =>
-      new Set(review.files.length <= 5 ? review.files.map((_, idx) => idx) : [])
+      new Set(
+        review.totalAdditions + review.totalDeletions <= MAX_OPEN_LINES
+          ? review.files.map((_, idx) => idx)
+          : []
+      )
   )
 
   const allExpanded = expandedFiles.size === review.files.length
@@ -465,12 +495,27 @@ function DiffViewerBody({
   }
 
   return (
-    <div
-      className={cn(
-        "flex min-w-0 flex-col gap-2.5",
-        inDialog && "min-h-0 flex-1 overflow-hidden"
+    <div className="flex min-w-0 flex-col gap-3">
+      {title && (
+        <h3 className="text-base font-medium [overflow-wrap:anywhere] text-foreground">
+          {title}
+        </h3>
       )}
-    >
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+        <span className="min-w-0 font-mono font-medium [overflow-wrap:anywhere] text-foreground">
+          {repositoryUrl(review)}
+        </span>
+        <span className="min-w-0 font-mono [overflow-wrap:anywhere] text-muted-foreground">
+          {shortSha ? `${review.base}@${shortSha}` : review.base} →{" "}
+          {review.branch}
+        </span>
+        {review.revision !== null && (
+          <Pill tone="neutral" dot={false}>
+            Revision {review.revision}
+          </Pill>
+        )}
+        <ReviewCounts review={review} />
+      </div>
       {review.baseUpdate && (
         <p className="text-sm [overflow-wrap:anywhere]">
           Update PR #{review.baseUpdate.number} at{" "}
@@ -485,68 +530,45 @@ function DiffViewerBody({
           The diff shows your changes against the new base.
         </p>
       )}
-      {(title || body) && (
-        <div className="rounded-lg border border-border bg-panel/60 px-3 py-2.5">
-          {title && (
-            <h4 className="text-sm font-medium [overflow-wrap:anywhere] text-foreground">
-              {title}
-            </h4>
-          )}
-          {body && (
-            <div className="mt-2 flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-muted-foreground">
-                  Pull request description
-                </span>
-                <Segmented
-                  value={bodyView}
-                  options={[
-                    { value: "preview", label: "Preview" },
-                    { value: "raw", label: "Raw" },
-                  ]}
-                  onChange={setBodyView}
-                  label="Pull request description format"
-                />
-              </div>
-              {bodyView === "preview" ? (
-                <div className="max-h-44 overflow-y-auto text-[13px]">
-                  <MessageText text={body} />
-                </div>
-              ) : (
-                <pre className="max-h-44 overflow-auto rounded-md bg-background/80 p-2 font-mono text-xs whitespace-pre-wrap text-foreground">
-                  {body}
-                </pre>
-              )}
-            </div>
-          )}
-        </div>
+      {updates && (
+        <p className="text-sm [overflow-wrap:anywhere]">
+          Adds a commit to PR #{updates}, which keeps its title and description.
+        </p>
       )}
-
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-panel px-2.5 py-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
-          <span className="min-w-0 font-mono font-medium [overflow-wrap:anywhere] text-foreground">
-            {githubCloneUrl(review.repository) || review.repository}
-          </span>
-          <span className="min-w-0 font-mono [overflow-wrap:anywhere] text-muted-foreground">
-            {shortSha ? `${review.base}@${shortSha}` : review.base} →{" "}
-            {review.branch}
-          </span>
-          {review.revision !== null && (
-            <Pill tone="neutral" dot={false}>
-              Revision {review.revision}
-            </Pill>
+      {body && (
+        <section
+          aria-label="Pull request description"
+          className="flex flex-col gap-2 border-t border-border pt-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-muted-foreground">
+              Description
+            </span>
+            <Segmented
+              value={bodyView}
+              options={[
+                { value: "preview", label: "Preview" },
+                { value: "raw", label: "Raw" },
+              ]}
+              onChange={setBodyView}
+              label="Pull request description format"
+            />
+          </div>
+          {bodyView === "preview" ? (
+            <div className="text-[13px]">
+              <MessageText text={body} />
+            </div>
+          ) : (
+            <pre className="rounded-md bg-panel p-2 font-mono text-xs [overflow-wrap:anywhere] whitespace-pre-wrap text-foreground">
+              {body}
+            </pre>
           )}
-          {review.verified === true && <Pill tone="ok">Checks verified</Pill>}
-          {review.verified === false && <Pill tone="warn">Unverified</Pill>}
-          <span className="text-muted-foreground">
-            {review.files.length} {review.files.length === 1 ? "file" : "files"}
-          </span>
-          <span className="font-mono text-ok">+{review.totalAdditions}</span>
-          <span className="font-mono text-destructive">
-            -{review.totalDeletions}
-          </span>
-        </div>
-
+        </section>
+      )}
+      <section
+        aria-label="Files"
+        className="flex flex-col gap-2 border-t border-border pt-3"
+      >
         <div className="flex flex-wrap items-center gap-1.5">
           <Segmented
             value={layout}
@@ -556,33 +578,13 @@ function DiffViewerBody({
             ]}
             onChange={setLayout}
             label="Diff layout"
+            className="max-sm:hidden"
           />
           <Button size="sm" variant="ghost" onClick={toggleAll}>
             {allExpanded ? "Collapse all" : "Expand all"}
           </Button>
           <CopyButton value={rawReview} label="Copy diff" />
-          {!inDialog && onExpand && (
-            <Button
-              size="sm"
-              variant="outline"
-              aria-label="Expand diff"
-              onClick={onExpand}
-            >
-              <Maximize2Icon className="size-3.5" />
-              Expand
-            </Button>
-          )}
         </div>
-      </div>
-
-      <div
-        className={cn(
-          "flex flex-col gap-2",
-          inDialog
-            ? "min-h-0 flex-1 overflow-y-auto pr-1"
-            : "max-h-[420px] overflow-y-auto"
-        )}
-      >
         {review.files.map((file, idx) => (
           <DiffFileCard
             key={file.path}
@@ -592,48 +594,101 @@ function DiffViewerBody({
             layout={layout}
           />
         ))}
-      </div>
+      </section>
     </div>
   )
 }
 
-export function WorkspaceDiffViewer({
-  review,
-  rawReview,
-  title,
-  body,
-  expandTitle = "Pull request diff",
+/** A proposed pull request on its card: what it is called, where it goes and
+ * how big it is. The change itself is a press away, on a page of its own. */
+export function WorkspaceChange({
+  change: { review, title, account, updates },
+  decided,
+  onOpen,
 }: {
-  review: ParsedWorkspaceReview
-  rawReview: string
-  title?: string
-  body?: string
-  expandTitle?: string
+  change: ProposedChange
+  /** Nothing is left to decide. */
+  decided: boolean
+  onOpen: () => void
 }) {
-  const [dialogOpen, setDialogOpen] = useState(false)
   return (
-    <>
-      <DiffViewerBody
-        review={review}
-        rawReview={rawReview}
-        title={title}
-        body={body}
-        onExpand={() => setDialogOpen(true)}
-      />
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="flex h-[88vh] max-w-[92vw] flex-col sm:max-w-[92vw]">
-          <DialogHeader>
-            <DialogTitle>{expandTitle}</DialogTitle>
-          </DialogHeader>
-          <DiffViewerBody
-            review={review}
-            rawReview={rawReview}
-            title={title}
-            body={body}
-            inDialog
-          />
-        </DialogContent>
-      </Dialog>
-    </>
+    <div className="flex min-w-0 flex-col items-start gap-1.5">
+      {title && (
+        <h4 className="text-sm font-medium [overflow-wrap:anywhere] text-foreground">
+          {title}
+        </h4>
+      )}
+      <p className="text-xs [overflow-wrap:anywhere] text-muted-foreground">
+        <span className="font-mono text-foreground">
+          {repositoryUrl(review)}
+        </span>{" "}
+        into <span className="font-mono text-foreground">{review.base}</span>
+      </p>
+      {updates && (
+        <p className="text-xs [overflow-wrap:anywhere] text-foreground">
+          {review.baseUpdate ? (
+            <>
+              Updates PR #{updates} and merges the newer{" "}
+              <span className="font-mono">{review.base}</span> into it
+            </>
+          ) : (
+            <>Adds a commit to PR #{updates}</>
+          )}
+        </p>
+      )}
+      {account && (
+        <p className="text-xs [overflow-wrap:anywhere] text-muted-foreground">
+          GitHub account{" "}
+          <span className="font-mono text-foreground">{account}</span>
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+        <ReviewCounts review={review} />
+      </div>
+      <Button size="sm" variant="outline" className="mt-1" onClick={onOpen}>
+        {decided ? "See the change" : "Review the change"}
+      </Button>
+    </div>
+  )
+}
+
+/** The whole change on a page over the chat, which fills a phone's screen.
+ * Nothing in it scrolls but the page, so a thumb is never caught, and what
+ * decides on it stays in view under it. */
+export function WorkspaceChangePage({
+  change,
+  open,
+  onClose,
+  children,
+}: {
+  change: ProposedChange
+  open: boolean
+  onClose: () => void
+  /** What decides on the change, while there is something to decide. */
+  children?: ReactNode
+}) {
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose()
+      }}
+    >
+      <DialogContent className="flex h-[88dvh] flex-col gap-0 overflow-hidden p-0 max-sm:inset-0 max-sm:h-dvh max-sm:max-h-none max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none sm:max-w-[min(92vw,72rem)]">
+        <DialogHeader className="shrink-0 border-b border-border py-3.5 pr-12 pl-4">
+          <DialogTitle>
+            {children ? "Review the change" : "The change"}
+          </DialogTitle>
+        </DialogHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
+          <WholeChange change={change} />
+        </div>
+        {children && (
+          <div className="flex shrink-0 flex-col gap-2 border-t border-border px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            {children}
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
   )
 }

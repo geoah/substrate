@@ -1,4 +1,8 @@
 // @vitest-environment jsdom
+/** A proposed pull request: the card names the change, and a page of its own
+ * holds all of it. That page folds its files and opens them again, and keeps
+ * what decides on the change with it while there is something to decide. */
+
 import {
   cleanup,
   fireEvent,
@@ -6,12 +10,12 @@ import {
   screen,
   within,
 } from "@testing-library/react"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { WorkspaceDiffViewer } from "./workspace-diff-viewer"
-import { parseWorkspaceReview } from "@/lib/workspace-diff"
+import { WorkspaceChange, WorkspaceChangePage } from "./workspace-diff-viewer"
+import { parseWorkspaceReview, proposedChange } from "@/lib/workspace-diff"
 
-afterEach(() => cleanup())
+afterEach(cleanup)
 
 const SAMPLE = [
   "Repository acme/widgets",
@@ -26,74 +30,191 @@ const SAMPLE = [
   '- "old line"',
   '+ "<b>html</b><script>alert(1)</script>"',
   '  "context"',
+  "",
+  'File "src/second.txt" (100644 to 100644)',
+  "@@ -1,1 +1,2 @@",
+  '  "kept"',
+  '+ "another line"',
 ].join("\n")
 
-describe("WorkspaceDiffViewer", () => {
-  it("shows the existing PR, head and both bases for a reviewed merge", () => {
+const change = (review = SAMPLE, more: Record<string, unknown> = {}) =>
+  proposedChange({ review, ...more })!
+
+function openPage(
+  shown = change(),
+  props: Partial<Parameters<typeof WorkspaceChangePage>[0]> = {}
+) {
+  render(
+    <WorkspaceChangePage change={shown} open onClose={() => {}} {...props} />
+  )
+  return within(screen.getByRole("dialog"))
+}
+
+describe("a proposed change", () => {
+  it("says on the card which open PR it updates, and on the page its head and both bases", () => {
     const base = "1234567890abcdef1234567890abcdef12345678"
     const update = `Update PR #23 at ${"c".repeat(40)}, merging base ${base} (previous base ${"d".repeat(40)})`
     const raw = SAMPLE.replace("\n\nFile", `\n${update}\n\nFile`)
-    const review = parseWorkspaceReview(raw)!
-    expect(review.baseUpdate?.number).toBe(23)
+    expect(parseWorkspaceReview(raw)!.baseUpdate?.number).toBe(23)
     expect(parseWorkspaceReview(SAMPLE)?.baseUpdate).toBeUndefined()
     expect(
       parseWorkspaceReview(
         raw.replace(`merging base ${base}`, `merging base ${"e".repeat(40)}`)
       )
     ).toBeNull()
-    render(<WorkspaceDiffViewer review={review} rawReview={raw} />)
-    expect(screen.getByText(/Update PR #23/).textContent).toContain(
+    const { container, unmount } = render(
+      <WorkspaceChange change={change(raw)} decided={false} onOpen={() => {}} />
+    )
+    expect(container.textContent).toContain(
+      "Updates PR #23 and merges the newer main into it"
+    )
+    unmount()
+    expect(
+      openPage(change(raw)).getByText(/Update PR #23/).textContent
+    ).toContain(
       "Update PR #23 at ccccccccc by merging main from ddddddddd to 123456789"
     )
   })
 
-  it("shows metadata, PR Markdown preview/raw toggle, layout toggle, expand modal, and escapes HTML", () => {
-    const parsed = parseWorkspaceReview(SAMPLE)!
-    render(
-      <WorkspaceDiffViewer
-        review={parsed}
-        rawReview={SAMPLE}
-        title="Fix widget greeting"
-        body={"**Bold summary**\n\n- item one"}
-      />
+  it("names the change on the card, and leaves its files to the page", () => {
+    const onOpen = vi.fn()
+    const shown = change(SAMPLE, {
+      title: "Fix widget greeting",
+      githubAccount: `ada-github (${"a1".repeat(32)})`,
+    })
+    const { rerender } = render(
+      <WorkspaceChange change={shown} decided={false} onOpen={onOpen} />
     )
+    for (const words of [
+      "Fix widget greeting",
+      "https://github.com/acme/widgets.git",
+      "ada-github",
+      "2 files",
+      "+2",
+      "-1",
+      "Checks verified",
+    ])
+      expect(screen.getByText(words)).toBeTruthy()
+    expect(screen.queryByText(/Updates PR/)).toBeNull()
+    // In the card they would push what decides off the screen.
+    expect(screen.queryByText("src/hello.txt")).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Review the change" }))
+    expect(onOpen).toHaveBeenCalledTimes(1)
 
-    expect(screen.getByText("https://github.com/acme/widgets.git")).toBeTruthy()
-    expect(screen.getByText("Revision 2")).toBeTruthy()
-    expect(screen.getByText("Checks verified")).toBeTruthy()
-    expect(screen.getByText("1 file")).toBeTruthy()
-    expect(screen.getAllByText("+1").length).toBeGreaterThanOrEqual(1)
-    expect(screen.getAllByText("-1").length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByText("Fix widget greeting")).toBeTruthy()
-    expect(screen.getByText("100644 → 100755")).toBeTruthy()
+    rerender(<WorkspaceChange change={shown} decided onOpen={onOpen} />)
+    expect(screen.getByRole("button", { name: "See the change" })).toBeTruthy()
+  })
 
-    // PR body renders Markdown preview by default and can switch to Raw.
-    const strong = screen.getByText("Bold summary")
+  it("shows all of it on the page as plain text", () => {
+    const page = openPage(
+      change(SAMPLE, {
+        title: "Fix widget greeting",
+        body: "**Bold summary**\n\n- item one",
+      })
+    )
+    expect(page.getByText("Fix widget greeting")).toBeTruthy()
+    expect(page.getByText("https://github.com/acme/widgets.git")).toBeTruthy()
+    expect(page.getByText("Revision 2")).toBeTruthy()
+    expect(page.getByText("100644 → 100755")).toBeTruthy()
+
+    const strong = page.getByText("Bold summary")
     expect(strong.tagName).toBe("STRONG")
-    fireEvent.click(screen.getByRole("radio", { name: "Raw" }))
-    expect(screen.getByText(/\*\*Bold summary\*\*/)).toBeTruthy()
+    fireEvent.click(page.getByRole("radio", { name: "Raw" }))
+    expect(page.getByText(/\*\*Bold summary\*\*/)).toBeTruthy()
 
-    // Diff text keeps HTML tags strictly as text nodes with zero injected elements.
-    const dangerousLine = screen.getByText(
-      "<b>html</b><script>alert(1)</script>"
-    )
+    const dangerousLine = page.getByText("<b>html</b><script>alert(1)</script>")
     expect(dangerousLine.querySelector("script")).toBeNull()
     expect(dangerousLine.querySelector("b")).toBeNull()
 
-    // Toggle Split view and Collapse all / Expand all.
-    fireEvent.click(screen.getByRole("radio", { name: "Split" }))
-    expect(screen.getByText("old line")).toBeTruthy()
-    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }))
-    expect(screen.queryByText("old line")).toBeNull()
-    fireEvent.click(screen.getByRole("button", { name: "Expand all" }))
-    expect(screen.getByText("old line")).toBeTruthy()
+    fireEvent.click(page.getByRole("radio", { name: "Split" }))
+    expect(page.getByText("old line")).toBeTruthy()
+  })
 
-    // Expand opens the wide dialog.
-    fireEvent.click(screen.getByRole("button", { name: "Expand diff" }))
-    const dialog = screen.getByRole("dialog")
-    expect(within(dialog).getByText("Pull request diff")).toBeTruthy()
+  it("keeps a folded file in the list, and opens it again", () => {
+    const page = openPage()
+    const file = page.getByRole("button", { name: "src/hello.txt" })
+    expect(file.getAttribute("aria-expanded")).toBe("true")
+    fireEvent.click(file)
+    expect(file.getAttribute("aria-expanded")).toBe("false")
+    expect(page.queryByText("old line")).toBeNull()
+    expect(page.getByText("another line")).toBeTruthy()
+    // Never squeezed to nothing by the files around it.
+    expect(file.closest(".shrink-0")).toBeTruthy()
+    fireEvent.click(file)
+    expect(page.getByText("old line")).toBeTruthy()
+
+    fireEvent.click(page.getByRole("button", { name: "Collapse all" }))
+    for (const path of ["src/hello.txt", "src/second.txt"])
+      expect(
+        page.getByRole("button", { name: path }).getAttribute("aria-expanded")
+      ).toBe("false")
+    fireEvent.click(page.getByRole("button", { name: "src/second.txt" }))
+    expect(page.getByText("another line")).toBeTruthy()
+    fireEvent.click(page.getByRole("button", { name: "Expand all" }))
+    expect(page.getByText("old line")).toBeTruthy()
+  })
+
+  it("opens a long change with its files folded", () => {
+    const added = Array.from({ length: 1501 }, (_, i) => `+ "line ${i}"`)
+    const page = openPage(
+      change(
+        SAMPLE.replace(
+          '@@ -1,1 +1,2 @@\n  "kept"\n+ "another line"',
+          ["@@ -1,1 +1,1502 @@", '  "kept"', ...added].join("\n")
+        )
+      )
+    )
+    expect(page.queryByText("old line")).toBeNull()
+    fireEvent.click(page.getByRole("button", { name: "src/hello.txt" }))
+    expect(page.getByText("old line")).toBeTruthy()
+  })
+
+  it("keeps what decides on the page while there is something to decide", () => {
+    const onClose = vi.fn()
+    const page = openPage(change(), {
+      onClose,
+      children: <button type="button">Approve</button>,
+    })
+    expect(page.getByText("Review the change")).toBeTruthy()
+    // Beside the part that scrolls, never in it.
+    const approve = page.getByRole("button", { name: "Approve" })
+    expect(approve.closest(".overflow-y-auto")).toBeNull()
+    fireEvent.click(page.getByRole("button", { name: "Close" }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    cleanup()
     expect(
-      within(dialog).getByText("https://github.com/acme/widgets.git")
+      openPage(change(), { children: false }).getByText("The change")
     ).toBeTruthy()
+  })
+})
+
+describe("proposedChange", () => {
+  it("leaves out empty words, and the digest that pins the account", () => {
+    const digest = "0f".repeat(32)
+    expect(
+      change(SAMPLE, {
+        title: "",
+        body: 3,
+        githubAccount: `ada-github (${digest})`,
+      })
+    ).toMatchObject({
+      rawReview: SAMPLE,
+      title: undefined,
+      body: undefined,
+      account: "ada-github",
+    })
+    expect(change(SAMPLE, { githubAccount: "ada-github" }).account).toBe(
+      "ada-github"
+    )
+    expect(change().account).toBeUndefined()
+  })
+
+  it.each([
+    ["no review", {}],
+    ["a review of another shape", { review: "Base main at 123" }],
+    ["a review that is no text", { review: { files: [] } }],
+  ])("is nothing for %s", (_, args) => {
+    expect(proposedChange(args)).toBeNull()
   })
 })

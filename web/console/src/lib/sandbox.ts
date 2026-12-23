@@ -117,6 +117,51 @@ export function taskStatus(phase: unknown): [string, WatchStatusTone] {
   }
 }
 
+export interface SandboxStanding {
+  words: string
+  tone: WatchStatusTone
+  live: boolean
+  /** Something runs in it, or something about it gets no answer: the person
+   * may want to look, so a narrow screen still says it. */
+  pressing: boolean
+}
+
+/** What a chat's sandbox is at, in a word or two: trouble first, then what
+ * runs in it now, then where its draft stands. */
+export function sandboxStanding(
+  phase: unknown,
+  watches: SubstrateRecord[],
+  now: number
+): SandboxStanding | undefined {
+  if (watches.some((w) => watchTrouble(w, now) !== null))
+    return {
+      words: "Having trouble",
+      tone: "warn",
+      live: false,
+      pressing: true,
+    }
+  const checking = phase === "checking"
+  if (checking || !watches.every(followsPull))
+    return {
+      words: checking ? "Checking" : "Running",
+      tone: "accent",
+      live: true,
+      pressing: true,
+    }
+  if (phase !== undefined) {
+    const [words, tone] = taskStatus(phase)
+    return { words, tone, live: false, pressing: false }
+  }
+  return watches.length > 0
+    ? {
+        words: "Following the pull request",
+        tone: "accent",
+        live: true,
+        pressing: false,
+      }
+    : undefined
+}
+
 export function liveWorkspace(draft: SubstrateRecord, now: number) {
   const p = draft.properties
   return (
