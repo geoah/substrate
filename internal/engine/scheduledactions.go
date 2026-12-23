@@ -709,6 +709,9 @@ func nextOccurrenceAfter(rec parsedRecurrence, anchor, after time.Time) (time.Ti
 		return time.Time{}, false
 	}
 	opt.Dtstart = anchor.In(loc)
+	// The runs are counted on the action. A COUNT read here starts over at
+	// every run, and one that is late would find no run left.
+	opt.Count = 0
 	r, err := rrule.NewRRule(*opt)
 	if err != nil {
 		return time.Time{}, false

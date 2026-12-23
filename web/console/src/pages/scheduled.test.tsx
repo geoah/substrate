@@ -352,6 +352,15 @@ it("lists what is to come: when it runs, whose it is and how it last went", asyn
   )
 })
 
+it("says just now of a run its clock has not come to yet", async () => {
+  const ran = due()
+  ran.properties = { ...ran.properties, lastRunAt: ago(-0.005) }
+  store = [ran]
+  show()
+  const held = await rowOf(/Say what is due/)
+  held.getByText("just now")
+})
+
 it("unfolds to the request it makes, what ends it and what its chat is told", async () => {
   show()
   const held = await unfold(/Say what is due/)

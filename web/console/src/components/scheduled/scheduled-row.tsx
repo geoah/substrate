@@ -22,7 +22,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
-import { agentName, changeSpecs } from "@/lib/agent-chat"
+import { agentName, changeSpecs, sinceWords } from "@/lib/agent-chat"
 import { kindsQueryOptions } from "@/lib/api/kinds"
 import {
   pauseScheduled,
@@ -31,7 +31,7 @@ import {
 } from "@/lib/api/scheduled"
 import { SCHEDULED_ACTION_KIND } from "@/lib/core-kinds"
 import { kindByIdentity } from "@/lib/definition"
-import { relativeTime, tableDateTime } from "@/lib/format"
+import { tableDateTime } from "@/lib/format"
 import { splitRecordPath } from "@/lib/record-path"
 import {
   endWords,
@@ -146,7 +146,7 @@ export function ScheduledRow({
                 ) : (
                   "Last checked"
                 )}
-                <span>{relativeTime(action.lastRunAt, now)}</span>
+                <span>{sinceWords(action.lastRunAt, now)}</span>
               </span>
             )}
           </div>

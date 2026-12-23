@@ -459,8 +459,8 @@ data:
         for create)
     - name: recurrence
       type: json
-      description: "optional repeat rule: {rrule, timezone?, until?, maxRuns?,
-        missed?: latest|skip}"
+      description: "optional repeat rule: {rrule, timezone?, until?, maxRuns?
+        (20 unless given, at most 60), missed?: latest|skip}"
     - name: subject
       type: string
       description: "optional subject record path <kind>/<id>"

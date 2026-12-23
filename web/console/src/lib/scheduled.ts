@@ -4,7 +4,7 @@
  * how it last went, and narrows, orders and groups the list; `now` is always
  * an argument. */
 
-import { agentName, threadSubject } from "@/lib/agent-chat"
+import { agentName, sinceWords, threadSubject } from "@/lib/agent-chat"
 import { readReference, type SubstrateRecord } from "@/lib/api/types"
 import { relativeTime, shortTime, tableDateTime } from "@/lib/format"
 import { listWords, refId } from "@/lib/tools"
@@ -20,6 +20,7 @@ export interface Recurrence {
   rrule: string
   /** The zone the rule's days and hours are read in; UTC without one. */
   timezone: string
+  /** Whichever ends it first: the schedule's own end, or its rule's. */
   until?: string
   maxRuns?: number
 }
@@ -111,12 +112,52 @@ function titleOf(label: string, work: ScheduledWork | undefined): string {
   return "Scheduled work"
 }
 
+/** The parts of a rule by their names. */
+function ruleParts(rrule: string): Map<string, string> {
+  const parts = new Map<string, string>()
+  for (const piece of rrule.replace(/^RRULE:/i, "").split(";")) {
+    const [key, value] = piece.split("=")
+    if (key && value !== undefined)
+      parts.set(key.trim().toUpperCase(), value.trim())
+  }
+  return parts
+}
+
+/** A rule's last instant, `20270131T100000Z` or a day alone, which the engine
+ * reads in UTC. */
+function ruleUntil(value = ""): string {
+  const [, y, m, d, time] =
+    /^(\d{4})(\d\d)(\d\d)(?:T(\d{6})Z?)?$/i.exec(value) ?? []
+  if (!y) return ""
+  const [hh, mm, ss] = (time ?? "000000").match(/\d\d/g) ?? []
+  return `${y}-${m}-${d}T${hh}:${mm}:${ss}Z`
+}
+
+function recurrenceOf(value: unknown): Recurrence | undefined {
+  const recurrence = object(value)
+  const rrule = text(recurrence?.rrule)
+  if (!rrule) return undefined
+  const parts = ruleParts(rrule)
+  const [until] = [text(recurrence?.until), ruleUntil(parts.get("UNTIL"))]
+    .filter(Boolean)
+    .sort((a, b) => Date.parse(a) - Date.parse(b))
+  const [maxRuns] = [Number(recurrence?.maxRuns), Number(parts.get("COUNT"))]
+    .filter((runs) => runs > 0)
+    .sort((a, b) => a - b)
+  // A rule that ends with its first run repeats nothing.
+  if (maxRuns === 1) return undefined
+  return {
+    rrule,
+    timezone: text(recurrence?.timezone) || "UTC",
+    until,
+    maxRuns,
+  }
+}
+
 export function scheduledAction(record: SubstrateRecord): ScheduledAction {
   const p = record.properties
   const state = (text(p.state) || "scheduled") as ScheduledState
   const work = workOf(p.action)
-  const recurrence = object(p.recurrence)
-  const rrule = text(recurrence?.rrule)
   const notify = text(p.notifyPolicy)
   const lastOutcome = text(p.lastOutcome)
   return {
@@ -126,18 +167,8 @@ export function scheduledAction(record: SubstrateRecord): ScheduledAction {
     state,
     paused: state === "scheduled" && p.enabled === false,
     runAt: text(p.runAt),
-    recurrence: rrule
-      ? {
-          rrule,
-          timezone: text(recurrence?.timezone) || "UTC",
-          until: text(recurrence?.until) || undefined,
-          maxRuns:
-            typeof recurrence?.maxRuns === "number"
-              ? recurrence.maxRuns
-              : undefined,
-        }
-      : undefined,
-    skipsMissed: recurrence?.missed === "skip",
+    recurrence: recurrenceOf(p.recurrence),
+    skipsMissed: object(p.recurrence)?.missed === "skip",
     agent: refId(p.createdByAgent) ?? "",
     chat: refId(p.originThread),
     subject: readReference(p.subject)?.path,
@@ -203,8 +234,8 @@ const PLACES: Record<string, string> = {
   "-1": "last",
 }
 
-/** The parts of a rule the words below say, or that change nothing a reader
- * would notice. */
+/** The parts of a rule the words below say, those `endWords` says, and those
+ * that change nothing a reader would notice. */
 const SAID = new Set([
   "FREQ",
   "INTERVAL",
@@ -215,6 +246,8 @@ const SAID = new Set([
   "BYMONTHDAY",
   "BYMONTH",
   "WKST",
+  "COUNT",
+  "UNTIL",
 ])
 
 function ordinal(n: number): string {
@@ -332,12 +365,7 @@ function clockWords(
  * it: the next run beside it is always exact. */
 export function repeatWords(recurrence: Recurrence, runAt: string): string {
   const unsaid = "Repeats"
-  const parts = new Map<string, string>()
-  for (const piece of recurrence.rrule.replace(/^RRULE:/i, "").split(";")) {
-    const [key, value] = piece.split("=")
-    if (key && value !== undefined)
-      parts.set(key.trim().toUpperCase(), value.trim())
-  }
+  const parts = ruleParts(recurrence.rrule)
   const freq = parts.get("FREQ")?.toUpperCase() ?? ""
   const unit = UNITS[freq]
   const interval = Number(parts.get("INTERVAL") ?? "1")
@@ -437,7 +465,7 @@ export function whenWords(action: ScheduledAction, now: number): string {
       action.state === "canceled" || action.lastOutcome === "interrupted"
         ? action.updatedAt
         : (action.lastRunAt ?? action.updatedAt)
-    const ago = relativeTime(ended, now)
+    const ago = sinceWords(ended, now)
     return action.recurrence ? `${rhythm}, ended ${ago}` : `${rhythm}, ${ago}`
   }
   if (action.state === "running") return rhythm
@@ -474,8 +502,7 @@ export function endWords(action: ScheduledAction, now: number): string[] {
   const { maxRuns, until } = action.recurrence ?? {}
   if (maxRuns)
     words.push(
-      `After ${maxRuns} ${maxRuns === 1 ? "run" : "runs"}` +
-        (action.runs ? `, ${action.runs} so far` : "")
+      `After ${maxRuns} runs` + (action.runs ? `, ${action.runs} so far` : "")
     )
   if (until) words.push(`After ${tableDateTime(until, now)}`)
   if (action.stopsWithSubject) words.push("When its record is closed")
