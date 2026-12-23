@@ -404,6 +404,143 @@ struct OutboxTests {
         #expect(await Outbox(folder: folder).entries.map(\.recordID) == ["b"])
     }
 
+    /// An app that runs all day reads thousands of records, and the file is
+    /// written whole with the version of every one.
+    @Test func theVersionsOfWhatIsReadAreWrittenOnceAtTheirPace() async throws {
+        let root = temporaryFolder()
+        let (clock, outbox) = try paced(root)
+        try await outbox.saw([noted("a"): 1])
+        try await until { clock.sleeping == 1 }
+        clock.advance(by: 40)
+        try await outbox.saw([noted("a"): 2, noted("b"): 1])
+        #expect(await outbox.version(of: noteKind, "a") == 2, "it is known at once")
+        #expect(try await kept(root).isEmpty)
+        // The second did not put the write off.
+        #expect(clock.sleeping == 1)
+        clock.advance(by: 20)
+        try await until { try await kept(root) == [noted("a"): 2, noted("b"): 1] }
+
+        // The next one waits again.
+        try await outbox.saw([noted("b"): 2])
+        try await until { clock.sleeping == 1 }
+        #expect(try await kept(root)[noted("b")] == 1)
+        clock.advance(by: 60)
+        try await until { try await kept(root)[noted("b")] == 2 }
+    }
+
+    @Test func aChangeOfTheQueueIsWrittenAtOnceWithTheVersionsThatWait() async throws {
+        let root = temporaryFolder()
+        let (clock, outbox) = try paced(root)
+        try await outbox.saw([noted("a"): 1])
+        try await until { clock.sleeping == 1 }
+        try await outbox.enqueue([entry(.put, noteKind, "b")])
+        #expect(try await openOutbox(root).entries.map(\.recordID) == ["b"])
+        #expect(try await kept(root) == [noted("a"): 1])
+        // Nothing waits any more.
+        try await until { clock.sleeping == 0 }
+    }
+
+    @Test func theVersionsThatWaitAreWrittenAsTheAppLeavesTheFront() async throws {
+        let root = temporaryFolder()
+        let folder = try RepositoryFolder(root: root)
+        let (clock, outbox) = try paced(root)
+        try await outbox.saw([noted("a"): 1])
+        try await until { clock.sleeping == 1 }
+        await outbox.saveVersions()
+        #expect(try await kept(root) == [noted("a"): 1])
+        try await until { clock.sleeping == 0 }
+
+        // Nothing waits: the file stays as it is, also where another wrote it.
+        try folder.write(Data("{}".utf8), to: "outbox.json", in: .outbox)
+        await outbox.saveVersions()
+        #expect(try folder.read("outbox.json", in: .outbox) == Data("{}".utf8))
+    }
+
+    /// The same record read twice is no news, at whatever pace.
+    @Test func versionsItHoldsAlreadyAreNotWrittenAgain() async throws {
+        let root = temporaryFolder()
+        let folder = try RepositoryFolder(root: root)
+        let outbox = Outbox(folder: folder)
+        try await outbox.saw([noted("a"): 1, noted("b"): 3])
+        #expect(try await kept(root) == [noted("a"): 1, noted("b"): 3], "without a pace it is written at once")
+        try folder.write(Data("{}".utf8), to: "outbox.json", in: .outbox)
+        try await outbox.saw([noted("a"): 1])
+        #expect(try folder.read("outbox.json", in: .outbox) == Data("{}".utf8))
+        try await outbox.saw([noted("a"): 1, noted("b"): 4])
+        #expect(try await kept(root) == [noted("a"): 1, noted("b"): 4])
+
+        let (clock, slow) = try paced(root)
+        try await slow.saw([noted("a"): 1, noted("b"): 4])
+        try await slow.saw([noted("c"): 1])
+        try await until { clock.sleeping == 1 }
+        #expect(clock.deadlines.count == 1)
+    }
+
+    /// The versions that could not be written are said to be waiting for the
+    /// disk, and the next that are read take them along.
+    @Test func versionsThatCouldNotBeWrittenGoWithTheNext() async throws {
+        let root = temporaryFolder()
+        let folder = try RepositoryFolder(root: root)
+        let (clock, outbox) = try paced(root)
+        var reports = await outbox.changes().makeAsyncIterator()
+        #expect(await reports.next()?.saveProblem == nil)
+        // The file's place is taken by a folder: every write fails.
+        let file = folder.url("outbox.json", in: .outbox)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        try await outbox.saw([noted("a"): 1])
+        try await until { clock.sleeping == 1 }
+        clock.advance(by: 60)
+        #expect(await reports.next()?.saveProblem != nil, "who follows the queue hears of it")
+        #expect(await outbox.version(of: noteKind, "a") == 1)
+
+        try FileManager.default.removeItem(at: file)
+        // No news, but the disk lacks what is known.
+        try await outbox.saw([noted("a"): 1])
+        try await until { clock.sleeping == 1 }
+        clock.advance(by: 60)
+        #expect(await reports.next()?.saveProblem == nil)
+        #expect(try await kept(root) == [noted("a"): 1])
+    }
+
+    /// Versions that wait never take the place of writes that could not be read.
+    @Test func versionsAreRefusedWhileTheFileCannotBeRead() async throws {
+        let root = temporaryFolder()
+        try await openOutbox(root).enqueue([entry(.put, noteKind, "a")])
+        let file = try RepositoryFolder(root: root).url("outbox.json", in: .outbox)
+        guard refuseReads(of: file) else { return }
+        let (clock, outbox) = try paced(root)
+        try #require(await outbox.unavailable != nil)
+        await #expect(throws: OutboxNotSaved.self) { try await outbox.saw([noted("b"): 1]) }
+        #expect(clock.sleeping == 0)
+        allowReads(of: file)
+        try await outbox.saw([noted("b"): 1])
+        await outbox.saveVersions()
+        #expect(try await openOutbox(root).entries.map(\.recordID) == ["a"])
+        #expect(try await kept(root) == [noted("b"): 1])
+    }
+
+    private func noted(_ id: String) -> String { RecordFold.key(noteKind, id) }
+
+    /// An outbox whose versions wait a minute, on a clock the test moves.
+    private func paced(_ root: URL) throws -> (TestClock, Outbox) {
+        let clock = TestClock()
+        let outbox = Outbox(folder: try RepositoryFolder(root: root), pace: .seconds(60)) {
+            try await clock.sleep(until: clock.now.addingTimeInterval(TimeInterval($0.components.seconds)))
+        }
+        return (clock, outbox)
+    }
+
+    /// The versions a launch would find.
+    private func kept(_ root: URL) async throws -> [String: Int] { try await openOutbox(root).versions }
+
+    private func until(_ done: () async throws -> Bool) async throws {
+        for _ in 0 ..< 500 {
+            if try await done() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(try await done(), "it never came to that")
+    }
+
     @Test func anEntryWorkoutsWroteReadsItsSessionAsItsBatch() throws {
         let json = #"{"id":"6E1C3A4E-3D1B-4B8E-9E55-2F7A2B0C9D11","method":"PUT","kind":"k","recordID":"r","session":"s1"}"#
         let read = try JSONDecoder().decode(OutboxEntry.self, from: Data(json.utf8))

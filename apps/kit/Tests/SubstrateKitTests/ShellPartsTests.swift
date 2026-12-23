@@ -71,10 +71,12 @@ struct ShellPartsTests {
         let name = RepositoryFolder.name(server: session.server, repository: session.repository)
         #expect(made.folder?.root.lastPathComponent == name)
         #expect(made.folder?.root.deletingLastPathComponent().lastPathComponent == "SubstrateShellPartsTests")
-        // The cache writes at once, or at the pace the app names.
+        // The cache and the outbox write what is read at once, or at the pace the app names.
         let paced = Shell.Parts.repositoryFolders(in: "SubstrateShellPartsTests", pace: .seconds(60))(session)
         #expect(await made.cache?.pace == .zero)
         #expect(await paced.cache?.pace == .seconds(60))
+        #expect(await made.outbox?.pace == .zero)
+        #expect(await paced.outbox?.pace == .seconds(60))
         if let root = made.folder?.root.deletingLastPathComponent() { try? FileManager.default.removeItem(at: root) }
     }
 }
