@@ -266,6 +266,14 @@ func (l *agentLoop) queuedIDs() []string {
 	return ids
 }
 
+// waitsInQueue reports whether the queue holds a message that no model call
+// was handed yet.
+func (l *agentLoop) waitsInQueue() bool {
+	l.turnMu.Lock()
+	defer l.turnMu.Unlock()
+	return slices.ContainsFunc(l.queued, func(m *queuedMessage) bool { return !m.taken })
+}
+
 // landedAs reports whether row is the row m's transaction wrote: a live
 // user row of this thread under m's id, at the ordinal m drew, saying what
 // m says. Another message under the same id (a copy sent elsewhere that won

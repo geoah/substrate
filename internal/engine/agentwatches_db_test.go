@@ -531,13 +531,15 @@ func TestWorkspaceWatchCancelRevocationAndRestart(t *testing.T) {
 		}
 		return false
 	})
-	waitForAssistantContent(t, ds, res2.Thread, "Checking 2.")
+	// Once the run is over: a run that is stopped starts no other.
+	settledOn(t, ds, res2.Thread, threadOK, "Checking 2.")
 	if _, err := ds.StopAgentTurn(ctx, substrate.ActorPerson, res2.Thread); err != nil && !errors.Is(err, substrate.ErrNoRunningTurn) {
 		t.Fatalf("StopAgentTurn: %v", err)
 	}
 	waitFor(t, "watch 2 settled canceled on thread stop", func() bool {
 		return propString(watchRow(t, ds, w2ID), "state") == watchStateCanceled
 	})
+	waitForAssistantContent(t, ds, res2.Thread, "Watch 2 canceled.")
 
 	// Revoked holder token settles active watch failed without calling sandbox or starting a run.
 	tokInfo, _, err := ds.MintToken(t.Context(), substrate.MintTokenInput{

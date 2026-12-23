@@ -492,3 +492,4 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0349](0349-a-spend-cap-counts-each-hours-cost-and-a-run-it-refuses-waits-on-its-thread.md) | A spend cap counts each hour's cost, and a run it refuses waits on its thread | accepted |
 | [0350](0350-an-agents-largest-tool-sources-wait-until-the-model-loads-them.md) | An agent's largest tool sources wait until the model loads them | accepted |
 | [0351](0351-a-new-chat-carries-what-most-of-its-requests-use.md) | A new chat carries what most of its requests use | accepted |
+| [0352](0352-a-run-that-ends-with-a-reply-is-asked-for-its-plan-once-more.md) | A run that ends with a reply is asked for its plan once more | accepted |
