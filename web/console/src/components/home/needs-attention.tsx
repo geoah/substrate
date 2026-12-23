@@ -1,8 +1,7 @@
 /** Home's count of open alerts (decision record 0148), each linking to the
- * page where it lives: the agent's or the tool's page, which lists the alert
- * with its detail, or the page of the connection that needs a new sign-in.
- * Nothing renders while nothing is open, so a healthy Home
- * is unchanged. It is a count and a set of links, not an inbox (decision
+ * page where it lives: the agent's, the tool's or the MCP connection's page,
+ * which lists the alert. Nothing renders while nothing is open, so a healthy
+ * Home is unchanged. It is a count and a set of links, not an inbox (decision
  * 0130): nothing is decided here. */
 
 import { useQuery } from "@tanstack/react-query"

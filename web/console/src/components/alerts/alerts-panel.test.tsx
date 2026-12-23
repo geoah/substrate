@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-/** The alerts panel on a provider's, an agent's or a tool's page: nothing
- * while nothing is open, and each open alert with its level, summary, last
- * error, labeled times and count, and a link to its own record. */
+/** The alerts panel on a provider's, an agent's, a tool's or an MCP
+ * connection's page: nothing while nothing is open, and each open alert with
+ * its level, summary, last error, labeled times and count, and a link to its
+ * own record. */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, render, screen, within } from "@testing-library/react"
@@ -58,14 +59,14 @@ function alertRecord(
   }
 }
 
-function renderPanel(records: SubstrateRecord[]) {
+function renderPanel(records: SubstrateRecord[], error?: boolean) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   client.setQueryData(openAlertsAboutQueryOptions([FN]).queryKey, records)
   return render(
     <QueryClientProvider client={client}>
-      <AlertsPanel refs={[FN]} />
+      <AlertsPanel refs={[FN]} error={error} />
     </QueryClientProvider>
   )
 }
@@ -119,5 +120,30 @@ describe("AlertsPanel", () => {
       name: "alert",
       id: "trigger.parked/on-boom",
     })
+  })
+
+  it("leaves the error out where the page shows it already", () => {
+    renderPanel(
+      [
+        alertRecord("trigger.parked/on-boom", {
+          key: "trigger.parked/on-boom",
+          level: "error",
+          state: "open",
+          summary: "Trigger on-boom has parked deliveries to function boom",
+          detail: "egress blocked",
+          about: [{ ref: FN }],
+        }),
+      ],
+      false
+    )
+    const section = screen.getByRole("region", { name: "Needs attention" })
+    expect(
+      within(section).getByText(
+        "Trigger on-boom has parked deliveries to function boom"
+      )
+    ).toBeTruthy()
+    expect(within(section).getByText("Full details")).toBeTruthy()
+    expect(section.textContent).not.toContain("Last error")
+    expect(section.textContent).not.toContain("egress blocked")
   })
 })

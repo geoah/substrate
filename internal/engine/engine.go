@@ -505,8 +505,8 @@ func WithChatTurnsPerPerson(n int) Option { return func(o *options) { o.chatTurn
 // WithHealthFailingAfter sets how long every delivery of a trigger must have
 // parked, since its newest ok run, before the dispatcher opens the trigger's
 // `trigger.failing/<trigger id>` alert (SUBSTRATE_HEALTH_FAILING_AFTER,
-// health.go), and how long an MCP connection must have failed past its due
-// refresh before its own opens (mcpalerts.go). Zero or less, or not given, is
+// health.go), and how long an MCP connection must have been failing before
+// its own opens (mcpalerts.go). Zero or less, or not given, is
 // DefaultHealthFailingAfter.
 func WithHealthFailingAfter(d time.Duration) Option {
 	return func(o *options) { o.healthFailingAfter = d }

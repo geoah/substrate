@@ -628,15 +628,18 @@ returns a different client, issuer or endpoint, verify the new settings
 with the provider before changing the connection. An edit or refresh
 during sign-in can require another attempt.
 
-A connection that has worked and then stops has one open
+When a connection that has worked fails, its record keeps since when
+(`failingSince`), and the server tries it again once a minute unless it
+needs a new sign-in. It has one open
 [alert](functions.md#driving-triggers), keyed
-`connection.failing/<record id>`. It opens within a couple of minutes when
-the connection needs a new sign-in, and for any other failure once that has
-lasted `SUBSTRATE_HEALTH_FAILING_AFTER` past the refresh that was due. It
-resolves when the connection works again, is switched off or is deleted. If
-you resolve it by hand, it stays resolved until then, unless the connection
-fails in another way. A refresh token that the provider refuses with
-`invalid_grant` is dropped, and only a new sign-in replaces it.
+`connection.failing/<record id>`: at once when it needs a new sign-in, and
+for any other failure once that has lasted `SUBSTRATE_HEALTH_FAILING_AFTER`.
+The alert resolves when the server answers again, which a new token or a new
+sign-in alone does not show, and when the connection leads to another server,
+is switched off or is deleted. If you resolve it by hand, it stays resolved
+until then, unless the connection fails in another way. A refresh token that
+the provider refuses with `invalid_grant` is dropped, and only a new sign-in
+replaces it.
 
 A saved credential stays with the origin it was entered for: the scheme,
 host and port of the URL. Moving a connection to another origin, or to

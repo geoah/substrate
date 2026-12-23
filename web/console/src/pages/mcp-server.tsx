@@ -12,6 +12,7 @@ import {
   Trash2Icon,
 } from "lucide-react"
 
+import { AlertsPanel } from "@/components/alerts/alerts-panel"
 import { IdText } from "@/components/identity/id-text"
 import { PageHeader } from "@/components/identity/page-header"
 import { DocPage } from "@/components/identity/page-layout"
@@ -1402,6 +1403,10 @@ function ConfiguredMCPServerView({
           </p>
         </Callout>
       )}
+      <AlertsPanel
+        refs={[recordPath(MCP_SERVER_KIND, record.id)]}
+        error={standing.tone !== "attention"}
+      />
 
       {sandbox && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2">

@@ -290,10 +290,11 @@ data:
 
     What is not working: the open alerts (substrate.reamde.dev/core/alert,
     state "open") name each job that keeps failing or has left deliveries
-    behind, and each connection that needs its sign-in again, with since
-    when and the last error. No alert counts agent runs that ended short:
-    look at substrate.reamde.dev/llm/thread with status "error" or
-    "overbudget" too. An account's own record says how its last sync went.
+    behind, and each connection that stopped working or needs its sign-in
+    again, with since when and why. A run that failed in a chat raises none,
+    and neither does one that ran over its budget: look at
+    substrate.reamde.dev/llm/thread with status "error" or "overbudget" too.
+    An account's own record says how its last sync went.
 
     Reading. query is the one read, and its card is the grammar. When
     spelling may vary, use q. Never guess a property name: read the

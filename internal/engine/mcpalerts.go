@@ -16,40 +16,31 @@ import (
 // of its llm/mcpserver record follows it.
 const alertKeyConnection = "connection.failing/"
 
-// connectionFault is the alert that a connection calls for once it has worked:
-// it needs its sign-in again, or it has failed for the failing window past the
-// refresh that was due. One still being set up, and one switched off, calls
-// for none.
-func (ds *dataset) connectionFault(row *erow, now time.Time) *alertRaise {
+// markFailing adds to the write of a failed refresh when the connection
+// stopped working: now, unless an earlier failure already said so. One that
+// has never worked is still being set up. Only a server that answers, or an
+// edit that leads elsewhere, takes the time away again.
+func markFailing(row *erow, props map[string]any, now time.Time) {
+	if propString(row, "failingSince") == "" && propString(row, "discoveredAt") != "" {
+		props["failingSince"] = now.Format(time.RFC3339Nano)
+	}
+}
+
+// connectionFailingSince is when a connection that is in use stopped working,
+// zero for any other.
+func connectionFailingSince(row *erow) time.Time {
 	if row == nil || row.DeletedAt != nil || !mcpServerEnabled(row) {
-		return nil
+		return time.Time{}
 	}
-	read, err := time.Parse(time.RFC3339Nano, propString(row, "discoveredAt"))
-	if err != nil {
-		return nil
+	if since, err := time.Parse(time.RFC3339Nano, propString(row, "failingSince")); err == nil {
+		return since
 	}
-	problem, remedy, since := "needs its sign-in again", "Connect it again", row.UpdatedAt
-	switch propString(row, "status") {
-	case mcpStatusAuthorizing:
-	case mcpStatusError:
-		problem, remedy = "has stopped working", "Check it"
-		since = read.Add(time.Duration(mcpRefreshMinutes(row)) * time.Minute)
-		if now.Sub(since) < ds.svc.healthFailingAfter {
-			return nil
-		}
-	default:
-		return nil
+	// An older server did not note it, and a connection that waits for its
+	// sign-in is not tried again.
+	if propString(row, "status") == mcpStatusAuthorizing && propString(row, "discoveredAt") != "" {
+		return row.UpdatedAt
 	}
-	return &alertRaise{
-		key:     alertKeyConnection + row.ID,
-		level:   alertLevelError,
-		summary: fmt.Sprintf("Connection %q %s", cmp.Or(propString(row, "label"), row.ID), problem),
-		detail: strings.TrimSpace(fmt.Sprintf("%s\n\n%s under Providers, MCP servers. Its tools were last read on %s.",
-			propString(row, "lastError"), remedy, read.UTC().Format("2006-01-02 at 15:04 UTC"))),
-		about: []string{vocabulary.RecordPath(row.Kind, row.ID)},
-		count: 1,
-		since: since,
-	}
+	return time.Time{}
 }
 
 // connectionAlertDue is the write a connection's alert needs: to be raised, to
@@ -62,18 +53,49 @@ func (ds *dataset) connectionAlertDue(row, alert *erow, now time.Time) (raise *a
 		n, _ := alertCount(alert.Props["count"])
 		known = n > 0
 	}
-	fault := ds.connectionFault(row, now)
-	if fault != nil && known && alert.Props["summary"] == fault.summary {
+	since := connectionFailingSince(row)
+	if since.IsZero() {
+		return nil, known
+	}
+	var problem, remedy string
+	switch propString(row, "status") {
+	case mcpStatusAuthorizing:
+		problem, remedy = "needs its sign-in again", "Connect it again"
+	case mcpStatusError:
+		if now.Sub(since) < ds.svc.healthFailingAfter {
+			return nil, known
+		}
+		problem, remedy = "has stopped working", "Check it"
+	default:
+		// It holds a new token or a new sign-in. Whether its server takes
+		// that, only the next refresh shows.
 		return nil, false
 	}
-	return fault, fault == nil && known
+	// Its label may have changed since.
+	if known && strings.HasSuffix(propString(alert, "summary"), problem) {
+		return nil, false
+	}
+	return &alertRaise{
+		key:     alertKeyConnection + row.ID,
+		level:   alertLevelError,
+		summary: fmt.Sprintf("Connection %q %s", cmp.Or(propString(row, "label"), row.ID), problem),
+		detail: strings.TrimSpace(fmt.Sprintf("%s\n\n%s under Providers, MCP servers. It has been failing since %s.",
+			propString(row, "lastError"), remedy, since.UTC().Format("2006-01-02 at 15:04 UTC"))),
+		about: []string{vocabulary.RecordPath(row.Kind, row.ID)},
+		count: 1,
+		since: since,
+	}, false
 }
 
 // settleConnectionAlerts raises and clears the failing alerts of the
-// repository's live connections, rows, and clears those of connections that
-// are gone. It goes by what stands, so a connection that an older server lost
-// gets its alert too.
-func (ds *dataset) settleConnectionAlerts(ctx context.Context, rows []*erow) error {
+// repository's connections, and clears those of connections that are gone. It
+// goes by what stands, so a connection that an older server lost gets its
+// alert too.
+func (ds *dataset) settleConnectionAlerts(ctx context.Context) error {
+	rows, err := ds.liveRowsOf(ctx, vocabulary.KindLLMMCPServer)
+	if err != nil {
+		return err
+	}
 	open, err := openAlerts(ctx, ds.db, alertKeyConnection)
 	if err != nil {
 		return err

@@ -337,18 +337,20 @@ func (ds *dataset) refreshOneMCPOAuth(ctx context.Context, row *erow, accessTok,
 		RefreshToken: refreshTok,
 	})
 	if err != nil {
-		clean := scrubSecretStrings(err.Error(), secrets)
+		failed := fmt.Errorf("oauth refresh failed: %s", scrubSecretStrings(err.Error(), secrets))
 		props := map[string]any{
 			"status":    mcpStatusError,
-			"lastError": "OAuth refresh failed: " + clean,
+			"lastError": failed.Error(),
 		}
 		if oauthflow.GrantRefused(err) {
 			// Final for this refresh token. Kept, it would go to the provider
 			// again on every pass, once a minute.
 			props["status"], props["oauthRefreshToken"] = mcpStatusAuthorizing, nil
+			failed = fmt.Errorf("%w: %w", errMCPNeedsOAuth, failed)
 		}
+		markFailing(row, props, nowUTC())
 		_, _ = ds.patchMCPOAuthSystem(ctx, row, props)
-		return "", fmt.Errorf("%w: refresh mcpserver %s oauth token: %s", errMCPNeedsOAuth, row.ID, clean)
+		return "", failed
 	}
 
 	sess, _ := row.Props["oauthSession"].(map[string]any)

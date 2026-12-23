@@ -1941,8 +1941,8 @@ never receives the alert about its own callable: such a trigger, on a function
 that calls a webhook or sends an email, is how to be notified, and one whose
 code always fails parks once instead of feeding itself
 ([decision 0148](decisions/0148-an-ongoing-problem-is-one-alert-record-written-under-the-callable-it-is-about.md)). `substratectl alerts` lists the open
-alerts, and the console shows them on the provider's, agent's and tool's
-pages.
+alerts, and the console shows them on the provider's, agent's, tool's and
+MCP connection's pages.
 
 **A trigger whose every delivery fails for an hour reads `failing`.** A
 dispatcher pass reads each trigger's run rows, at most once a minute, and
