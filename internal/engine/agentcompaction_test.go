@@ -581,6 +581,39 @@ func TestCompactionFitsOldReadsAndKeepsToolPairs(t *testing.T) {
 	}
 }
 
+// A read that the part of a guide came with leaves the guide's lines named:
+// the agent still has to follow them, and they are handed out once.
+func TestCompactionNamesTheGuideOfAnOmittedRead(t *testing.T) {
+	t.Parallel()
+	answer := func(body string) string {
+		return toolJSON(map[string]any{"output": wrapMCPToolResult("a worker", "workspace_read", body)})
+	}
+	guide := `{"note":"Follow it.","path":"src/AGENTS.md","startLine":12,"endLine":40,"totalLines":90,"text":"Rule one."}`
+	got := (*mcpEvidence)(nil).omitted(answer(`{"chunk":"package a","bytes":9,"guide":` + guide + `}`))
+	var kept struct {
+		Compacted    bool
+		Note, Output string
+	}
+	if err := json.Unmarshal([]byte(got), &kept); err != nil {
+		t.Fatal(err)
+	}
+	want := wrapMCPToolResult("a worker", "workspace_read", `{"guide":{"note":"These lines of the repository's guide were left out to save room. They still hold: read them before work that they cover.","path":"src/AGENTS.md","startLine":12,"endLine":40}}`)
+	if !kept.Compacted || kept.Output != want || kept.Note != omittedReadNote {
+		t.Errorf("a read with a guide leaves %s", got)
+	}
+	for what, content := range map[string]string{
+		"a file that speaks of a guide": answer(toolJSON(map[string]any{"chunk": `{"guide":{"path":"src/AGENTS.md"}}`})),
+		"a guide without a path":        answer(`{"chunk":"a","guide":{"startLine":1}}`),
+		"a path that is none":           answer(`{"chunk":"a","guide":{"path":"/etc/../AGENTS.md"}}`),
+		"an answer that was cut":        answer(`{"chunk":"a","guide":{"path":"src/AGENTS.md","text":"Rule`),
+		"a failure":                     `\"guide\":{`,
+	} {
+		if got := (*mcpEvidence)(nil).omitted(content); got != omittedReadResult {
+			t.Errorf("%s leaves %s", what, got)
+		}
+	}
+}
+
 // A result left out costs the next run what the provider counted for it, not
 // what its length suggests, and a later omission adds to that. An answer
 // without a count leaves it to the next one that has it.

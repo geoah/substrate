@@ -84,7 +84,7 @@ type workspaceStore struct {
 	guests      *preparedGuests // nil without a prepared image
 	pending     *pendingCheck
 	inFlight    map[string]bool
-	handed      map[string]*handedGuides // by scope
+	handed      map[string]map[string]int // lines of guides, by scope and blob
 	actorBusy   bool
 	run         func(context.Context, string, agentgithub.Files, string, string) (result, []byte, error)
 	runWorktree func(context.Context, string, string, bool) (result, error)

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"maps"
+	"path"
 
 	"github.com/geoah/substrate/internal/mcp"
 )
@@ -34,14 +36,16 @@ type editedDraft struct {
 	Guide  *guidePart `json:"guide,omitempty"`
 }
 
-// edited builds the answer to an edit of file.
-func (s *workspaceStore) edited(ctx context.Context, scope string, w *workspace, file string) any {
+// edited builds the answer to an edit.
+func (s *workspaceStore) edited(ctx context.Context, w *workspace, a workspaceArgs) any {
 	out := editedDraft{checkpoint: w.checkpoint}
-	nested := s.guidesFor(ctx, w.SHA, file)
-	for _, f := range nested {
-		out.Guides = append(out.Guides, f.path)
+	guides := s.guidesFor(ctx, w.SHA, a.Path)
+	for _, f := range guides {
+		if path.Dir(f.path) != "." {
+			out.Guides = append(out.Guides, f.path)
+		}
 	}
-	out.Guide = s.handGuide(ctx, scope, file, lineSpan{}, nested, func(part *guidePart) bool {
+	out.Guide = s.handGuide(ctx, a, nil, guides, func(part *guidePart) bool {
 		out.Guide = part
 		return encodedTwice(out) < maxOpenedBytes
 	})
@@ -55,13 +59,13 @@ func (s *workspaceStore) edited(ctx context.Context, scope string, w *workspace,
 }
 
 // lookedAt adds the next part of a guide to the answer that a read or a search
-// gave about file, which is "" for one about no file in particular.
+// gave about file, which need not exist where the call is about a folder.
 func (s *workspaceStore) lookedAt(ctx context.Context, w *workspace, a workspaceArgs, file string, answer any, err error) (any, error) {
 	out, ok := answer.(map[string]any)
 	if err != nil || !ok {
 		return answer, err
 	}
-	part := s.handGuide(ctx, a.Scope, file, linesRead(a.Offset, out), s.guidesFor(ctx, w.SHA, file), func(part *guidePart) bool {
+	part := s.handGuide(ctx, a, maps.Clone(out), s.guidesFor(ctx, w.SHA, file), func(part *guidePart) bool {
 		out["guide"] = part
 		return encodedTwice(out) < maxOpenedBytes
 	})

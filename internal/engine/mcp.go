@@ -1084,9 +1084,18 @@ func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMC
 	if l.in.tally != nil && tool.effect != vocabulary.FunctionEffectRead {
 		l.in.tally.addEffect("mcp:" + tool.effect)
 	}
-	wrapped := wrapMCPToolResult(tool.serverLabel, tool.remoteName, rawContent)
-	out := toolJSON(map[string]any{"output": wrapped})
-	limit := l.mcpResultCap(tool.maxResultBytes)
+	wrap := func() string {
+		return toolJSON(map[string]any{"output": wrapMCPToolResult(tool.serverLabel, tool.remoteName, rawContent)})
+	}
+	out, limit := wrap(), l.mcpResultCap(tool.maxResultBytes)
+	// The worker fills an answer with guidance up to the usual cap. Under a
+	// lower one that gives way first, and the call keeps its own answer.
+	if len(out) > limit && tool.sandbox {
+		if answer := nameGuide(rawContent); answer != nil {
+			rawContent = toolJSON(answer)
+			out = wrap()
+		}
+	}
 	if len(out) > limit && l.evidence != nil && !(tool.sandbox && tool.remoteName == "desktop_observe") && tool.effect == vocabulary.FunctionEffectRead && tool.approval == mcpApprovalNone {
 		if head := l.evidence.capture(tool, rawContent, limit); head != "" {
 			return head, true

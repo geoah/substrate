@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 
@@ -268,12 +267,59 @@ func TestAGuideTheAgentReadsGoesOn(t *testing.T) {
 		t.Errorf("then came %+v", part)
 	}
 
-	// The lines of a version of its own can be more than the guide has.
+	// What it reads of its own version says nothing of the guide.
 	r, _ = readsGuides(t, f, strings.Repeat("8", 64))
 	r.does("workspace_edit", workspaceArgs{Path: "src/web/AGENTS.md", Content: strPtr("a\nb\nc\nd\n")})
 	r.reads("src/app.go")
-	if part := r.does("workspace_read", workspaceArgs{Path: "src/web/AGENTS.md", StartLine: 1, EndLine: 3}); part != nil {
-		t.Errorf("a longer version of the guide came with %+v", part)
+	if part := r.does("workspace_read", workspaceArgs{Path: "src/web/AGENTS.md", StartLine: 1, EndLine: 3}); part == nil || part.Text != "web rules\n" {
+		t.Errorf("the draft's version of the guide came with %+v", part)
+	}
+}
+
+// A guide that changed with the base is a new one, the root's too, whether it
+// was out whole or not.
+func TestANewBaseBringsItsGuides(t *testing.T) {
+	t.Parallel()
+	const newer = "# Guide\nBe kind.\n"
+	for what, older := range map[string]string{
+		"whole": "# Guide\nBe brief.\n",
+		"cut":   "# Guide\n" + strings.Repeat("## A part\n"+strings.Repeat("A rule of this repository.\n", 40), 60),
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			f := newWorktreeFixture(t, true, ".")
+			f.commit(map[string]string{"AGENTS.md": older})
+			r, opened := readsGuides(t, f, strings.Repeat("a", 64))
+			if part := r.reads("README.md"); (part == nil) != (len(opened.Rest) == 0) || (what == "cut") != (part != nil) {
+				t.Fatalf("the first read came with %+v", part)
+			}
+			r.does("workspace_edit", workspaceArgs{RefreshBase: f.advance("AGENTS.md", newer)})
+			if part := r.reads("README.md"); part == nil || part.Path != "AGENTS.md" || part.StartLine != 1 || part.Text != newer {
+				t.Fatalf("after the base changed came %+v", part)
+			}
+			if part := r.reads("README.md"); part != nil {
+				t.Fatalf("then came %+v", part)
+			}
+		})
+	}
+}
+
+// Where a draft covers one folder, a call that names no path is about it.
+func TestAScopedDraftGetsItsFoldersGuide(t *testing.T) {
+	t.Parallel()
+	f := newWorktreeFixture(t, true, "src")
+	f.commit(map[string]string{"AGENTS.md": "# Guide\nBe brief.\n", "src/AGENTS.md": "src rules\n"})
+	for i, a := range []struct {
+		call string
+		args workspaceArgs
+	}{
+		{"workspace_read", workspaceArgs{}},
+		{"workspace_search", workspaceArgs{Query: "Version"}},
+	} {
+		r, _ := readsGuides(t, f, strings.Repeat(string(rune('a'+i)), 64))
+		if part := r.does(a.call, a.args); part == nil || part.Path != "src/AGENTS.md" {
+			t.Errorf("%s came with %+v", a.call, part)
+		}
 	}
 }
 
@@ -290,6 +336,11 @@ func TestAFoldersGuideIsNotLost(t *testing.T) {
 	if part := r.reads("src/app.go"); part == nil || part.Text != "src rules\n" {
 		t.Fatalf("after a call that failed came %+v", part)
 	}
+	// Nor does an edit read the guide, whatever else it names.
+	other, _ := readsGuides(t, f, strings.Repeat("b", 64))
+	if part := other.does("workspace_edit", workspaceArgs{Path: "src/AGENTS.md", Content: strPtr("a\n"), StartLine: 99}); part == nil || part.Text != "src rules\n" {
+		t.Fatalf("an edit of the guide came with %+v", part)
+	}
 	// What the agent makes of the guide in its draft is no guidance.
 	r.does("workspace_edit", workspaceArgs{Path: "src/AGENTS.md", Content: strPtr("edited rules\n")})
 	if part := r.reads("src/app.go"); part != nil {
@@ -303,46 +354,81 @@ func TestAFoldersGuideIsNotLost(t *testing.T) {
 	}
 }
 
-// A line that no answer has room for must not hold up the guides after it.
+// A line that no answer has room for is left out, and what follows it comes.
 func TestAGuideThatCannotFitIsPassedOver(t *testing.T) {
 	t.Parallel()
 	f := newWorktreeFixture(t, true, ".")
 	f.commit(map[string]string{
 		"AGENTS.md":         strings.Repeat("<", 60<<10),
-		"src/AGENTS.md":     strings.Repeat("\"", 60<<10),
+		"src/AGENTS.md":     "before\n" + strings.Repeat("\"", 60<<10) + "\nafter\n",
 		"src/web/AGENTS.md": "web rules\n",
 		"src/web/a.txt":     "a\n",
 	})
 	r, _ := readsGuides(t, f, strings.Repeat("a", 64))
-	if part := r.reads("src/web/a.txt"); part == nil || part.Path != "src/web/AGENTS.md" {
-		t.Fatalf("came with %+v", part)
+	for _, want := range []guidePart{
+		{Path: "src/AGENTS.md", StartLine: 1, EndLine: 1, TotalLines: 3, Text: "before\n"},
+		{Path: "src/AGENTS.md", StartLine: 3, EndLine: 3, TotalLines: 3, Text: "after\n"},
+		{Path: "src/web/AGENTS.md", StartLine: 1, EndLine: 1, TotalLines: 1, Text: "web rules\n"},
+	} {
+		want.Note = guidePartNote
+		if part := r.reads("src/web/a.txt"); part == nil || *part != want {
+			t.Fatalf("came with %+v, want %+v", part, want)
+		}
 	}
 	if part := r.reads("src/web/a.txt"); part != nil {
 		t.Fatalf("came with %s again", part.Path)
 	}
 }
 
-// What was handed out is forgotten with the worker: a folder's guide comes
-// once more, and the root guide is not begun again.
-func TestARestartedWorkerHandsOutFolders(t *testing.T) {
+// A guide that has no room in one answer lets another through and comes with
+// the next that has it.
+func TestAGuideWaitsForRoom(t *testing.T) {
 	t.Parallel()
 	f := newWorktreeFixture(t, true, ".")
+	long := strings.Repeat("a", 24<<10) + "\n"
 	f.commit(map[string]string{
-		"AGENTS.md":     "# Guide\n" + strings.Repeat("## A part\n"+strings.Repeat("A rule of this repository.\n", 40), 60),
-		"src/AGENTS.md": "src rules\n",
+		"src/AGENTS.md": long, "src/web/AGENTS.md": "web rules\n",
+		"src/web/wide.txt": strings.Repeat("\"<wide>\" \\ line\n", 2000),
 	})
+	r, _ := readsGuides(t, f, strings.Repeat("a", 64))
+	if part := r.does("workspace_read", workspaceArgs{Path: "src/web/wide.txt", StartLine: 1, EndLine: 500}); part == nil || part.Path != "src/web/AGENTS.md" {
+		t.Fatalf("a long answer came with %+v", part)
+	}
+	if part := r.reads("src/app.go"); part == nil || part.Path != "src/AGENTS.md" || part.Text != long {
+		t.Fatalf("a short answer came with %+v", part)
+	}
+
+	// The one it lets through goes on after what the answer itself holds of it.
+	f = newWorktreeFixture(t, true, ".")
+	f.commit(map[string]string{
+		"src/AGENTS.md": long, "src/web/a.txt": "a\n",
+		"src/web/AGENTS.md": strings.Repeat("Use \"<tag>\" and \\ here.\n", 600),
+	})
+	r, _ = readsGuides(t, f, strings.Repeat("b", 64))
+	if part := r.does("workspace_read", workspaceArgs{Path: "src/web/AGENTS.md", StartLine: 1, EndLine: 500}); part == nil || part.Path != "src/web/AGENTS.md" || part.StartLine != 501 {
+		t.Fatalf("500 lines of a guide came with %.200v", part)
+	}
+}
+
+// What was handed out is forgotten with the worker, so the guides come once
+// more, the root's from its first line.
+func TestARestartedWorkerHandsTheGuidesOut(t *testing.T) {
+	t.Parallel()
+	f := newWorktreeFixture(t, true, ".")
+	guide := "# Guide\n" + strings.Repeat("## A part\n"+strings.Repeat("A rule of this repository.\n", 40), 60)
+	f.commit(map[string]string{"AGENTS.md": guide, "src/AGENTS.md": "src rules\n"})
 	r, opened := readsGuides(t, f, strings.Repeat("a", 64))
 	if len(opened.Rest) == 0 {
 		t.Fatal("the guide was not cut")
 	}
 	f.restart()
-	var got []string
-	for range 3 {
+	got := map[string]string{}
+	for range 5 {
 		if part := r.reads("src/app.go"); part != nil {
-			got = append(got, part.Path)
+			got[part.Path] += part.Text
 		}
 	}
-	if !slices.Equal(got, []string{"src/AGENTS.md"}) {
-		t.Fatalf("after a restart came %v", got)
+	if len(got) != 2 || got["AGENTS.md"] != guide || got["src/AGENTS.md"] != "src rules\n" {
+		t.Fatalf("after a restart came %d and %d bytes of %d guides", len(got["AGENTS.md"]), len(got["src/AGENTS.md"]), len(got))
 	}
 }

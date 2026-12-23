@@ -519,12 +519,21 @@ An agent that is only told of a guide rarely opens it, so the worker hands
 the guides out. An answer to `workspace_read`, `workspace_search` or
 `workspace_edit` carries at most one more part under `guide`, each part once
 for a draft: first what the root guide had to leave out, and then the guides
-on the way down to the file or folder that the call names. A part has the
-`note`, the `path`, `startLine`, `endLine`, `totalLines` and the `text`. It
-is as long as the answer has room for, up to the same 44 KiB, and is cut like
-the root guide. What the agent reads of a guide by itself is not sent again.
-The worker keeps this in memory: after its restart a folder's guide may come
-once more, and the rest of the root guide has to be read by its lines.
+on the way down to the file or folder that the call names. A call that names
+none is about the draft's own folder. A part has the `note`, the `path`,
+`startLine`, `endLine`, `totalLines` and the `text`. It is as long as the
+answer has room for, up to the same 44 KiB, and is cut like the root guide. A
+line that takes more than 32 KiB by itself is left out.
+
+What the agent reads of a guide by itself is not sent again, unless the draft
+has changed the file. A guide that changed with a refreshed base comes as a
+new one. The worker keeps all this in memory, so after its restart the guides
+come once more.
+
+The server names a part by its `path` and lines, without the `text`, in two
+cases: when an answer is over the agent's `maxToolResultBytes` or the
+connection's `maxResultBytes`, and when a long run drops an older read to fit
+its context.
 
 A base that only moved on needs no refresh, unless its workflow files
 changed. When the PR conflicts with it, or the change needs what landed

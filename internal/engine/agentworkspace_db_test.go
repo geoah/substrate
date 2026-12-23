@@ -120,6 +120,70 @@ func TestMCPWorkspaceApprovalBindsFullWorkerReview(t *testing.T) {
 	}
 }
 
+// Under a low cap on tool results the part of a guide that came along is named,
+// and the call keeps its own answer. Another server's guide is data like any.
+func TestAGuideGivesWayToTheResultCap(t *testing.T) {
+	ds, _, _ := provisionMCPAgent(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	const agent = mcpTestPackage + "/helper"
+	chunk, rules := strings.Repeat("package a\n", 50), strings.Repeat("A rule.\n", 500)
+	mountTestSandbox(t, ds, mcp.Tool{
+		Name: "workspace_read", Input: map[string]any{"type": "object"}, Hints: mcp.Hints{ReadOnly: true},
+		Run: func(context.Context, mcp.API, json.RawMessage) (any, error) {
+			return map[string]any{"chunk": chunk, "guide": map[string]any{"path": "AGENTS.md", "startLine": 7, "endLine": 506, "text": rules}}, nil
+		},
+	})
+	read := func(limit int) string {
+		t.Helper()
+		mustPatchInternal(t, ds, kindAgent, agent, map[string]any{"budgets": map[string]any{"maxToolResultBytes": limit}})
+		ag, err := ds.registry().ResolveAgent(agent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loop := &agentLoop{ds: ds, ag: ag, threadID: "chat"}
+		if err := loop.buildTools(ctx); err != nil {
+			t.Fatal(err)
+		}
+		out, ok := loop.dispatchMCPTool(ctx, &toolRun{}, loop.byName["mcp_demo_workspace_read"].mcp, nil)
+		if !ok || len(out) > limit {
+			t.Fatalf("a read under a cap of %d answers %d bytes: %.300s", limit, len(out), out)
+		}
+		return out
+	}
+	answer := func(out string) (chunk string, guide map[string]any) {
+		t.Helper()
+		var result struct{ Output string }
+		var body struct {
+			Chunk string
+			Guide map[string]any
+		}
+		if err := json.Unmarshal([]byte(out), &result); err != nil {
+			t.Fatal(err)
+		}
+		_, inner, _ := strings.Cut(result.Output, "\n")
+		if err := json.Unmarshal([]byte(strings.TrimSuffix(inner, "\n</mcp-tool-result>")), &body); err != nil {
+			t.Fatalf("the answer was cut: %v in %.300s", err, out)
+		}
+		return body.Chunk, body.Guide
+	}
+	if own, guide := answer(read(16 << 10)); own != chunk || guide["text"] != rules || guide["note"] != nil {
+		t.Errorf("an answer with room came as %d bytes with %.300v", len(own), guide)
+	}
+	own, guide := answer(read(2 << 10))
+	note, _ := guide["note"].(string)
+	if own != chunk || guide["path"] != "AGENTS.md" || guide["startLine"] != 7.0 || guide["endLine"] != 506.0 || guide["text"] != nil || !strings.Contains(note, "left out") {
+		t.Errorf("a capped answer came as %d bytes with %.300v", len(own), guide)
+	}
+
+	mustPatchInternal(t, ds, vocabulary.KindLLMMCPServer, "demo", map[string]any{"preset": nil})
+	if _, err := ds.RefreshMCPServer(ctx, substrate.ActorPerson, "demo"); err != nil {
+		t.Fatal(err)
+	}
+	if out := read(2 << 10); strings.Contains(out, "left out") || !strings.Contains(out, `"truncated":true`) {
+		t.Errorf("another server's guide was named: %.300s", out)
+	}
+}
+
 func TestRepositoryImageGrantsAndReview(t *testing.T) {
 	ds, fake, _ := provisionMCPAgent(t)
 	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)

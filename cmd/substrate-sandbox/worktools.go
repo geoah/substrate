@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -423,7 +424,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	case "workspace_read":
 		if s.config.Worktree != nil {
 			out, err := s.worktreeRead(ctx, w.slot(a.Scope), a)
-			return s.lookedAt(ctx, w, a, a.Path, out, err)
+			return s.lookedAt(ctx, w, a, cmp.Or(a.Path, path.Join(s.config.editableDirectory(), "file")), out, err)
 		}
 		if a.Path == "" {
 			if a.StartLine != 0 || a.EndLine != 0 {
@@ -462,10 +463,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	case "workspace_search":
 		if s.config.Worktree != nil {
 			// The path of a search may be a folder, whose own guide counts.
-			below := ""
-			if a.Path != "" {
-				below = a.Path + "/file"
-			}
+			below := path.Join(cmp.Or(a.Path, s.config.editableDirectory()), "file")
 			out, err := s.worktreeSearch(ctx, w.slot(a.Scope), a)
 			return s.lookedAt(ctx, w, a, below, out, err)
 		}
@@ -664,7 +662,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			if err := s.save(a.Scope, w); err != nil {
 				return nil, err
 			}
-			return s.edited(ctx, a.Scope, w, a.Path), nil
+			return s.edited(ctx, w, a), nil
 		}
 		if dir := s.config.editableDirectory(); dir != "" && !strings.HasPrefix(a.Path, dir+"/") {
 			return nil, errors.New("edit outside configured directory")

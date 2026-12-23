@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/geoah/substrate/internal/agentgithub"
 	"github.com/geoah/substrate/internal/llm"
 	"github.com/geoah/substrate/internal/mcp"
 )
@@ -119,7 +121,8 @@ func (e *mcpEvidence) capture(t *resolvedMCPTool, content string, limit int) str
 	return ""
 }
 
-// Compaction can drop the preview while the original read is still live.
+// Compaction can drop the preview while the original read is still live, and
+// the part of a repository's guide that came with a worker's answer.
 func (e *mcpEvidence) omitted(content string) string {
 	if e != nil && len(e.sources) > 0 && strings.Contains(content, `"reader"`) {
 		var preview struct{ Handle, Reader string }
@@ -129,7 +132,47 @@ func (e *mcpEvidence) omitted(content string) string {
 			}
 		}
 	}
-	return omittedReadResult
+	return cmp.Or(omittedGuide(content), omittedReadResult)
+}
+
+// omittedGuide stands for an answer that a part of a guide came with, and is ""
+// for any other. The part stays named inside the mark that says whose words
+// these are.
+func omittedGuide(content string) string {
+	const end = "\n</mcp-tool-result>"
+	var result struct{ Output string }
+	if !strings.Contains(content, `\"guide\":{`) || json.Unmarshal([]byte(content), &result) != nil {
+		return ""
+	}
+	mark, body, _ := strings.Cut(result.Output, "\n")
+	answer := nameGuide(strings.TrimSuffix(body, end))
+	if answer == nil {
+		return ""
+	}
+	return toolJSON(map[string]any{
+		"compacted": true, "note": omittedReadNote,
+		"output": mark + "\n" + toolJSON(map[string]any{"guide": answer["guide"]}) + end,
+	})
+}
+
+// nameGuide cuts the part of a repository's guide in a worker's answer
+// (cmd/substrate-sandbox/guides.go) to its path and lines, and is nil for an
+// answer without one. The worker hands each part out once and the agent is
+// still to follow it, so it has to know which lines it lacks.
+func nameGuide(answer string) map[string]json.RawMessage {
+	var out map[string]json.RawMessage
+	var guide struct {
+		Note      string `json:"note"`
+		Path      string `json:"path"`
+		StartLine int    `json:"startLine"`
+		EndLine   int    `json:"endLine"`
+	}
+	if json.Unmarshal([]byte(answer), &out) != nil || json.Unmarshal(out["guide"], &guide) != nil || !agentgithub.ValidPath(guide.Path) {
+		return nil
+	}
+	guide.Note = "These lines of the repository's guide were left out to save room. They still hold: read them before work that they cover."
+	out["guide"] = json.RawMessage(toolJSON(guide))
+	return out
 }
 
 type evidenceQuery struct {
