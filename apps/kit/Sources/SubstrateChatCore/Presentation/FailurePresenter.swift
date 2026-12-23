@@ -310,6 +310,10 @@ enum FailurePresenter {
                 tone: .warn, sentence: "It changed since you opened it, so nothing was saved. This is what it says now.", whole: true)
         case (.guidanceChange, 404):
             return Words(tone: .warn, sentence: "It was deleted since you opened it, so nothing was saved.", whole: true)
+        case (.liveVoiceChange, 409), (.liveVoiceChange, 404):
+            return Words(
+                tone: .warn, sentence: "The live voice settings changed on another device, so nothing was saved. This is what they say now.",
+                whole: true)
         default:
             return attempted(failure, c)
         }
@@ -398,6 +402,10 @@ enum FailurePresenter {
             return Words(tone: .warn, sentence: "Couldn't save that change to the chat.", note: because, button: button)
         case .guidance:
             return Words(tone: .warn, sentence: "Couldn't load your memories and instructions.", note: because, button: button)
+        case .liveVoice:
+            return Words(tone: .warn, sentence: "Couldn't load the live voice settings.", note: because, button: button)
+        case .liveVoiceChange:
+            return Words(tone: .warn, sentence: "Your live voice choice wasn't saved.", note: because, button: button)
         }
     }
 
@@ -423,6 +431,10 @@ enum FailurePresenter {
         case .refresh, .feed, .search, .flag: FailureButton(title: "Try Again", action: .refresh, busy: c.busy)
         case .card, .answer, .decide: c.card.map { FailureButton(title: "Try Again", action: .retryCard($0), busy: c.busy) }
         case .guidance: FailureButton(title: "Try Again", action: .readGuidance, busy: c.busy)
+        case .liveVoice: FailureButton(title: "Try Again", action: .readLiveVoice, busy: c.busy)
+        // Drawn under the pickers, which went back to what they held:
+        // choosing again does it again.
+        case .liveVoiceChange: nil
         // Never drawn: a poll that failed is asked again on its own.
         case .poll: nil
         // Drawn in the key sheet, whose Save sends the key again.

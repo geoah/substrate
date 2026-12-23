@@ -101,6 +101,10 @@ enum ChatAppAsk: Codable, Equatable, Sendable {
     /// Each carries the record as it stood before, which a refusal puts back.
     case writeGuidance(RecordReference, properties: [String: JSONValue], before: Record)
     case deleteGuidance(RecordReference, before: Record)
+    case readLiveVoice
+    /// A patch of the override the agent has, at the version shown, or the
+    /// override created for it where it has none.
+    case writeLiveVoice(agent: String, properties: [String: JSONValue], over: Record?)
 
     /// The person's marks of these threads.
     case readMarks([String])

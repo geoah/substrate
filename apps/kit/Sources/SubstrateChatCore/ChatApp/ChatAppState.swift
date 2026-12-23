@@ -557,6 +557,36 @@ public struct ChatAppState: Codable, Equatable, Sendable {
     var cards: [String: Card] = [:]
     var keyProblem: Failure?
     /// A provider's key was saved: its sheet closes.
+    /// Settings → Voice's live voice choice: what `GET /api/v1/voice` says
+    /// each agent runs on and may run on, and the owner's override records,
+    /// which the choice is written to.
+    struct LiveVoice: Codable, Equatable, Sendable {
+        var capabilities: LiveVoiceCapabilitiesResponse?
+        /// Every live `llm/agentoverride` record, as last read.
+        var overrides: [Record] = []
+        var read = false
+        var reading = false
+        /// Asked again while a read was out: read once more after it.
+        var again = false
+        var problem: Failure?
+        /// The properties a write is out for, shown at once over the
+        /// record it writes; one write at a time.
+        var pending: [String: JSONValue]?
+        /// What the last write that did not go through left to say.
+        var failed: Failure?
+
+        /// The override the engine reads for an agent: the first live one
+        /// by id that names it.
+        func override(of agent: String) -> Record? {
+            let path = "\(Kinds.agent)/\(agent)"
+            return overrides.filter { $0.deletedAt == nil && $0["agent"]?.referencePath == path }.min { $0.id < $1.id }
+        }
+
+        mutating func put(_ record: Record) {
+            overrides.removeAll { $0.id == record.id }
+            overrides.append(record)
+        }
+    }
     var keySaved = Signal<String>()
     /// A conversation's run settled: announced, where its chat is on screen.
     var answered = Signal<ChatAnswer>()
@@ -577,6 +607,7 @@ public struct ChatAppState: Codable, Equatable, Sendable {
     /// push alerted in a chat the loaded lists do not hold is reconciled too.
     var pushDelivered: Set<String> = []
     var guidance = Guidance()
+    var liveVoice = LiveVoice()
     /// Whether the next sign-out forgets the saved chats: Sign Out does,
     /// Sign In Again after a refused token does not.
     var forgetOnSignOut = true

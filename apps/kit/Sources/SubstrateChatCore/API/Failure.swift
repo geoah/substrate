@@ -57,6 +57,10 @@ struct Failure: Codable, Hashable, Sendable {
         case guidance
         /// Switching, rewording or deleting one of them.
         case guidanceChange
+        /// Reading what live voice runs on, and the owner's overrides.
+        case liveVoice
+        /// Saving the live voice model or voice.
+        case liveVoiceChange
     }
 
     /// Where a failure is drawn, by what it is about.
@@ -199,7 +203,7 @@ struct Failure: Codable, Hashable, Sendable {
         case .reply, .resume, .message: .turn
         case .send, .keep, .stop, .attach, .reload, .rows, .rename: .chat
         case .refresh, .feed, .search, .flag: .list
-        case .card, .answer, .decide, .addKey, .guidance, .guidanceChange: .inline
+        case .card, .answer, .decide, .addKey, .guidance, .guidanceChange, .liveVoice, .liveVoiceChange: .inline
         case .poll: .nowhere
         }
     }

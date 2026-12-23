@@ -109,6 +109,7 @@ extension ChatAppState {
         state.scenes = [:]
         state.cards = [:]
         state.guidance = Guidance()
+        state.liveVoice = LiveVoice()
         state.usage = []
         state.permission = nil
         state.route = nil
@@ -141,6 +142,7 @@ extension ChatAppState {
         state.scenes = [:]
         state.route = nil
         state.guidance = Guidance()
+        state.liveVoice = LiveVoice()
         state.usage = []
         state.seen = [:]
         return state
@@ -178,6 +180,7 @@ extension ChatAppState {
         state.rowsFailed = [:]
         state.cards = [:]
         state.guidance = Guidance()
+        state.liveVoice = LiveVoice()
         state.usage = []
         state.chats = []
         state.automated = []

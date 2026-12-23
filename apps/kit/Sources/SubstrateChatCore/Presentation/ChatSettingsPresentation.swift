@@ -14,6 +14,43 @@ public struct ChatSettingsPresentation: Codable, Equatable, Sendable {
     public var voiceLocale: String?
     public var micTap: MicAction = .dictate
     public var micHold: MicAction = .talk
+    /// The default assistant's live voice; nil where the server has no
+    /// live voice, or it is not one of the agents a session may talk to.
+    public var liveVoice: LiveVoiceSection?
+}
+
+/// Settings → Live Voice: the model and the voice the default assistant
+/// speaks with in a live session, saved for the whole repository.
+public struct LiveVoiceSection: Codable, Equatable, Sendable {
+    public var title: String
+    /// "Assistant", and the agent's name.
+    public var agent: LabeledValue
+    public var modelLabel: String
+    /// `<provider>/<model>`, always one of `models`' options.
+    public var modelChoice: String
+    /// The ready providers' models, a group each.
+    public var models: [LiveVoiceModelGroup]
+    public var voiceLabel: String
+    /// Empty for the provider's default; always one of `voices`.
+    public var voiceChoice: String
+    public var voices: [SettingsOption]
+    /// The pickers take a choice: read, and no write out.
+    public var enabled: Bool
+    /// Why they take none now: "Loading…", "Saving…".
+    public var status: String?
+    /// The read that failed, with Try Again.
+    public var problem: FailurePresentation?
+    /// The write that did not go through.
+    public var saveProblem: String?
+    public var footer: String
+}
+
+/// One provider's live models, each labelled with the provider.
+public struct LiveVoiceModelGroup: Codable, Equatable, Sendable, Identifiable {
+    /// The provider row's id.
+    public var id: String
+    public var title: String
+    public var options: [SettingsOption]
 }
 
 public struct AssistantsSection: Codable, Equatable, Sendable {

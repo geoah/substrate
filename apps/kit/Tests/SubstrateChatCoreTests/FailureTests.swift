@@ -268,6 +268,8 @@ struct FailureSentences {
         .flag: ("Couldn't save that change to the chat.", "Try Again", .refresh),
         .guidance: ("Couldn't load your memories and instructions.", "Try Again", .readGuidance),
         .guidanceChange: ("Your change wasn't saved.", nil, nil),
+        .liveVoice: ("Couldn't load the live voice settings.", "Try Again", .readLiveVoice),
+        .liveVoiceChange: ("Your live voice choice wasn't saved.", nil, nil),
     ]
 
     @Test func everyAttemptHasItsSentenceAndItsButton() {
@@ -460,7 +462,7 @@ struct FailurePlaces {
             .send: .chat, .message: .turn, .keep: .chat, .resume: .turn, .reply: .turn, .stop: .chat, .attach: .chat, .reload: .chat, .rows: .chat,
             .poll: .nowhere,
             .rename: .chat, .card: .inline, .answer: .inline, .decide: .inline, .addKey: .inline, .refresh: .list, .feed: .list,
-            .search: .list, .flag: .list, .guidance: .inline, .guidanceChange: .inline,
+            .search: .list, .flag: .list, .guidance: .inline, .guidanceChange: .inline, .liveVoice: .inline, .liveVoiceChange: .inline,
         ]
         #expect(Set(places.keys) == Set(Failure.Attempt.allCases))
         for attempt in Failure.Attempt.allCases { #expect(Failure(attempt, .offline).place == places[attempt], "\(attempt)") }

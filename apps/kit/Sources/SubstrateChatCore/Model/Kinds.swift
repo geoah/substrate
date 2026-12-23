@@ -30,6 +30,10 @@ enum Kinds {
     /// them, and a standing instruction to one agent (decision 0241).
     static let memory = "\(llm)/memory"
     static let instruction = "\(llm)/instruction"
+    /// The owner's repository-wide settings for one agent: its chat model,
+    /// its live voice, its budgets. One per agent, the engine reading the
+    /// first by id where an import left several.
+    static let agentOverride = "\(llm)/agentoverride"
     /// The interaction kind before record 0077 moved it out of core: a
     /// stamp written then still spells it, and must still find its card.
     static let interactionBeforeMove = "\(core)/interaction"

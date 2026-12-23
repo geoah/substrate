@@ -137,4 +137,6 @@ public enum FailureAction: Codable, Hashable, Sendable {
     case retryCard(CardReference)
     /// The memories and the instructions read again.
     case readGuidance
+    /// What live voice runs on, read again.
+    case readLiveVoice
 }

@@ -62,28 +62,6 @@ public struct LiveVoiceBinaryFrame: Equatable, Sendable {
     }
 }
 
-public struct LiveVoiceAgentCapability: Codable, Equatable, Sendable, Identifiable {
-    public var id: String { agent }
-    public let agent: String
-    public let name: String
-    public let provider: String
-    public let wire: String?
-    public let model: String
-    public let voice: String
-    public let mode: String
-    public let source: String
-    public let ready: Bool
-    public let problem: String?
-    public let idleTimeoutSeconds: Int
-    public let maxSessionSeconds: Int
-    public let proactive: Bool
-    public let storeAudio: Bool
-}
-
-public struct LiveVoiceCapabilitiesResponse: Codable, Equatable, Sendable {
-    public let agents: [LiveVoiceAgentCapability]
-}
-
 public struct LiveVoiceTicket: Codable, Equatable, Sendable {
     public let ticket: String
     public let expiresAt: String
