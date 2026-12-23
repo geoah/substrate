@@ -1893,9 +1893,9 @@ one. For prose-only replay it uses the first request plus the reply.
 The newest `keepRecentTokens` of history stay verbatim. The cut falls before a
 user turn, so that an answer stays with its question. It may fall before one
 of the agent's own later turns in work that
-[went on by itself](#work-longer-than-one-run), after a run that left read
-results out, which is too long to keep whole, and where no other cut is
-possible, as in one request whose runs only follow approvals. A summary
+[went on by itself](#work-longer-than-one-run), and where a cut at a user turn
+would keep more than it summarizes, as in one long request whose runs only
+follow approvals. A summary
 repeats the last message of the person that it covers word for word, and those
 before it too, newest first while each fits. They take 16,000 characters at
 most, and never more than a quarter of what the window leaves. A run with an

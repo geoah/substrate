@@ -168,9 +168,10 @@ func TestCompactionCutsAtAUserRowAndKeepsTheTail(t *testing.T) {
 }
 
 // One request whose runs only follow approvals has no later user row to cut
-// at, and would grow until the provider refuses it.
+// at, and would grow until the provider refuses it. What was said before it
+// may be too little to matter.
 func TestCompactionCutsInsideARequestThatApprovalsCarriedOn(t *testing.T) {
-	approval := vocabulary.RecordPath(vocabulary.KindLLMApproval, "check")
+	approval, never := vocabulary.RecordPath(vocabulary.KindLLMApproval, "check"), vocabulary.RecordPath(vocabulary.KindLLMApproval, "never")
 	rows := []threadRow{
 		userRow("u0", "Fix the recap"),
 		callsRow("c0", "call_a"), toolRow("t0", "call_a", body),
@@ -182,23 +183,31 @@ func TestCompactionCutsInsideARequestThatApprovalsCarriedOn(t *testing.T) {
 	for name, tc := range map[string]struct {
 		rows    []threadRow
 		keep    int
-		inside  bool
+		goesOn  bool
 		through string
 	}{
 		"the newest turn alone":               {rows, 1, false, "t2"},
+		"a greeting before":                   {slices.Concat([]threadRow{userRow("h0", "hi"), assistantRow("h1", "hello")}, rows), 1, false, "t2"},
 		"a budget that ends before the run":   {rows, 3 * bodyTokens, false, "r0"},
 		"an approval that still waits":        {rows[:6], 1, false, "t0"},
 		"a message since":                     {since, 2 * bodyTokens, true, "a1"},
 		"a message since, with a long answer": {append(slices.Clone(since), callsRow("c3", "call_d"), toolRow("t3", "call_d", body), assistantRow("a2", body)), 3 * bodyTokens, true, "a1"},
 	} {
 		view, origin, _ := replayView(tc.rows, true, nil)
-		p, ok := planCompaction(tc.rows, view, origin, tc.keep, tc.inside)
+		p, ok := planCompaction(tc.rows, view, origin, tc.keep, tc.goesOn)
 		if !ok || p.fromIdx != 0 || tc.rows[p.throughIdx].id != tc.through {
 			t.Fatalf("%s: plan %+v, %v, want one through %s", name, p, ok, tc.through)
 		}
-		if got := requestCovered(tc.rows, p, requestCap); got != requestHeading+"[User]: Fix the recap" {
+		if got := requestCovered(tc.rows, p, requestCap); !strings.HasPrefix(got, requestHeading+"[User]: ") || !strings.HasSuffix(got, "[User]: Fix the recap") {
 			t.Fatalf("%s: the request kept = %q", name, got)
 		}
+	}
+
+	// An approval that is never decided keeps what came before it as it was,
+	// and the range starts at the agent's next turn.
+	blocked := slices.Concat(rows[:1], []threadRow{callsRow("c9", "call_z"), toolRow("t9", "call_z", "waiting", never), assistantRow("a9", body)}, rows[1:])
+	if p, ok := plan(t, blocked, 1); !ok || blocked[p.fromIdx].id != "a9" || blocked[p.throughIdx].id != "t2" {
+		t.Fatalf("behind an approval that waits: %+v, %v", p, ok)
 	}
 }
 
@@ -217,9 +226,10 @@ func TestCompactionCutsInsideWorkThatWentOnByItself(t *testing.T) {
 		callsRow("c3", "call_c", "call_d"), toolRow("t3", "call_c", body), toolRow("t4", "call_d", body),
 		callsRow("c4", "call_e"), toolRow("t5", "call_e", body),
 	}
-	// One run alone is cut at the person's message, never inside, unless its
-	// work is about to go on.
+	// Where the cut at the person's message summarizes as much as it keeps, no
+	// run is cut inside, unless its work is about to go on.
 	alone := slices.Concat(work, more)
+	alone[1] = assistantRow("a0", strings.Repeat(body, 8))
 	p, ok := plan(t, alone, 1)
 	if !ok || p.throughIdx != 1 {
 		t.Fatalf("a run nobody split was cut: %+v, %v", p, ok)
