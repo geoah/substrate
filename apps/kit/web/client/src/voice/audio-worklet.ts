@@ -69,19 +69,27 @@ export async function openVoiceAudio(callbacks: {
     source?.connect(node)
     node.connect(ctx.destination)
     let opening: Promise<void> | undefined
+    let wanted = callbacks.muted ?? false
     let stopped = false
     const mute = (muted: boolean) =>
       node.port.postMessage({ type: "mute", muted })
     const unmuteFirst = async () => {
       const opened = await openMicrophone()
-      if (stopped) {
+      const release = () => {
         for (const t of opened.getTracks()) t.stop()
-        return
+      }
+      if (stopped) return release()
+      try {
+        const input = ctx.createMediaStreamSource(opened)
+        input.connect(node)
+        source = input
+      } catch (error) {
+        release()
+        throw error
       }
       stream = opened
-      source = ctx.createMediaStreamSource(opened)
-      source.connect(node)
-      mute(false)
+      // It may have been muted again while the browser asked.
+      mute(wanted)
     }
     return {
       enqueuePCM16(pcm, epoch) {
@@ -99,6 +107,7 @@ export async function openVoiceAudio(callbacks: {
         node.port.postMessage({ type: "flush", epoch: nextEpoch })
       },
       setMuted(muted) {
+        wanted = muted
         if (muted || stream) return mute(muted)
         opening ??= unmuteFirst().finally(() => {
           opening = undefined

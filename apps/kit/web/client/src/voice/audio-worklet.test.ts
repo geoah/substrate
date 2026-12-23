@@ -96,12 +96,22 @@ it("opens the microphone only when a muted session is first unmuted", async () =
   await audio.stop()
   expect(track.stop).toHaveBeenCalledOnce()
 
+  // Muted again at the permission prompt, it opens muted.
+  const again = await openVoiceAudio({ ...quiet, muted: true })
+  const asked = again.setMuted(false)
+  void again.setMuted(true)
+  await asked
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "mute", muted: true })
+  await again.stop()
+  track.stop.mockClear()
+  connect.mockClear()
+
   // A session ended at the permission prompt leaves no microphone open.
   const ended = await openVoiceAudio({ ...quiet, muted: true })
   const opening = ended.setMuted(false)
   await ended.stop()
   await opening
-  expect(track.stop).toHaveBeenCalledTimes(2)
-  expect(connect).toHaveBeenCalledOnce()
+  expect(track.stop).toHaveBeenCalledOnce()
+  expect(connect).not.toHaveBeenCalled()
   vi.unstubAllGlobals()
 })

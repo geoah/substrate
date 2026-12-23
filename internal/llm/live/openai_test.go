@@ -249,6 +249,15 @@ func TestOpenAILiveDelegationRunsTheDelegateToolAndSpeaksItsResult(t *testing.T)
 		t.Errorf("commentary = %v", said)
 	}
 
+	// Typed words are part of the task as spoken ones are.
+	if err := s.SendText(context.Background(), "Add milk", true); err != nil {
+		t.Fatal(err)
+	}
+	f.send(map[string]any{"type": "session.delegation.created", "delegation": map[string]any{"id": "del_typed", "target": "client"}})
+	if call := nextEvent(t, s, EventToolCall).Calls[0]; call.Args["task"] != "Add milk" {
+		t.Errorf("typed task = %v", call.Args["task"])
+	}
+
 	// A failed handoff is said as a failure.
 	f.send(map[string]any{"type": "session.delegation.created", "delegation": map[string]any{"id": "del_2", "target": "client"}})
 	call = nextEvent(t, s, EventToolCall).Calls[0]
@@ -296,6 +305,12 @@ func TestOpenAILiveSendsTypedTurnsAndUpdatesAsContext(t *testing.T) {
 	typed := f.next(t, "session.thinking.append")
 	if typed["delegation_id"] != nil || typed["content"] != `The owner typed: "buy milk". Reply aloud now.` {
 		t.Errorf("typed = %v", typed)
+	}
+	if err := s.SendText(context.Background(), strings.Repeat("word ", 1000), true); err != nil {
+		t.Fatal(err)
+	}
+	if long, _ := f.next(t, "session.thinking.append")["content"].(string); !strings.HasSuffix(long, "Reply aloud now.") {
+		t.Errorf("a long text lost the request to answer it: …%q", long[max(0, len(long)-40):])
 	}
 	if err := s.(SystemEventSender).SendSystemEvent(context.Background(), "[System update: your build finished.]", false); err != nil {
 		t.Fatal(err)

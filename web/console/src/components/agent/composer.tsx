@@ -424,10 +424,15 @@ export interface ComposerVoice {
   model?: VoiceModelOption
   onPickModel: (id: string) => void
   onStart: () => void
+  /** Why Voice cannot be chosen now, where the reason is this message. */
+  unavailable?: string
   /** The call in progress, from the moment it connects. */
   call?: {
     phase: VoicePhase
     muted: boolean
+    /** The text in the box started the call and goes with it, so it cannot
+     * change until the call takes it. */
+    opening?: boolean
     /** Samples how loud the call is now, 0 to 1. */
     readLevel?: () => number
     onStop: () => void
@@ -489,15 +494,22 @@ const PHASE_WORDS: Partial<Record<VoicePhase, string>> = {
 function ChatMode({
   voice,
   disabled,
+  unavailable,
   onSelect,
 }: {
   voice: boolean
+  unavailable?: string
   /** Voice cannot be chosen now; Chat always can. */
   disabled: boolean
   onSelect: (voice: boolean) => void
 }) {
   return (
-    <div role="group" aria-label="Conversation mode" className={PILL}>
+    <div
+      role="group"
+      aria-label="Conversation mode"
+      title={unavailable}
+      className={PILL}
+    >
       {[false, true].map((mode) => {
         const selected = mode === voice
         return (
@@ -792,7 +804,9 @@ export function Composer({
           }
           aria-label={`Message ${name}`}
           disabled={disabled}
+          readOnly={call?.opening}
           className={cn(
+            call?.opening && "text-muted-foreground",
             "resize-none bg-transparent text-base leading-relaxed outline-none placeholder:text-faint disabled:cursor-not-allowed md:text-[14.5px]",
             variant === "landing" ? "min-h-[44px]" : "min-h-[22px]"
           )}
@@ -1042,7 +1056,13 @@ export function Composer({
               voice && (
                 <ChatMode
                   voice={voice.selected}
-                  disabled={!agentId || Boolean(blockedReason) || running}
+                  unavailable={voice.unavailable}
+                  disabled={
+                    !agentId ||
+                    Boolean(blockedReason) ||
+                    running ||
+                    Boolean(voice.unavailable)
+                  }
                   onSelect={(next) => {
                     voice.onSelect(next)
                     if (!next) ref.current?.focus()

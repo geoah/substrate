@@ -2957,7 +2957,10 @@ browser asks for the microphone at the first **Unmute**. Started in a new chat,
 a call opens a new thread. Started in an open chat, it goes on there. During the
 call **Mute** and what the call is doing stand where the Chat and Voice switch
 was, **Stop** ends the call, and a typed message is sent into it and answered
-aloud, muted or not. Whether the agent
+aloud, muted or not. A call in which nothing is said or typed ends after the
+agent's `idleTimeoutSeconds`, but not while the agent works. A message that goes
+with a record, a question or an earlier chat is sent in **Chat**, since a call
+takes none of these. Whether the agent
 speaks background updates is under **Advanced**. Returning to Chat keeps the
 thread.
 The account allowlist remains available through the API. It limits the

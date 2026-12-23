@@ -867,7 +867,7 @@ export function Conversation({
             replyingTo: replying?.id,
             begin: (id, prompt) => {
               setReplying({ id, prompt })
-              // The answer is typed, so the box must be able to send it.
+              // A call cannot take an answer to a question.
               setVoiceChosen(false)
               setComposerFocus((n) => n + 1)
             },
@@ -1081,7 +1081,15 @@ export function Conversation({
     INITIAL_VOICE_SNAPSHOT
   )
   const voiceActive = voiceSnap.phase !== "idle" && voiceSnap.phase !== "error"
-  const inVoice = voiceActive || (voiceChosen && voiceAvailable)
+  // A call takes none of what the page says goes with the next message, so
+  // that message is a typed one.
+  const voiceUnavailable =
+    context?.length || (!current && handoffFrom) || (replying && repliesInWords)
+      ? "Voice cannot take what goes with this message. Send it in Chat, or remove it first."
+      : undefined
+  const inVoice =
+    voiceActive || (voiceChosen && voiceAvailable && !voiceUnavailable)
+  const [voiceOpening, setVoiceOpening] = useState(false)
   const voiceClientRef = useRef<VoiceClient | null>(null)
   const voiceThreadRef = useRef("")
   const onThreadRef = useRef(onThread)
@@ -1413,6 +1421,7 @@ export function Conversation({
     await voiceClientRef.current?.stop()
     if (!session.active()) return
     voiceThreadRef.current = current
+    setVoiceOpening(Boolean(opening))
     let unsaid = opening
     const vc = new VoiceClient({
       muted: Boolean(opening),
@@ -2591,10 +2600,12 @@ export function Conversation({
               model: voiceChoice,
               onPickModel: setVoicePick,
               onStart: () => void startVoice(),
+              unavailable: voiceUnavailable,
               call: voiceActive
                 ? {
                     phase: voiceSnap.phase,
                     muted: voiceSnap.muted,
+                    opening: voiceOpening && voiceSnap.phase === "connecting",
                     readLevel: () =>
                       voiceClientRef.current?.getSnapshot().audioLevel ?? 0,
                     onStop: () => void stopVoice(),
@@ -2739,8 +2750,6 @@ export function Conversation({
                             type="button"
                             onClick={() => {
                               onDraft(prompt)
-                              // A prompt is a typed message.
-                              setVoiceChosen(false)
                               setComposerFocus((n) => n + 1)
                             }}
                             className="cursor-pointer rounded-xl border border-border bg-panel/60 px-3.5 py-2 text-left text-[13px] text-foreground/85 transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"

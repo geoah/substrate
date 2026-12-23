@@ -123,6 +123,14 @@ describe("VoiceClient", () => {
     client.setMuted(false)
     answer(true)
     await vi.waitFor(() => expect(client.getSnapshot().muted).toBe(false))
+    expect(client.getSnapshot().notice).toBeUndefined()
+
+    // Muted again while the browser still asks: the answer opens nothing.
+    client.setMuted(false)
+    client.setMuted(true)
+    answer(true)
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(client.getSnapshot().muted).toBe(true)
     await client.stop()
   })
 

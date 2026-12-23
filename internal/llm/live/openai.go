@@ -50,7 +50,7 @@ const (
 	// nothing while the clock stands: a muted caller who types would wait
 	// for good. Past openAILiveSilenceAfter without audio, silence is sent
 	// at the pace of speech. The wait is longer than a late packet, so
-	// silence never lands inside a word.
+	// silence rarely lands inside a word.
 	openAILiveSilenceAfter = 300 * time.Millisecond
 	openAILiveSilenceEvery = 100 * time.Millisecond
 )
@@ -297,7 +297,12 @@ func (s *openAILiveSession) SendText(ctx context.Context, text string, turnCompl
 	if text == "" {
 		return nil
 	}
-	content := fmt.Sprintf("The owner typed: %q.", text)
+	// A delegation names no task, so what was typed is part of the next one.
+	s.mu.Lock()
+	s.heard.WriteString("\n" + text + "\n")
+	s.mu.Unlock()
+	// Leave room for the words around it, which a long text would push out.
+	content := fmt.Sprintf("The owner typed: %q.", clipRunes(text, openAILiveMaxContextRunes-200))
 	if turnComplete {
 		content += " Reply aloud now."
 	}

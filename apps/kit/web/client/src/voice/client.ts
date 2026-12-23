@@ -119,6 +119,9 @@ export interface VoiceClientOptions {
   audioFactory?: typeof openVoiceAudio
 }
 
+const NO_MICROPHONE =
+  "The microphone could not be opened. Allow it in your browser, or keep typing."
+
 /** Owns one live connection. Audio telemetry can be sampled independently of
  * turn changes so microphone activity never drives transcript rendering. */
 export class VoiceClient {
@@ -131,6 +134,7 @@ export class VoiceClient {
   private playing = false
   private lastPlaybackPosSentAt = 0
   private closed = false
+  private wantsMuted = false
   private generation = 0
   private snapshot = INITIAL_VOICE_SNAPSHOT
 
@@ -310,25 +314,28 @@ export class VoiceClient {
 
   setMuted(muted: boolean): void {
     this.speechFrames = 0
+    this.wantsMuted = muted
     const audio = this.audio
     const opening = audio?.setMuted(muted)
     if (!opening) {
       this.update({ muted })
       return
     }
-    // The first unmute asks for the microphone, and stays muted until it is
-    // given.
+    // The first unmute asks for the microphone, and the session stays muted
+    // until it is given.
+    this.update({ muted: true })
     opening.then(
       () => {
-        if (this.audio === audio) this.update({ muted })
+        if (this.audio !== audio) return
+        const { notice } = this.snapshot
+        this.update({
+          muted: this.wantsMuted,
+          notice: notice === NO_MICROPHONE ? undefined : notice,
+        })
       },
       () => {
-        if (this.audio !== audio) return
-        this.update({
-          muted: true,
-          notice:
-            "The microphone could not be opened. Allow it in your browser, or keep typing.",
-        })
+        if (this.audio === audio)
+          this.update({ muted: true, notice: NO_MICROPHONE })
       }
     )
   }

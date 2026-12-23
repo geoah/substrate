@@ -207,6 +207,7 @@ function Harness({
   threadRecord,
   agent,
   keylessProvider,
+  context,
 }: {
   initialThread?: string
   initialDraft?: string
@@ -215,6 +216,7 @@ function Harness({
   threadRecord?: SubstrateRecord
   agent?: SubstrateRecord
   keylessProvider?: string
+  context?: string[]
 }) {
   const [draft, setDraft] = useState(initialDraft)
   const [thread, setThread] = useState(initialThread)
@@ -231,6 +233,7 @@ function Harness({
       onAutoSent={onAutoSent}
       threadRecord={threadRecord}
       keylessProvider={keylessProvider}
+      context={context}
     />
   )
 }
@@ -700,15 +703,33 @@ describe("Conversation", () => {
     // Until the call can take it the message stays where it was typed.
     await screen.findByText("Connecting…")
     expect(voiceTexts).toEqual([])
-    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe(
-      "What is due today?"
-    )
+    // The box is drawn anew as the chat opens.
+    const box = () => screen.getByRole<HTMLTextAreaElement>("textbox")
+    expect(box().value).toBe("What is due today?")
+    expect(box().readOnly).toBe(true)
     await act(async () => connect())
     expect(voiceTexts).toEqual(["What is due today?"])
-    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("")
+    expect(box().value).toBe("")
+    expect(box().readOnly).toBe(false)
     screen.getByRole("button", { name: "Unmute" })
     // Nothing went to the typed chat.
     expect(calls).toHaveLength(0)
+  })
+
+  it("sends a message about a record in Chat, which a call cannot take", async () => {
+    const agent = stubVoice()
+    mount("", {
+      agent,
+      initialDraft: "Summarize this",
+      context: ["samples.substrate.reamde.dev/tasks/task/t1"],
+    })
+    await screen.findByTitle(/Voice cannot take what goes with this/)
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Voice" }).disabled
+    ).toBe(true)
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    expect(calls).toHaveLength(1)
+    expect(voiceStarts).toHaveLength(0)
   })
 
   it("keeps a typed message whose call could not start", async () => {
