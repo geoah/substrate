@@ -585,6 +585,8 @@ func (ds *dataset) sentMessage(ctx context.Context, actor substrate.Actor, ag *v
 		}
 		return "", err
 	}
+	// The model and the reasoning effort are not compared: both change between
+	// a thread's turns, so the thread cannot say what the first send asked for.
 	switch {
 	case in.Thread != "" && in.Thread != thread:
 		return taken("is a message of another thread")
@@ -608,9 +610,6 @@ func (ds *dataset) sentMessage(ctx context.Context, actor substrate.Actor, ag *v
 		return taken("was sent with another effort")
 	}
 	if in.Thread == "" {
-		if in.Model != propString(trow, "modelRecord") {
-			return taken("was sent with another model")
-		}
 		asked := threadEnvironment(trow)
 		if trow.Props[propSandboxByAgent] == true {
 			asked = ""
@@ -624,9 +623,6 @@ func (ds *dataset) sentMessage(ctx context.Context, actor substrate.Actor, ag *v
 		if in.HandoffFrom != propRefID(trow.Props["handedOffFrom"]) {
 			return taken("was sent with another handoff")
 		}
-		if in.ReasoningEffort != propString(trow, "reasoningEffort") {
-			return taken("was sent with another reasoning effort")
-		}
 	} else {
 		if in.Environment != "" && in.Environment != threadEnvironment(trow) {
 			return taken("was sent with another environment")
@@ -636,9 +632,6 @@ func (ds *dataset) sentMessage(ctx context.Context, actor substrate.Actor, ag *v
 		}
 		if in.HandoffFrom != "" {
 			return taken("was sent with another handoff")
-		}
-		if in.ReasoningEffort != "" && in.ReasoningEffort != propString(trow, "reasoningEffort") {
-			return taken("was sent with another reasoning effort")
 		}
 	}
 	return thread, nil

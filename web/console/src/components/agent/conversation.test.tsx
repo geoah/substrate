@@ -3782,6 +3782,155 @@ describe("session configuration (revision 12)", () => {
     expect(onHandoffDone).toHaveBeenCalledOnce()
   })
 
+  /** An open chat on `m-old`, of a provider with no key where `keyless`,
+   * beside Claude Sonnet, which can run. */
+  function openChat(keyless = false) {
+    stubSessionApis()
+    const inner = globalThis.fetch
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const res = await inner(input)
+      if (!decodeURIComponent(String(input)).includes("/llm/model")) return res
+      const body = (await res.json()) as { records: SubstrateRecord[] }
+      const [sonnet] = body.records
+      body.records.push({
+        ...sonnet,
+        id: "m-old",
+        properties: {
+          provider: {
+            ref: `substrate.reamde.dev/llm/provider/${keyless ? "openai" : "anthropic"}`,
+          },
+          model: "old",
+          label: "Old Model",
+        },
+      })
+      return Response.json(body)
+    })
+    const threadRecord: SubstrateRecord = {
+      id: "t-open",
+      kind: "substrate.reamde.dev/llm/thread",
+      version: 1,
+      createdAt: "2026-12-01T00:00:00Z",
+      updatedAt: "2026-12-01T00:00:00Z",
+      labels: {},
+      properties: { status: "ok", modelRecord: "m-old" },
+    }
+    function OpenChat() {
+      const [draft, setDraft] = useState("")
+      return (
+        <Conversation
+          agentId="helper"
+          thread="t-open"
+          threadRecord={threadRecord}
+          title="Open chat"
+          onThread={() => {}}
+          draft={draft}
+          onDraft={setDraft}
+          keylessProvider={keyless ? "openai" : undefined}
+        />
+      )
+    }
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <OpenChat />
+      </QueryClientProvider>
+    )
+  }
+
+  async function chooseModel(name: RegExp) {
+    await screen.findByText(/Old Model|Claude Sonnet/)
+    fireEvent.click(
+      screen.getByRole("button", { name: /Model for this session/i })
+    )
+    fireEvent.click(await screen.findByRole("menuitemradio", { name }))
+  }
+
+  const sendButton = () =>
+    screen.getByRole<HTMLButtonElement>("button", { name: "Send" })
+
+  it("sends another model chosen in an open chat with the next message only", async () => {
+    agentsRevision = 22
+    openChat()
+    await screen.findByText("Old Model")
+    fireEvent.click(
+      screen.getByRole("button", { name: /Model for this session/i })
+    )
+    const current = await screen.findByRole("menuitemradio", {
+      name: /Old Model/,
+    })
+    expect(current.getAttribute("aria-checked")).toBe("true")
+    expect(
+      screen.queryByRole("menuitemradio", { name: /Agent default/ })
+    ).toBeNull()
+    fireEvent.click(
+      screen.getByRole("menuitemradio", { name: /Claude Sonnet/ })
+    )
+
+    type("Go on")
+    fireEvent.click(sendButton())
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toMatchObject({ thread: "t-open", model: "m-sonnet" })
+    act(() => {
+      calls[0].onEvent({ kind: "thread", thread: "t-open" })
+      calls[0].onEvent({ kind: "done" })
+      calls[0].onDone?.()
+    })
+    // The message is taken: the thread's own value shows again.
+    await screen.findByText("Old Model")
+    type("And again")
+    await waitFor(() => expect(sendButton().disabled).toBe(false))
+    fireEvent.click(sendButton())
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(calls[1].model).toBeUndefined()
+  })
+
+  it("names no model when the chat's own is chosen again", async () => {
+    agentsRevision = 22
+    openChat()
+    await chooseModel(/Claude Sonnet/)
+    await chooseModel(/Old Model/)
+    type("Go on")
+    fireEvent.click(sendButton())
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0].model).toBeUndefined()
+  })
+
+  it("opens a chat whose model cannot run to another one, and gives back a refused message", async () => {
+    agentsRevision = 22
+    openChat(true)
+    type("Go on")
+    await screen.findByText("Old Model")
+    expect(sendButton().disabled).toBe(true)
+    await chooseModel(/Claude Sonnet/)
+    expect(sendButton().disabled).toBe(false)
+
+    fireEvent.click(sendButton())
+    await waitFor(() => expect(calls).toHaveLength(1))
+    act(() => {
+      calls[0].onError?.(
+        new ApiError("validation", "that model is not permitted", 400)
+      )
+    })
+    expect(await screen.findByText(/that model is not permitted/)).toBeTruthy()
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("Go on")
+    // The choice stays for the next try.
+    fireEvent.click(sendButton())
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(calls[1].model).toBe("m-sonnet")
+  })
+
+  it("keeps an open chat's model as plain text on a server that takes no other", async () => {
+    agentsRevision = 21
+    openChat()
+    await screen.findByText("Old Model")
+    expect(
+      screen.queryByRole("button", { name: /Model for this session/i })
+    ).toBeNull()
+  })
+
   it("says once what an open chat keeps, and goes on with another agent from its name", async () => {
     agentsRevision = 12
     stubSessionApis()

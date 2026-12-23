@@ -1059,9 +1059,13 @@ opens the agent's panel as a sheet.
   **Thought for 12 s**, whose text shows when opened; while the turn is still
   thinking the line reads **Thinking for 3 s** and counts.
 - **The message box says who answers and how**: the agent, the model and,
-  under **Advanced**, the rest. A new chat offers them as menus. An open chat
-  keeps its model and environment, shown in the same places, and pressing the
-  agent's name goes on with another agent in a new chat. Typing and Voice share
+  under **Advanced**, the rest. A new chat offers them as menus. An open chat offers
+  its model and reasoning effort as menus too, the one it runs on marked, and a
+  choice goes out with the next message
+  ([session options](agents.md#session-options); on a server from before
+  `agents` revision 22 the model is only shown). It keeps its environment,
+  shown in the same place, and pressing the agent's name goes on with another
+  agent in a new chat. Typing and Voice share
   one layout, and a setting that does not apply now stays in its place, dimmed.
   The header holds the
   chat's name alone.

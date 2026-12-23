@@ -12,7 +12,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/geoah/substrate/internal/llm"
 	"github.com/geoah/substrate/internal/operatordefaults"
@@ -547,35 +549,129 @@ func TestAThreadSwitchesModelAndEffortBetweenTurns(t *testing.T) {
 		return ds.ChatAgent(ctx, substrate.ActorPerson, id, in, nil)
 	}
 
-	fake.script("m1", fakeTurn{content: "one"})
-	res, err := chat(substrate.ChatInput{Message: "hi"})
+	opening := substrate.ChatInput{Message: "hi", MessageID: "opening", Model: "first:m1", ReasoningEffort: "low"}
+	fake.script("m1", fakeTurn{content: "one"}, fakeTurn{content: "one again"})
+	res, err := chat(opening)
 	if err != nil {
 		t.Fatalf("turn 1: %v", err)
 	}
-	fake.script("m2", fakeTurn{content: "two"})
+	second := substrate.ChatInput{Thread: res.Thread, Message: "stay", MessageID: "second-send", ReasoningEffort: "minimal"}
+	if _, err := chat(second); err != nil {
+		t.Fatalf("turn 2: %v", err)
+	}
+	fake.script("m2", fakeTurn{content: "three"})
 	if _, err := chat(substrate.ChatInput{Thread: res.Thread, Message: "switch", Model: "second:m2", ReasoningEffort: "high"}); err != nil {
-		t.Fatalf("turn 2 on another model: %v", err)
+		t.Fatalf("turn 3 on another model: %v", err)
 	}
-	if len(fake.requestsOf("m1")) != 1 || len(fake.requestsOf("m2")) != 1 {
-		t.Fatalf("m1 sent %d times and m2 %d, want 1 and 1", len(fake.requestsOf("m1")), len(fake.requestsOf("m2")))
+	if len(fake.requestsOf("m1")) != 2 || len(fake.requestsOf("m2")) != 1 {
+		t.Fatalf("m1 sent %d times and m2 %d, want 2 and 1", len(fake.requestsOf("m1")), len(fake.requestsOf("m2")))
 	}
-	thread, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: res.Thread})
-	if err != nil || thread == nil {
-		t.Fatalf("the thread: %v, %v", thread, err)
-	}
-	if got := propString(thread, "modelRecord"); got != "second:m2" {
-		t.Fatalf("the thread keeps model %q, want second:m2", got)
-	}
-	if got := propString(thread, "reasoningEffort"); got != "high" {
-		t.Fatalf("the thread keeps effort %q, want high", got)
+	wantThreadRunsOn(t, ds, res.Thread, "second", "m2", "high")
+
+	// A late copy of a send made before the switch is still that send.
+	for _, in := range []substrate.ChatInput{opening, second} {
+		if _, err := chat(in); err != nil {
+			t.Fatalf("a repeat of %q after the switch: %v", in.Message, err)
+		}
 	}
 
-	fake.script("m2", fakeTurn{content: "three"})
+	fake.script("m2", fakeTurn{content: "four"})
 	if _, err := chat(substrate.ChatInput{Thread: res.Thread, Message: "again"}); err != nil {
-		t.Fatalf("turn 3: %v", err)
+		t.Fatalf("turn 4: %v", err)
 	}
 	if got := len(fake.requestsOf("m2")); got != 2 {
 		t.Fatalf("m2 sent %d times, want the thread to stay on the model it switched to", got)
+	}
+}
+
+// wantThreadRunsOn holds what a thread says it runs on.
+func wantThreadRunsOn(t *testing.T, ds *dataset, id, provider, model, effort string) {
+	t.Helper()
+	thread, err := ds.loadRowDB(context.Background(), eref{Kind: typeThread, ID: id})
+	if err != nil || thread == nil {
+		t.Fatalf("the thread: %v, %v", thread, err)
+	}
+	got := []string{
+		propString(thread, "modelRecord"), vocabulary.ReferentID(thread.Props["provider"], typeProvider),
+		propString(thread, "model"), propString(thread, "reasoningEffort"),
+	}
+	if want := []string{provider + ":" + model, provider, model, effort}; !slices.Equal(got, want) {
+		t.Fatalf("the thread runs on %q, want %q", got, want)
+	}
+}
+
+// A run that named no model or effort, prepared before a person chose others
+// and claimed after, goes on with what it was prepared with and leaves the
+// thread's choice alone.
+func TestARunThatNamesNoModelNeverWritesOne(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds, fake, id := runsOnChatFixture(t)
+	chat := func(in substrate.ChatInput) (*substrate.AgentResult, error) {
+		return ds.ChatAgent(ctx, substrate.ActorPerson, id, in, nil)
+	}
+	fake.script("m1", fakeTurn{content: "one"}, fakeTurn{content: "late"})
+	res, err := chat(substrate.ChatInput{Message: "hi", Model: "first:m1", ReasoningEffort: "low"})
+	if err != nil {
+		t.Fatalf("turn 1: %v", err)
+	}
+
+	// The client is wrapped after a run reads its thread and before it claims
+	// it: the switch lands between the two.
+	fake.script("m2", fakeTurn{content: "switched"})
+	var once atomic.Bool
+	ds.mu.Lock()
+	ds.wrapLLMClient = func(_ llm.Wire, c llm.Client) llm.Client {
+		if once.CompareAndSwap(false, true) {
+			if _, err := chat(substrate.ChatInput{Thread: res.Thread, Message: "switch", Model: "second:m2", ReasoningEffort: "high"}); err != nil {
+				t.Errorf("the switch: %v", err)
+			}
+		}
+		return c
+	}
+	ds.mu.Unlock()
+	if _, err := chat(substrate.ChatInput{Thread: res.Thread, Message: "no choice"}); err != nil {
+		t.Fatalf("the run prepared before the switch: %v", err)
+	}
+	if got := len(fake.requestsOf("m1")); got != 2 {
+		t.Fatalf("m1 sent %d times, want the earlier run to go on with it", got)
+	}
+	wantThreadRunsOn(t, ds, res.Thread, "second", "m2", "high")
+}
+
+// A message that joins a running turn may name only the model the turn runs on.
+func TestAMessageIntoARunningTurnCannotSwitchItsModel(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds, fake, id := runsOnChatFixture(t)
+	arrived, release := make(chan struct{}), make(chan struct{})
+	fake.script("m1", fakeTurn{content: "one", arrived: arrived, release: release}, fakeTurn{content: "two"})
+	free := sync.OnceFunc(func() { close(release) })
+	defer free()
+	turn := startChat(ds, id, substrate.ChatInput{Message: "hi"})
+	waitArrived(t, arrived, "the turn")
+	thread := turn.log.snapshot()[0].Thread
+
+	_, err := ds.ChatAgent(ctx, substrate.ActorPerson, id, substrate.ChatInput{
+		Thread: thread, Message: "switch", MessageID: "switching", Model: "second:m2",
+	}, nil)
+	if !errors.Is(err, substrate.ErrThreadBusy) {
+		t.Errorf("another model into a running turn = %v, want ErrThreadBusy", err)
+	}
+	same := startChat(ds, id, substrate.ChatInput{Thread: thread, Message: "same", MessageID: "joining", Model: "first:m1"})
+	for eventOf(same.log, substrate.AgentEventMessageQueued, "joining") == nil {
+		select {
+		case got := <-same.end:
+			t.Fatalf("the running model into its turn = %v, want it queued", got.err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	free()
+	if _, err := turn.wait(t); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := same.wait(t); err != nil {
+		t.Fatal(err)
 	}
 }
 
