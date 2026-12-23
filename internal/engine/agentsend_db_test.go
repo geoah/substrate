@@ -9,6 +9,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -406,6 +407,7 @@ func TestContinueTakesUpAStoppedTurnWithNoUserMessage(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	ds, fake := openAgentDataset(t)
+	requests := logRequests(ds)
 	hold, _ := heldTurn(t)
 	fake.script("chat", fakeTurn{content: "partial reply", hold: hold})
 	log := newEventLog()
@@ -449,6 +451,11 @@ func TestContinueTakesUpAStoppedTurnWithNoUserMessage(t *testing.T) {
 	}
 	if before := sent[len(sent)-2]; before["role"] != "assistant" || before["content"] != "partia" {
 		t.Fatalf("the continuation's request held %+v before the nudge, want the cut reply", before)
+	}
+	// No later run is sent the sentence, so what the provider keeps ends
+	// before it.
+	if all := requests.all(); !slices.Equal(all[len(all)-1].Cache.Ends, []int{0, 1}) {
+		t.Fatalf("the continuation's cache ends at %v", all[len(all)-1].Cache.Ends)
 	}
 	if got := threadProps(t, ds, thread); got["status"] != threadOK || got["reason"] != nil {
 		t.Fatalf("thread after the continuation = %v (%v)", got["status"], got["reason"])

@@ -338,6 +338,31 @@ type Cache struct {
 	// TTL is one of the CacheTTL constants; empty is the wire's default, five
 	// minutes. Only Anthropic-style breakpoints carry it.
 	TTL string
+	// Ends are the messages, by index and in order, that a later request may
+	// repeat the conversation up to; none is the last message alone. Only
+	// Anthropic-style breakpoints need them told: one goes on each, and the
+	// wire's four leave room for two beside the tools' and the system prompt's.
+	Ends []int
+}
+
+// maxCacheEnds is how many of the wire's breakpoints the messages get.
+const maxCacheEnds = 2
+
+// ends are the messages that carry a breakpoint, of a request with n of them.
+func (c *Cache) ends(n int) []int {
+	if c == nil {
+		return nil
+	}
+	var ends []int
+	for _, i := range c.Ends {
+		if i >= 0 && i < n {
+			ends = append(ends, i)
+		}
+	}
+	if len(ends) == 0 {
+		return []int{n - 1}
+	}
+	return ends[max(0, len(ends)-maxCacheEnds):]
 }
 
 // Request is one completion.

@@ -373,6 +373,7 @@ func (l *agentLoop) showPlans(messages []llm.Message) []llm.Message {
 	}
 	block := llm.Message{Role: llm.RoleUser, Content: l.planBlock}
 	l.planBlock = ""
+	l.stored = min(l.stored, at)
 	return slices.Insert(messages, at, block)
 }
 

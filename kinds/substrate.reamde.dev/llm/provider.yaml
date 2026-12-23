@@ -38,7 +38,8 @@ data:
   # (decision record 0242).
   # 17: `liveWire` and `liveBaseURL` for live bidirectional voice models.
   # 18: add `sonioxomnio` to `liveWire`.
-  version: 18
+  # 19: what the breakpoints of `cache` mark, in words that still hold.
+  version: 19
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -189,8 +190,8 @@ data:
         # gateway sends to Anthropic, so the row says so.
         breakpoints:
           type: bool
-          description: on the openai and azure wires, mark the last tool,
-            the system message and the last message with Anthropic's cache_control,
+          description: on the openai and azure wires, mark the tools, the
+            system message and the conversation with Anthropic's cache_control,
             for a gateway such as LiteLLM that passes them to an Anthropic
             model
     # DEPRECATED (decision record 0242): a model's price is an llm/model

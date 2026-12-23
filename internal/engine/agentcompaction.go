@@ -1045,7 +1045,7 @@ func (l *agentLoop) compactHistory(ctx context.Context, messages []llm.Message, 
 	}
 	view, origin, _ := replayView(l.rows, l.replaysTools(), l.ds.svc.log)
 	next := append(view, messages[l.historyLen:]...)
-	l.historyLen, l.origin = len(view), origin
+	l.historyLen, l.origin, l.stored = len(view), origin, len(view)
 	return next, nil
 }
 

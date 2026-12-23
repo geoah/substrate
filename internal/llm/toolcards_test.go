@@ -99,6 +99,15 @@ func TestAnthropicShowsALoadedCardAtTheResultThatLoadsIt(t *testing.T) {
 	sameMarks(t, marks(t, srv.bodies[1]), map[string]string{
 		".tools[1]": mark, ".system[0]": mark, ".messages[2].content[2]": mark,
 	})
+
+	// Once the conversation has gone on, a caller that names the result has it
+	// marked where it stands.
+	second.Messages = append(second.Messages, Message{Role: RoleAssistant, Content: "done"}, Message{Role: RoleUser, Content: "go on"})
+	second.Cache = &Cache{TTL: CacheTTL1h, Ends: []int{2, 5}}
+	complete(t, client, second)
+	sameMarks(t, marks(t, srv.bodies[2]), map[string]string{
+		".tools[1]": mark, ".system[0]": mark, ".messages[2].content[0]": mark, ".messages[4].content[0]": mark,
+	})
 }
 
 // Another endpoint that speaks this wire, and every other wire, gets a loaded

@@ -446,6 +446,7 @@ func TestMossPlanningSkillsAndHelpers(t *testing.T) {
 func TestPlanAcrossTwoApprovalResumes(t *testing.T) {
 	t.Parallel()
 	ds, fake := openThreadTaskDataset(t)
+	log := logRequests(ds)
 	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
 	plan := func(args string) fakeTurn { return fakeTurn{calls: []fakeCall{{"threadtask", args}}} }
 	fake.script("cbuyer",
@@ -506,6 +507,17 @@ func TestPlanAcrossTwoApprovalResumes(t *testing.T) {
 	}
 	if !requestCarries(reqs[2], "Look at the pantry") {
 		t.Fatal("wrong active plan snapshot on resume")
+	}
+	// The plan is not in the history the next run replays, so a run asks for
+	// what the one before was sent up to the message that started it.
+	sent := log.all()
+	for i, want := range [][]int{{-1, 0}, {0, 2}, {0, 4}, {4, 7}, {4, 8}} {
+		if got := sent[i].Cache.Ends; !slices.Equal(got, want) {
+			t.Fatalf("call %d has %d messages and ends at %v, want %v", i, len(sent[i].Messages), got, want)
+		}
+		if end := want[0] + 1; i > 0 && toolJSON(sent[i].Messages[:end]) != toolJSON(sent[i-1].Messages[:end]) {
+			t.Fatalf("call %d does not repeat the %d messages it asks for", i, end)
+		}
 	}
 }
 

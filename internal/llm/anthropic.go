@@ -372,17 +372,11 @@ func newAnthropicText(text string) anthropicText {
 	return anthropicText{Type: "text", Text: text}
 }
 
-// markTail puts the breakpoint on the last block of the last turn that can
-// carry one, so the next call of the run reads the whole conversation so far
-// back from the cache. A breakpoint finds an earlier entry only within twenty
-// blocks of itself, and one turn of the loop adds a handful, so the previous
-// call's tail is always in reach. Signed thinking cannot carry a breakpoint,
-// so a turn ending in one is marked on the block before it.
-func markTail(turns []anthropicTurn, cc *anthropicCacheControl) {
-	if cc == nil || len(turns) == 0 {
-		return
-	}
-	content := turns[len(turns)-1].Content
+// markEnd puts a breakpoint on the last block of content that can carry one,
+// so a later request that repeats the conversation up to it reads it back from
+// the cache. Signed thinking cannot carry a breakpoint, so a turn ending in one
+// is marked on the block before it.
+func markEnd(content []any, cc *anthropicCacheControl) {
 	for i := len(content) - 1; i >= 0; i-- {
 		switch b := content[i].(type) {
 		case anthropicText:
@@ -424,24 +418,22 @@ func anthropicParams(req Request) anthropicRequest {
 	params := anthropicRequest{
 		Model:     req.Model,
 		MaxTokens: anthropicDefaultMaxTokens,
-		Messages:  anthropicMessages(req.Messages, deferred),
 	}
 	if req.Params.MaxTokens > 0 {
 		params.MaxTokens = req.Params.MaxTokens
 	}
-	// Three breakpoints of the wire's four, in the order it renders the
-	// prompt: the last tool that is not deferred (the tool cards; a deferred
-	// one is no part of them, and may not carry a breakpoint), the system
-	// prompt (cards and prompt together), and the conversation's tail. The
-	// first two are the prefix every call of a run repeats; the tail is what
-	// the next call repeats of this one.
+	// The wire takes four breakpoints, in the order it renders the prompt: the
+	// last tool that is not deferred (the tool cards; a deferred one is no part
+	// of them, and may not carry a breakpoint), the system prompt (cards and
+	// prompt together), and two in the conversation (Cache.Ends). The first two
+	// are the prefix every call of a run repeats.
 	cc := newCacheControl(req.Cache)
+	params.Messages = anthropicMessages(req.Messages, deferred, req.Cache.ends(len(req.Messages)), cc)
 	if req.System != "" {
 		system := newAnthropicText(req.System)
 		system.CacheControl = cc
 		params.System = []anthropicText{system}
 	}
-	markTail(params.Messages, cc)
 	// Only when the caller asked for one: current models refuse a sampling
 	// param they do not accept, and that refusal must reach the loop as an
 	// error rather than be papered over with a default.
@@ -532,7 +524,10 @@ func anthropicSchema(params any) map[string]any {
 // beside a reference, and wants a turn's results before its text. The text is
 // needed even where it says nothing new: a model whose prompt ends in tool
 // cards may end its turn there.
-func anthropicMessages(messages []Message, deferred map[string]bool) []anthropicTurn {
+//
+// Each message of ends carries cc on its last block. Where it is the last
+// message that is the prompt's last block, whatever wrote it.
+func anthropicMessages(messages []Message, deferred map[string]bool, ends []int, cc *anthropicCacheControl) []anthropicTurn {
 	var out []anthropicTurn
 	var side string // the side the pending blocks belong to; "" while none
 	var pending, said []any
@@ -547,7 +542,7 @@ func anthropicMessages(messages []Message, deferred map[string]bool) []anthropic
 		out = append(out, anthropicTurn{Role: role, Content: pending})
 		pending = nil
 	}
-	for _, m := range messages {
+	for i, m := range messages {
 		if m.Role != RoleTool {
 			pending, said = append(pending, said...), nil
 		}
@@ -566,10 +561,16 @@ func anthropicMessages(messages []Message, deferred map[string]bool) []anthropic
 			blocks = []any{anthropicToolResult{Type: "tool_result", ToolUseID: m.ToolCallID, Content: refs}}
 			said = append(said, newAnthropicText(cmp.Or(m.Content, "Loaded.")))
 		}
+		if i < len(messages)-1 && slices.Contains(ends, i) {
+			markEnd(blocks, cc)
+		}
 		pending = append(pending, blocks...)
 	}
 	pending = append(pending, said...)
 	flush()
+	if len(out) > 0 && slices.Contains(ends, len(messages)-1) {
+		markEnd(out[len(out)-1].Content, cc)
+	}
 	return out
 }
 

@@ -158,6 +158,57 @@ func TestAnthropicMarksTheToolsTheSystemAndTheTail(t *testing.T) {
 	}
 }
 
+// startedRun is what a run is sent first: a conversation, what started the run
+// and, folded into the same wire turn, a block the thread does not hold.
+func startedRun() Request {
+	req, _ := cacheRun(CacheTTL5m)
+	req.Messages = []Message{
+		{Role: RoleUser, Content: "find both", Context: "at noon"},
+		{Role: RoleAssistant, Content: "looking", ToolCalls: []ToolCall{
+			{ID: "toolu_1", Name: "find", Arguments: `{"alpha":"x"}`}, {ID: "toolu_2", Name: "find", Arguments: `{"alpha":"y"}`},
+		}},
+		{Role: RoleTool, ToolCallID: "toolu_1", ToolName: "find", Content: "one"},
+		{Role: RoleTool, ToolCallID: "toolu_2", ToolName: "find", Content: "two"},
+		{Role: RoleAssistant, Content: "found, write them?"},
+		{Role: RoleUser, Content: "approved", Context: "at one"},
+		{Role: RoleUser, Content: "the plan"},
+	}
+	return req
+}
+
+// A caller names the messages a later request repeats the conversation up to.
+// Each is marked on its last block, and the tail only if it is one of them.
+func TestAnthropicMarksTheMessagesItsCallerNames(t *testing.T) {
+	const mark = `{"type":"ephemeral"}`
+	for name, tc := range map[string]struct {
+		ends []int
+		want []string
+	}{
+		"none is the tail":                         {nil, []string{".messages[4].content[2]"}},
+		"a message folded into the last wire turn": {[]int{5}, []string{".messages[4].content[1]"}},
+		"two":                     {[]int{0, 5}, []string{".messages[0].content[1]", ".messages[4].content[1]"}},
+		"one and the tail":        {[]int{5, 6}, []string{".messages[4].content[1]", ".messages[4].content[2]"}},
+		"a result among others":   {[]int{2}, []string{".messages[2].content[0]"}},
+		"a turn that calls tools": {[]int{1}, []string{".messages[1].content[2]"}},
+		// The wire refuses a fifth breakpoint.
+		"the last two of three": {[]int{0, 4, 5}, []string{".messages[3].content[0]", ".messages[4].content[1]"}},
+		"one that is not there": {[]int{-1, 5}, []string{".messages[4].content[1]"}},
+		"none that is there":    {[]int{-1, 7}, []string{".messages[4].content[2]"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := newRawServer(t, WireAnthropic)
+			req := startedRun()
+			req.Cache.Ends = tc.ends
+			complete(t, anthropicClientAt(t, srv.srv.URL), req)
+			want := map[string]string{".tools[1]": mark, ".system[0]": mark}
+			for _, path := range tc.want {
+				want[path] = mark
+			}
+			sameMarks(t, marks(t, srv.bodies[0]), want)
+		})
+	}
+}
+
 func TestAnthropicMarksNothingWhenTheRequestAsksForNoCache(t *testing.T) {
 	srv := newRawServer(t, WireAnthropic)
 	_, second := cacheRun(CacheTTL1h)
@@ -175,7 +226,7 @@ func TestAnthropicMarksTheTailPastSignedThinking(t *testing.T) {
 		newAnthropicText("said"),
 		json.RawMessage(`{"type":"thinking","thinking":"","signature":"s"}`),
 	}}}
-	markTail(turns, &anthropicCacheControl{Type: "ephemeral"})
+	markEnd(turns[0].Content, &anthropicCacheControl{Type: "ephemeral"})
 	if b := turns[0].Content[0].(anthropicText); b.CacheControl == nil {
 		t.Fatalf("the text before the thinking is unmarked: %+v", turns[0].Content)
 	}
@@ -248,8 +299,9 @@ func TestOpenAISendsTheCacheFieldsOnlyWhereTheRowOptsIn(t *testing.T) {
 		"the key": {
 			cfg: Config{CacheKey: true}, cache: true, key: `"thread-1"`, marks: map[string]string{},
 		},
-		// LiteLLM reads a whole message's cache_control and a tool's own,
-		// and moves each onto the Anthropic block it builds.
+		// LiteLLM reads a tool's own cache_control and that of a message
+		// whose content is a string, and moves each onto the Anthropic block
+		// it builds.
 		"the breakpoints": {
 			cfg: Config{CacheBreakpoints: true}, cache: true,
 			marks: map[string]string{".tools[1]": mark, ".messages[0]": mark, ".messages[3]": mark},
@@ -274,6 +326,33 @@ func TestOpenAISendsTheCacheFieldsOnlyWhereTheRowOptsIn(t *testing.T) {
 				t.Fatalf("prompt_cache_key = %s, want %s", got, tc.key)
 			}
 			sameMarks(t, marks(t, srv.bodies[0]), tc.marks)
+		})
+	}
+}
+
+// A gateway is told the same messages, by their place on its wire, where the
+// system prompt is one more in front. Of a message in parts it reads the
+// parts' marks alone.
+func TestOpenAIMarksTheMessagesItsCallerNames(t *testing.T) {
+	const mark = `{"type":"ephemeral"}`
+	for name, tc := range map[string]struct {
+		system string
+		want   map[string]string
+	}{
+		"after a system prompt": {"you keep records", map[string]string{".tools[1]": mark, ".messages[0]": mark, ".messages[1].content[1]": mark, ".messages[6].content[1]": mark}},
+		"with none":             {"", map[string]string{".tools[1]": mark, ".messages[0].content[1]": mark, ".messages[5].content[1]": mark}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := newRawServer(t, WireOpenAI)
+			req := startedRun()
+			req.System, req.Cache.Ends = tc.system, []int{0, 5}
+			complete(t, openaiClientAt(t, srv.srv.URL, Config{CacheBreakpoints: true}), req)
+			sameMarks(t, marks(t, srv.bodies[0]), tc.want)
+			var sent []struct{ Content json.RawMessage }
+			if err := json.Unmarshal(srv.last(t)["messages"], &sent); err != nil {
+				t.Fatal(err)
+			}
+			sameJSON(t, "the message in parts", sent[len(sent)-2].Content, `[{"type":"text","text":"approved"},{"type":"text","text":"at one","cache_control":`+mark+`}]`)
 		})
 	}
 }

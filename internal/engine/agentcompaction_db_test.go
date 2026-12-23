@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -212,6 +213,7 @@ func TestCompactionAtSettleWritesSummaryAndReplaysIt(t *testing.T) {
 func TestCompactionAtOpenUsesTheEstimate(t *testing.T) {
 	t.Parallel()
 	ds, fake := openAgentDataset(t)
+	log := logRequests(ds)
 	// Long questions, short replies, and the fake's default context size: no
 	// settle check fires, while the replayed history estimates past 800.
 	long1, long2 := "L1"+strings.Repeat("l", 2000), "L2"+strings.Repeat("l", 2000)
@@ -233,6 +235,10 @@ func TestCompactionAtOpenUsesTheEstimate(t *testing.T) {
 	if len(msgs) != 5 || !strings.Contains(msgs[1]["content"].(string), "OPEN SUMMARY") ||
 		msgText(msgs[2]) != long2 || msgText(msgs[4]) != "short question" {
 		t.Fatalf("the completion after the open-time compaction: %d messages", len(msgs))
+	}
+	// The new message is stored too, after the history that was compacted.
+	if sent := log.all(); !slices.Equal(sent[len(sent)-1].Cache.Ends, []int{1, 3}) {
+		t.Fatalf("the cache ends at %v", sent[len(sent)-1].Cache.Ends)
 	}
 	if events[0].Kind != substrate.AgentEventThread {
 		t.Fatalf("the stream did not start with the thread: %+v", events[0])
@@ -348,6 +354,7 @@ const overflowBody = `{"error":{"message":"This model's maximum context length i
 func TestCompactionOnOverflowRetriesOnce(t *testing.T) {
 	t.Parallel()
 	ds, fake := openAgentDataset(t)
+	log := logRequests(ds)
 	seed := func() string {
 		fake.script("compact", fakeTurn{content: "r1"})
 		res, _ := chat(t, ds, "", "q1"+strings.Repeat("o", 200))
@@ -373,6 +380,11 @@ func TestCompactionOnOverflowRetriesOnce(t *testing.T) {
 	retry := requestMessages(reqs[2])
 	if len(retry) != 5 || !strings.Contains(retry[1]["content"].(string), "OVERFLOW SUMMARY") || msgText(retry[4]) != "q3" {
 		t.Fatalf("the retry's messages: %d", len(retry))
+	}
+	// A later run replays the summary and what it left, so that is what the
+	// retry asks the provider to keep.
+	if sent := log.all(); !slices.Equal(sent[len(sent)-1].Cache.Ends, []int{1, 2}) {
+		t.Fatalf("the retry's cache ends at %v", sent[len(sent)-1].Cache.Ends)
 	}
 	if n := len(summaryRows(compactionRows(t, ds, thread))); n != 1 {
 		t.Fatalf("summary rows: %d", n)
