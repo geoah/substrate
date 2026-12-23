@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/geoah/substrate/internal/llm"
 	"github.com/geoah/substrate/internal/substrate"
@@ -87,7 +88,12 @@ func (l *agentLoop) dispatchThreadTask(ctx context.Context, fn *vocabulary.Funct
 	}
 	key, _ := json.Marshal([]string{operation, l.threadID, l.ag.Identity(), name})
 	id := fmt.Sprintf("%x", sha256.Sum256(key))
-	props := map[string]any{"thread": l.threadID, "agent": l.ag.Identity(), "name": name, "operation": operation}
+	props := map[string]any{
+		"thread": l.threadID, "agent": l.ag.Identity(), "name": name, "operation": operation,
+		// A write of the values a row holds leaves the row's own time as it
+		// was, and a plan saved as it stands was saved all the same (openPlan).
+		"savedAt": nowUTC().Format(time.RFC3339Nano),
+	}
 	if goal, ok := args["goal"].(string); ok {
 		if op == "plan" && strings.TrimSpace(goal) == "" {
 			return toolError("give the task a goal"), false

@@ -404,7 +404,7 @@ func TestWorkThatDoesNotGoOnGetsItsLastReply(t *testing.T) {
 }
 
 // The plan of an earlier request does not carry the next one: its person
-// asked for something else. Saved again since, it does.
+// asked for something else. Saved again since, it does, changed or not.
 func TestAnEarlierRequestsPlanDoesNotKeepWorkGoing(t *testing.T) {
 	t.Parallel()
 	ds, fake := openPlannerDataset(t, map[string]any{"maxTurns": 3})
@@ -422,7 +422,7 @@ func TestAnEarlierRequestsPlanDoesNotKeepWorkGoing(t *testing.T) {
 	if got := lastMessageText(fake.requestsOf("cbuyer")[3]); got != chatBudgetNudge+" "+savePlanNudge {
 		t.Fatalf("the notice = %q", got)
 	}
-	fake.script("cbuyer", savesPlan("done", "working"), readsPlans, readsPlans, fakeTurn{content: "Dinner is planned."})
+	fake.script("cbuyer", savesPlan("working", "pending"), readsPlans, readsPlans, fakeTurn{content: "Dinner is planned."})
 	res, err = ds.ChatAgent(ctx, substrate.ActorPerson, planner, substrate.ChatInput{Thread: res.Thread, Message: "Yes, go on"}, nil)
 	if err != nil || !res.Continues {
 		t.Fatalf("the work taken up again = %+v, %v", res, err)
