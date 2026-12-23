@@ -2,7 +2,6 @@ package engine
 
 import (
 	"fmt"
-	"reflect"
 
 	"github.com/geoah/substrate/internal/vocabulary"
 )
@@ -30,7 +29,7 @@ func backfilledMappings(live, cand *vocabulary.Registry, docs []vocabulary.Docum
 	var out []*vocabulary.Mapping
 	for _, m := range cand.Mappings() {
 		old, ok := live.MappingFor(m.From, m.Property)
-		if named[m.Identity()] || !ok || !reflect.DeepEqual(old, m) {
+		if named[m.Identity()] || !ok || !old.SameBehaviour(m) {
 			out = append(out, m)
 		}
 	}
