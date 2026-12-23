@@ -1,12 +1,15 @@
 import Foundation
 
-/// One record as the API serves it: its identity, its properties and its
-/// stamps. The rest of the envelope (labels, finalizers, provenance) is not
-/// kept.
+/// One record as the API serves it: its identity, its properties, its
+/// labels and annotations, and its stamps. The rest of the envelope
+/// (finalizers, provenance) is not kept.
 public struct Record: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var kind: String
     public var properties: [String: JSONValue]
+    /// Short scalar values under a namespaced key (`owner/starred: true`),
+    /// nil where the record was served or kept without any.
+    public var labels: [String: JSONValue]?
     public var annotations: [String: JSONValue]?
     public var version: Int
     public var createdAt: String
@@ -19,7 +22,7 @@ public struct Record: Codable, Hashable, Sendable, Identifiable {
     public var updatedDate: Date { Timestamp.parse(updatedAt) ?? createdDate }
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, properties, annotations, version, createdAt, updatedAt, deletedAt
+        case id, kind, properties, labels, annotations, version, createdAt, updatedAt, deletedAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -27,6 +30,7 @@ public struct Record: Codable, Hashable, Sendable, Identifiable {
         id = try c.decode(String.self, forKey: .id)
         kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? ""
         properties = (try? c.decodeIfPresent([String: JSONValue].self, forKey: .properties)) ?? [:]
+        labels = try? c.decodeIfPresent([String: JSONValue].self, forKey: .labels)
         annotations = try? c.decodeIfPresent([String: JSONValue].self, forKey: .annotations)
         version = (try? c.decodeIfPresent(Int.self, forKey: .version)) ?? 0
         createdAt = (try? c.decodeIfPresent(String.self, forKey: .createdAt)) ?? ""
@@ -36,7 +40,8 @@ public struct Record: Codable, Hashable, Sendable, Identifiable {
 
     public init(
         id: String, kind: String, properties: [String: JSONValue], version: Int = 1,
-        createdAt: String = "", updatedAt: String = "", annotations: [String: JSONValue]? = nil
+        createdAt: String = "", updatedAt: String = "", labels: [String: JSONValue]? = nil,
+        annotations: [String: JSONValue]? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -44,6 +49,7 @@ public struct Record: Codable, Hashable, Sendable, Identifiable {
         self.version = version
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.labels = labels
         self.annotations = annotations
     }
 }
