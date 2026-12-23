@@ -330,7 +330,7 @@ describe("everyday groups", () => {
       )
     }
     for (const [label, group] of [
-      ["Contacts", "group:authority:substrate.reamde.dev"],
+      ["Contacts", "group:package:substrate.reamde.dev/core/contact"],
       ["Instructions", "group:package:substrate.reamde.dev/llm"],
       ["Memories", "group:package:substrate.reamde.dev/llm"],
     ]) {
@@ -458,18 +458,23 @@ describe("everyday groups", () => {
     ).toHaveLength(2)
   })
 
-  it("skips a fold that would only repeat its sole visible collection's name", async () => {
+  it("keeps packages expandable when their only visible collection has the same name", async () => {
     renderGroups([
       kind("~/notes/note"),
       kind("~/notes/attachment", "supporting"),
       kind("substrate.reamde.dev/routines/routine"),
+      kind("substrate.reamde.dev/routines/routinelog", "supporting"),
     ])
+    await press("Routines")
+    expect(screen.queryByRole("link", { name: "Routines" })).toBeNull()
     expect(await href("Notes")).toBe("/data/~/notes/note")
+    await press("Notes")
+    expect(screen.queryByRole("link", { name: "Notes" })).toBeNull()
+    await press(/^Routines/)
     expect(await href("Routines")).toBe(
       "/data/substrate.reamde.dev/routines/routine"
     )
-    expect(screen.queryByRole("button", { name: "Notes" })).toBeNull()
-    expect(screen.queryByRole("button", { name: "Routines" })).toBeNull()
+    expect(screen.queryByRole("link", { name: "Routine logs" })).toBeNull()
   })
 
   it("restores a folded group and reordered favorites in a new session", async () => {

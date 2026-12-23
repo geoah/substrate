@@ -382,13 +382,6 @@ function CollectionSection({ section }: { section: SidebarSection }) {
   const authority = section.type === "authority" ? section.authority : undefined
   const count =
     section.type === "authority" ? section.groups.length : section.kinds.length
-  if (
-    section.type === "package" &&
-    section.kinds.length === 1 &&
-    section.label === displayPlural(section.kinds[0])
-  ) {
-    return <KindRow kind={section.kinds[0]} />
-  }
   return (
     <div
       data-slot="collection-group"
