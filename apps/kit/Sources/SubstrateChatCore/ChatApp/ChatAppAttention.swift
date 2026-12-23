@@ -94,7 +94,8 @@ extension ChatApp {
         let who = agentName(asker ?? row?.agentID ?? record["proposer"]?.string ?? "Your agent")
         let asked = row.flatMap { Self.settled($0, since: record) ? $0 : nil }
         let said = asked.flatMap { $0.status != "error" ? $0.preview : nil }
-        let request = ChatNotifications.attention(record: record, thread: thread, agent: who, title: row.map(state.title) ?? "A chat", said: said)
+        let request = ChatNotifications.attention(
+            record: record, thread: thread, agent: who, title: row.map(state.title) ?? "A chat", said: said, holding: state.session?.grants)
         // With the categories as they stand with this record among them:
         // its options are its own category's actions.
         state.asks.append(.notifyCard(request, categories: ChatNotifications.categories(for: state.interactions)))

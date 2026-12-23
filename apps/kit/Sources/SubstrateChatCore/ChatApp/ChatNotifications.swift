@@ -179,9 +179,13 @@ public enum ChatNotifications {
 
     /// A question, a suggestion or a call to approve is waiting on the owner.
     ///
-    /// - Parameter said: what the reply that asked said. It is the one
-    ///   notification of that turn, so it carries the reply where it fits.
-    static func attention(record: Record, thread: String?, agent: String, title: String, said: String? = nil) -> NotificationRequest {
+    /// - Parameters:
+    ///   - said: what the reply that asked said. It is the one notification of
+    ///     that turn, so it carries the reply where it fits.
+    ///   - grants: what the sign-in holds; nil for a personal one's.
+    static func attention(
+        record: Record, thread: String?, agent: String, title: String, said: String? = nil, holding grants: Grants? = nil
+    ) -> NotificationRequest {
         var body: String
         var category: String?
         var info: [String: String] = thread.map { [threadKey: $0] } ?? [:]
@@ -192,9 +196,9 @@ public enum ChatNotifications {
             body = "Suggested a change for you to apply or dismiss."
         } else if record.kind == Kinds.approval {
             body = "Wants your approval to run \(record["tool"]?.text ?? "a tool")."
-            // Approve and Decline only where the notification shows all of
-            // what would run.
-            if SandboxReview.required(record) {
+            // Approve and Decline only where the server takes them from this
+            // sign-in and the notification shows all of what would run.
+            if SandboxReview.required(record, holding: grants) {
                 body += " Open the chat to review it in Substrate."
                 category = openCategory
             } else if let shown = shown(record) {

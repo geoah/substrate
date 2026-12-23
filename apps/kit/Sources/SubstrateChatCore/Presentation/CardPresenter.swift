@@ -163,7 +163,12 @@ enum CardPresenter {
             at: at, facts: [], panel: made.panel, loading: false)
     }
 
-    static func approval(_ id: String, card: ChatAppState.Card?, pending: Record?, outcome: ApprovalNotice?) -> ApprovalCard {
+    /// A call that waits, or how it ended. `grants` are what the sign-in holds,
+    /// nil for a personal one's: a call the server takes no answer to from it
+    /// names its conversation, and the card leads there.
+    static func approval(
+        _ id: String, card: ChatAppState.Card?, pending: Record?, outcome: ApprovalNotice?, holding grants: Grants? = nil
+    ) -> ApprovalCard {
         // The card's own read is the newer: the list holds only the ones
         // still waiting.
         let record = card?.record ?? pending
@@ -197,7 +202,7 @@ enum CardPresenter {
             tool: record?["tool"]?.text ?? outcome?.tool ?? "", arguments: arguments,
             error: state == "failed" ? record?["error"]?.text ?? outcome?.error : nil,
             failure: pending ? failure(card, .approval(id)) : nil, busy: card?.busy, approve: "Approve", decline: "Decline",
-            reviewThread: record.map(SandboxReview.required) == true ? record?["thread"]?.referenceID ?? "" : nil)
+            reviewThread: record.map { SandboxReview.required($0, holding: grants) } == true ? record?["thread"]?.referenceID ?? "" : nil)
     }
 
     /// How an approval's card ended, for its call's row: the decision, how

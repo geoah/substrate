@@ -532,7 +532,8 @@ extension ChatApp {
         var shown = cards(state, scan, titles: titles, live: live, all: all)
         for id in asked where shown[id] == nil {
             shown[id] = CardPresentation(
-                approval: CardPresenter.approval(id, card: state.cards[id], pending: state.approvals.first { $0.id == id }, outcome: nil))
+                approval: CardPresenter.approval(
+                    id, card: state.cards[id], pending: state.approvals.first { $0.id == id }, outcome: nil, holding: state.session?.grants))
         }
         // A card that ended is the mark on the call that asked; and what
         // the stream still holds unread is said under its message.
@@ -797,7 +798,8 @@ extension ChatApp {
         }
         for id in scan.asked {
             let pending = state.approvals.first { $0.id == id }
-            let made = CardPresenter.approval(id, card: state.cards[id], pending: pending, outcome: scan.approvals[id])
+            let made = CardPresenter.approval(
+                id, card: state.cards[id], pending: pending, outcome: scan.approvals[id], holding: state.session?.grants)
             out[id] = CardPresentation(
                 approval: made,
                 resolution: CardPresenter.resolved(

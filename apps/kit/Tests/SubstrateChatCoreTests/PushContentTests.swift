@@ -49,10 +49,10 @@ private func server(_ routes: [ChatServer.Route]) -> (ChatServer, SubstrateClien
 
 private var later: ContinuousClock.Instant { .now + .seconds(60) }
 
-/// A check of a push's generation that answers `verdict`, with `client` as
-/// the session's that accepted it.
-private func accepting(_ verdict: PushVerdict, _ client: SubstrateClient?) -> ChatPush.Accepting {
-    let acceptance = PushAcceptance(verdict, client: client)
+/// A check of a push's generation that answers `verdict`, with `client` and
+/// `grants` as the session's that accepted it.
+private func accepting(_ verdict: PushVerdict, _ client: SubstrateClient?, _ grants: Grants? = nil) -> ChatPush.Accepting {
+    let acceptance = PushAcceptance(verdict, client: client, grants: grants)
     return { _ in acceptance }
 }
 
@@ -216,6 +216,31 @@ struct PushContentTests {
         // The local notification and the pushed one decide alike: unlocked.
         let category = try #require(ChatNotifications.fixed.first { $0.id == ChatNotifications.approvalCategory })
         #expect(category.actions.allSatisfy { $0.requiresUnlock })
+    }
+
+    /// The extension offers what the sign-in that accepted the push may do:
+    /// the server refuses an app with full access.
+    @Test func aPushedCallOffersItsAnswerOnlyWhereTheSignInMayGiveIt() async throws {
+        let id = "01h2xcejqtf2nbrexx3vqjhp44"
+        let event =
+            #"{"event":"request","thread":"\#(threadID)","item":{"kind":"\#(Kinds.approval)","id":"\#(id)","version":1},"actions":true}"#
+        let call =
+            #"{"id":"\#(id)","kind":"\#(Kinds.approval)","version":1,"createdAt":"2026-11-18T10:00:00Z","updatedAt":"2026-11-18T10:00:00Z","properties":{"state":"pending","tool":"gmail_send","thread":{"ref":"\#(Kinds.thread)/\#(threadID)"},"arguments":{"to":"ada@example.com"}}}"#
+        let (_, client) = server([
+            .init(method: "GET", path: "/api/v1/push/events/e-3", answer: .json(200, event)),
+            .init(method: "GET", path: "/llm/approval/\(id)", answer: .json(200, call)),
+            .init(method: "GET", path: "/llm/thread/\(threadID)", answer: .json(200, threadRow())),
+        ])
+        func offered(_ grants: Grants?) async throws -> String? {
+            let content = await ChatPush.content(push("request", eventID: "e-3"), accepting: accepting(.accepted, client, grants), until: later)
+            guard case let .shown(request) = content else {
+                Issue.record("\(content)")
+                return nil
+            }
+            return request.category
+        }
+        #expect(try await offered(Grants(["agents:*"])) == ChatNotifications.approvalCategory)
+        #expect(try await offered(Grants(["full"])) == ChatNotifications.openCategory)
     }
 
     @Test func aCardThatMovedSinceIsTheFallback() async throws {
