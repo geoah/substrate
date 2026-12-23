@@ -373,6 +373,44 @@ func TestANewTokenDoesNotSettleAConnectionsAlert(t *testing.T) {
 	if since := propString(c.row(t), "failingSince"); since == "" {
 		t.Fatal("a new token took away since when the connection fails")
 	}
+
+	// With a token that still lasts, only the server is asked again.
+	c.server = ""
+	asked := c.askedToken
+	c.pass(t, "resolved", "a server that is back")
+	if c.askedToken != asked {
+		t.Fatal("a token that still lasts was renewed")
+	}
+	// Where the token pass did not get to a token that ran out, the pass over
+	// the servers renews it.
+	c.expires(t)
+	c.set(t, map[string]any{"discoveredAt": ago(time.Hour)})
+	tried := c.tried
+	if _, err := c.ds.RefreshMCPServers(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if c.askedToken != asked+1 || c.tried == tried {
+		t.Fatalf("the pass over the servers asked for %d tokens and tried the server %d times", c.askedToken-asked, c.tried-tried)
+	}
+}
+
+// A sign-in without a refresh token has nothing to renew. Its server says
+// whether it still takes the token.
+func TestAConnectionWithoutARefreshTokenIsTriedAgain(t *testing.T) {
+	t.Parallel()
+	c := openConnection(t, openInternalDataset(t), signsIn)
+	c.signIn(t)
+	c.set(t, map[string]any{"oauthRefreshToken": nil})
+	c.expires(t)
+	c.pass(t, "none", "a connection that works")
+	c.server = answersNot
+	c.set(t, map[string]any{"discoveredAt": ago(time.Hour)})
+	c.pass(t, "none", "a server that is down")
+	c.server = ""
+	c.pass(t, "none", "a server that is back")
+	if row := c.row(t); propString(row, "status") != mcpStatusConnected || c.askedToken != 0 {
+		t.Fatalf("it is %s, and the provider was asked %d times", propString(row, "status"), c.askedToken)
+	}
 }
 
 // Nor does a sign-in, until the server takes it.
@@ -482,12 +520,18 @@ func TestARefusedSignInIsNotAskedForAgain(t *testing.T) {
 	// A refresh by hand learns the same.
 	c.signIn(t)
 	c.expires(t)
-	res, err := c.ds.RefreshMCPServer(t.Context(), substrate.ActorPerson, c.ref.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if status := propString(c.row(t), "status"); res.Status != mcpStatusAuthorizing || status != res.Status || !strings.Contains(res.LastError, "invalid_grant") {
-		t.Fatalf("a refresh by hand answered %+v and left the connection %s", res, status)
+	for _, tt := range []struct{ provider, status, says string }{
+		{answersNot, mcpStatusError, "503"},
+		{answersNo, mcpStatusAuthorizing, "invalid_grant"},
+	} {
+		c.provider = tt.provider
+		res, err := c.ds.RefreshMCPServer(t.Context(), substrate.ActorPerson, c.ref.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status := propString(c.row(t), "status"); res.Status != tt.status || status != res.Status || !strings.Contains(res.LastError, tt.says) {
+			t.Fatalf("a refresh by hand answered %+v and left the connection %s, want %s", res, status, tt.status)
+		}
 	}
 }
 
