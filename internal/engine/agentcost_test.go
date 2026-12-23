@@ -93,7 +93,7 @@ func TestAgentLoopAsksForTheCacheItsModeWants(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := &agentLoop{provider: &providerConfig{cacheTTL: tc.rowTTL}, in: agentInvocation{mode: tc.mode}, threadID: "th"}
-			if got := l.cache(); *got != (llm.Cache{Key: "th", TTL: tc.want}) {
+			if got := l.cache(); got.Key != "th" || got.TTL != tc.want {
 				t.Fatalf("cache = %+v, want ttl %s", got, tc.want)
 			}
 		})

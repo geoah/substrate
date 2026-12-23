@@ -893,7 +893,11 @@ type agentLoop struct {
 	rows       []threadRow
 	origin     []int
 	historyLen int
-	pressure   toolPressure
+	// stored is how many leading messages of the run's list a later run of the
+	// thread replays as they are, ahead of anything this run added without a
+	// row (cacheEnds).
+	stored   int
+	pressure toolPressure
 	// leaseAt is the lease this run last wrote on the thread row.
 	leaseAt time.Time
 	// spend is the root run's spend (spend.go), set on the root loop alone:
@@ -1183,6 +1187,7 @@ func (l *agentLoop) run(ctx context.Context) (res *substrate.AgentResult, err er
 	// before anything derives a context from this one.
 	ctx, joiners := withRunJoiners(ctx)
 	messages := l.compactAtOpen(ctx, l.opening)
+	l.stored = len(messages)
 	answerOnly := l.in.continued && cutReplyAfterTools(l.rows)
 	if n := len(messages); (l.in.continued || l.in.resume) && n > 0 && messages[n-1].Role == llm.RoleAssistant && len(messages[n-1].ToolCalls) == 0 {
 		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: continueNudge})
@@ -4270,11 +4275,11 @@ func (l *agentLoop) composeSystemPrompt() {
 	l.systemPrompt = composeSystem(l.ag.Prompt, l.catalogue, waiting, l.guidance(), l.pinnedBlock, l.in.systemSuffix)
 }
 
-// cache is what every turn of the run asks the provider to keep: the tool
-// cards, the system prompt and the conversation so far, keyed by the thread.
-// A chat thread waits on a person between turns, often past five minutes, so
-// it keeps its prefix an hour; every other run calls again as soon as a tool
-// answers. The row's cache.ttl overrides both.
+// cache is what a turn of the run asks the provider to keep: the tool cards,
+// the system prompt and the conversation so far, keyed by the thread. A chat
+// thread waits on a person between turns, often past five minutes, so it keeps
+// its prefix an hour; every other run calls again as soon as a tool answers.
+// The row's cache.ttl overrides both.
 func (l *agentLoop) cache() *llm.Cache {
 	ttl := l.provider.cacheTTL
 	if ttl == "" {
@@ -4284,6 +4289,47 @@ func (l *agentLoop) cache() *llm.Cache {
 		}
 	}
 	return &llm.Cache{Key: l.threadID, TTL: ttl}
+}
+
+// cacheEnds are the messages a later request repeats the conversation up to.
+// The next call of the run repeats all of it. The next run repeats what is
+// stored: it drops this run's thinking, and what the run was shown without a
+// row, such as its plan. So the last stored message is marked throughout, and
+// beside it the tail, once the run has turns of its own. Before that the place
+// goes to the message the run before set out from. Its entry is the one to
+// read, and a breakpoint finds an entry no more than twenty blocks before it.
+func (l *agentLoop) cacheEnds(messages []llm.Message) []int {
+	if slices.ContainsFunc(messages[l.stored:], func(m llm.Message) bool { return m.Role == llm.RoleAssistant }) {
+		return []int{l.stored - 1, len(messages) - 1}
+	}
+	return []int{previousStart(messages), l.stored - 1}
+}
+
+// previousStart is the message that the run before the one messages open set
+// out from, or -1: the last of those between two runs, after the reply that
+// ended one and before the first turn of the other. Work that goes on ends a
+// run without a reply, and the row the next one starts from says so.
+func previousStart(messages []llm.Message) int {
+	i := len(messages) - 1
+	for i >= 0 && messages[i].Role == llm.RoleUser {
+		i--
+	}
+	start := -1
+	for ; i >= 0; i-- {
+		switch m := messages[i]; {
+		case m.Role == llm.RoleUser:
+			start = max(start, i)
+			if _, ok := workContinuedRow(msgRoleSystem, m.Content); ok {
+				return start
+			}
+		case start >= 0 && m.Role == llm.RoleAssistant:
+			return start
+		default:
+			// Those before came to a run that was going.
+			start = -1
+		}
+	}
+	return start
 }
 
 const (
@@ -4364,6 +4410,7 @@ func (l *agentLoop) turnRequest(messages []llm.Message, withoutTools bool) llm.R
 		Model: l.model, System: l.system(), Messages: messages,
 		Tools: l.cards(), Params: l.params, Cache: l.cache(), DisableTools: withoutTools,
 	}
+	req.Cache.Ends = l.cacheEnds(messages)
 	if l.in.autonomy == autonomyPlan {
 		req.System += "\nPlan only. Read relevant records and maintain a conversation plan. Do not execute, delegate or mark proposed actions done. Wait for the owner to switch to execution."
 		req.Tools = slices.DeleteFunc(slices.Clone(req.Tools), func(tool llm.Tool) bool {

@@ -462,7 +462,7 @@ func (c *openaiClient) complete(ctx context.Context, req Request, onDelta func(D
 // cache. prompt_cache_key is OpenAI's routing hint: requests carrying one key
 // land where that prefix is already cached. The breakpoints are Anthropic's
 // cache_control at the keys LiteLLM reads: on the last tool, and on the
-// system message and the last message as a whole, which LiteLLM moves onto
+// system message and those of Cache.Ends as a whole, which LiteLLM moves onto
 // the message's content (litellm_core_utils/prompt_templates/factory.py,
 // llms/anthropic/chat/transformation.py). Nothing here reaches a row that did
 // not opt in, so an endpoint that refuses unknown keys never sees one.
@@ -495,8 +495,8 @@ func (c *openaiClient) patchCache(patch *bodyPatch, req Request, messages, tools
 	if req.System != "" {
 		mark(0)
 	}
-	if messages > 0 {
-		mark(messages - 1)
+	for _, i := range req.Cache.ends(len(req.Messages)) {
+		mark(messages - len(req.Messages) + i)
 	}
 }
 

@@ -2368,15 +2368,20 @@ keyed by the model id as sent, and wins over a record for the same model,
 so a price set on a row stands. A new repository's seeded rows carry none.
 
 **`cache` asks the endpoint to keep a run's prompt prefix** between the
-calls of one run: the tool cards, the system prompt and the conversation so
-far, which every turn repeats. The loop sends the first two as the same bytes
-on every call, so a turn pays the cache-read rate for them and the full input
-rate only for what is new. A title or compaction call asks for nothing, since
-nothing reads its prompt back.
+calls of one run, and for the thread's next run: the tool cards, the system
+prompt and the conversation so far, which every turn repeats. The loop sends
+the first two as the same bytes on every call, so a turn pays the cache-read
+rate for them and the full input rate only for what is new. A title or
+compaction call asks for nothing, since nothing reads its prompt back.
 
-- On the `anthropic` wire the prefix is always marked: `cache_control` on
-  the last tool that the run sent from its start, on the system prompt and on
-  the last block of the conversation, three of the wire's four breakpoints.
+- On the `anthropic` wire the prefix is always marked, with all four of the
+  wire's breakpoints (`cache_control`): on the last tool that the run sent
+  from its start, on the system prompt and on two messages. One is the last
+  message the thread held when the run started, because the thread's next run
+  is sent the conversation again up to there, but not this run's thinking or
+  the plan it was shown. The other is the last message, which the run's next
+  call repeats. A run's first call marks the message that started the run
+  before instead, to read what that run left in the cache.
 - `ttl` is how long an entry lives, `fiveminutes` or `onehour`. Absent, a chat thread asks
   for an hour, because it waits on a person between turns, and every other
   run for five minutes, because it calls again as soon as a tool answers. An
@@ -2386,7 +2391,7 @@ nothing reads its prompt back.
   `azure` wires, OpenAI's hint for routing a thread's calls to the cache that
   holds its prefix. The seeded `openai` row sets it. It is off by default
   because an endpoint on that wire may refuse a field it does not know.
-- `breakpoints: true` marks the same three places with Anthropic's
+- `breakpoints: true` marks the same places with Anthropic's
   `cache_control` on the `openai` and `azure` wires, for a gateway that hands
   them to an Anthropic model: LiteLLM reads a message's and a tool's own
   `cache_control`, and `ttl` rides inside it. The row says so; nothing infers

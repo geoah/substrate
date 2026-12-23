@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -348,6 +349,7 @@ const overflowBody = `{"error":{"message":"This model's maximum context length i
 func TestCompactionOnOverflowRetriesOnce(t *testing.T) {
 	t.Parallel()
 	ds, fake := openAgentDataset(t)
+	log := logRequests(ds)
 	seed := func() string {
 		fake.script("compact", fakeTurn{content: "r1"})
 		res, _ := chat(t, ds, "", "q1"+strings.Repeat("o", 200))
@@ -373,6 +375,11 @@ func TestCompactionOnOverflowRetriesOnce(t *testing.T) {
 	retry := requestMessages(reqs[2])
 	if len(retry) != 5 || !strings.Contains(retry[1]["content"].(string), "OVERFLOW SUMMARY") || msgText(retry[4]) != "q3" {
 		t.Fatalf("the retry's messages: %d", len(retry))
+	}
+	// A later run replays the summary and what it left, so that is what the
+	// retry asks the provider to keep.
+	if sent := log.all(); !slices.Equal(sent[len(sent)-1].Cache.Ends, []int{1, 2}) {
+		t.Fatalf("the retry's cache ends at %v", sent[len(sent)-1].Cache.Ends)
 	}
 	if n := len(summaryRows(compactionRows(t, ds, thread))); n != 1 {
 		t.Fatalf("summary rows: %d", n)
