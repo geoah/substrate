@@ -63,14 +63,18 @@ public final class AppShell<App: LinkedApp> {
         /// kit lays out. An app that kept its files elsewhere before the kit
         /// hands the shell its own `parts`, since a path on the device never
         /// moves.
-        public static func repositoryFolders(in folder: String) -> (Session?) -> Parts {
+        /// - Parameter pace: how long the record cache may hold what the
+        ///   watch brings before it writes (`RecordCache`). An app that names
+        ///   one flushes the cache when it leaves the front.
+        public static func repositoryFolders(in folder: String, pace: Duration = .zero) -> (Session?) -> Parts {
             { session in
                 guard let session else { return Parts() }
                 let name = RepositoryFolder.name(server: session.server, repository: session.repository)
                 let made = try? RepositoryFolder(
                     root: applicationSupport(folder).appendingPathComponent(name, isDirectory: true),
                     writingOptions: protection)
-                return Parts(folder: made, cache: made.map { RecordCache(folder: $0) }, outbox: made.map { Outbox(folder: $0) })
+                return Parts(
+                    folder: made, cache: made.map { RecordCache(folder: $0, pace: pace) }, outbox: made.map { Outbox(folder: $0) })
             }
         }
 

@@ -63,7 +63,7 @@ struct ShellPartsTests {
         #expect(link.outboxes == nil)
     }
 
-    @Test func theKitsLayoutIsOneFolderPerRepositoryAndNoneSignedOut() {
+    @Test func theKitsLayoutIsOneFolderPerRepositoryAndNoneSignedOut() async {
         let layout = Shell.Parts.repositoryFolders(in: "SubstrateShellPartsTests")
         let none = layout(nil)
         #expect(none.folder == nil && none.outbox == nil && none.cache == nil)
@@ -71,6 +71,10 @@ struct ShellPartsTests {
         let name = RepositoryFolder.name(server: session.server, repository: session.repository)
         #expect(made.folder?.root.lastPathComponent == name)
         #expect(made.folder?.root.deletingLastPathComponent().lastPathComponent == "SubstrateShellPartsTests")
+        // The cache writes at once, or at the pace the app names.
+        let paced = Shell.Parts.repositoryFolders(in: "SubstrateShellPartsTests", pace: .seconds(60))(session)
+        #expect(await made.cache?.pace == .zero)
+        #expect(await paced.cache?.pace == .seconds(60))
         if let root = made.folder?.root.deletingLastPathComponent() { try? FileManager.default.removeItem(at: root) }
     }
 }
