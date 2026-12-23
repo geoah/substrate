@@ -34,7 +34,7 @@ import {
   SANDBOX_CATALOG_REVISION,
   WORKSPACE_WATCH_REVISION,
 } from "@/lib/api/agents"
-import { approvalViewOf } from "@/lib/api/approvals"
+import { APPROVAL_NAME, approvalViewOf } from "@/lib/api/approvals"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
 import { recordQueryOptions, recordsQueryOptions } from "@/lib/api/records"
 import { readReference, type Page, type SubstrateRecord } from "@/lib/api/types"
@@ -181,10 +181,11 @@ function SandboxOverview({
   const kinds = watchesEnabled
     ? [APPROVAL_KIND, TASK_KIND, ENVIRONMENT_KIND, MCP_SERVER_KIND, WATCH_KIND]
     : [APPROVAL_KIND, TASK_KIND, ENVIRONMENT_KIND, MCP_SERVER_KIND]
-  useLiveRecords(
-    kinds,
-    kinds.map((kind) => ["records", [kind]])
-  )
+  useLiveRecords(kinds, [
+    ...kinds.map((kind) => ["records", [kind]]),
+    // The card and the page of a request read its own record.
+    ["record", CORE_AUTHORITY, LLM_PACKAGE_NAME, APPROVAL_NAME],
+  ])
   const servers = connections.data?.records.map(mcpServerDetails) ?? []
   const names = new Map(servers.map((s) => [s.id, s.label]))
   return (

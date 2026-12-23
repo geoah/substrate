@@ -1164,15 +1164,18 @@ opens the agent's panel as a sheet.
   **Approved, but it didn't work** with the error, or **Declined**. It then
   moves to the tool row that asked, as soon as the run that asked is over.
   The outcome line the engine writes into the thread resumes the agent. A
-  sub-agent's call waits at the end too, though its tool rows are in its own
-  thread ([agents](agents.md#approvals)).
+  sub-agent's call waits at the end too. Its tool rows are in its own thread
+  ([agents](agents.md#approvals)), so its card leaves this chat once the run
+  is over.
 - **A proposed pull request** is named on its approval's card: the title, the
-  repository and branch it goes into, the pull request it updates if one is
-  open already, the GitHub account, how many files and lines change, and
-  whether the checks passed. **Review the change** opens all of it on a page
-  over the chat, which fills a phone's screen: the description, then every
-  file, each folding to its name and opening again. The decision stays at the
-  bottom of that page. Back closes it.
+  repository and branch it goes into, the GitHub account, how many files and
+  lines change, and whether the checks passed. Where the draft has a pull
+  request already, the card says that this adds a commit to it, and the button
+  reads **Update pull request**: the title is the commit's, and the pull
+  request keeps its own title and description. **Review the change** opens all
+  of it on a page over the chat, which fills a phone's screen: the
+  description, then every file, each folding to its name and opening again.
+  The decision stays at the bottom of that page. Back closes it.
 - **The plans and the sandbox** of a chat share one line above the message
   box: the step the agent is at and how many are done, and how the sandbox
   stands. A phone leaves the last out unless something runs in the sandbox or

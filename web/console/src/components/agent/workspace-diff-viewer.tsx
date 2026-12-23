@@ -459,7 +459,7 @@ function repositoryUrl(review: ParsedWorkspaceReview): string {
 
 /** What the pull request will say, then every file. */
 function WholeChange({
-  change: { review, rawReview, title, body },
+  change: { review, rawReview, title, body, updates },
 }: {
   change: ProposedChange
 }) {
@@ -530,6 +530,11 @@ function WholeChange({
           The diff shows your changes against the new base.
         </p>
       )}
+      {updates && (
+        <p className="text-sm [overflow-wrap:anywhere]">
+          Adds a commit to PR #{updates}, which keeps its title and description.
+        </p>
+      )}
       {body && (
         <section
           aria-label="Pull request description"
@@ -597,7 +602,7 @@ function WholeChange({
 /** A proposed pull request on its card: what it is called, where it goes and
  * how big it is. The change itself is a press away, on a page of its own. */
 export function WorkspaceChange({
-  change: { review, title, account },
+  change: { review, title, account, updates },
   decided,
   onOpen,
 }: {
@@ -619,10 +624,16 @@ export function WorkspaceChange({
         </span>{" "}
         into <span className="font-mono text-foreground">{review.base}</span>
       </p>
-      {review.baseUpdate && (
+      {updates && (
         <p className="text-xs [overflow-wrap:anywhere] text-foreground">
-          Updates PR #{review.baseUpdate.number} and merges the newer{" "}
-          <span className="font-mono">{review.base}</span> into it
+          {review.baseUpdate ? (
+            <>
+              Updates PR #{updates} and merges the newer{" "}
+              <span className="font-mono">{review.base}</span> into it
+            </>
+          ) : (
+            <>Adds a commit to PR #{updates}</>
+          )}
         </p>
       )}
       {account && (

@@ -35,11 +35,7 @@ function Review({
   return (
     <WorkspaceChangePage change={change} open={open} onClose={onClose}>
       {view.state === "pending" && (
-        <ApprovalDecision
-          view={view}
-          updates={Boolean(change.review.baseUpdate)}
-          onDecided={onClose}
-        />
+        <ApprovalDecision view={view} change={change} onDecided={onClose} />
       )}
     </WorkspaceChangePage>
   )
@@ -55,23 +51,31 @@ export const ApprovalReview = memo(function ApprovalReview() {
   const [last, setLast] = useState(id)
   if (id && id !== last) setLast(id)
 
-  const shown = useRef(false)
+  const shown = useRef<string | null>(null)
   useEffect(() => {
-    shown.current = Boolean(id)
+    shown.current = id
     return () => {
-      shown.current = false
+      shown.current = null
     }
   }, [id])
 
-  function close() {
-    // Back may have closed it while a decision was on its way. A second step
-    // back would leave the chat.
-    if (!shown.current) return
-    shown.current = false
+  function close(from: string) {
+    // Back may have closed it while a decision was on its way, and another
+    // may be open by now. A second step back would leave the chat, or close
+    // the one being read.
+    if (shown.current !== from) return
+    shown.current = null
     if (linked) void setId(null, { history: "replace" })
     else window.history.back()
   }
 
   if (!last) return null
-  return <Review key={last} id={last} open={Boolean(id)} onClose={close} />
+  return (
+    <Review
+      key={last}
+      id={last}
+      open={Boolean(id)}
+      onClose={() => close(last)}
+    />
+  )
 })

@@ -441,8 +441,21 @@ describe("ChatWork", () => {
     await waitFor(() =>
       expect(said.textContent).toBe("Plan a day out: Completed, 1 of 1 done")
     )
-    rows.plans = []
+    // The sandbox beside a plan is said while something runs in it.
+    rows.plans = [plan()]
+    rows.tasks = [draft()]
+    await refresh()
+    await waitFor(() =>
+      expect(said.textContent).toBe("Choose lunch: In progress, 1 of 4 done")
+    )
     rows.tasks = [draft("checking")]
+    await refresh()
+    await waitFor(() =>
+      expect(said.textContent).toBe(
+        "Choose lunch: In progress, 1 of 4 done. Sandbox: Checking"
+      )
+    )
+    rows.plans = []
     await refresh()
     await waitFor(() => expect(said.textContent).toBe("Sandbox: Checking"))
   })

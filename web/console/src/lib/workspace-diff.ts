@@ -54,6 +54,9 @@ export interface ProposedChange {
   body?: string
   /** The GitHub account that opens it, without the digest that pins it. */
   account?: string
+  /** The open pull request that it adds a commit to. Null opens a new one,
+   * undefined where that is not known. */
+  updates?: number | null
 }
 
 export interface PublishedPullRequest {
@@ -382,6 +385,19 @@ function readPRFromObject(
   return null
 }
 
+/** What a publication does, in the words of the card that asks for it and of
+ * the button that approves it. */
+export function publishWords(updates: ProposedChange["updates"]): {
+  action: string
+  button: string
+} {
+  if (updates)
+    return { action: "Update a pull request", button: "Update pull request" }
+  if (updates === null)
+    return { action: "Open a pull request", button: "Open pull request" }
+  return { action: "Publish a change", button: "Publish the change" }
+}
+
 /** Null where the arguments hold no review, or one this parser cannot read:
  * the caller then shows them as they are. */
 export function proposedChange(
@@ -398,6 +414,8 @@ export function proposedChange(
     title: word(args.title),
     body: word(args.body),
     account: word(args.githubAccount)?.replace(/ \([0-9a-f]{64}\)$/, ""),
+    // The review names the pull request only where the base branch moved.
+    updates: review.baseUpdate?.number,
   }
 }
 

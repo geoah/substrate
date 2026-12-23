@@ -19,6 +19,7 @@ import {
 } from "@/lib/api/records"
 import type { SubstrateRecord } from "@/lib/api/types"
 import { APPROVAL_KIND, CORE_PACKAGE, LLM_PACKAGE } from "@/lib/core-kinds"
+import { parsePublishedPullRequest } from "@/lib/workspace-diff"
 import { readReference } from "./types"
 
 /** The collection segment of the approval kind (decision 0033). */
@@ -51,6 +52,7 @@ export interface ApprovalView {
   arguments: ApprovalArgument[]
   rawArguments?: Record<string, unknown>
   output?: string
+  createdAt?: string
   updatedAt?: string
   finishedAt?: string
   error?: string
@@ -148,6 +150,7 @@ export function approvalViewOf(record: SubstrateRecord): ApprovalView {
       })),
     ...(Object.keys(args).length > 0 ? { rawArguments: args } : {}),
     ...(typeof p.output === "string" && p.output ? { output: p.output } : {}),
+    ...(record.createdAt ? { createdAt: record.createdAt } : {}),
     ...(record.updatedAt ? { updatedAt: record.updatedAt } : {}),
     ...(typeof p.finishedAt === "string" && p.finishedAt
       ? { finishedAt: p.finishedAt }
@@ -185,6 +188,47 @@ export function openApprovalsQueryOptions(thread: string) {
       properties: { state: { in: [...OPEN_STATES] } },
     },
     first: 100,
+  })
+}
+
+/** The pull request that a draft had when this publication of it was asked
+ * for: one that went through on the same conversation before opened it, or
+ * added to it. Null where there was none, so that this one opens it. */
+export function earlierPullRequestQueryOptions(view: ApprovalView | undefined) {
+  return queryOptions({
+    queryKey: ["earlier-pull-request", view?.id],
+    // What went before a call never changes.
+    staleTime: Infinity,
+    queryFn: async ({ signal }): Promise<number | null> => {
+      const task = view?.rawArguments?.task
+      if (!view?.thread || !view.createdAt || !task) return null
+      const { records } = await fetchRecordsPage(
+        {
+          kinds: [APPROVAL_KIND],
+          filter: {
+            referencing: {
+              ref: `${LLM_PACKAGE}/thread/${view.thread}`,
+              property: "thread",
+            },
+            properties: { state: { eq: "done" }, tool: { eq: view.tool } },
+          },
+          orderBy: "createdAt:desc",
+          first: 20,
+        },
+        signal
+      )
+      for (const record of records) {
+        const earlier = approvalViewOf(record)
+        if (
+          earlier.rawArguments?.task !== task ||
+          Date.parse(record.createdAt) >= Date.parse(view.createdAt)
+        )
+          continue
+        const pull = parsePublishedPullRequest(earlier.output)
+        if (pull) return pull.number
+      }
+      return null
+    },
   })
 }
 

@@ -3050,6 +3050,45 @@ describe("calls that wait for the owner", () => {
     )
   })
 
+  it("opens the change that a call proposes over the chat", async () => {
+    serve(() => [
+      approval("own", "pending", {
+        tool: "coder_workspace_publish",
+        mcp: {
+          server: { ref: "substrate.reamde.dev/llm/mcpserver/worker" },
+          sandbox: true,
+          tool: "workspace_publish",
+        },
+        arguments: {
+          task: "task123",
+          title: "Count to two",
+          review: [
+            "Repository acme/widgets",
+            "Base main at 0123456789abcdef0123456789abcdef01234567",
+            "Branch substrate/task123",
+            "Revision 3",
+            "Verified true",
+            "Check output SHA-256 " + "c".repeat(64),
+            "",
+            'File "src/app.ts" (100644 to 100644)',
+            "@@ -1,1 +1,2 @@",
+            '  "const x = 1"',
+            '+ "const y = 2"',
+          ].join("\n"),
+        },
+      }),
+    ])
+    mount("t-60")
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Review the change" })
+    )
+    const page = await screen.findByRole("dialog", {
+      name: "Review the change",
+    })
+    expect(page.textContent).toContain("src/app.ts")
+    expect(page.textContent).toContain("Decline")
+  })
+
   it("takes the decision away once it was made somewhere else", async () => {
     let state = "pending"
     const moved = serve(() => [approval("own", state)])

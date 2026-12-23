@@ -13,12 +13,13 @@ import { Button } from "@/components/ui/button"
 import { Callout } from "@/components/ui/callout"
 import { Spinner } from "@/components/ui/spinner"
 import { decideApproval, type ApprovalView } from "@/lib/api/approvals"
+import { publishWords, type ProposedChange } from "@/lib/workspace-diff"
 
 /** Check the engine's sandbox stamp and remote operation. Other MCP
  * servers may offer a tool with the same name and different behaviour. */
 function wordsFor(
   view: ApprovalView,
-  updates: boolean
+  change: ProposedChange | null
 ): { button: string; note?: string } | undefined {
   if (!view.mcp?.sandbox) return undefined
   switch (view.mcp.tool) {
@@ -33,7 +34,7 @@ function wordsFor(
         note: "Approve only this action in the displayed session. Check the target and exact input. Never approve typing passwords or secrets.",
       }
     case "workspace_publish":
-      return { button: updates ? "Update pull request" : "Open pull request" }
+      return { button: publishWords(change?.updates).button }
     case "workspace_exec":
       return {
         button: "Run command",
@@ -48,12 +49,12 @@ function wordsFor(
 
 export function ApprovalDecision({
   view,
-  updates = false,
+  change,
   onDecided,
 }: {
   view: ApprovalView
-  /** The publication goes to a pull request that is already open. */
-  updates?: boolean
+  /** What the call would publish, if that is what it does. */
+  change: ProposedChange | null
   /** The decision went through. */
   onDecided?: () => void
 }) {
@@ -79,7 +80,7 @@ export function ApprovalDecision({
     select: ({ state }) => state,
   }).at(-1)
   const sending = sent?.status === "pending"
-  const words = wordsFor(view, updates)
+  const words = wordsFor(view, change)
 
   return (
     <>

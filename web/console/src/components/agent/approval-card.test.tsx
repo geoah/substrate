@@ -24,7 +24,11 @@ import { ApprovalsBelowContext } from "./approvals-below"
 import type { SubstrateRecord } from "@/lib/api/types"
 
 const fetchMock = vi.fn<typeof fetch>()
-beforeEach(() => vi.stubGlobal("fetch", fetchMock))
+beforeEach(() => {
+  vi.stubGlobal("fetch", fetchMock)
+  // No page is open yet, whatever the test before left open.
+  window.history.replaceState(null, "", "/agents?thread=t1")
+})
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
@@ -62,9 +66,12 @@ function approval(
   }
 }
 
-function serve(record: SubstrateRecord) {
+/** One approval, whatever id is asked for, and what a list of them holds. */
+function serve(record: SubstrateRecord, listed: SubstrateRecord[] = []) {
   fetchMock.mockImplementation(async (input, init) => {
     const url = String(input)
+    if (url.includes("filter="))
+      return Response.json({ records: listed, head: 1 })
     if (init?.method === "PATCH")
       return Response.json({ ...record, version: 5 })
     if (url.includes("/core/function/")) {
@@ -373,6 +380,7 @@ const ACCOUNT_DIGEST = "a1b2c3d4".repeat(8)
 function publication(state: string, extra: Record<string, unknown> = {}) {
   return approval(state, {
     function: undefined,
+    thread: { ref: "substrate.reamde.dev/llm/thread/t1" },
     tool: "coder_workspace_publish",
     mcp: {
       server: { ref: "substrate.reamde.dev/llm/mcpserver/worker-1" },
@@ -434,6 +442,109 @@ it("names a proposed pull request beside its decision, and keeps what pins the d
       el.textContent?.trim() === 'const unsafe = "<script>alert(1)</script>"'
   )
   expect(injected.querySelector("script")).toBeNull()
+})
+
+describe("a publication of a draft that has a pull request already", () => {
+  /** One that went through an hour before. */
+  const earlier = (task = "task123", createdAt = "2026-11-09T09:00:00Z") => {
+    const record = publication("done", {
+      output: JSON.stringify({
+        number: 7,
+        url: "https://github.com/acme/widgets/pull/7",
+      }),
+    })
+    const args = record.properties.arguments as Record<string, unknown>
+    return {
+      ...record,
+      id: "a0",
+      createdAt,
+      properties: { ...record.properties, arguments: { ...args, task } },
+    }
+  }
+  const lists = () =>
+    fetchMock.mock.calls
+      .map(([input]) => new URL(String(input), "https://example.test"))
+      .filter((url) => url.searchParams.has("filter"))
+      .map((url) => JSON.parse(url.searchParams.get("filter")!))
+
+  it("adds a commit to it, and says so on the card and on its page", async () => {
+    serve(publication("pending"), [earlier("task456"), earlier()])
+    renderCard()
+    expect(await screen.findByText("Adds a commit to PR #7")).toBeTruthy()
+    expect(screen.getByText(/wants to update a pull request/)).toBeTruthy()
+    expect(
+      screen.getByRole("button", { name: "Update pull request" })
+    ).toBeTruthy()
+    expect(lists()).toEqual([
+      {
+        kinds: ["substrate.reamde.dev/llm/approval"],
+        referencing: {
+          ref: "substrate.reamde.dev/llm/thread/t1",
+          property: "thread",
+        },
+        properties: {
+          state: { eq: "done" },
+          tool: { eq: "coder_workspace_publish" },
+        },
+      },
+    ])
+
+    fireEvent.click(screen.getByRole("button", { name: "Review the change" }))
+    const page = within(await screen.findByRole("dialog"))
+    expect(
+      page.getByText(
+        "Adds a commit to PR #7, which keeps its title and description."
+      )
+    ).toBeTruthy()
+    expect(
+      page.getByRole("button", { name: "Update pull request" })
+    ).toBeTruthy()
+  })
+
+  it.each([
+    ["another draft's", earlier("task456")],
+    ["one asked for later", earlier("task123", "2026-11-09T11:00:00Z")],
+    [
+      "one that opened none",
+      {
+        ...publication("done"),
+        id: "a0",
+        createdAt: "2026-11-09T09:00:00Z",
+      },
+    ],
+  ])("opens its own beside %s", async (_, other) => {
+    serve(publication("pending"), [other])
+    renderCard()
+    await waitFor(() => expect(lists()).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.getByText(/wants to open a pull request/)).toBeTruthy()
+    expect(
+      screen.getByRole("button", { name: "Open pull request" })
+    ).toBeTruthy()
+    expect(screen.queryByText(/Adds a commit/)).toBeNull()
+  })
+
+  it("claims neither where that cannot be read", async () => {
+    serve(publication("pending"))
+    const answer = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (input, init) =>
+      String(input).includes("filter=")
+        ? Response.json({ error: { code: "internal" } }, { status: 500 })
+        : answer(input, init)
+    )
+    renderCard()
+    expect(
+      await screen.findByRole("button", { name: "Publish the change" })
+    ).toBeTruthy()
+    expect(screen.getByText(/wants to publish a change/)).toBeTruthy()
+  })
+
+  it("is not looked for once the call has ended", async () => {
+    serve(publication("done"), [earlier()])
+    renderCard()
+    expect(await screen.findByText(/asked to publish a change/)).toBeTruthy()
+    expect(lists()).toEqual([])
+  })
 })
 
 /** A chat with the call's row in its transcript and the card after it. */
@@ -606,6 +717,19 @@ describe("the page of a proposed change", () => {
     await backLeavesTheChat()
   })
 
+  it("is a step again when a card opens it after a link did", async () => {
+    window.history.replaceState(null, "", "/agents?thread=t1&review=a1")
+    serve(publication("pending"))
+    renderCard()
+    const linked = await screen.findByRole("dialog")
+    fireEvent.click(within(linked).getByRole("button", { name: "Close" }))
+    await closed()
+    const page = await open()
+    fireEvent.click(within(page).getByRole("button", { name: "Close" }))
+    await closed()
+    await backLeavesTheChat()
+  })
+
   it.each([
     ["a call that proposes none", approval("pending")],
     [
@@ -700,6 +824,44 @@ describe("the page of a proposed change", () => {
     await waitFor(() => expect(card.hasAttribute("disabled")).toBe(false))
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(address()).toBe("/agents?thread=t1")
+    await backLeavesTheChat()
+  })
+
+  it("stays open on one call when the decision on another lands", async () => {
+    serve(publication("pending"))
+    const answer = fetchMock.getMockImplementation()!
+    let land = () => {}
+    fetchMock.mockImplementation(async (input, init) => {
+      if (init?.method === "PATCH")
+        await new Promise<void>((resolve) => (land = resolve))
+      const response = await answer(input, init)
+      if (!String(input).includes("/a2")) return response
+      return Response.json({ ...(await response.json()), id: "a2" })
+    })
+    renderCard(<OpenApprovals ids={new Set(["a1", "a2"])} />)
+    const reviews = await waitFor(() => {
+      const both = screen.getAllByRole("button", { name: "Review the change" })
+      expect(both).toHaveLength(2)
+      return both
+    })
+    fireEvent.click(reviews[0])
+    const first = await screen.findByRole("dialog")
+    await waitFor(() => expect(address()).toBe("/agents?thread=t1&review=a1"))
+    fireEvent.click(
+      within(first).getByRole("button", { name: "Open pull request" })
+    )
+    await waitFor(() => expect(patches()).toHaveLength(1))
+    window.history.back()
+    await closed()
+
+    fireEvent.click(reviews[1])
+    await waitFor(() => expect(address()).toBe("/agents?thread=t1&review=a2"))
+    land()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(address()).toBe("/agents?thread=t1&review=a2")
+    const second = screen.getByRole("dialog")
+    fireEvent.click(within(second).getByRole("button", { name: "Close" }))
+    await closed()
     await backLeavesTheChat()
   })
 

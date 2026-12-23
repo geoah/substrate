@@ -43,7 +43,7 @@ import {
 import { recordQueryOptions } from "@/lib/api/records"
 import { sandboxAction } from "@/lib/sandbox"
 import { refId } from "@/lib/tools"
-import { parsePublishedPullRequest } from "@/lib/workspace-diff"
+import { parsePublishedPullRequest, publishWords } from "@/lib/workspace-diff"
 
 const CARD =
   "flex flex-col gap-2.5 rounded-surface border border-border-strong bg-background px-3.5 py-3 text-sm"
@@ -115,10 +115,10 @@ export const ApprovalCard = memo(function ApprovalCard({
   if (isOpenApproval(view.state) ? shownBelow : below === "open") return null
 
   const pending = view.state === "pending"
-  // A draft whose pull request is open already brings it up to date.
-  const updates = Boolean(change?.review.baseUpdate)
-  const action = updates
-    ? "Update a pull request"
+  const publishes =
+    view.mcp?.sandbox === true && view.mcp.tool === "workspace_publish"
+  const action = publishes
+    ? publishWords(change?.updates).action
     : view.mcp?.sandbox
       ? sandboxAction(view.mcp.tool)
       : undefined
@@ -129,9 +129,7 @@ export const ApprovalCard = memo(function ApprovalCard({
 
   const rawArgs = view.rawArguments
   const publishedPR =
-    view.mcp?.sandbox &&
-    view.mcp.tool === "workspace_publish" &&
-    view.state === "done"
+    publishes && view.state === "done"
       ? parsePublishedPullRequest(view.output)
       : null
   const isBackgroundSandboxCall =
@@ -282,7 +280,7 @@ export const ApprovalCard = memo(function ApprovalCard({
       )}
       {(!action || pending) && argumentsList}
       {!action && failure}
-      {pending && <ApprovalDecision view={view} updates={updates} />}
+      {pending && <ApprovalDecision view={view} change={change} />}
     </div>
   )
 })

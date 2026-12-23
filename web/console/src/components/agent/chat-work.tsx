@@ -226,9 +226,14 @@ export function ChatWork({
     <div className="px-3.5 pt-2 sm:px-4 md:px-6">
       {/* A button's own words are not announced as they change. */}
       <p role="status" className="sr-only">
-        {lead
-          ? planWords(lead.plan, paused)
-          : standing && `Sandbox: ${standing.words}`}
+        {[
+          lead && planWords(lead.plan, paused),
+          standing &&
+            (!lead || standing.pressing) &&
+            `Sandbox: ${standing.words}`,
+        ]
+          .filter(Boolean)
+          .join(". ")}
       </p>
       <div className="overflow-hidden rounded-lg border border-border bg-panel/70 text-[13px]">
         <button

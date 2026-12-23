@@ -126,6 +126,7 @@ const READERS: Record<string, Partial<Record<Used, Use[]>>> = {
   },
   "src/lib/api/approvals.ts": {
     fetchRecordsPage: [
+      { by: "firstPage", why: "the latest publications on one chat" },
       { by: "walkPages", why: "every unexpired desktop launch on one chat" },
     ],
   },
