@@ -1,6 +1,7 @@
 /** What agents scheduled (`core/scheduledaction`): the two lists the
- * Scheduled page shows, and the changes an owner may make. The engine writes
- * everything else on these records, and refuses any other hand. */
+ * Scheduled page shows, and the two changes it makes. The engine starts,
+ * repeats and ends a schedule, and refuses an owner any change of its state
+ * but to stop it. */
 
 import { patchRecord, recordsQueryOptions } from "./records"
 import type { SubstrateRecord } from "./types"

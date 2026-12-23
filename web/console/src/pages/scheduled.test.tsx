@@ -143,12 +143,16 @@ let sent: Sent[]
 let reads: URL[]
 /** The status a change is refused with. */
 let refuses: number | undefined
-/** The status every read of the list fails with. */
-let broken: number | undefined
+/** The status the reads of either list fail with. */
+let broken: { active?: number; ended?: number }
 /** Every page of the list says that more follow. */
 let endless: boolean
-/** What every read of the list waits for. */
-let slow: Promise<void> | undefined
+/** What the reads of either list, and the changes, wait for. */
+let slow: {
+  active?: Promise<void>
+  ended?: Promise<void>
+  change?: Promise<void>
+}
 let urls: string[]
 
 beforeEach(() => {
@@ -158,12 +162,12 @@ beforeEach(() => {
   reads = []
   urls = []
   refuses = undefined
-  broken = undefined
+  broken = {}
   endless = false
-  slow = undefined
+  slow = {}
   vi.stubGlobal(
     "fetch",
-    (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = new URL(String(input), "https://example.test")
       if (init?.method === "PATCH") {
         const id = url.pathname.split("/").at(-1) ?? ""
@@ -171,12 +175,11 @@ beforeEach(() => {
           properties: Record<string, unknown>
         }
         sent.push({ id, body })
+        await slow.change
         if (refuses)
-          return Promise.resolve(
-            Response.json(
-              { error: { code: "conflict", message: "somebody was faster" } },
-              { status: refuses }
-            )
+          return Response.json(
+            { error: { code: "conflict", message: "somebody was faster" } },
+            { status: refuses }
           )
         store = store.map((held) =>
           held.id === id
@@ -187,11 +190,9 @@ beforeEach(() => {
               }
             : held
         )
-        return Promise.resolve(
-          Response.json(store.find((held) => held.id === id))
-        )
+        return Response.json(store.find((held) => held.id === id))
       }
-      return (slow ?? Promise.resolve()).then(() => answer(url))
+      return answer(url)
     }
   )
 })
@@ -203,7 +204,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function answer(url: URL): Response {
+async function answer(url: URL): Promise<Response> {
   const filter = JSON.parse(url.searchParams.get("filter") ?? "{}") as {
     kinds?: string[]
     ids?: string[]
@@ -212,8 +213,11 @@ function answer(url: URL): Response {
   const kind = filter.kinds?.[0] ?? url.searchParams.get("kind")
   if (kind === SCHEDULED_ACTION_KIND) {
     reads.push(url)
-    if (broken) return new Response("no", { status: broken })
     const states = filter.properties?.state?.in ?? []
+    const list = states.includes("running") ? "active" : "ended"
+    await slow[list]
+    const status = broken[list]
+    if (status) return new Response("no", { status })
     const records = store.filter((held) =>
       states.includes(String(held.properties.state))
     )
@@ -338,8 +342,10 @@ it("lists what is to come: when it runs, whose it is and how it last went", asyn
     "Say what is dueEvery day at 09:00, next tomorrow",
     "Close the ferry taskOnce, on Saturday at 14:30",
   ])
-  expect(reads).toHaveLength(1)
-  expect(reads[0].searchParams.get("expand")).toBe("originThread")
+  expect(reads.map((url) => url.searchParams.get("expand"))).toEqual([
+    "originThread",
+    "originThread",
+  ])
   expect(vi.mocked(useLiveRecords)).toHaveBeenCalledWith(
     [SCHEDULED_ACTION_KIND],
     [["records", [SCHEDULED_ACTION_KIND]]]
@@ -391,6 +397,10 @@ it("says what it is about, what it deletes and why it was skipped", async () => 
   asked.getByText("Why it was skipped")
   asked.getByText("status is done")
   expect(asked.queryByText("What went wrong")).toBeNull()
+  // It did not run then, and the chat on its record is an earlier run's.
+  asked.getByText("Last checked")
+  asked.getByText("3h ago")
+  expect(asked.queryByRole("link", { name: "Last run" })).toBeNull()
 
   const gone = await unfold(/Close the ferry task/)
   gone.getByText("Deletes")
@@ -431,12 +441,41 @@ it("groups by chat and by agent, and keeps it in the address", async () => {
   expect(urls.at(-1)).toBe("?group=agent")
 })
 
-it("keeps one that comes from no chat under a heading of its own", async () => {
-  store = [due(), { ...due(), id: "alone" }]
-  delete store[1].properties.originThread
+it("keeps those without a chat under one heading", async () => {
+  const gone = (id: string) => {
+    const held = { ...due(), id }
+    held.properties.originThread = { ref: `${THREAD}/${id}` }
+    return held
+  }
+  store = [due(), gone("chat8"), gone("chat9"), { ...due(), id: "alone" }]
+  delete store[3].properties.originThread
   show("?group=chat")
-  await screen.findByRole("heading", { name: /Not from a chat/ })
+  const without = (
+    await screen.findByRole("heading", { name: /Without a chat/ })
+  ).closest("section")
+  if (!without) throw new Error("no group")
+  expect(within(without).getAllByRole("listitem")).toHaveLength(3)
   screen.getByRole("heading", { name: /Winter trip/ })
+  expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(2)
+})
+
+it("says that the chat it comes from is deleted, and links none", async () => {
+  const held = due()
+  held.properties.originThread = { ref: `${THREAD}/chat9` }
+  store = [held]
+  show()
+  const row = await unfold(/Say what is due/)
+  row.getByText("a deleted chat")
+  expect(row.getAllByRole("link").map((link) => link.textContent)).toEqual([
+    "Last run",
+  ])
+  // Nobody is left to tell.
+  expect(row.queryByText("Reports")).toBeNull()
+  // The words are the row's, not a title to find it by.
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "deleted" },
+  })
+  await screen.findByText("Nothing here matches.")
 })
 
 it("sorts by what its menu says, and keeps it in the address", async () => {
@@ -470,6 +509,24 @@ it("narrows by words, rhythm, agent and trouble, and says when nothing matches",
   screen.getByRole("button", { name: "Filter, on: 3", hidden: true })
   fireEvent.click(screen.getByRole("menuitem", { name: "Clear filters" }))
   await waitFor(() => expect(rows()).toHaveLength(3))
+})
+
+it("offers the agents of the list it shows, whatever else narrows it", async () => {
+  const theirs = trains()
+  theirs.properties.createdByAgent = {
+    ref: `substrate.reamde.dev/core/agent/${GARDENER}`,
+  }
+  store = [due(), theirs]
+  show("?repeats=once")
+  await screen.findByText("Nothing here matches.")
+  fireEvent.click(screen.getByRole("button", { name: /^Filter/ }))
+  await screen.findByRole("menuitemradio", { name: "Moss" })
+  expect(screen.queryByRole("menuitemradio", { name: "Gardener" })).toBeNull()
+  cleanup()
+  show("?show=all")
+  await rowOf(/Look for trains/)
+  fireEvent.click(screen.getByRole("button", { name: /^Filter/ }))
+  await screen.findByRole("menuitemradio", { name: "Gardener" })
 })
 
 it("leads back from words that find nothing", async () => {
@@ -510,7 +567,7 @@ it("says of an ended one what it did, not what would come", async () => {
   screen.getByRole("button", { name: "Sorted by last ended" })
 })
 
-it("reads the ended ones when asked for them, and older ones on asking", async () => {
+it("shows the ended ones when asked for them, and older ones on asking", async () => {
   store = [
     due(),
     ...Array.from({ length: 60 }, (_, i) => ({
@@ -521,7 +578,7 @@ it("reads the ended ones when asked for them, and older ones on asking", async (
   ]
   show()
   await rowOf(/Say what is due/)
-  expect(reads).toHaveLength(1)
+  expect(screen.queryByRole("button", { name: "Show older" })).toBeNull()
   fireEvent.click(screen.getByRole("radio", { name: "Ended" }))
   await waitFor(() => expect(rows()).toHaveLength(50))
   within(rows()[0]).getByText("Stopped")
@@ -552,8 +609,8 @@ it("says where the ended ones stop being read", async () => {
   endless = true
   show("?show=ended")
   await rowOf(/Look for trains/)
-  for (const first of ["100", "200", "400", "500"]) {
-    fireEvent.click(await screen.findByRole("button", { name: "Show older" }))
+  const reach = async (button: string, first: string) => {
+    fireEvent.click(await screen.findByRole("button", { name: button }))
     await waitFor(() =>
       expect(reads.at(-1)?.searchParams.get("first")).toBe(first)
     )
@@ -561,14 +618,98 @@ it("says where the ended ones stop being read", async () => {
       expect(screen.queryByRole("button", { name: /Loading/ })).toBeNull()
     )
   }
+  for (const first of ["100", "200", "400"]) await reach("Show older", first)
+  broken.ended = 500
+  await reach("Show older", "500")
+  await screen.findByText("Couldn’t load older ones.")
+  expect(screen.queryByText(/^Only the last/)).toBeNull()
+  broken.ended = undefined
+  await reach("Try again", "500")
   await screen.findByText("Only the last 500 that ended are listed.")
   expect(screen.queryByRole("button", { name: "Show older" })).toBeNull()
+})
+
+it("keeps what it lists where older ones cannot be read", async () => {
+  store = Array.from({ length: 60 }, (_, i) => ({
+    ...trains(),
+    id: `old${i}`,
+    updatedAt: ago(i + 1),
+  }))
+  show("?show=ended")
+  await waitFor(() => expect(rows()).toHaveLength(50))
+  broken.ended = 500
+  fireEvent.click(screen.getByRole("button", { name: "Show older" }))
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Couldn’t load older ones."
+  )
+  expect(rows()).toHaveLength(50)
+  expect(screen.queryByRole("button", { name: "Show older" })).toBeNull()
+
+  broken.ended = undefined
+  let answered = () => {}
+  slow.ended = new Promise((resolve) => (answered = resolve))
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+  await screen.findByRole("button", { name: /Loading/ })
+  expect(rows()).toHaveLength(50)
+  answered()
+  await waitFor(() => expect(rows()).toHaveLength(60))
+  expect(screen.queryByRole("alert")).toBeNull()
+})
+
+it("keeps the way to the others where one list does not load", async () => {
+  broken.ended = 500
+  show()
+  await rowOf(/Say what is due/)
+  // Nothing of it is missing from what is shown.
+  expect(screen.queryByRole("alert")).toBeNull()
+  fireEvent.click(screen.getByRole("radio", { name: "Ended" }))
+  await screen.findByText("Couldn’t load what is scheduled.")
+  expect(rows()).toHaveLength(0)
+  fireEvent.click(screen.getByRole("radio", { name: "Active" }))
+  await waitFor(() => expect(rows()).toHaveLength(3))
+})
+
+it("waits for the list it shows, not for the other", async () => {
+  endless = true
+  broken.active = 500
+  show("?show=ended")
+  await rowOf(/Look for trains/)
+  await waitFor(() => expect(reads).toHaveLength(2))
+  expect(screen.queryByRole("alert")).toBeNull()
+  screen.getByRole("button", { name: "Show older" })
+  // All of them it cannot show, so it offers no more of the half it has.
+  fireEvent.click(screen.getByRole("radio", { name: "All" }))
+  await screen.findByText("Couldn’t load what is scheduled.")
+  expect(rows()).toHaveLength(0)
+  expect(screen.queryByRole("button", { name: "Show older" })).toBeNull()
+})
+
+it("does not say that nothing ever was before it knows", async () => {
+  store = []
+  const known: Record<string, () => void> = {}
+  slow.active = new Promise((resolve) => (known.active = resolve))
+  slow.ended = new Promise((resolve) => (known.ended = resolve))
+  show("?show=ended")
+  known.ended()
+  await waitFor(() => expect(reads).toHaveLength(2))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(screen.queryByText("Nothing is scheduled yet")).toBeNull()
+  known.active()
+  await screen.findByText("Nothing is scheduled yet")
 })
 
 it("pauses one and lets it go on", async () => {
   show()
   const held = await unfold(/Say what is due/)
-  fireEvent.click(held.getByRole("button", { name: "Pause" }))
+  const button = held.getByRole<HTMLButtonElement>("button", { name: "Pause" })
+  let paused = () => {}
+  slow.change = new Promise((resolve) => (paused = resolve))
+  fireEvent.click(button)
+  // It waits without letting go of the focus, and takes no second press.
+  await waitFor(() => expect(button.ariaDisabled).toBe("true"))
+  expect(button.disabled).toBe(false)
+  fireEvent.click(button)
+  paused()
   fireEvent.click(await held.findByRole("button", { name: "Resume" }))
   await held.findByRole("button", { name: "Pause" })
   expect(sent).toEqual([
@@ -607,7 +748,8 @@ it("stops one for good only once that is confirmed", async () => {
   fireEvent.click(held.getByRole("button", { name: "Stop for good" }))
   const again = within(await screen.findByRole("dialog"))
   let listed = () => {}
-  slow = new Promise((resolve) => (listed = resolve))
+  slow.active = new Promise((resolve) => (listed = resolve))
+  slow.ended = slow.active
   fireEvent.click(again.getByRole("button", { name: "Stop for good" }))
   await screen.findByText("“Say what is due” is stopped.")
   // The question goes with the answer, whenever the list is read again.
@@ -626,6 +768,36 @@ it("stops one for good only once that is confirmed", async () => {
       },
     },
   ])
+})
+
+it("lists one that was just stopped once, whichever list is read first", async () => {
+  show("?show=all")
+  const held = await unfold(/Say what is due/)
+  await rowOf(/Look for trains/)
+  let listed = () => {}
+  slow.active = new Promise((resolve) => (listed = resolve))
+  fireEvent.click(held.getByRole("button", { name: "Stop for good" }))
+  const dialog = within(await screen.findByRole("dialog"))
+  fireEvent.click(dialog.getByRole("button", { name: "Stop for good" }))
+  await held.findByText("Stopped")
+  expect(held.queryByRole("button", { name: "Pause" })).toBeNull()
+  expect(rows()).toHaveLength(4)
+  listed()
+  await waitFor(() => expect(reads).toHaveLength(4))
+  expect(rows()).toHaveLength(4)
+})
+
+it("says at once that nothing is left when the last one is stopped", async () => {
+  store = [due(), trains()]
+  show()
+  const held = await unfold(/Say what is due/)
+  await waitFor(() => expect(reads).toHaveLength(2))
+  slow.ended = new Promise(() => {})
+  fireEvent.click(held.getByRole("button", { name: "Stop for good" }))
+  const dialog = within(await screen.findByRole("dialog"))
+  fireEvent.click(dialog.getByRole("button", { name: "Stop for good" }))
+  await screen.findByText("Nothing is scheduled right now.")
+  screen.getByRole("searchbox")
 })
 
 it("says what was refused, and changes nothing", async () => {
@@ -709,7 +881,13 @@ it("says how something gets here while nothing ever was", async () => {
 it("offers the ended ones once nothing is to come", async () => {
   store = [trains()]
   endless = true
+  let known = () => {}
+  slow.ended = new Promise((resolve) => (known = resolve))
   show()
+  await waitFor(() => expect(reads).toHaveLength(2))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(screen.queryByText("Nothing is scheduled yet")).toBeNull()
+  known()
   await screen.findByText("Nothing is scheduled right now.")
   // They were read only to know that there are any.
   expect(screen.queryByRole("button", { name: "Show older" })).toBeNull()
@@ -725,11 +903,11 @@ it("says that nothing has ended yet", async () => {
 })
 
 it("offers to read again what did not load", async () => {
-  broken = 500
+  broken = { active: 500, ended: 500 }
   show()
   const said = within(await screen.findByRole("alert"))
   said.getByText("Couldn’t load what is scheduled.")
-  broken = undefined
+  broken = {}
   fireEvent.click(said.getByRole("button", { name: "Try again" }))
   await rowOf(/Say what is due/)
 })

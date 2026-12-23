@@ -884,9 +884,13 @@ export function toolSummary(
       // One without a label is titled by its id, which names nothing.
       const what = title && title !== subject?.id ? named : undefined
       if (args.op === "create") return `Scheduled ${what ?? "something"}`
-      if (args.op === "cancel")
-        return `Stopped ${what ?? "something scheduled"}`
-      const { count } = parseJSON(call.output)
+      const { count, status } = parseJSON(call.output)
+      if (args.op === "cancel") {
+        const which = what ?? "something scheduled"
+        return typeof status === "string" && status.startsWith("already ")
+          ? `Found that ${which} had already ended`
+          : `Stopped ${which}`
+      }
       return typeof count === "number"
         ? `Looked at what is scheduled, found ${count}`
         : "Looked at what is scheduled"

@@ -61,51 +61,62 @@ const VIEW = {
   sort: parseAsStringLiteral(SORTS).withDefault("next"),
 }
 
-/** The two lists the page reads, as one. The ended ones are read when they
- * are asked for, or when nothing is to come: then the page says whether
- * anything ever was. */
+/** The two lists the page reads, as one. Both are read from the start, so the
+ * ended ones are there when they are asked for. */
 function useScheduled(show: ScheduledView["show"]) {
   const [endedRead, setEndedRead] = useState(ENDED_STEP)
   const active = useQuery(activeScheduledQueryOptions())
-  const withEnded = show !== "active" || active.data?.records.length === 0
-  const ended = useQuery({
-    ...endedScheduledQueryOptions(endedRead),
-    enabled: withEnded,
-  })
+  const ended = useQuery(endedScheduledQueryOptions(endedRead))
+  // What was read of the ended ones stays while more are read, and where that
+  // fails.
+  const [endedPage, setEndedPage] = useState(ended.data)
+  if (ended.data && ended.data !== endedPage) setEndedPage(ended.data)
   useLiveRecords([SCHEDULED_ACTION_KIND], [SCHEDULED_KEY])
-  const needed = withEnded ? [active, ended] : [active]
   const { actions, chats } = useMemo(() => {
-    const pages = [active.data, withEnded ? ended.data : undefined]
+    // The two are read apart, so one that just ended may be in both. None
+    // comes back, so there the ended list is right.
+    const records = new Map<string, SubstrateRecord>()
     const chats = new Map<string, SubstrateRecord>()
-    for (const page of pages)
+    for (const page of [active.data, endedPage]) {
+      for (const record of page?.records ?? []) records.set(record.id, record)
       for (const thread of Object.values(page?.included ?? {}))
         chats.set(thread.id, thread)
-    const actions = pages
-      .flatMap((page) => page?.records ?? [])
-      .map(scheduledAction)
-    return { actions, chats }
-  }, [active.data, ended.data, withEnded])
+    }
+    return { actions: [...records.values()].map(scheduledAction), chats }
+  }, [active.data, endedPage])
+  // Its own list is what a view needs, and both before it may say that nothing
+  // ever was.
+  const none = actions.length === 0
+  const lacksActive = !active.data && (show !== "ended" || none)
+  const lacksEnded = !endedPage && (show !== "active" || none)
+  const olderFailed = ended.isError && !ended.data
   return {
     actions,
+    /** The chats that still exist. */
     chats,
-    loading: needed.some((query) => query.isPending),
-    failed: needed.find((query) => query.isError && !query.data),
+    /** The read the view still waits for. */
+    lacks: lacksActive ? active : lacksEnded ? ended : undefined,
     /** More ended ones than were read: how to read them, or that this is as
      * many as the page holds. */
-    older:
-      withEnded && ended.data?.cursor
-        ? {
-            full: endedRead >= ENDED_MAX,
-            reading: ended.isPlaceholderData,
-            read: () => setEndedRead((n) => Math.min(ENDED_MAX, n * 2)),
-          }
-        : undefined,
+    older: endedPage?.cursor
+      ? {
+          failed: olderFailed,
+          full: endedRead >= ENDED_MAX && !olderFailed,
+          reading: ended.isPlaceholderData,
+          read: () =>
+            olderFailed
+              ? void ended.refetch()
+              : setEndedRead((n) => Math.min(ENDED_MAX, n * 2)),
+        }
+      : undefined,
   }
 }
 
+type Scheduled = ReturnType<typeof useScheduled>
+
 export function ScheduledPage() {
   const [view, setView] = useQueryStates(VIEW)
-  const { actions, chats, loading, failed, older } = useScheduled(view.show)
+  const { actions, chats, lacks, older } = useScheduled(view.show)
   return (
     <DocPage className="pb-16">
       <PageHeader
@@ -113,35 +124,39 @@ export function ScheduledPage() {
         stage="beta"
         description="What your agents have put off, to do once later or again and again."
       />
-      {failed ? (
-        <div role="alert" className="mt-6 flex flex-wrap items-center gap-2">
-          <span className="text-sm">Couldn’t load what is scheduled.</span>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => void failed.refetch()}
-          >
-            Try again
-          </Button>
-        </div>
-      ) : loading ? (
-        <div className="mt-6 flex flex-col gap-1.5">
-          {Array.from({ length: 3 }, (_, i) => (
-            <Skeleton key={i} className="h-[76px] rounded-surface" />
-          ))}
-        </div>
-      ) : actions.length === 0 ? (
-        <NothingYet />
-      ) : (
+      {actions.length > 0 ? (
         <ScheduledList
           actions={actions}
           chats={chats}
+          lacks={lacks}
           view={view}
           onChange={(next) => void setView(next)}
           older={view.show === "active" ? undefined : older}
         />
+      ) : lacks ? (
+        <Unread read={lacks} />
+      ) : (
+        <NothingYet />
       )}
     </DocPage>
+  )
+}
+
+/** In the list's place while it is read, and where that failed. */
+function Unread({ read }: { read: NonNullable<Scheduled["lacks"]> }) {
+  return read.isError ? (
+    <div role="alert" className="mt-6 flex flex-wrap items-center gap-2">
+      <span className="text-sm">Couldn’t load what is scheduled.</span>
+      <Button size="sm" variant="outline" onClick={() => void read.refetch()}>
+        Try again
+      </Button>
+    </div>
+  ) : (
+    <div className="mt-6 flex flex-col gap-1.5">
+      {Array.from({ length: 3 }, (_, i) => (
+        <Skeleton key={i} className="h-[76px] rounded-surface" />
+      ))}
+    </div>
   )
 }
 
@@ -171,25 +186,32 @@ function NothingYet() {
 function ScheduledList({
   actions,
   chats,
+  lacks,
   view,
   onChange,
   older,
-}: {
-  actions: ScheduledAction[]
-  chats: Map<string, SubstrateRecord>
+}: Pick<Scheduled, "actions" | "chats" | "lacks" | "older"> & {
   view: ScheduledView
   onChange: (next: Partial<ScheduledView>) => void
-  older: ReturnType<typeof useScheduled>["older"]
 }) {
   const now = useNow(30_000)
-  const chatTitle = (action: ScheduledAction) =>
-    originWords(chats.get(action.chat ?? ""))
+  const chatOf = (action: ScheduledAction) => chats.get(action.chat ?? "")
+  const chatTitle = (action: ScheduledAction) => {
+    const chat = chatOf(action)
+    return chat && originWords(chat)
+  }
   const listed = sortScheduled(
     filterScheduled(actions, view, chatTitle),
     view.sort
   )
-  const agents = [...new Set(actions.map((action) => action.agent))].sort(
-    (a, b) => agentName(a).localeCompare(agentName(b))
+  // Those to choose from are the agents of the list before it is narrowed.
+  const all = filterScheduled(
+    actions,
+    { ...view, ...NO_FILTERS, q: "" },
+    chatTitle
+  )
+  const agents = [...new Set(all.map((action) => action.agent))].sort((a, b) =>
+    agentName(a).localeCompare(agentName(b))
   )
   const rows = (of: ScheduledAction[], under?: "chat" | "agent") => (
     <ul className={LIST}>
@@ -208,10 +230,14 @@ function ScheduledList({
   return (
     <>
       <ScheduledToolbar view={view} agents={agents} onChange={onChange} />
-      {listed.length === 0 ? (
+      {lacks ? (
+        <Unread read={lacks} />
+      ) : listed.length === 0 ? (
         <NothingListed view={view} onChange={onChange} />
       ) : by ? (
-        groupScheduled(listed, by).map(({ key, actions: held }) => (
+        groupScheduled(listed, (action) =>
+          by === "agent" ? action.agent : (chatOf(action)?.id ?? "")
+        ).map(({ key, actions: held }) => (
           <section key={key} aria-labelledby={`scheduled-${key}`}>
             <SectionHead
               id={`scheduled-${key}`}
@@ -221,10 +247,10 @@ function ScheduledList({
                   <AgentRef id={key} size="sm" />
                 ) : key ? (
                   <ChatLink thread={key} className="text-foreground">
-                    {chatTitle(held[0])}
+                    {chatTitle(held[0]) ?? ""}
                   </ChatLink>
                 ) : (
-                  "Not from a chat"
+                  "Without a chat"
                 )
               }
               hint={held.length}
@@ -235,8 +261,9 @@ function ScheduledList({
       ) : (
         <div className="mt-4">{rows(listed)}</div>
       )}
-      {older && (
-        <div className="mt-3 text-[13px] text-muted-foreground">
+      {!lacks && older && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+          {older.failed && <span role="alert">Couldn’t load older ones.</span>}
           {older.full ? (
             `Only the last ${ENDED_MAX} that ended are listed.`
           ) : (
@@ -247,7 +274,7 @@ function ScheduledList({
               onClick={older.read}
             >
               {older.reading && <Spinner className="size-3" />}
-              Show older
+              {older.failed ? "Try again" : "Show older"}
             </Button>
           )}
         </div>

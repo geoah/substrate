@@ -655,6 +655,16 @@ describe("what a tool call did", () => {
       "Stopped something scheduled"
     )
     expect(scheduledIdOf(stopped, schedule)).toBe("s1")
+    const late = did(
+      { op: "cancel", actionId: "s1" },
+      { id: "s1", state: "done", status: "already done" }
+    )
+    expect(toolSummary(late, schedule)).toBe(
+      "Found that something scheduled had already ended"
+    )
+    expect(toolSummary(late, { ...schedule, title: "Say what is due" })).toBe(
+      "Found that “Say what is due” had already ended"
+    )
 
     const looked = did({ op: "list" }, { actions: [], count: 0 })
     expect(toolSummary(looked, schedule)).toBe(

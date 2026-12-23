@@ -39,6 +39,7 @@ import {
   hasTrouble,
   isActive,
   outcomeWords,
+  ranLast,
   REPORT_WORDS,
   resumeWords,
   scheduledStatus,
@@ -75,7 +76,8 @@ export function ScheduledRow({
   now,
 }: {
   action: ScheduledAction
-  chatTitle: string
+  /** What the chat it comes from is called; undefined where that is gone. */
+  chatTitle: string | undefined
   /** What the heading above the row already says. */
   under?: "chat" | "agent"
   now: number
@@ -123,7 +125,11 @@ export function ScheduledRow({
                     <span className="shrink-0">
                       {under === "agent" ? "In" : "in"}
                     </span>
-                    <ChatLink thread={chat}>{chatTitle}</ChatLink>
+                    {chatTitle ? (
+                      <ChatLink thread={chat}>{chatTitle}</ChatLink>
+                    ) : (
+                      "a deleted chat"
+                    )}
                   </>
                 )}
               </span>
@@ -135,8 +141,10 @@ export function ScheduledRow({
               >
                 {action.lastChat ? (
                   <ChatLink thread={action.lastChat}>Last run</ChatLink>
-                ) : (
+                ) : ranLast(action) ? (
                   "Last run"
+                ) : (
+                  "Last checked"
                 )}
                 <span>{relativeTime(action.lastRunAt, now)}</span>
               </span>
@@ -168,7 +176,11 @@ export function ScheduledRow({
         <CollapsibleContent>
           <div className="mt-3 flex flex-col gap-3 border-t pt-3 text-[13px]">
             {isActive(action) && <ScheduledActions action={action} now={now} />}
-            <ScheduledFacts action={action} now={now} />
+            <ScheduledFacts
+              action={action}
+              reports={chatTitle !== undefined}
+              now={now}
+            />
           </div>
         </CollapsibleContent>
       </Collapsible>
@@ -216,6 +228,9 @@ function ScheduledActions({
             size="sm"
             variant="outline"
             disabled={change.isPending}
+            // It turns into its opposite, so it keeps the focus.
+            focusableWhenDisabled
+            className="data-disabled:pointer-events-none data-disabled:opacity-50"
             onClick={() => change.mutate(hold)}
           >
             {sending === hold && <Spinner className="size-3" />}
@@ -277,9 +292,12 @@ function PathRef({ path }: { path: string }) {
 
 function ScheduledFacts({
   action,
+  reports,
   now,
 }: {
   action: ScheduledAction
+  /** There is a chat to tell. */
+  reports: boolean
   now: number
 }) {
   const [technical] = useTechnicalDetails()
@@ -310,7 +328,7 @@ function ScheduledFacts({
           ))}
         </Fact>
       )}
-      {isActive(action) && action.chat && (
+      {isActive(action) && reports && (
         <Fact label="Reports">{REPORT_WORDS[action.notify]}</Fact>
       )}
       <Fact label="Scheduled">{tableDateTime(action.createdAt)}</Fact>

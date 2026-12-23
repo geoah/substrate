@@ -11,6 +11,7 @@ import {
   hasTrouble,
   originWords,
   outcomeWords,
+  ranLast,
   repeatWords,
   resumeWords,
   scheduledAction,
@@ -183,6 +184,23 @@ describe("reading a schedule", () => {
     expect(read.notify).toBe("onfailure")
   })
 
+  it("reads the chat of its last run only where that run had one", () => {
+    const chat = (lastOutcome: string) =>
+      scheduledAction(
+        record({
+          lastOutcome,
+          lastThread: { ref: "substrate.reamde.dev/llm/thread/run1" },
+        })
+      ).lastChat
+    expect(chat("done")).toBe("run1")
+    expect(chat("followup_overbudget")).toBe("run1")
+    // What stands there is an earlier run's.
+    expect(chat("missedSkipped")).toBeUndefined()
+    expect(chat("followupFailed")).toBeUndefined()
+    expect(chat("notdone")).toBeUndefined()
+    expect(chat("done_later")).toBeUndefined()
+  })
+
   it("reads whether a run that is late is left out", () => {
     const skips = (missed: string) =>
       scheduledAction(record({ recurrence: { rrule: "FREQ=DAILY", missed } }))
@@ -214,6 +232,11 @@ describe("how often, in words", () => {
     ],
     ["FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA,SU", "Every day at 09:00"],
     ["FREQ=WEEKLY;INTERVAL=2;BYDAY=MO", "Every 2 weeks on Monday at 09:00"],
+    [
+      "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TU,WE,TH,FR",
+      "Every 2 weeks on weekdays at 09:00",
+    ],
+    ["FREQ=DAILY;BYSECOND=0", "Every day at 09:00"],
     ["FREQ=MONTHLY", "Every month on the 24th at 09:00"],
     [
       "FREQ=MONTHLY;BYMONTHDAY=1,22",
@@ -243,6 +266,8 @@ describe("how often, in words", () => {
     "FREQ=DAILY;BYHOUR=noon",
     "FREQ=DAILY;INTERVAL=2;BYDAY=MO",
     "FREQ=HOURLY;BYHOUR=9,10",
+    "FREQ=MINUTELY;BYSECOND=0,30",
+    "FREQ=DAILY;BYSECOND=0,30",
     "FREQ=WEEKLY;BYDAY=1MO",
     "FREQ=WEEKLY;BYDAY=MO,1WE",
     "FREQ=WEEKLY;BYMONTHDAY=3",
@@ -254,6 +279,7 @@ describe("how often, in words", () => {
     "FREQ=MONTHLY;BYMONTH=3",
     "FREQ=MONTHLY;BYMONTHDAY=1,-1",
     "FREQ=YEARLY;BYMONTH=3,6",
+    "FREQ=YEARLY;BYMONTHDAY=1",
     "FREQ=YEARLY;BYDAY=1MO",
     "FREQ=YEARLY;BYMONTH=13",
   ])("does not guess at %s", (rrule) => {
@@ -276,6 +302,10 @@ describe("how often, in words", () => {
       "Every day at 02:00 (New York time)"
     )
     expect(words("FREQ=DAILY", "Mars/Utopia")).toBe("Repeats")
+    // The hour it names is not the reader's.
+    expect(words("FREQ=DAILY;BYHOUR=9;BYMINUTE=0", "Mars/Utopia")).toBe(
+      "Repeats"
+    )
     // It is Friday there already.
     expect(
       repeatWords(
@@ -367,6 +397,9 @@ describe("when it runs", () => {
     expect(when({ ...ended, state: "canceled", recurrence: daily })).toBe(
       "Every day at 09:00, ended 1h ago"
     )
+    expect(
+      when({ ...ended, state: "failed", lastOutcome: "interrupted" })
+    ).toBe("Once, 1h ago")
     expect(when({ ...ended, state: "skipped", lastRunAt: undefined })).toBe(
       "Once, 1h ago"
     )
@@ -386,7 +419,7 @@ describe("when it runs", () => {
       })
     ).toEqual([
       "After 1 run, 1 so far",
-      "On Jan 31 2027, 12:00",
+      "After Jan 31 2027, 12:00",
       "When its record is closed",
     ])
   })
@@ -430,6 +463,13 @@ describe("how it goes", () => {
     expect(scheduledStatus(skipped)).toBeUndefined()
   })
 
+  it("does not call it a run where it was only looked at", () => {
+    for (const code of ["missedSkipped", "targetGone", "permissionHeld"])
+      expect(ranLast(outcome(code))).toBe(false)
+    for (const code of ["done", "gated:cr1", "followup_error", "patchFailed"])
+      expect(ranLast(outcome(code))).toBe(true)
+  })
+
   it("calls one that ended as failed a failure, whatever it left", () => {
     expect(hasTrouble(action({ state: "failed" }))).toBe(true)
   })
@@ -467,6 +507,10 @@ describe("how it goes", () => {
       tone: "warn",
     })
     expect(label({ state: "done" })).toEqual({ label: "Done", tone: "ok" })
+    expect(label({ state: "done", lastOutcome: "followup_error" })).toEqual({
+      label: "Last run failed",
+      tone: "bad",
+    })
     expect(label({ state: "failed" })).toEqual({ label: "Failed", tone: "bad" })
     expect(label({ state: "canceled" })).toEqual({
       label: "Stopped",
@@ -623,13 +667,16 @@ describe("the list", () => {
   })
 
   it("groups in the order of the first rows", () => {
-    const groups = groupScheduled(sortScheduled(all, "next"), "chat")
+    const groups = groupScheduled(
+      sortScheduled(all, "next"),
+      (a) => a.chat ?? ""
+    )
     expect(groups.map((g) => [g.key, ids(g.actions)])).toEqual([
       ["", ["running", "stopped", "done"]],
       ["chat2", ["soon"]],
       ["chat1", ["later", "paused"]],
     ])
-    expect(groupScheduled(all, "agent").map((g) => g.key)).toEqual([
+    expect(groupScheduled(all, (a) => a.agent).map((g) => g.key)).toEqual([
       MOSS,
       GARDENER,
     ])
@@ -641,6 +688,5 @@ describe("the list", () => {
     expect(thread({ subject: "Winter trip", mode: "chat" })).toBe("Winter trip")
     expect(thread({ mode: "chat" })).toBe("Untitled chat")
     expect(thread({ mode: "record" })).toBe("Automated run")
-    expect(originWords(undefined)).toBe("Untitled chat")
   })
 })

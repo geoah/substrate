@@ -57,10 +57,11 @@ export interface ScheduledAction {
   notify: "onfailure" | "always" | "silent"
   work?: ScheduledWork
   runs: number
+  /** When its time last came. Whether it ran then, `ranLast` says. */
   lastRunAt?: string
   lastOutcome: string
   lastError: string
-  /** The chat its last run opened. */
+  /** The chat its last run had. */
   lastChat?: string
   createdAt: string
   updatedAt: string
@@ -117,6 +118,7 @@ export function scheduledAction(record: SubstrateRecord): ScheduledAction {
   const recurrence = object(p.recurrence)
   const rrule = text(recurrence?.rrule)
   const notify = text(p.notifyPolicy)
+  const lastOutcome = text(p.lastOutcome)
   return {
     id: record.id,
     version: record.version,
@@ -144,9 +146,12 @@ export function scheduledAction(record: SubstrateRecord): ScheduledAction {
     work,
     runs: typeof p.runs === "number" ? p.runs : 0,
     lastRunAt: text(p.lastRunAt) || undefined,
-    lastOutcome: text(p.lastOutcome),
+    lastOutcome,
     lastError: text(p.lastError),
-    lastChat: refId(p.lastThread),
+    // One that had no chat leaves an earlier run's on the record.
+    lastChat: /^(done$|followup_)/.test(lastOutcome)
+      ? refId(p.lastThread)
+      : undefined,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   }
@@ -293,11 +298,8 @@ function placedDay(days: string[]): string | undefined {
 
 /** "the 1st and 15th", "the last day"; the first run's day for a rule that
  * names none. */
-function placedDate(
-  monthDays: string[],
-  first: number | undefined
-): string | undefined {
-  const days = monthDays.length ? monthDays.map(Number) : [first ?? 0]
+function placedDate(monthDays: string[], first: number): string | undefined {
+  const days = monthDays.length ? monthDays.map(Number) : [first]
   if (days.length === 1 && days[0] === -1) return "the last day"
   if (days.some((day) => !Number.isInteger(day) || day < 1)) return undefined
   return `the ${listWords(days.map(ordinal))}`
@@ -307,12 +309,12 @@ function placedDate(
 function clockWords(
   hours: string[],
   minutes: string[],
-  next: ZonedInstant | undefined
+  next: ZonedInstant
 ): string | undefined {
-  if (!hours.length && !minutes.length) return next?.clock
+  if (!hours.length && !minutes.length) return next.clock
   // Several minutes in several hours is a grid, not a list of times.
   if (!hours.length || minutes.length > 1) return undefined
-  const minute = minutes[0] ?? next?.clock.split(":")[1] ?? "00"
+  const minute = minutes[0] ?? next.clock.split(":")[1]
   if (![...hours, minute].every((part) => /^\d{1,2}$/.test(part)))
     return undefined
   return listWords(
@@ -343,7 +345,8 @@ export function repeatWords(recurrence: Recurrence, runAt: string): string {
     !unit ||
     !Number.isInteger(interval) ||
     interval < 1 ||
-    [...parts.keys()].some((key) => !SAID.has(key))
+    [...parts.keys()].some((key) => !SAID.has(key)) ||
+    values(parts, "BYSECOND").length > 1
   )
     return unsaid
   const every =
@@ -359,7 +362,9 @@ export function repeatWords(recurrence: Recurrence, runAt: string): string {
       ? unsaid
       : every
 
+  // Without the zone the rule's clock is nobody's.
   const next = zoned(runAt, recurrence.timezone)
+  if (!next) return unsaid
   const clock = clockWords(hours, minutes, next)
   if (!clock) return unsaid
   const zone = zoneWords(runAt, recurrence.timezone)
@@ -368,24 +373,26 @@ export function repeatWords(recurrence: Recurrence, runAt: string): string {
   if (freq === "DAILY" || freq === "WEEKLY") {
     if (monthDays.length || months.length) return unsaid
     if (freq === "DAILY" && !days.length) return `${every} ${at}`
-    const named = days.length ? weekdayWords(days) : next?.weekday
+    const named = days.length ? weekdayWords(days) : next.weekday
     if (!named) return unsaid
     if (interval === 1) return `Every ${named} ${at}`
     // Every other day that is also a Monday, or every day of every other
     // week, are rules nobody means.
     return freq === "DAILY" || named === "day"
       ? unsaid
-      : `${every} on ${named} ${at}`
+      : `${every} on ${named === "weekday" ? "weekdays" : named} ${at}`
   }
   if (freq === "MONTHLY") {
     if (months.length || (days.length && monthDays.length)) return unsaid
-    const on = days.length ? placedDay(days) : placedDate(monthDays, next?.day)
+    const on = days.length ? placedDay(days) : placedDate(monthDays, next.day)
     return on ? `${every} on ${on} ${at}` : unsaid
   }
   if (days.length || months.length > 1 || monthDays.length > 1) return unsaid
-  const month = months.length ? MONTHS[Number(months[0]) - 1] : next?.month
-  const day = monthDays.length ? Number(monthDays[0]) : next?.day
-  return month && day && day > 0 ? `${every} on ${month} ${day} ${at}` : unsaid
+  // A day of the month with no month is one of every month.
+  if (monthDays.length && !months.length) return unsaid
+  const month = months.length ? MONTHS[Number(months[0]) - 1] : next.month
+  const day = monthDays.length ? Number(monthDays[0]) : next.day
+  return month && day > 0 ? `${every} on ${month} ${day} ${at}` : unsaid
 }
 
 // ── when ────────────────────────────────────────────────────────────────────
@@ -424,9 +431,10 @@ export function whenWords(action: ScheduledAction, now: number): string {
     ? repeatWords(action.recurrence, action.runAt)
     : "Once"
   if (!isActive(action)) {
-    // One stopped by hand ended when it was stopped, not when it last ran.
+    // One stopped by hand, or cut short, ended then and not when it was last
+    // due.
     const ended =
-      action.state === "canceled"
+      action.state === "canceled" || action.lastOutcome === "interrupted"
         ? action.updatedAt
         : (action.lastRunAt ?? action.updatedAt)
     const ago = relativeTime(ended, now)
@@ -469,7 +477,7 @@ export function endWords(action: ScheduledAction, now: number): string[] {
       `After ${maxRuns} ${maxRuns === 1 ? "run" : "runs"}` +
         (action.runs ? `, ${action.runs} so far` : "")
     )
-  if (until) words.push(`On ${tableDateTime(until, now)}`)
+  if (until) words.push(`After ${tableDateTime(until, now)}`)
   if (action.stopsWithSubject) words.push("When its record is closed")
   return words
 }
@@ -508,6 +516,11 @@ const FAILURES: Record<string, string> = {
   followup_overbudget: "The agent reached its limit before it was done",
   followup_stopped: "The agent was stopped before it was done",
 }
+
+/** Whether it ran when it was last due: one that was skipped or held back did
+ * not, though the time is on its record all the same. */
+export const ranLast = (action: ScheduledAction): boolean =>
+  !SKIPS[action.lastOutcome] && action.lastOutcome !== "permissionHeld"
 
 /** The request behind a change that one of the owner's rules sent to them. */
 export function gatedRequest(action: ScheduledAction): string | undefined {
@@ -549,7 +562,10 @@ export function scheduledStatus(
     case "running":
       return { label: "Running", tone: "accent" }
     case "done":
-      return { label: "Done", tone: "ok" }
+      // It is through with its runs, however the last one went.
+      return hasTrouble(action)
+        ? { label: "Last run failed", tone: "bad" }
+        : { label: "Done", tone: "ok" }
     case "skipped":
       return {
         label: SKIPS[action.lastOutcome]?.startsWith("Ended")
@@ -613,7 +629,7 @@ export const filtersOn = (view: ScheduledView): number =>
 export function filterScheduled(
   actions: ScheduledAction[],
   view: ScheduledView,
-  chatTitle: (action: ScheduledAction) => string
+  chatTitle: (action: ScheduledAction) => string | undefined
 ): ScheduledAction[] {
   const words = view.q.toLowerCase().split(/\s+/).filter(Boolean)
   return actions.filter((action) => {
@@ -671,7 +687,6 @@ export function sortScheduled(
 }
 
 export interface ScheduledGroup {
-  /** The chat's or agent's id; empty for those that have none. */
   key: string
   actions: ScheduledAction[]
 }
@@ -679,11 +694,11 @@ export interface ScheduledGroup {
 /** The list cut into groups, in the order their first rows have. */
 export function groupScheduled(
   actions: ScheduledAction[],
-  by: "chat" | "agent"
+  keyOf: (action: ScheduledAction) => string
 ): ScheduledGroup[] {
   const groups = new Map<string, ScheduledAction[]>()
   for (const action of actions) {
-    const key = action[by] ?? ""
+    const key = keyOf(action)
     const held = groups.get(key)
     if (held) held.push(action)
     else groups.set(key, [action])
@@ -693,10 +708,10 @@ export function groupScheduled(
 
 /** What the chat a schedule comes from is called. A run nobody asked for in a
  * chat has a thread too, and no title. */
-export function originWords(thread: SubstrateRecord | undefined): string {
+export function originWords(thread: SubstrateRecord): string {
   const subject = threadSubject(thread)
   if (subject) return subject
-  const mode = thread?.properties.mode
+  const mode = thread.properties.mode
   return mode === undefined || mode === "chat" || mode === "manual"
     ? "Untitled chat"
     : "Automated run"
