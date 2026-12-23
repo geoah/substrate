@@ -289,6 +289,7 @@ var retakePasses = map[string]string{
 	"reconcile a renamed repository": "one record set from the row it reads when it starts",
 	"index a person":                 "one person's index, read when it starts",
 	"usage inventory":                "a read for the metrics; it writes nothing",
+	"scheduled follow-up":            "one scheduled action's run, read when it is claimed; its writes are refused while the lease is lost",
 	"workspace watch poll":           "one workspace watch's poll, read from its stored watch row when it starts; its writes are refused while the lease is lost",
 	retakeRestartTask:                "the retake's own task",
 }

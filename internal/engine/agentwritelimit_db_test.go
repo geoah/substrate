@@ -74,9 +74,7 @@ func runFollowup(t *testing.T, ds *dataset, agent string, writes []any) {
 	}); err != nil {
 		t.Fatalf("store the schedule: %v", err)
 	}
-	if n, err := ds.ProcessScheduledActions(ctx); err != nil || n != 1 {
-		t.Fatalf("processed %d actions (%v), want 1", n, err)
-	}
+	fireSchedules(t, ds, 1)
 }
 
 func renameTask(id string) fakeTurn {

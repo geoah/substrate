@@ -28,11 +28,11 @@ func storeSchedule(t *testing.T, ds *dataset, id, agent string, writes []any, ac
 	}
 }
 
+// fireSchedules runs one pass and waits for the follow-ups it started.
 func fireSchedules(t *testing.T, ds *dataset, want int) {
 	t.Helper()
-	if n, err := ds.ProcessScheduledActions(context.Background()); err != nil || n != want {
-		t.Fatalf("processed %d actions (%v), want %d", n, err, want)
-	}
+	startSchedules(t, ds, want)
+	followupsEnd(t, ds)
 }
 
 func scheduleRow(t *testing.T, ds *dataset, id string) *erow {

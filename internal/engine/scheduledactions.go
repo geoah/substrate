@@ -20,15 +20,23 @@ import (
 const (
 	schedulePassBudget   = 2 * time.Minute
 	schedulePassMaxItems = 50
+	// scheduleMaxFollowups is how many follow-ups of a repository are under
+	// way at once. The others wait for a later pass.
+	scheduleMaxFollowups = 4
 	eventScheduledAction = "scheduledActionCompleted"
 
 	schedOutcomeAuthRevoked = "authRevoked"
+	// schedOutcomeRerun stands on an action whose run was cut short and is
+	// made again, schedOutcomeInterrupted on one whose second was too.
+	schedOutcomeRerun       = "rerun"
+	schedOutcomeInterrupted = "interrupted"
 )
 
-// ProcessScheduledActions claims due core/scheduledaction rows, checks
-// stopWhen/heldTo/preconditions, dispatches zero-LLM patches or budgeted
-// follow-up turns, emits notifications per notifyPolicy, and advances
-// recurrences.
+// ProcessScheduledActions is one pass over the due core/scheduledaction rows,
+// the oldest first: it writes the patches and starts the follow-ups, and
+// answers how many of both. The follow-ups run behind the pass, because a
+// repository's triggers wait for it and an agent may work for longer than one
+// may take.
 func (ds *dataset) ProcessScheduledActions(ctx context.Context) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, schedulePassBudget)
 	defer cancel()
@@ -65,29 +73,64 @@ func (ds *dataset) ProcessScheduledActions(ctx context.Context) (int, error) {
 		}
 		return due[i].ID < due[j].ID
 	})
-	if len(due) > schedulePassMaxItems {
-		due = due[:schedulePassMaxItems]
-	}
 
+	followups := 0
+	ds.runningScheduled.Range(func(any, any) bool {
+		followups++
+		return true
+	})
 	processed := 0
 	for _, row := range due {
 		if ctx.Err() != nil {
 			return processed, ctx.Err()
 		}
-		claimed, err := ds.claimScheduledAction(ctx, row, now)
-		if err != nil {
-			ds.svc.log.Warn("substrate: claim scheduled action", "action", row.ID, "error", err)
+		if processed == schedulePassMaxItems {
+			break
+		}
+		act, _ := row.Props["action"].(map[string]any)
+		followup := act["patch"] == nil && act["followup"] != nil
+		if followup && followups >= scheduleMaxFollowups {
 			continue
 		}
-		if claimed == nil {
+		if _, underWay := ds.runningScheduled.LoadOrStore(row.ID, struct{}{}); underWay {
 			continue
 		}
+		if !followup {
+			if ds.runScheduledAction(ctx, row.ID) {
+				processed++
+			}
+			continue
+		}
+		if !ds.spawn("scheduled follow-up", func(bg context.Context) { ds.runScheduledFollowup(bg, row.ID) }) {
+			// The server stops. The action is still due at its next start.
+			ds.runningScheduled.Delete(row.ID)
+			break
+		}
+		followups++
 		processed++
-		ds.runClaimedScheduledAction(ctx, claimed)
 	}
 	return processed, nil
 }
 
+// runScheduledFollowup runs a due follow-up behind the pass. It holds one of
+// the process's delivery slots, as a schedule trigger's fire does. While it
+// waits for one the action is only due: a pause or a stop still keeps it from
+// running, and a restart finds it as it was.
+func (ds *dataset) runScheduledFollowup(ctx context.Context, id string) {
+	release, err := ds.svc.takeDeliverySlot(ctx, nil)
+	if err != nil {
+		ds.runningScheduled.Delete(id)
+		return
+	}
+	defer release()
+	ds.runScheduledAction(ctx, id)
+}
+
+// recoverStaleScheduledActions takes up the actions that stand as running with
+// nobody at them, because the server stopped or their run was lost in it.
+// Such a run is made again once, as an agent's delivery is (decision 0151).
+// One that is cut short again has failed, and a repeating action goes on with
+// its next time.
 func (ds *dataset) recoverStaleScheduledActions(ctx context.Context) error {
 	rows, err := ds.liveRowsOf(ctx, vocabulary.KindCoreScheduledAction)
 	if err != nil {
@@ -100,6 +143,13 @@ func (ds *dataset) recoverStaleScheduledActions(ctx context.Context) error {
 		if _, active := ds.runningScheduled.Load(row.ID); active {
 			continue
 		}
+		if propString(row, "lastOutcome") == schedOutcomeRerun {
+			ds.settleScheduledAction(ctx, row, nowUTC(), schedOutcome{
+				nextState: schedStateFailed, outcome: schedOutcomeInterrupted, failed: true, countRun: true,
+				errMsg: "cut short twice, most likely by restarts of the server",
+			})
+			continue
+		}
 		ref := eref{Kind: vocabulary.KindCoreScheduledAction, ID: row.ID}
 		if err := ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error {
 			if err := t.lockRecord(ref); err != nil {
@@ -109,32 +159,27 @@ func (ds *dataset) recoverStaleScheduledActions(ctx context.Context) error {
 			if err != nil || cur == nil || cur.DeletedAt != nil || cur.States["state"] != schedStateRunning {
 				return err
 			}
-			if _, active := ds.runningScheduled.Load(row.ID); active {
-				return nil
-			}
 			ver := cur.Version
 			_, err = t.patch(ref, substrate.PatchInput{
 				IfVersion: &ver,
 				Properties: map[string]any{
-					"state":       schedStateFailed,
-					"enabled":     false,
-					"lastOutcome": "interrupted",
-					"lastError":   "interrupted by server restart while running",
+					"state":       schedStateScheduled,
+					"lastOutcome": schedOutcomeRerun,
+					"lastError":   nil,
 				},
 			})
 			return err
 		}); err != nil {
-			ds.svc.log.Warn("substrate: mark interrupted scheduled action failed", "action", row.ID, "error", err)
+			ds.svc.log.Warn("substrate: take up an interrupted scheduled action", "action", row.ID, "error", err)
 		}
 	}
 	return nil
 }
 
-func (ds *dataset) claimScheduledAction(ctx context.Context, row *erow, now time.Time) (*erow, error) {
-	ref := eref{Kind: vocabulary.KindCoreScheduledAction, ID: row.ID}
-	if _, loaded := ds.runningScheduled.LoadOrStore(row.ID, struct{}{}); loaded {
-		return nil, nil
-	}
+// claimScheduledAction marks an action as running and answers its row, nil for
+// one that is no longer due.
+func (ds *dataset) claimScheduledAction(ctx context.Context, id string, now time.Time) (*erow, error) {
+	ref := eref{Kind: vocabulary.KindCoreScheduledAction, ID: id}
 	var claimed *erow
 	err := ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error {
 		if err := t.lockRecord(ref); err != nil {
@@ -171,8 +216,7 @@ func (ds *dataset) claimScheduledAction(ctx context.Context, row *erow, now time
 		claimed = reloaded
 		return nil
 	})
-	if err != nil || claimed == nil {
-		ds.runningScheduled.Delete(row.ID)
+	if err != nil {
 		return nil, err
 	}
 	return claimed, nil
@@ -197,12 +241,28 @@ type schedOutcome struct {
 	rawChanges  []changeEntry
 }
 
-func (ds *dataset) runClaimedScheduledAction(ctx context.Context, row *erow) {
-	defer ds.runningScheduled.Delete(row.ID)
+// runScheduledAction runs one due action and answers whether it still was due.
+// Its caller put the id into runningScheduled, which holds it until the end of
+// the run is on the record.
+func (ds *dataset) runScheduledAction(ctx context.Context, id string) bool {
+	defer ds.runningScheduled.Delete(id)
 
 	now := nowUTC()
+	row, err := ds.claimScheduledAction(ctx, id, now)
+	if err != nil {
+		ds.svc.log.Warn("substrate: claim scheduled action", "action", id, "error", err)
+	}
+	if row == nil {
+		return false
+	}
 	out := ds.executeScheduledAction(ctx, row, now)
+	if out.failed && ctx.Err() != nil {
+		// The server stops, or the pass is out of time. The row stays
+		// `running`, and the next pass takes it up.
+		return true
+	}
 	ds.settleScheduledAction(ctx, row, now, out)
+	return true
 }
 
 func (ds *dataset) executeScheduledAction(ctx context.Context, row *erow, now time.Time) schedOutcome {
@@ -512,7 +572,10 @@ func (ds *dataset) executeScheduledFollowup(ctx context.Context, row *erow, fm m
 			return schedOutcome{nextState: schedStateFailed, outcome: "loadFailed", errMsg: cerr.Error(), failed: true, countRun: true}
 		}
 		subjRow, lerr := ds.loadRowDB(ctx, canonical)
-		if lerr != nil || subjRow == nil || subjRow.DeletedAt != nil {
+		if lerr != nil {
+			return schedOutcome{nextState: schedStateFailed, outcome: "loadFailed", errMsg: lerr.Error(), failed: true, countRun: true}
+		}
+		if subjRow == nil || subjRow.DeletedAt != nil {
 			return schedOutcome{nextState: schedStateSkipped, outcome: "subjectGone", countRun: true}
 		}
 		okPre, reason, err := evalPreconditions(subjRow, pre)
@@ -579,59 +642,61 @@ func (ds *dataset) executeScheduledFollowup(ctx context.Context, row *erow, fm m
 	}
 }
 
-func (ds *dataset) settleScheduledAction(ctx context.Context, row *erow, now time.Time, out schedOutcome) {
-	ref := eref{Kind: vocabulary.KindCoreScheduledAction, ID: row.ID}
-	runs := intFrom(row.Props["runs"])
+// afterScheduledRun is what a run that ended in out leaves on its action, whose
+// row is cur: the state it goes to and what changes with it.
+func afterScheduledRun(cur *erow, now time.Time, out schedOutcome) (nextState string, props map[string]any) {
+	runs := intFrom(cur.Props["runs"])
 	if out.countRun {
 		runs++
 	}
-
-	nextState := out.nextState
-	enabled := false
-	nextRunAt := propString(row, "runAt")
-
-	if out.held {
-		nextState = schedStateScheduled
-	} else if !out.terminal {
-		if recMap, ok := row.Props["recurrence"].(map[string]any); ok {
-			prevRunAt, _ := parseScheduleTime(row.Props["runAt"])
-			if parsed, err := parseScheduledRecurrence(recMap, prevRunAt); err == nil {
-				if parsed.MaxRuns > 0 && runs >= parsed.MaxRuns {
-					nextState = schedStateDone
-					enabled = false
-				} else if nextAt, hasNext := nextOccurrenceAfter(parsed, prevRunAt, now); hasNext && (parsed.Until == nil || !nextAt.After(*parsed.Until)) {
-					nextState = schedStateScheduled
-					enabled = true
-					nextRunAt = nextAt.UTC().Format(time.RFC3339Nano)
-				} else {
-					nextState = schedStateDone
-					enabled = false
-				}
-			}
-		}
-	}
-
-	patchProps := map[string]any{
-		"state":       nextState,
-		"enabled":     enabled,
-		"runAt":       nextRunAt,
+	props = map[string]any{
 		"runs":        runs,
 		"lastRunAt":   now.UTC().Format(time.RFC3339Nano),
 		"lastOutcome": out.outcome,
+		"lastError":   nil,
 	}
 	if out.errMsg != "" {
-		patchProps["lastError"] = out.errMsg
-	} else {
-		patchProps["lastError"] = nil
+		props["lastError"] = out.errMsg
 	}
 	if out.lastThread != "" {
-		patchProps["lastThread"] = vocabulary.RecordPath(typeThread, out.lastThread)
+		props["lastThread"] = vocabulary.RecordPath(typeThread, out.lastThread)
 	}
 	if out.lastChanges != nil {
-		patchProps["lastChanges"] = out.lastChanges
+		props["lastChanges"] = out.lastChanges
+	}
+	if cur.States["state"] == schedStateCanceled {
+		return schedStateCanceled, props
 	}
 
+	nextState = out.nextState
+	enabled := false
+	if out.held {
+		nextState = schedStateScheduled
+	} else if recMap, ok := cur.Props["recurrence"].(map[string]any); ok && !out.terminal {
+		prevRunAt, _ := parseScheduleTime(cur.Props["runAt"])
+		if parsed, err := parseScheduledRecurrence(recMap, prevRunAt); err == nil {
+			nextState = schedStateDone
+			if nextAt, hasNext := nextOccurrenceAfter(parsed, prevRunAt, now); hasNext && runs < parsed.MaxRuns && (parsed.Until == nil || !nextAt.After(*parsed.Until)) {
+				nextState = schedStateScheduled
+				// Paused while it ran, it stays so.
+				enabled = cur.Props["enabled"] != false
+				props["runAt"] = nextAt.UTC().Format(time.RFC3339Nano)
+			}
+		}
+	}
+	props["state"], props["enabled"] = nextState, enabled
+	return nextState, props
+}
+
+func (ds *dataset) settleScheduledAction(ctx context.Context, row *erow, now time.Time, out schedOutcome) {
+	// What a run did is recorded although the server stops meanwhile.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentSettleTimeout)
+	defer cancel()
+	ref := eref{Kind: vocabulary.KindCoreScheduledAction, ID: row.ID}
+	var nextState string
+	var runs any
 	if err := ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error {
+		nextState = ""
 		if err := t.lockRecord(ref); err != nil {
 			return err
 		}
@@ -639,17 +704,19 @@ func (ds *dataset) settleScheduledAction(ctx context.Context, row *erow, now tim
 		if err != nil || cur == nil || cur.DeletedAt != nil {
 			return err
 		}
-		if cur.States["state"] == schedStateCanceled {
-			// Stopped while this run was under way: the run is still on its
-			// record, and is the last.
-			nextState = schedStateCanceled
-			delete(patchProps, "state")
-			delete(patchProps, "enabled")
-			delete(patchProps, "runAt")
+		switch state := cur.States["state"]; {
+		case state == schedStateRunning:
+		case state == schedStateCanceled && out.outcome != schedOutcomeInterrupted:
+			// Stopped while this run was under way, which still ends on its
+			// record.
+		default:
+			return nil // Settled already.
 		}
-		if _, err = t.patch(ref, substrate.PatchInput{Properties: patchProps}); err != nil {
+		next, props := afterScheduledRun(cur, now, out)
+		if _, err = t.patch(ref, substrate.PatchInput{Properties: props}); err != nil {
 			return err
 		}
+		nextState, runs = next, props["runs"]
 		return t.settleScheduleAlert(row, nextState, out)
 	}); err != nil {
 		ds.svc.log.Warn("substrate: settle scheduled action", "action", row.ID, "error", err)
@@ -658,7 +725,7 @@ func (ds *dataset) settleScheduledAction(ctx context.Context, row *erow, now tim
 	notifyPolicy := propString(row, "notifyPolicy")
 	shouldNotify := notifyPolicy == "always" || (notifyPolicy != "silent" && out.failed)
 	originThread := propRefID(row.Props["originThread"])
-	if !shouldNotify || originThread == "" {
+	if nextState == "" || !shouldNotify || originThread == "" {
 		return
 	}
 

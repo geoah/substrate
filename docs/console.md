@@ -1266,9 +1266,9 @@ A row opens to the request or the change in full, what ends it (a number of
 runs, a date, its record being closed) and what its chat is told. **Pause**
 holds it until **Resume**. One whose time passed meanwhile then runs right
 away; made with `missed: skip`, it leaves that run out once the next one's
-time has passed too. **Stop for good** asks first, and a run already under way
-goes on to its end. The page does not change when a row runs or what it does:
-ask the agent for a new one.
+time has passed too. **Stop for good** asks first. A run already under way
+goes on to its end either way. The page does not change when a row runs or
+what it does: ask the agent for a new one.
 
 What a package's own triggers run on a schedule is not listed here. A
 [tool](#tools)'s page says when that tool runs.

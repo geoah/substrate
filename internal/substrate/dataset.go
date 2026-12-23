@@ -282,7 +282,9 @@ type Dataset interface {
 	RefreshMCPServer(ctx context.Context, actor Actor, id string) (*MCPServerRefresh, error)
 	RefreshMCPServers(ctx context.Context) (int, error)
 	StartMCPOAuth(ctx context.Context, actor Actor, id string) (MCPOAuthStart, error)
-	// ProcessScheduledActions runs one pass executing due scheduledaction records.
+	// ProcessScheduledActions runs one pass over the due scheduledaction
+	// records: it makes their changes and starts their agents, whose runs may
+	// outlast it. It answers how many of both.
 	ProcessScheduledActions(ctx context.Context) (int, error)
 	// CloseAgentWorkspace discards one idle draft at the task version the
 	// owner reviewed, preserving its thread and saved results.
