@@ -466,7 +466,7 @@ func TestAMessageReadWhileItWorkedDoesNotHoldBackThePlan(t *testing.T) {
 // save is carried out.
 func TestOnlyThePlanIsSavedAfterTheReply(t *testing.T) {
 	t.Parallel()
-	notes := fakeCall{"threadtask", `{"op":"save","name":"notes","goal":"Keep notes","artifact":"rice"}`}
+	notes := fakeCall{"threadtask", `{"op":"save","name":"dinner","goal":"Keep notes","artifact":"rice"}`}
 	wine := fakeCall{"threadtask", `{"op":"plan","name":"wine","goal":"Buy wine","steps":[{"label":"Buy","status":"done"}]}`}
 	asks := fakeCall{"ask", strings.Replace(askArgs, "{", `{"op":"plan","name":"dinner",`, 1)}
 	for name, tc := range map[string]struct {

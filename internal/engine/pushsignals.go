@@ -140,7 +140,7 @@ func (t *txn) signalSettle(thread, status string, wasLast eref, started time.Tim
 // `waitingOnPerson` moved for: those that wait now when it rose, those that
 // no longer do when it fell.
 func (t *txn) signalWaiting(thread *erow, held, n int, rows []*erow) {
-	if held == n {
+	if (t.ds.svc.pushSink == nil && t.ds.svc.voiceHub == nil) || held == n {
 		return
 	}
 	mode, person := threadPushInfo(thread)
