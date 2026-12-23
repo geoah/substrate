@@ -31,6 +31,7 @@ vi.mock("@tanstack/react-router", () => ({
   ),
 }))
 
+const voiceStarts: VoiceClientOptions[] = []
 vi.mock("@substrate/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@substrate/client")>()
   return {
@@ -39,6 +40,7 @@ vi.mock("@substrate/client", async (importOriginal) => {
       private options: VoiceClientOptions
       constructor(options: VoiceClientOptions) {
         this.options = options
+        voiceStarts.push(options)
       }
       async start() {
         this.options.onStateChange({
@@ -164,6 +166,7 @@ afterEach(() => {
   continues.length = 0
   agentsRevision = 5
   stops.length = 0
+  voiceStarts.length = 0
   stopAnswer = () => new Promise(() => {})
   vi.unstubAllGlobals()
   vi.useRealTimers()
@@ -598,14 +601,87 @@ describe("Conversation", () => {
     }
   )
 
-  it("uses the voice provider for a paused live session and leaves typed text alone", async () => {
+  /** An agent with voice, on a server that offers it two providers. */
+  function stubVoice() {
+    const openai = {
+      id: "openai",
+      label: "OpenAI",
+      wire: "openailive",
+      models: ["gpt-live-1.2"],
+      source: "owner",
+      ready: true,
+    }
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => Response.json({ agents: [], records: [] }))
+      vi.fn(async () =>
+        Response.json({
+          agents: [
+            {
+              agent: "helper",
+              provider: "gemini",
+              model: "gemini-4-live",
+              ready: true,
+            },
+          ],
+          providers: [openai],
+          records: [],
+        })
+      )
     )
-    const agent = { ...runningThread("helper"), properties: { voice: {} } }
-    mount("", { agent, initialDraft: "still typing" })
-    fireEvent.click(screen.getByRole("button", { name: "Start live voice" }))
+    return { ...runningThread("helper"), properties: { voice: {} } }
+  }
+  const voiceStart = async () => {
+    const start = await screen.findByRole("button", { name: "Start" })
+    await waitFor(() =>
+      expect((start as HTMLButtonElement).disabled).toBe(false)
+    )
+    return start
+  }
+
+  it("changes to voice without starting, then starts a new chat on the chosen model", async () => {
+    mount("", { agent: stubVoice() })
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }))
+    const start = await voiceStart()
+    expect(voiceStarts).toHaveLength(0)
+    fireEvent.click(
+      screen.getByRole("button", { name: /Voice model .*gemini-4-live/ })
+    )
+    fireEvent.click(await screen.findByText("gpt-live-1.2"))
+    await screen.findByRole("button", { name: /Voice model .*gpt-live-1.2/ })
+    expect(voiceStarts).toHaveLength(0)
+    fireEvent.click(start)
+    await waitFor(() => expect(voiceStarts).toHaveLength(1))
+    expect(voiceStarts[0]).toMatchObject({
+      newThread: true,
+      threadId: undefined,
+      provider: "openai",
+      model: "gpt-live-1.2",
+    })
+  })
+
+  it("goes on in the open chat, with the model it last spoke with", async () => {
+    stubRows([])
+    const agent = stubVoice()
+    const thread = {
+      ...runningThread("t-voice"),
+      properties: { liveProvider: "openai", liveModel: "gpt-live-1.2" },
+    }
+    mount(thread.id, { agent, threadRecord: thread })
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }))
+    fireEvent.click(await voiceStart())
+    await waitFor(() => expect(voiceStarts).toHaveLength(1))
+    expect(voiceStarts[0]).toMatchObject({
+      newThread: false,
+      threadId: "t-voice",
+      provider: "openai",
+      model: "gpt-live-1.2",
+    })
+  })
+
+  it("uses the voice provider for a paused live session and leaves typed text alone", async () => {
+    mount("", { agent: stubVoice(), initialDraft: "still typing" })
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }))
+    fireEvent.click(await voiceStart())
     const note = await screen.findByRole("alert")
     expect(note.textContent).toContain("paused use of the shared keys")
     expect(note.textContent).toContain("Add your Gemini key")
@@ -752,12 +828,12 @@ describe("Conversation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }))
     act(() => calls[0].onEvent({ kind: "thread", thread: "t-9" }))
     const buttons = screen.getAllByRole("button", { name: /Stop/ })
-    // The header's Stop and the composer's, which took the send button's place.
-    expect(buttons).toHaveLength(2)
+    // The one Stop, which took the send button's place.
+    expect(buttons).toHaveLength(1)
     expect(screen.queryByRole("button", { name: "Send" })).toBeNull()
     fireEvent.click(buttons[0])
     expect(stops).toEqual(["t-9"])
-    expect(screen.getAllByRole("button", { name: /Stopping/ })).toHaveLength(2)
+    expect(screen.getAllByRole("button", { name: /Stopping/ })).toHaveLength(1)
   })
 
   it("attaches to a thread that is still running and skips what its rows hold", async () => {
@@ -2506,7 +2582,7 @@ describe("a message sent while a turn runs", () => {
   it("keeps the composer usable beside Stop, and sends into the running thread", async () => {
     await running()
     // Send stays, beside the composer's Stop and the header's.
-    expect(screen.getAllByRole("button", { name: "Stop" })).toHaveLength(2)
+    expect(screen.getAllByRole("button", { name: "Stop" })).toHaveLength(1)
     const box = screen.getByRole<HTMLTextAreaElement>("textbox")
     expect(box.disabled).toBe(false)
     expect(box.placeholder).toBe("Add to what Helper is working on…")
@@ -2522,7 +2598,7 @@ describe("a message sent while a turn runs", () => {
     expect(box.value).toBe("")
     // The turn it joined goes on: nothing was reset, and Stop is still there.
     expect(screen.getByText("list my tasks")).toBeTruthy()
-    expect(screen.getAllByRole("button", { name: "Stop" })).toHaveLength(2)
+    expect(screen.getAllByRole("button", { name: "Stop" })).toHaveLength(1)
   })
 
   it("shows the message as queued until the model is handed it, then as any message", async () => {
@@ -2719,7 +2795,7 @@ describe("a message sent while a turn runs", () => {
       "already has a running turn"
     )
     // The turn it was sent into is untouched.
-    expect(screen.getAllByRole("button", { name: "Stop" })).toHaveLength(2)
+    expect(screen.getAllByRole("button", { name: "Stop" })).toHaveLength(1)
   })
 
   it("sends an unanswered one again under the same id", async () => {
@@ -3621,7 +3697,7 @@ describe("session configuration (revision 12)", () => {
     expect(onHandoffDone).toHaveBeenCalledOnce()
   })
 
-  it("renders pinned session badges and lets an active thread hand off to another agent", async () => {
+  it("says once what an open chat keeps, and goes on with another agent from its name", async () => {
     agentsRevision = 12
     stubSessionApis()
     const client = new QueryClient({
@@ -3681,10 +3757,13 @@ describe("session configuration (revision 12)", () => {
       </QueryClientProvider>
     )
 
-    expect(await screen.findByText("Claude Sonnet")).toBeTruthy()
-    expect(await screen.findByText("Worker A")).toBeTruthy()
-    expect(screen.getByText("1 account")).toBeTruthy()
+    expect(await screen.findAllByText("Claude Sonnet")).toHaveLength(1)
+    expect(screen.getAllByText("Moss")).toHaveLength(1)
     expect(screen.getByText("From previous chat")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
+    expect(await screen.findByText("Worker A")).toBeTruthy()
+    expect(screen.getByText("Accounts it may use")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
 
     expect(
       screen.queryByRole("button", { name: /Model for this session/i })
@@ -3696,7 +3775,9 @@ describe("session configuration (revision 12)", () => {
       screen.queryByRole("button", { name: /Accounts for this session/i })
     ).toBeNull()
 
-    fireEvent.click(screen.getByRole("button", { name: "Continue with agent" }))
+    fireEvent.click(
+      screen.getByRole("button", { name: /continue with another agent/ })
+    )
     fireEvent.click(
       await screen.findByRole("button", { name: /Continue with Coder/i })
     )

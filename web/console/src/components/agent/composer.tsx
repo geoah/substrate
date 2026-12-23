@@ -5,9 +5,22 @@
  *
  * While a turn runs on a server that takes a message meanwhile (`queues`),
  * the box stays usable and Send sits beside Stop: what is sent is read by
- * the agent at its next step. On an older server Stop takes Send's place. */
+ * the agent at its next step. On an older server Stop takes Send's place.
+ *
+ * An agent with live voice adds a Chat and Voice switch. Voice changes only
+ * what the box offers: the voice models, and a microphone where Send was.
+ * Nothing listens until it is pressed. During the call the switch's place
+ * says how the call goes and mutes it, Stop ends it, and what is typed is
+ * sent into it.
+ *
+ * Typing, a running turn, Voice and a call share one layout: agent, model
+ * and Advanced on the left; the switch, Stop and one main button on the
+ * right. Who answers, on which model and with which settings is said here
+ * and nowhere else on the page. What cannot change any more stays as plain
+ * text. */
 
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
+import type { VoicePhase } from "@substrate/client"
 import {
   ArrowUpIcon,
   AudioLinesIcon,
@@ -56,9 +69,38 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import { agentName } from "@/lib/agent-chat"
 import type { ChatRequest } from "@/lib/api/agents"
+import type { VoiceModelOption } from "@/lib/voice-models"
 import { cn } from "@/lib/utils"
 
 const MAX_HEIGHT = 200
+
+/** One size for every choice in the row, picked or settled, so nothing moves
+ * when a chat starts and a menu becomes plain text. */
+const CHOICE = cn(
+  buttonVariants({ variant: "ghost", size: "sm" }),
+  "min-w-0 gap-1.5 px-2"
+)
+const SETTLED =
+  "inline-flex h-7 min-w-0 items-center gap-1.5 px-2 text-[0.8rem] font-medium [&>svg]:size-3.5 [&>svg]:shrink-0"
+
+/** One row under Advanced. */
+const SETTING = cn(
+  buttonVariants({ variant: "ghost", size: "sm" }),
+  "h-9 w-full justify-start gap-2 text-[13px]"
+)
+
+/** The Chat and Voice switch, and the call that stands in its place. */
+const PILL =
+  "inline-flex shrink-0 items-center gap-0.5 rounded-full border bg-muted/50 p-0.5"
+const PILL_PART =
+  "inline-flex h-7 items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-medium [@media(pointer:coarse)]:min-h-9"
+const PILL_BUTTON = cn(
+  PILL_PART,
+  "cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50"
+)
+const PILL_ON = "bg-background text-foreground shadow-sm ring-1 ring-border"
+const PILL_OFF =
+  "text-muted-foreground hover:bg-primary/10 hover:text-primary-text"
 
 const EFFORTS = [
   { value: "default", label: "Default", hint: "Use the agent’s usual limits" },
@@ -69,8 +111,10 @@ const EFFORTS = [
 
 function ReviewMenu({
   choice,
+  disabled,
   onPick,
 }: {
+  disabled: boolean
   choice: ChatRequest["autonomy"]
   onPick: (choice: ChatRequest["autonomy"]) => void
 }) {
@@ -81,10 +125,8 @@ function ReviewMenu({
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label={`Tool review for this chat, ${label}`}
-        className={cn(
-          buttonVariants({ variant: "ghost", size: "sm" }),
-          "h-9 w-full justify-start gap-2 text-[13px]"
-        )}
+        disabled={disabled}
+        className={SETTING}
       >
         <ShieldCheckIcon className="text-muted-foreground" />
         Tool review
@@ -107,8 +149,10 @@ function ReviewMenu({
 
 function EffortMenu({
   effort,
+  disabled,
   onPick,
 }: {
+  disabled: boolean
   effort: ChatRequest["effort"]
   onPick: (value: ChatRequest["effort"]) => void
 }) {
@@ -117,10 +161,8 @@ function EffortMenu({
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label={`${choice.label} effort for this message`}
-        className={cn(
-          buttonVariants({ variant: "ghost", size: "sm" }),
-          "h-9 w-full justify-start gap-2 text-[13px]"
-        )}
+        disabled={disabled}
+        className={SETTING}
       >
         <GaugeIcon className="text-muted-foreground" />
         Task effort
@@ -165,63 +207,57 @@ const REASONING_LEVELS = [
   { value: "max", label: "Max" },
 ] as const
 
+/** The model that answers, typed or spoken: one menu for both. */
 function ModelMenu({
-  model,
-  models,
+  name,
+  heading,
+  label,
+  value,
+  options,
   onPick,
 }: {
-  model?: string
-  models: Array<{
+  /** What a screen reader hears before the choice. */
+  name: string
+  heading: string
+  label: string
+  value: string
+  options: Array<{
     id: string
     label: string
-    providerLabel: string
-    available?: boolean
+    detail: string
+    available: boolean
   }>
-  onPick: (id: string | undefined) => void
+  onPick: (id: string) => void
 }) {
-  const chosen = models.find((m) => m.id === model)
+  const chosen = options.find((m) => m.id === value)
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label={`Model for this session, ${chosen?.label ?? "Agent default"}`}
-        title={chosen?.label ?? "Agent default model"}
-        className={cn(
-          buttonVariants({ variant: "ghost", size: "xs" }),
-          !chosen && "text-muted-foreground"
-        )}
+        aria-label={`${name}, ${chosen?.label ?? "none"}`}
+        title={chosen ? `${chosen.label}. ${chosen.detail}` : undefined}
+        className={CHOICE}
       >
         <CpuIcon />
-        <span className="max-w-28 truncate">{chosen?.label ?? "Model"}</span>
-        <ChevronDownIcon className="hidden sm:block" />
+        <span className="max-w-40 truncate">{label}</span>
+        <ChevronDownIcon className="text-faint" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="end" className="max-h-72 w-64">
-        <DropdownMenuRadioGroup
-          value={chosen ? chosen.id : "default"}
-          onValueChange={(value) =>
-            onPick(models.find((m) => m.id === value)?.id)
-          }
-        >
-          <DropdownMenuLabel>Model for this chat</DropdownMenuLabel>
-          <DropdownMenuRadioItem value="default" className="py-1.5">
-            <span>
-              Agent default
-              <span className="block text-xs text-muted-foreground">
-                Use the agent’s configured model order
-              </span>
-            </span>
-          </DropdownMenuRadioItem>
-          {models.map((m) => (
+      <DropdownMenuContent side="top" align="start" className="max-h-72 w-64">
+        <DropdownMenuRadioGroup value={value} onValueChange={onPick}>
+          <DropdownMenuLabel>{heading}</DropdownMenuLabel>
+          {options.map((m) => (
             <DropdownMenuRadioItem
+              closeOnClick
               key={m.id}
               value={m.id}
-              disabled={m.available === false}
+              disabled={!m.available}
               className="py-1.5"
             >
               <span className="min-w-0">
-                <span className="block truncate">{m.label}</span>
+                <span className="block [overflow-wrap:anywhere]">
+                  {m.label}
+                </span>
                 <span className="block text-xs text-muted-foreground">
-                  {m.providerLabel}
-                  {m.available === false ? " · no key" : ""}
+                  {m.detail}
                 </span>
               </span>
             </DropdownMenuRadioItem>
@@ -234,8 +270,10 @@ function ModelMenu({
 
 function ReasoningMenu({
   value,
+  disabled,
   onPick,
 }: {
+  disabled: boolean
   value?: string
   onPick: (value: string | undefined) => void
 }) {
@@ -245,10 +283,8 @@ function ReasoningMenu({
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label={`Reasoning effort for this session, ${chosen.label}`}
-        className={cn(
-          buttonVariants({ variant: "ghost", size: "sm" }),
-          "h-9 w-full justify-start gap-2 text-[13px]"
-        )}
+        disabled={disabled}
+        className={SETTING}
       >
         <SparklesIcon className="text-muted-foreground" />
         Reasoning
@@ -286,8 +322,10 @@ function EnvironmentMenu({
   environments,
   canDisableSandbox,
   agentChooses,
+  disabled,
   onPick,
 }: {
+  disabled: boolean
   environment?: string
   environments: Array<{ id: string; label: string; detail?: string }>
   canDisableSandbox: boolean
@@ -307,10 +345,8 @@ function EnvironmentMenu({
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label={`Environment for this session, ${label}`}
-        className={cn(
-          buttonVariants({ variant: "ghost", size: "sm" }),
-          "h-9 w-full justify-start gap-2 text-[13px]"
-        )}
+        disabled={disabled}
+        className={SETTING}
       >
         <TerminalIcon className="text-muted-foreground" />
         Environment
@@ -378,74 +414,189 @@ function EnvironmentMenu({
   )
 }
 
-function ChatMode({
+/** What the composer needs to offer live voice, and to run a call. */
+export interface ComposerVoice {
+  /** Voice is chosen over Chat. Choosing it starts nothing. */
+  selected: boolean
+  onSelect: (voice: boolean) => void
+  models: readonly VoiceModelOption[]
+  model?: VoiceModelOption
+  onPickModel: (id: string) => void
+  onStart: () => void
+  /** The call in progress, from the moment it connects. */
+  call?: {
+    phase: VoicePhase
+    muted: boolean
+    /** Samples how loud the call is now, 0 to 1. */
+    readLevel?: () => number
+    onStop: () => void
+    onMuteToggle: () => void
+    onInterrupt: () => void
+    /** Set where the agent may speak up by itself. */
+    speech?: { on: boolean; onToggle: () => void }
+  }
+}
+
+const LEVEL_BARS = [0.55, 1, 0.75, 0.4]
+
+/** Four bars that move with the sound of the call, so a dead microphone
+ * shows. The words beside them carry the state. */
+function VoiceLevel({
   active,
-  disabled,
-  toggle,
-  focus,
+  read,
 }: {
   active: boolean
+  read?: () => number
+}) {
+  const [level, setLevel] = useState(0)
+  // Read through a ref: the caller's function is new on every render.
+  const readRef = useRef(read)
+  useEffect(() => {
+    readRef.current = read
+  }, [read])
+  useEffect(() => {
+    if (!active) return
+    const tick = setInterval(() => setLevel(readRef.current?.() ?? 0), 80)
+    return () => clearInterval(tick)
+  }, [active])
+  return (
+    <span aria-hidden="true" className="inline-flex h-3.5 items-center gap-0.5">
+      {LEVEL_BARS.map((weight) => (
+        <span
+          key={weight}
+          className={cn(
+            "h-full w-[3px] rounded-full transition-transform duration-100 motion-reduce:transition-none",
+            active ? "bg-primary" : "bg-muted-foreground/50"
+          )}
+          style={{
+            transform: `scaleY(${Math.max(0.2, active ? Math.min(1, level * weight * 1.4) : 0.2).toFixed(2)})`,
+          }}
+        />
+      ))}
+    </span>
+  )
+}
+
+const PHASE_WORDS: Partial<Record<VoicePhase, string>> = {
+  connecting: "Connecting…",
+  speaking: "Speaking",
+  thinking: "Thinking",
+  approval: "Waiting for you",
+  working: "Working",
+}
+
+function ChatMode({
+  voice,
+  disabled,
+  onSelect,
+}: {
+  voice: boolean
+  /** Voice cannot be chosen now; Chat always can. */
   disabled: boolean
-  toggle: () => void
-  focus: () => void
+  onSelect: (voice: boolean) => void
 }) {
   return (
-    <div
-      role="group"
-      aria-label="Conversation mode"
-      className="inline-flex shrink-0 items-center gap-0.5 rounded-full border bg-muted/50 p-0.5"
-    >
-      {(["chat", "voice"] as const).map((mode) => {
-        const voice = mode === "voice"
-        const selected = voice === active
-        const label = voice ? "Voice" : "Chat"
-        const hint = voice
-          ? active
-            ? "Live voice is on"
-            : "Start live voice"
-          : active
-            ? "End live voice and return to chat"
-            : "Type a message"
+    <div role="group" aria-label="Conversation mode" className={PILL}>
+      {[false, true].map((mode) => {
+        const selected = mode === voice
         return (
-          <Tooltip key={mode}>
+          <Tooltip key={String(mode)}>
             <TooltipTrigger
               delay={250}
               render={
                 <button
                   type="button"
                   aria-pressed={selected}
-                  aria-label={
-                    voice && !active
-                      ? "Start live voice"
-                      : !voice && active
-                        ? "Chat, end live voice"
-                        : label
-                  }
-                  disabled={!active && voice && disabled}
+                  disabled={mode && !voice && disabled}
                   onClick={() => {
-                    if (!selected) toggle()
-                    if (!voice) focus()
+                    if (!selected || !mode) onSelect(mode)
                   }}
-                  className={cn(
-                    "inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50 [@media(pointer:coarse)]:min-h-9",
-                    selected
-                      ? "bg-background text-foreground shadow-sm ring-1 ring-border"
-                      : "text-muted-foreground hover:bg-primary/10 hover:text-primary-text"
-                  )}
+                  className={cn(PILL_BUTTON, selected ? PILL_ON : PILL_OFF)}
                 />
               }
             >
-              {voice ? (
+              {mode ? (
                 <AudioLinesIcon className="size-3.5" />
               ) : (
                 <MessageSquareIcon className="size-3.5" />
               )}
-              {label}
+              {mode ? "Voice" : "Chat"}
             </TooltipTrigger>
-            <TooltipContent>{hint}</TooltipContent>
+            <TooltipContent>
+              {mode ? "Talk, and type while you talk" : "Type messages"}
+            </TooltipContent>
           </Tooltip>
         )
       })}
+    </div>
+  )
+}
+
+/** The call, where the switch was: how it goes, what would cut the agent
+ * off, and the microphone. */
+function CallPill({
+  call,
+  onStopWork,
+  stopping,
+}: {
+  call: NonNullable<ComposerVoice["call"]>
+  /** Ends the work the call asked for, not the call. */
+  onStopWork?: () => void
+  stopping: boolean
+}) {
+  return (
+    <div role="group" aria-label="Voice call" className={PILL}>
+      <span className={cn(PILL_PART, PILL_ON)}>
+        <VoiceLevel
+          active={
+            call.phase === "speaking" ||
+            (call.phase !== "connecting" && !call.muted)
+          }
+          read={call.readLevel}
+        />
+        <span role="status">
+          {PHASE_WORDS[call.phase] ?? (call.muted ? "Muted" : "Listening")}
+        </span>
+      </span>
+      {call.phase === "speaking" ? (
+        <button
+          type="button"
+          onClick={call.onInterrupt}
+          className={cn(PILL_BUTTON, PILL_OFF)}
+        >
+          Interrupt
+        </button>
+      ) : (
+        onStopWork && (
+          <button
+            type="button"
+            disabled={stopping}
+            onClick={onStopWork}
+            className={cn(PILL_BUTTON, PILL_OFF)}
+          >
+            {stopping ? "Stopping…" : "Stop working"}
+          </button>
+        )
+      )}
+      <button
+        type="button"
+        aria-label={call.muted ? "Unmute" : "Mute"}
+        title={call.muted ? "Unmute the microphone" : "Mute the microphone"}
+        onClick={call.onMuteToggle}
+        className={cn(
+          PILL_BUTTON,
+          "px-2",
+          call.muted
+            ? "bg-bad-soft text-destructive hover:bg-destructive hover:text-destructive-foreground"
+            : PILL_OFF
+        )}
+      >
+        {call.muted ? (
+          <MicOffIcon className="size-3.5" />
+        ) : (
+          <MicIcon className="size-3.5" />
+        )}
+      </button>
     </div>
   )
 }
@@ -461,8 +612,10 @@ export function Composer({
   model,
   models,
   onPickModel,
+  runsOn,
   reasoningEffort,
   onPickReasoningEffort,
+  settled = [],
   environment,
   environments,
   onPickEnvironment,
@@ -473,6 +626,7 @@ export function Composer({
   secondaryAgents,
   onPickAgent,
   onCreateAgent,
+  onHandoff,
   busy,
   blockedReason,
   disabled,
@@ -483,15 +637,7 @@ export function Composer({
   /** Puts the cursor in the box each time it changes to a new number: a
    * card asked for the next message. */
   focusOn = 0,
-  voiceAvailable = false,
-  voiceActive = false,
-  voicePhase,
-  voiceMuted = false,
-  onVoiceToggle,
-  onVoiceMuteToggle,
-  onVoiceInterrupt,
-  onVoiceSpeechToggle,
-  voiceSpeech,
+  voice,
   variant = "docked",
 }: {
   value: string
@@ -509,6 +655,11 @@ export function Composer({
     available?: boolean
   }>
   onPickModel?: (value: string | undefined) => void
+  /** The model that answers where none is chosen here: the agent's own in a
+   * new chat, the chat's in an open one. */
+  runsOn?: string
+  /** What this chat was started with and keeps, said under Advanced. */
+  settled?: Array<{ label: string; value: string }>
   reasoningEffort?: string
   onPickReasoningEffort?: (value: string | undefined) => void
   environment?: string
@@ -524,6 +675,8 @@ export function Composer({
   secondaryAgents?: string[]
   onPickAgent?: (agent: string) => void
   onCreateAgent?: () => void
+  /** Goes on with another agent, on an open chat, whose agent is fixed. */
+  onHandoff?: () => void
   /** A run is in flight. */
   busy: boolean
   /** Why a send cannot go right now, shown beside the button while the
@@ -541,15 +694,8 @@ export function Composer({
   /** Puts the cursor in the box each time it changes to a new number: a
    * card asked for the next message. */
   focusOn?: number
-  voiceAvailable?: boolean
-  voiceActive?: boolean
-  voicePhase?: string
-  voiceMuted?: boolean
-  onVoiceToggle?: () => void
-  onVoiceMuteToggle?: () => void
-  onVoiceInterrupt?: () => void
-  onVoiceSpeechToggle?: () => void
-  voiceSpeech?: boolean
+  /** Live voice, where the agent has it. */
+  voice?: ComposerVoice
   /** `landing` renders a spacious centered card without outer viewport chrome. */
   variant?: "docked" | "landing"
 }) {
@@ -568,40 +714,39 @@ export function Composer({
   }, [value])
 
   const name = agentId ? agentName(agentId) : "an agent"
+  const call = voice?.call
+  // Voice is chosen and no call runs: Start takes Send's place.
+  const voiceReady = Boolean(voice?.selected) && !call
   const canSend =
-    (voiceActive ? voicePhase !== "connecting" : !busy) &&
-    !blockedReason &&
+    !voiceReady &&
+    (call ? call.phase !== "connecting" : !busy && !blockedReason) &&
     !disabled &&
     value.trim().length > 0
-  const voiceStatusLabel =
-    voicePhase === "connecting"
-      ? "Connecting…"
-      : voicePhase === "speaking"
-        ? "Speaking"
-        : voicePhase === "thinking"
-          ? "Thinking"
-          : voicePhase === "approval"
-            ? "Waiting for you"
-            : voicePhase === "working"
-              ? "Working"
-              : voiceMuted
-                ? "Muted"
-                : "Listening"
 
+  // A call takes the chat's environment and none of the other settings, and
+  // a running turn keeps what it started with. The rows stay where they are.
+  const running = busy || queues
+  const chatFixed = Boolean(voice?.selected) || running
+  const environmentFixed = Boolean(call) || running
+  const fixedNote = voice?.selected
+    ? "These apply to typed chat, not to a voice call."
+    : running
+      ? "These can change when the reply is done."
+      : undefined
   const advanced =
-    !voiceActive &&
-    !busy &&
-    !queues &&
-    (onPickReasoningEffort ||
-      onPickAutonomy ||
-      onPickEffort ||
-      onPickEnvironment)
+    onPickEnvironment ||
+    settled.length > 0 ||
+    onPickReasoningEffort ||
+    onPickAutonomy ||
+    onPickEffort ||
+    call?.speech
   const customized = Boolean(
     environment ||
-    reasoningEffort ||
-    effort ||
-    (autonomy && autonomy !== "default")
+    (!voice?.selected &&
+      (reasoningEffort || effort || (autonomy && autonomy !== "default")))
   )
+  const chosenModel = models?.find((m) => m.id === model)
+  const settledModel = call ? voice?.model?.label : runsOn
   const canPickAgent = Boolean(
     agents &&
     onPickAgent &&
@@ -624,25 +769,6 @@ export function Composer({
             : "px-3.5 py-2.5 shadow-[0_1px_3px_rgba(0,0,0,0.04)]"
         )}
       >
-        {voiceActive && (
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            <AudioLinesIcon aria-hidden="true" className="size-4 shrink-0" />
-            <span role="status">{voiceStatusLabel}</span>
-            {voiceMuted && voiceStatusLabel !== "Muted" && (
-              <span>Mic muted</span>
-            )}
-            {voicePhase === "speaking" && onVoiceInterrupt && (
-              <Button
-                size="sm"
-                variant="outline"
-                className="ml-auto"
-                onClick={onVoiceInterrupt}
-              >
-                Interrupt
-              </Button>
-            )}
-          </div>
-        )}
         <textarea
           ref={ref}
           value={value}
@@ -656,11 +782,13 @@ export function Composer({
             if (canSend) onSend()
           }}
           placeholder={
-            voiceActive
-              ? "Speak or type a note…"
-              : queues
-                ? `Add to what ${name} is working on…`
-                : `Ask ${name} anything about your data…`
+            call
+              ? `Talk to ${name}, or type a message…`
+              : voiceReady
+                ? `Press the microphone to talk to ${name}…`
+                : queues
+                  ? `Add to what ${name} is working on…`
+                  : `Ask ${name} anything about your data…`
           }
           aria-label={`Message ${name}`}
           disabled={disabled}
@@ -669,22 +797,16 @@ export function Composer({
             variant === "landing" ? "min-h-[44px]" : "min-h-[22px]"
           )}
         />
-        <div className="flex flex-wrap items-center gap-x-1 gap-y-2 text-xs text-muted-foreground">
-          {!voiceActive && canPickAgent && agents && onPickAgent ? (
+        {/* Out by a choice's own padding, so its text lines up with the box's. */}
+        <div className="-ml-2 flex flex-wrap items-center gap-x-1 gap-y-2 text-xs text-muted-foreground">
+          {!call && canPickAgent && agents && onPickAgent ? (
             <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <button
-                    type="button"
-                    className="inline-flex h-8 max-w-36 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium text-foreground hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
-                  />
-                }
-              >
+              <DropdownMenuTrigger className={cn(CHOICE, "text-foreground")}>
                 {agentId && <AgentMark id={agentId} size="xs" />}
-                <span className="truncate">
+                <span className="max-w-36 truncate">
                   {agentId ? agentName(agentId) : "Choose an agent"}
                 </span>
-                <ChevronDownIcon className="size-3.5 text-faint" />
+                <ChevronDownIcon className="text-faint" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" side="top">
                 {agents.map((id) => (
@@ -722,20 +844,74 @@ export function Composer({
                 )}
               </DropdownMenuContent>
             </DropdownMenu>
-          ) : (variant === "docked" || voiceActive) && agentId ? (
-            <span className="inline-flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
+          ) : agentId && onHandoff && !call ? (
+            <button
+              type="button"
+              aria-label={`${name}, continue with another agent`}
+              title="Continue with another agent"
+              className={cn(CHOICE, "text-foreground")}
+              onClick={onHandoff}
+            >
               <AgentMark id={agentId} size="xs" />
-              {agentName(agentId)}
+              <span className="max-w-36 truncate">{name}</span>
+              <ChevronDownIcon className="text-faint" />
+            </button>
+          ) : agentId ? (
+            <span className={cn(SETTLED, "text-foreground")}>
+              <AgentMark id={agentId} size="xs" />
+              <span className="[overflow-wrap:anywhere]">{name}</span>
             </span>
           ) : null}
-          {onPickModel &&
-            models &&
-            models.length > 0 &&
-            !voiceActive &&
-            !busy &&
-            !queues && (
-              <ModelMenu model={model} models={models} onPick={onPickModel} />
-            )}
+          {voiceReady && voice && voice.models.length > 0 ? (
+            <ModelMenu
+              name="Voice model for this chat"
+              heading="Voice model for this chat"
+              label={voice.model?.label ?? "Voice model"}
+              value={voice.model?.id ?? ""}
+              options={voice.models.map((m) => ({
+                id: m.id,
+                label: m.label,
+                detail: `${m.providerLabel}${
+                  !m.available
+                    ? " · not set up"
+                    : m.agentDefault
+                      ? " · agent’s default"
+                      : ""
+                }`,
+                available: m.available,
+              }))}
+              onPick={voice.onPickModel}
+            />
+          ) : !call && onPickModel && models?.length && !running ? (
+            <ModelMenu
+              name="Model for this session"
+              heading="Model for this chat"
+              label={chosenModel?.label ?? runsOn ?? "Model"}
+              value={chosenModel?.id ?? "default"}
+              options={[
+                {
+                  id: "default",
+                  label: "Agent default",
+                  detail: "Use the agent’s configured model order",
+                  available: true,
+                },
+                ...models.map((m) => ({
+                  id: m.id,
+                  label: m.label,
+                  detail: `${m.providerLabel}${m.available === false ? " · no key" : ""}`,
+                  available: m.available !== false,
+                })),
+              ]}
+              onPick={(id) => onPickModel(id === "default" ? undefined : id)}
+            />
+          ) : (
+            settledModel && (
+              <span className={SETTLED}>
+                <CpuIcon />
+                <span className="[overflow-wrap:anywhere]">{settledModel}</span>
+              </span>
+            )
+          )}
           {advanced && (
             <Popover>
               <PopoverTrigger
@@ -745,12 +921,12 @@ export function Composer({
                     size="sm"
                     aria-label="Advanced settings"
                     title="Advanced settings"
-                    className="gap-1.5 px-2 text-muted-foreground"
+                    className={CHOICE}
                   />
                 }
               >
                 <SlidersHorizontalIcon />
-                <span className="hidden @[17rem]:inline">Advanced</span>
+                <span className="hidden @[28rem]:inline">Advanced</span>
                 {customized && (
                   <span
                     className="size-1.5 rounded-full bg-primary"
@@ -769,22 +945,32 @@ export function Composer({
                 </PopoverTitle>
                 {onPickReasoningEffort && (
                   <ReasoningMenu
+                    disabled={chatFixed}
                     value={reasoningEffort}
                     onPick={onPickReasoningEffort}
                   />
                 )}
                 {onPickEffort && (
-                  <EffortMenu effort={effort} onPick={onPickEffort} />
+                  <EffortMenu
+                    disabled={chatFixed}
+                    effort={effort}
+                    onPick={onPickEffort}
+                  />
                 )}
                 {(onPickAutonomy || onPickEnvironment) &&
                   (onPickEffort || onPickReasoningEffort) && (
                     <div className="mx-2 my-1 border-t" />
                   )}
                 {onPickAutonomy && (
-                  <ReviewMenu choice={autonomy} onPick={onPickAutonomy} />
+                  <ReviewMenu
+                    disabled={chatFixed}
+                    choice={autonomy}
+                    onPick={onPickAutonomy}
+                  />
                 )}
                 {onPickEnvironment && (
                   <EnvironmentMenu
+                    disabled={environmentFixed}
                     environment={environment}
                     environments={environments ?? []}
                     canDisableSandbox={canDisableSandbox}
@@ -794,89 +980,140 @@ export function Composer({
                     onPick={onPickEnvironment}
                   />
                 )}
+                {call?.speech && (
+                  <button
+                    type="button"
+                    aria-pressed={call.speech.on}
+                    className={SETTING}
+                    onClick={call.speech.onToggle}
+                  >
+                    {call.speech.on ? (
+                      <BellIcon className="text-muted-foreground" />
+                    ) : (
+                      <BellOffIcon className="text-muted-foreground" />
+                    )}
+                    Speak background updates
+                    <span className="ml-auto font-normal text-muted-foreground">
+                      {call.speech.on ? "On" : "Off"}
+                    </span>
+                  </button>
+                )}
+                {settled.length > 0 && (
+                  <dl
+                    aria-label="Set when this chat started"
+                    className="flex flex-col gap-1.5 px-2.5 py-1.5 text-[13px]"
+                  >
+                    {settled.map(({ label, value }) => (
+                      <div key={label} className="flex justify-between gap-3">
+                        <dt className="font-medium">{label}</dt>
+                        <dd className="min-w-0 text-right [overflow-wrap:anywhere] text-muted-foreground">
+                          {value}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                {fixedNote &&
+                  (onPickReasoningEffort ||
+                    onPickEffort ||
+                    onPickAutonomy ||
+                    onPickEnvironment) && (
+                    <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
+                      {fixedNote}
+                    </p>
+                  )}
               </PopoverContent>
             </Popover>
           )}
           <div
             className={cn(
               "ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5",
-              !voiceActive &&
-                canPickAgent &&
-                voiceAvailable &&
-                "@max-[28rem]:w-full @max-[28rem]:justify-between"
+              voice && "@max-[28rem]:w-full @max-[28rem]:pl-2"
             )}
           >
-            {voiceActive ? (
-              onVoiceSpeechToggle && (
-                <Button
-                  size="icon-sm"
-                  variant={voiceSpeech ? "outline" : "ghost"}
-                  aria-pressed={Boolean(voiceSpeech)}
-                  aria-label="Speak background updates during this session"
-                  title={
-                    voiceSpeech
-                      ? "Silence background updates"
-                      : "Speak background updates during this session"
-                  }
-                  onClick={onVoiceSpeechToggle}
-                >
-                  {voiceSpeech ? <BellIcon /> : <BellOffIcon />}
-                </Button>
-              )
-            ) : blockedReason ? (
+            {!call && blockedReason && (
               <span role="status" className="text-muted-foreground">
                 {blockedReason}
               </span>
-            ) : queues ? (
-              <span className="hidden sm:inline">
-                {name} reads a message you send now at its next step
-              </span>
-            ) : null}
-            {voiceActive && onVoiceMuteToggle && (
-              <Button
-                size="icon-sm"
-                variant={voiceMuted ? "destructive" : "outline"}
-                aria-label={voiceMuted ? "Unmute" : "Mute"}
-                onClick={onVoiceMuteToggle}
-              >
-                {voiceMuted ? <MicOffIcon /> : <MicIcon />}
-              </Button>
             )}
-            {(voiceActive || voiceAvailable) && onVoiceToggle && (
-              <ChatMode
-                active={voiceActive}
-                disabled={!agentId || Boolean(blockedReason) || busy || queues}
-                toggle={onVoiceToggle}
-                focus={() => ref.current?.focus()}
-              />
+            {call ? (
+              <CallPill call={call} onStopWork={onStop} stopping={stopping} />
+            ) : (
+              voice && (
+                <ChatMode
+                  voice={voice.selected}
+                  disabled={!agentId || Boolean(blockedReason) || running}
+                  onSelect={(next) => {
+                    voice.onSelect(next)
+                    if (!next) ref.current?.focus()
+                  }}
+                />
+              )
             )}
-            {onStop && (
-              <Button
-                size="icon-sm"
-                variant={busy ? "default" : "outline"}
-                aria-label={stopping ? "Stopping" : "Stop"}
-                disabled={stopping}
-                onClick={onStop}
-                className="rounded-xl"
-              >
-                {stopping ? <Spinner className="size-3.5" /> : <SquareIcon />}
-              </Button>
-            )}
-            {(!onStop || !busy || voiceActive) && (
-              <Button
-                size="icon-sm"
-                aria-label="Send"
-                disabled={!canSend}
-                onClick={onSend}
-                className="rounded-xl"
-              >
-                {(!voiceActive && busy) || blockedReason ? (
-                  <Spinner className="size-3.5" />
-                ) : (
-                  <ArrowUpIcon />
-                )}
-              </Button>
-            )}
+            <div className="ml-auto flex items-center gap-1.5">
+              {call ? (
+                <Button
+                  size="icon-sm"
+                  variant="destructive"
+                  aria-label="Stop"
+                  title="End the voice call"
+                  onClick={call.onStop}
+                  className="rounded-xl"
+                >
+                  <SquareIcon />
+                </Button>
+              ) : (
+                onStop && (
+                  <Button
+                    size="icon-sm"
+                    variant={busy ? "default" : "outline"}
+                    aria-label={stopping ? "Stopping" : "Stop"}
+                    disabled={stopping}
+                    onClick={onStop}
+                    className="rounded-xl"
+                  >
+                    {stopping ? (
+                      <Spinner className="size-3.5" />
+                    ) : (
+                      <SquareIcon />
+                    )}
+                  </Button>
+                )
+              )}
+              {voiceReady && voice ? (
+                <Button
+                  size="icon-sm"
+                  aria-label="Start"
+                  title="Start talking"
+                  disabled={
+                    !agentId ||
+                    !voice.model ||
+                    Boolean(blockedReason) ||
+                    running
+                  }
+                  onClick={voice.onStart}
+                  className="rounded-xl"
+                >
+                  <MicIcon />
+                </Button>
+              ) : (
+                (!onStop || !busy || call) && (
+                  <Button
+                    size="icon-sm"
+                    aria-label="Send"
+                    disabled={!canSend}
+                    onClick={onSend}
+                    className="rounded-xl"
+                  >
+                    {!call && (busy || blockedReason) ? (
+                      <Spinner className="size-3.5" />
+                    ) : (
+                      <ArrowUpIcon />
+                    )}
+                  </Button>
+                )
+              )}
+            </div>
           </div>
         </div>
       </div>

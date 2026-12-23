@@ -58,15 +58,12 @@ import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import {
   ArrowDownIcon,
-  ArrowRightLeftIcon,
   CircleAlertIcon,
   CirclePauseIcon,
   KeyRoundIcon,
-  SquareIcon,
   TriangleAlertIcon,
 } from "lucide-react"
 
-import { AgentMark } from "@/components/agent/agent-mark"
 import { reviewOption } from "@/components/agent/review-options"
 import { OpenApprovals } from "@/components/agent/approval-card"
 import { ApprovalReview } from "@/components/agent/approval-review"
@@ -85,7 +82,6 @@ import { Composer } from "@/components/agent/composer"
 import { DesktopSessions } from "@/components/agent/desktop-sessions"
 import { ThreadHeading } from "@/components/agent/thread-heading"
 import { ContextChips, Transcript } from "@/components/agent/transcript"
-import { Pill } from "@/components/identity/pill"
 import { Button } from "@/components/ui/button"
 import { Callout } from "@/components/ui/callout"
 import { Spinner } from "@/components/ui/spinner"
@@ -200,12 +196,18 @@ import {
   chooseRunsOn,
   modelAvailable,
   modelFacts,
+  modelTitle,
   rowName,
   threadRuns,
 } from "@/lib/llm-models"
 import { splitRecordPath } from "@/lib/record-path"
 import { refId } from "@/lib/tools"
 import { cn } from "@/lib/utils"
+import {
+  chooseVoiceModel,
+  voiceModelId,
+  voiceModelOptions,
+} from "@/lib/voice-models"
 import {
   SubstrateClient,
   VoiceClient,
@@ -865,6 +867,8 @@ export function Conversation({
             replyingTo: replying?.id,
             begin: (id, prompt) => {
               setReplying({ id, prompt })
+              // The answer is typed, so the box must be able to send it.
+              setVoiceChosen(false)
               setComposerFocus((n) => n + 1)
             },
             cancel: () => setReplying(null),
@@ -934,6 +938,36 @@ export function Conversation({
         }
       })
   }, [canConfigureSession, modelsQuery.data?.records, sessionRunCtx, keys.rows])
+
+  // The model that answers here: the one an open chat keeps, or the one a new
+  // chat's agent runs on.
+  const runsOn = useMemo(() => {
+    if (!canConfigureSession) return undefined
+    const text = (key: string) => {
+      const value = threadRecord?.properties[key]
+      return typeof value === "string" && value ? value : undefined
+    }
+    const facts = (modelsQuery.data?.records ?? []).map(modelFacts)
+    if (current) {
+      const kept = text("modelRecord") ?? text("defaultModelRecord")
+      const found = facts.find((f) =>
+        kept
+          ? f.id === kept
+          : f.row === text("provider") && f.model === text("model")
+      )
+      return found ? modelTitle(found) : (kept ?? text("model"))
+    }
+    const own = agent && agentRuns(agent, sessionRunCtx)
+    const found = facts.find((f) => f.row === own?.row && f.model === own.model)
+    return own?.label ?? (found ? modelTitle(found) : own?.model)
+  }, [
+    canConfigureSession,
+    current,
+    threadRecord,
+    modelsQuery.data?.records,
+    agent,
+    sessionRunCtx,
+  ])
 
   // A provider or repository update changes the expanded environments even
   // when no environment row changes. Keep the new-chat picker up to date.
@@ -1016,10 +1050,33 @@ export function Conversation({
   const voiceCap = voiceCapabilities.data?.agents.find(
     (a) => a.agent === agentId
   )
+  const voiceOptions = useMemo(
+    () =>
+      voiceModelOptions(
+        voiceCapabilities.data,
+        voiceCap,
+        modelsQuery.data?.records
+      ),
+    [voiceCapabilities.data, voiceCap, modelsQuery.data?.records]
+  )
   const voiceAvailable =
     voiceSupported &&
     agentVoiceConfigured &&
-    (voiceCap ? voiceCap.ready : !voiceCapabilities.isError)
+    (voiceCapabilities.data
+      ? voiceOptions.some((o) => o.available)
+      : !voiceCapabilities.isError)
+  // Choosing Voice only changes what the composer offers: a call starts when
+  // its Start button is pressed, and the page stays on this chat.
+  const [voiceChosen, setVoiceChosen] = useState(false)
+  const [voicePick, setVoicePick] = useState<string>()
+  const spokenWith = (key: "liveProvider" | "liveModel") => {
+    const value = threadRecord?.properties[key]
+    return typeof value === "string" ? value : ""
+  }
+  const spokenModel = spokenWith("liveModel")
+    ? voiceModelId(spokenWith("liveProvider"), spokenWith("liveModel"))
+    : undefined
+  const voiceChoice = chooseVoiceModel(voiceOptions, [voicePick, spokenModel])
   const [voiceSnap, setVoiceSnap] = useState<VoiceClientSnapshot>(
     INITIAL_VOICE_SNAPSHOT
   )
@@ -1340,15 +1397,15 @@ export function Conversation({
       ? [...shownLive].reverse().find((t) => t.role === "assistant")?.key
       : undefined)
 
-  async function toggleVoice() {
-    if (voiceActive) {
-      await voiceClientRef.current?.stop()
-      voiceClientRef.current = null
-      voiceThreadRef.current = ""
-      setVoiceSnap(INITIAL_VOICE_SNAPSHOT)
-      return
-    }
-    if (!agentId) return
+  async function stopVoice() {
+    await voiceClientRef.current?.stop()
+    voiceClientRef.current = null
+    voiceThreadRef.current = ""
+    setVoiceSnap(INITIAL_VOICE_SNAPSHOT)
+  }
+
+  async function startVoice() {
+    if (!agentId || !voiceChoice || voiceActive) return
     const session = sessionRequest()
     await voiceClientRef.current?.stop()
     if (!session.active()) return
@@ -1360,6 +1417,13 @@ export function Conversation({
       ),
       agent: agentId,
       threadId: current || undefined,
+      // Without it the server goes on with today's voice chat.
+      newThread: !current,
+      // The agent's own model is the server's to resolve.
+      ...(!voiceChoice.agentDefault && {
+        provider: voiceChoice.provider,
+        model: voiceChoice.model,
+      }),
       environment:
         !current && canDisableSandbox ? sessionEnvironment : undefined,
       onThreadChanged: (id) => {
@@ -2422,6 +2486,34 @@ export function Conversation({
       </Button>
     </div>
   )
+  const startedFrom = refId(threadRecord?.properties.handedOffFrom) ?? ""
+  // What an open chat keeps from its start, in words.
+  const pinnedAccounts = Array.isArray(threadRecord?.properties.accounts)
+    ? threadRecord.properties.accounts.filter((x) => typeof x === "string")
+        .length
+    : 0
+  const pinnedEnvLabel = environmentsQuery.data?.records.find(
+    (r) => r.id === pinnedEnvId
+  )?.properties.label
+  const settled = [
+    ...(threadRecord?.properties.sandboxDisabled === true
+      ? [{ label: "Environment", value: "No sandbox" }]
+      : pinnedEnvId
+        ? [
+            {
+              label: "Environment",
+              value:
+                typeof pinnedEnvLabel === "string" && pinnedEnvLabel
+                  ? pinnedEnvLabel
+                  : pinnedEnvId,
+            },
+          ]
+        : []),
+    ...(pinnedAccounts
+      ? [{ label: "Accounts it may use", value: String(pinnedAccounts) }]
+      : []),
+  ]
+  const inVoice = voiceActive || (voiceChosen && voiceAvailable)
   const composerNode = (
     <Composer
       variant={isLanding ? "landing" : "docked"}
@@ -2438,6 +2530,8 @@ export function Conversation({
       onPickModel={
         !current && canConfigureSession ? setSessionModel : undefined
       }
+      runsOn={runsOn}
+      settled={settled}
       reasoningEffort={sessionReasoning}
       onPickReasoningEffort={
         canConfigureSession ? setSessionReasoningChange : undefined
@@ -2456,28 +2550,52 @@ export function Conversation({
       secondaryAgents={current ? undefined : secondaryPickable}
       onPickAgent={current ? undefined : onPickAgent}
       onCreateAgent={current ? undefined : onCreateAgent}
+      onHandoff={
+        canConfigureSession && current && allAgents?.length && onHandoffToAgent
+          ? () => setHandoffOpen(true)
+          : undefined
+      }
       busy={busy && !canQueue}
       queues={canQueue}
       blockedReason={voiceActive ? undefined : blockedReason}
-      disabled={!agentId || (!voiceActive && Boolean(effectiveKeylessProvider))}
-      voiceAvailable={voiceAvailable}
-      voiceActive={voiceActive}
-      voicePhase={voiceSnap.phase}
-      voiceMuted={voiceSnap.muted}
-      voiceSpeech={voiceSnap.proactiveSpeech}
-      onVoiceSpeechToggle={
-        voiceSnap.proactive
-          ? () =>
-              voiceClientRef.current?.setProactiveSpeech(
-                !voiceSnap.proactiveSpeech
-              )
+      disabled={!agentId || (!inVoice && Boolean(effectiveKeylessProvider))}
+      voice={
+        voiceAvailable || voiceActive
+          ? {
+              selected: inVoice,
+              onSelect: (next) => {
+                setVoiceChosen(next)
+                // An error of the last call goes with the mode it was in.
+                if (!next) setVoiceSnap(INITIAL_VOICE_SNAPSHOT)
+              },
+              models: voiceOptions,
+              model: voiceChoice,
+              onPickModel: setVoicePick,
+              onStart: () => void startVoice(),
+              call: voiceActive
+                ? {
+                    phase: voiceSnap.phase,
+                    muted: voiceSnap.muted,
+                    readLevel: () =>
+                      voiceClientRef.current?.getSnapshot().audioLevel ?? 0,
+                    onStop: () => void stopVoice(),
+                    onMuteToggle: () =>
+                      voiceClientRef.current?.setMuted(!voiceSnap.muted),
+                    onInterrupt: () => voiceClientRef.current?.bargeIn(),
+                    speech: voiceSnap.proactive
+                      ? {
+                          on: voiceSnap.proactiveSpeech,
+                          onToggle: () =>
+                            voiceClientRef.current?.setProactiveSpeech(
+                              !voiceSnap.proactiveSpeech
+                            ),
+                        }
+                      : undefined,
+                  }
+                : undefined,
+            }
           : undefined
       }
-      onVoiceToggle={() => void toggleVoice()}
-      onVoiceMuteToggle={() =>
-        voiceClientRef.current?.setMuted(!voiceSnap.muted)
-      }
-      onVoiceInterrupt={() => voiceClientRef.current?.bargeIn()}
     />
   )
   const sendFailureNotes = (
@@ -2546,139 +2664,30 @@ export function Conversation({
   return (
     <QuestionReplyContext.Provider value={questionReply}>
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {isLanding ? (
-          <header className="flex h-11 min-w-0 shrink-0 items-center justify-between gap-2 overflow-hidden px-3 sm:px-4">
-            <div className="flex items-center gap-1">{leading}</div>
-            <div className="flex items-center gap-1">{actions}</div>
-          </header>
-        ) : (
-          <header className="flex h-12 min-w-0 shrink-0 items-center gap-2 overflow-hidden border-b border-border/60 px-3 sm:gap-2.5 sm:px-5">
-            {leading}
-            <div className="min-w-0 flex-1">
-              <ThreadHeading
-                title={title}
-                subject={threadSubject(threadRecord)}
-                thread={current}
-              />
-            </div>
-            {(() => {
-              const pinnedModelId =
-                typeof threadRecord?.properties.modelRecord === "string"
-                  ? threadRecord.properties.modelRecord
-                  : typeof threadRecord?.properties.defaultModelRecord ===
-                      "string"
-                    ? threadRecord.properties.defaultModelRecord
-                    : ""
-              const foundModel = pinnedModelId
-                ? modelsQuery.data?.records.find((r) => r.id === pinnedModelId)
-                : undefined
-              const pinnedModelLabel = pinnedModelId
-                ? foundModel
-                  ? modelFacts(foundModel).label || modelFacts(foundModel).model
-                  : pinnedModelId
-                : ""
-              const pinnedEnvId =
-                refId(threadRecord?.properties.environment) ?? ""
-              const foundEnv = pinnedEnvId
-                ? environmentsQuery.data?.records.find(
-                    (r) => r.id === pinnedEnvId
-                  )
-                : undefined
-              const pinnedEnvLabel =
-                threadRecord?.properties.sandboxDisabled === true
-                  ? "No sandbox"
-                  : pinnedEnvId
-                    ? foundEnv &&
-                      typeof foundEnv.properties.label === "string" &&
-                      foundEnv.properties.label
-                      ? foundEnv.properties.label
-                      : pinnedEnvId
-                    : ""
-              const pinnedAccounts = Array.isArray(
-                threadRecord?.properties.accounts
-              )
-                ? threadRecord.properties.accounts.filter(
-                    (x): x is string => typeof x === "string"
-                  )
-                : []
-              const pinnedHandoffFrom =
-                refId(threadRecord?.properties.handedOffFrom) ?? ""
-              if (
-                !pinnedModelLabel &&
-                !pinnedEnvLabel &&
-                pinnedAccounts.length === 0 &&
-                !pinnedHandoffFrom
-              ) {
-                return null
-              }
-              return (
-                <div className="hidden min-w-0 items-center gap-1 md:flex">
-                  {pinnedModelLabel && (
-                    <Pill tone="neutral">{pinnedModelLabel}</Pill>
-                  )}
-                  {pinnedEnvLabel && (
-                    <Pill tone="neutral">{pinnedEnvLabel}</Pill>
-                  )}
-                  {pinnedAccounts.length > 0 && (
-                    <Pill tone="neutral">
-                      {pinnedAccounts.length}{" "}
-                      {pinnedAccounts.length === 1 ? "account" : "accounts"}
-                    </Pill>
-                  )}
-                  {pinnedHandoffFrom && (
-                    <Link
-                      to="/agents"
-                      search={{ thread: pinnedHandoffFrom }}
-                      className="text-xs text-muted-foreground hover:underline"
-                    >
-                      From previous chat
-                    </Link>
-                  )}
-                </div>
-              )
-            })()}
-            {agentId && (
-              <span className="hidden shrink-0 items-center gap-1.5 text-[12.5px] text-muted-foreground sm:inline-flex">
-                <AgentMark id={agentId} size="xs" />
-                <span>{name}</span>
-              </span>
+        {/* The header names the chat. Who answers it, on which model and with
+         * which settings, is the composer's to say. */}
+        <header className="flex h-12 min-w-0 shrink-0 items-center gap-2 overflow-hidden border-b border-border/60 px-3 sm:gap-2.5 sm:px-5">
+          {leading}
+          <div className="min-w-0 flex-1">
+            <ThreadHeading
+              title={title}
+              subject={threadSubject(threadRecord)}
+              thread={current}
+            />
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {startedFrom && (
+              <Link
+                to="/agents"
+                search={{ thread: startedFrom }}
+                className="hidden px-1 text-xs text-muted-foreground hover:underline md:inline"
+              >
+                From previous chat
+              </Link>
             )}
-            <div className="flex shrink-0 items-center gap-1">
-              {canConfigureSession &&
-                current &&
-                allAgents &&
-                allAgents.length > 0 &&
-                onHandoffToAgent && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    title="Continue with another agent"
-                    aria-label="Continue with agent"
-                    onClick={() => setHandoffOpen(true)}
-                  >
-                    <ArrowRightLeftIcon />
-                    <span className="hidden sm:inline">
-                      Continue with agent
-                    </span>
-                  </Button>
-                )}
-              {(streaming || nextRun || paused) && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={stop}
-                  disabled={stopping}
-                >
-                  <SquareIcon />
-                  <span className="hidden sm:inline">
-                    {stopping ? "Stopping…" : "Stop"}
-                  </span>
-                </Button>
-              )}
-              {actions}
-            </div>
-          </header>
-        )}
+            {actions}
+          </div>
+        </header>
 
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           <div
@@ -2692,17 +2701,11 @@ export function Conversation({
               >
                 {agentId ? (
                   <>
-                    <div className="flex flex-col items-start gap-2.5">
-                      <AgentMark id={agentId} size="lg" />
-                      <h1 className="text-[22px] font-semibold tracking-[-0.02em] sm:text-[26px]">
-                        {name}
-                      </h1>
-                      {description && (
-                        <p className="max-w-[54ch] text-[14.5px] leading-relaxed text-muted-foreground">
-                          {description}
-                        </p>
-                      )}
-                    </div>
+                    {description && (
+                      <p className="max-w-[54ch] text-[14.5px] leading-relaxed text-muted-foreground">
+                        {description}
+                      </p>
+                    )}
                     {keylessBanner}
                     {handoffBanner}
                     {contextBanner}
@@ -2717,6 +2720,8 @@ export function Conversation({
                             type="button"
                             onClick={() => {
                               onDraft(prompt)
+                              // A prompt is a typed message.
+                              setVoiceChosen(false)
                               setComposerFocus((n) => n + 1)
                             }}
                             className="cursor-pointer rounded-xl border border-border bg-panel/60 px-3.5 py-2 text-left text-[13px] text-foreground/85 transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"
@@ -2746,7 +2751,9 @@ export function Conversation({
                 )}
                 {empty && current && (
                   <p className="text-sm text-muted-foreground">
-                    This chat has no messages yet.
+                    {voiceActive
+                      ? "Say something, or type a message below."
+                      : "This chat has no messages yet."}
                   </p>
                 )}
                 {earlierCursor && !loading && (

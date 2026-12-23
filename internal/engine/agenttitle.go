@@ -51,7 +51,13 @@ func (l *agentLoop) provisionalSubject() string {
 	if l.in.mode != agentModeChat || l.in.threadID != "" {
 		return ""
 	}
-	for line := range strings.SplitSeq(l.in.user, "\n") {
+	return firstLineSubject(l.in.user)
+}
+
+// firstLineSubject is a message's first line that reads as a heading, ""
+// when none does.
+func firstLineSubject(message string) string {
+	for line := range strings.SplitSeq(message, "\n") {
 		if s := cleanSubject(line); s != "" {
 			return s
 		}

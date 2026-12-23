@@ -1058,6 +1058,13 @@ opens the agent's panel as a sheet.
   When the model exposed its thinking, a turn opens with a folded line,
   **Thought for 12 s**, whose text shows when opened; while the turn is still
   thinking the line reads **Thinking for 3 s** and counts.
+- **The message box says who answers and how**: the agent, the model and,
+  under **Advanced**, the rest. A new chat offers them as menus. An open chat
+  keeps its model and environment, shown in the same places, and pressing the
+  agent's name goes on with another agent in a new chat. Typing and Voice share
+  one layout, and a setting that does not apply now stays in its place, dimmed.
+  The header holds the
+  chat's name alone.
 - **A chat's name** is its first message until the agent's first reply,
   then a short title the agent's model writes. The pencil beside the name in
   the header renames the chat (Enter saves, Escape cancels), and a rename is
@@ -1066,9 +1073,9 @@ opens the agent's panel as a sheet.
   open another chat: the turn runs on the server, and coming back to the chat
   picks it up where it is, the stored messages first and the rest live. A
   chat whose turn is still running is marked **Working** in the chats
-  column. While a reply streams, **Stop** in the header and in place of the
-  send button ends it; what it had written so far stays as its reply, and the
-  chat is ready for the next message. The reply that follows an answer you
+  column. While a reply streams, **Stop** in the message box ends it; what it
+  had written so far stays as its reply, and the chat is ready for the next
+  message. The reply that follows an answer you
   gave, a suggestion you decided, a call you approved or a background job
   streams the same way, with Stop. A chat a trigger is still running says
   the agent is working on it in the background, and shows the answer when the

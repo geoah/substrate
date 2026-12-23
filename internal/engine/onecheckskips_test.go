@@ -91,6 +91,7 @@ var oneCheckSkips = map[string]string{
 	"write.go:putInternal":                          "internal: the engine's own put, for the callers listed here or in systemHands",
 	"write.go:putWith":                              "internal as its caller says: a put passes its caller's flag on",
 	"write.go:recordTx":                             "internal: the transaction putInternal and patchInternal open",
+	"voice.go:nameThread":                           "exempt (conversation): a live voice thread's name, from the first thing said in it",
 	"voice.go:persistVoiceMessage":                  "exempt (conversation): a live voice message row and thread summary/cost update in the session's thread",
 	"voice.go:resolveOrCreateVoiceThread":           "exempt (conversation): a live voice chat thread opened or stamped with live metadata after mayContinue admitted the hand",
 	"voice_dualbrain.go:voiceToolTx":                "exempt (conversation): a live voice tool call or result row written in the session's thread",
