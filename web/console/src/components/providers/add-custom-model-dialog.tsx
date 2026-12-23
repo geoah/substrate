@@ -26,7 +26,8 @@ import { CORE_AUTHORITY, LLM_PACKAGE_NAME } from "@/lib/api/http"
 import { LLM_PROVIDER_KIND } from "@/lib/operator-defaults"
 
 type WireProtocol = "openai" | "anthropic" | "azure"
-type LiveWireProtocol = "" | "geminilive" | "sonioxomnio" | "openairealtime"
+type LiveWireProtocol =
+  "" | "geminilive" | "sonioxomnio" | "openailive" | "openairealtime"
 
 const WIRE_OPTIONS: readonly { value: WireProtocol; label: string }[] = [
   { value: "openai", label: "OpenAI" },
@@ -41,6 +42,7 @@ const LIVE_WIRE_OPTIONS: readonly {
   { value: "", label: "None" },
   { value: "sonioxomnio", label: "Soniox Omnio" },
   { value: "geminilive", label: "Gemini Live" },
+  { value: "openailive", label: "OpenAI Live" },
   { value: "openairealtime", label: "OpenAI Realtime" },
 ]
 
