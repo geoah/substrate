@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1103,6 +1104,9 @@ type service struct {
 	// process (archivepace.go indexBuildStarted): while one runs, no archive
 	// pass pauses for invocations inside its snapshot.
 	indexBuilds atomic.Int64
+	// archiveYieldAt is how many invocations in flight an archive pass yields
+	// to (archivepace.go).
+	archiveYieldAt int64
 	// archiveYieldMax is the longest a pass waits for invocations to return
 	// before it copies on (archivepace.go yield).
 	archiveYieldMax time.Duration
@@ -1434,6 +1438,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		testInvokeHook:        o.invokeHook,
 
 		archiveBucket:       archiveBucket{rate: o.archiveBytesPerSecond},
+		archiveYieldAt:      archiveYieldAt(runtime.GOMAXPROCS(0)),
 		archiveYieldMax:     cmp.Or(o.archiveYieldMax, archiveYieldMax),
 		testArchivePaceHook: o.archivePaceHook,
 
