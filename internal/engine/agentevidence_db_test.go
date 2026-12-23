@@ -64,7 +64,7 @@ func TestMCPEvidenceRunScopeAndRevocationDB(t *testing.T) {
 		if !ok || len(out) > 1024 || json.Unmarshal([]byte(out), &head) != nil || head.Handle == "" || head.Reader != mcpEvidenceBuiltin || strings.Contains(out, "needle") {
 			t.Fatalf("preview for %s = %s", name, out)
 		}
-		if omitted := loop.evidence.omitted(out); !strings.Contains(omitted, head.Handle) || strings.Contains(omitted, "zzzz") {
+		if omitted := loop.evidence.omitted(out, false); !strings.Contains(omitted, head.Handle) || strings.Contains(omitted, "zzzz") {
 			t.Fatalf("compacted preview = %s", omitted)
 		}
 		return head.Handle

@@ -515,6 +515,28 @@ the skill files. `workspace_status` names the root guide in `guide`, and a
 `workspace_edit` answer lists in `guides` the nested guides that cover the
 edited file, when there are any.
 
+An agent that is only told of a guide rarely opens it, so the worker hands
+the guides out. An answer to `workspace_read`, to `workspace_search` or to an
+edit of a file carries at most one more part under `guide`: first what the
+root guide had to leave out, and then the guides on the way down to the file
+or folder that the call names. A read or a search that names none is about the
+draft's own folder. Each part comes once after a `workspace_open`, and a draft
+limited to one folder gets no guide that it can't read. A part has the `note`,
+the `path`, `startLine`, `endLine`, `totalLines` and the `text`. It is as long
+as the answer has room for, up to the same 44 KiB, and is cut like the root
+guide. A line that takes more than 32 KiB by itself is left out.
+
+What the agent reads of a guide by itself is not sent again, unless the draft
+has changed the file. A guide that changed with a refreshed base comes as a
+new one. The worker keeps all this in memory, so after its restart the guides
+come once more.
+
+The server names a part by its `path` and lines, without the `text`, in two
+cases: when an answer is over the agent's `maxToolResultBytes` or the
+connection's `maxResultBytes`, and when a long run drops an older read to fit
+its context. The name comes first in the answer, so one that is over the limit
+all the same is cut behind it.
+
 A base that only moved on needs no refresh, unless its workflow files
 changed. When the PR conflicts with it, or the change needs what landed
 there, keep the same task on a worktree with

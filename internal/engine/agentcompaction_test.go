@@ -581,6 +581,71 @@ func TestCompactionFitsOldReadsAndKeepsToolPairs(t *testing.T) {
 	}
 }
 
+// A sandbox's read that the part of a guide came with leaves the guide's lines
+// named: the agent still has to follow them, and they are handed out once.
+func TestCompactionNamesTheGuideOfAnOmittedRead(t *testing.T) {
+	t.Parallel()
+	mark := func(body string) string { return wrapMCPToolResult("a worker", "workspace_read", body) }
+	answer := func(body string) string { return toolJSON(map[string]any{"output": mark(body)}) }
+	const (
+		body  = `{"chunk":"package a","bytes":9,"guide":{"note":"Follow it.","path":"src/AGENTS.md","startLine":12,"endLine":40,"totalLines":90,"text":"Rule one."}}`
+		named = `{"guide":{"path":"src/AGENTS.md","startLine":12,"endLine":40,"note":"These lines of the repository's guide were left out to save room. They still hold: read them before work that they cover."}`
+	)
+	short := guideIn(body).standFor(body)
+	if want := named + `,"bytes":9,"chunk":"package a"}`; short != want {
+		t.Fatalf("the name stands in the answer as %s", short)
+	}
+	e := &mcpEvidence{name: "reader", sources: map[string]evidenceSource{"live": {}}}
+	preview := func(handle string) string {
+		return toolJSON(map[string]any{"handle": handle, "head": mark(short[:len(named)+12]), "reader": "reader", "truncated": true})
+	}
+	for what, tc := range map[string]struct {
+		content string
+		other   bool
+		want    map[string]any
+	}{
+		"a read":                        {content: answer(body), want: map[string]any{"note": omittedReadNote, "output": mark(named + "}")}},
+		"a preview":                     {content: preview("live"), want: map[string]any{"reader": "reader", "handle": "live", "output": mark(named + "}")}},
+		"an earlier run's preview":      {content: preview("gone"), want: map[string]any{"note": omittedReadNote, "output": mark(named + "}")}},
+		"another server's read":         {content: answer(body), other: true},
+		"a file that speaks of a guide": {content: answer(toolJSON(map[string]any{"chunk": `{"guide":{"path":"src/AGENTS.md"}}`}))},
+		"a guide without a path":        {content: answer(`{"chunk":"a","guide":{"startLine":1}}`)},
+		"a path that is none":           {content: answer(`{"chunk":"a","guide":{"path":"/etc/../AGENTS.md"}}`)},
+		"an answer cut in its guide":    {content: answer(`{"chunk":"a","guide":{"path":"src/AGENTS.md","text":"Rule`)},
+		"a failure":                     {content: `\"guide\":{`},
+	} {
+		want := omittedReadResult
+		if tc.want != nil {
+			tc.want["compacted"] = true
+			want = toolJSON(tc.want)
+		}
+		if got := e.omitted(tc.content, !tc.other); got != want {
+			t.Errorf("%s leaves %s", what, got)
+		}
+	}
+
+	read := func(sandbox bool) agentTool {
+		return agentTool{mcp: &resolvedMCPTool{sandbox: sandbox, effect: vocabulary.FunctionEffectRead, approval: mcpApprovalNone}}
+	}
+	l := &agentLoop{
+		ag:    &vocabulary.Agent{Compaction: vocabulary.AgentCompaction{Enabled: true, ReserveTokens: 200}},
+		model: "m", provider: &providerConfig{pricing: map[string]modelPrice{"m": {contextWindow: 1000}}},
+		byName: map[string]agentTool{"worker_read": read(true), "other_read": read(false)},
+	}
+	calls := []llm.ToolCall{{ID: "a", Name: "worker_read"}, {ID: "b", Name: "other_read"}}
+	messages := []llm.Message{
+		{Role: llm.RoleUser, Content: "work"},
+		{Role: llm.RoleAssistant, ToolCalls: calls},
+		{Role: llm.RoleTool, ToolCallID: "a", ToolName: "worker_read", Content: answer(body)},
+		{Role: llm.RoleTool, ToolCallID: "b", ToolName: "other_read", Content: answer(body)},
+	}
+	l.measureContext(messages, &llm.Usage{PromptTokens: 900})
+	got := l.fitToolResults(append(messages, llm.Message{Role: llm.RoleAssistant, ToolCalls: calls[:1]}, messages[2]))
+	if !strings.Contains(got[2].Content, "src/AGENTS.md") || got[3].Content != omittedReadResult || got[5].Content != messages[2].Content {
+		t.Errorf("the request holds %s, %s and %s", got[2].Content, got[3].Content, got[5].Content)
+	}
+}
+
 // A result left out costs the next run what the provider counted for it, not
 // what its length suggests, and a later omission adds to that. An answer
 // without a count leaves it to the next one that has it.

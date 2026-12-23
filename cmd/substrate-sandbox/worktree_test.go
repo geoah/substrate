@@ -1407,6 +1407,9 @@ func TestWorktreeGuides(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if large, ok := raw.(mcp.LargeResult); ok {
+			raw = large.Value
+		}
 		if e, ok := raw.(editedDraft); ok {
 			cp = e.checkpoint
 			return e.Guides

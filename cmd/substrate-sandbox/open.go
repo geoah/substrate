@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"maps"
+	"path"
 
 	"github.com/geoah/substrate/internal/mcp"
 )
@@ -26,14 +28,56 @@ type openedDraft struct {
 	Guides                 *repoGuides     `json:"guides,omitempty"`
 }
 
-// editedDraft names the nested guides that cover an edited file.
+// editedDraft names the nested guides that cover an edited file, and holds the
+// next part of what no answer has given yet.
 type editedDraft struct {
 	checkpoint
-	Guides []string `json:"guides"`
+	Guides []string   `json:"guides,omitempty"`
+	Guide  *guidePart `json:"guide,omitempty"`
+}
+
+// edited builds the answer to an edit.
+func (s *workspaceStore) edited(ctx context.Context, w *workspace, a workspaceArgs) any {
+	out := editedDraft{checkpoint: w.checkpoint}
+	guides := s.guidesFor(ctx, w.SHA, a.Path)
+	for _, f := range guides {
+		if path.Dir(f.path) != "." {
+			out.Guides = append(out.Guides, f.path)
+		}
+	}
+	out.Guide = s.handGuide(ctx, a, nil, guides, func(part *guidePart) bool {
+		out.Guide = part
+		return encodedTwice(out) < maxOpenedBytes
+	})
+	switch {
+	case out.Guide != nil:
+		return mcp.LargeResult{Value: out}
+	case len(out.Guides) > 0:
+		return out
+	}
+	return w.checkpoint
+}
+
+// lookedAt adds the next part of a guide to the answer that a read or a search
+// gave about file, which need not exist where the call is about a folder.
+func (s *workspaceStore) lookedAt(ctx context.Context, w *workspace, a workspaceArgs, file string, answer any, err error) (any, error) {
+	out, ok := answer.(map[string]any)
+	if err != nil || !ok {
+		return answer, err
+	}
+	part := s.handGuide(ctx, a, maps.Clone(out), s.guidesFor(ctx, w.SHA, file), func(part *guidePart) bool {
+		out["guide"] = part
+		return encodedTwice(out) < maxOpenedBytes
+	})
+	if part == nil {
+		delete(out, "guide")
+		return out, nil
+	}
+	return mcp.LargeResult{Value: out}, nil
 }
 
 // opened builds the answer to workspace_open. Call it without holding mu.
-func (s *workspaceStore) opened(ctx context.Context, c checkpoint) any {
+func (s *workspaceStore) opened(ctx context.Context, scope string, c checkpoint) any {
 	cfg := s.config.Worktree
 	if cfg == nil {
 		return c
@@ -51,5 +95,8 @@ func (s *workspaceStore) opened(ctx context.Context, c checkpoint) any {
 	if out.Guides = s.repoGuides(ctx, c.SHA); out.Guides != nil {
 		out.Guides.fit(&out)
 	}
+	s.mu.Lock()
+	s.beginGuides(scope, out.Guides)
+	s.mu.Unlock()
 	return mcp.LargeResult{Value: out}
 }

@@ -431,7 +431,10 @@ func (l *agentLoop) measureContext(request []llm.Message, usage *llm.Usage) {
 	p.sent = len(request)
 }
 
-const omittedReadResult = `{"compacted":true,"note":"Older read result omitted to fit context. Request a narrower read if needed."}`
+const (
+	omittedReadNote   = "Older read result omitted to fit context. Request a narrower read if needed."
+	omittedReadResult = `{"compacted":true,"note":"` + omittedReadNote + `"}`
+)
 
 // load_tools can bring several large schemas into the next request. The last
 // prompt count already includes the old cards, and unchanged ones need no
@@ -474,7 +477,8 @@ func (l *agentLoop) fitToolResults(messages []llm.Message) []llm.Message {
 	}
 	request := slices.Clone(messages)
 	for _, i := range p.omitted {
-		request[i].Content = l.evidence.omitted(messages[i].Content)
+		tool := l.byName[messages[i].ToolName].mcp
+		request[i].Content = l.evidence.omitted(messages[i].Content, tool != nil && tool.sandbox)
 	}
 	return request
 }
