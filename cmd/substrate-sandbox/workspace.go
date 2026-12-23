@@ -1247,6 +1247,10 @@ func (s *workspaceStore) finishCheck(scope string, w *workspace, out result, bui
 	w.LastCheck = &out
 	w.OutputDigest = digest([]byte(out.Output))
 	w.Phase = "check failed"
+	if out.killed() {
+		// Nothing is known of the change, so its review names no output.
+		w.OutputDigest, w.Phase = "", "check interrupted"
+	}
 	if out.ExitCode == 0 {
 		if s.config.ArtifactPath != "" && len(build) == 0 {
 			return nil, errors.New("configured build artifact is empty")
@@ -1273,8 +1277,10 @@ func (s *workspaceStore) finishCheck(scope string, w *workspace, out result, bui
 }
 
 func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *workspace, locked *bool) (any, error) {
-	if !s.config.AllowPullRequests || !w.Verified || len(w.Conflicts) > 0 || !bounded(a.Title, 256) || strings.ContainsAny(a.Title, "\r\n") || !bounded(a.Body, 8192) {
-		return nil, errors.New("publication requires a verified revision, title, body, and enabled GitHub publishing")
+	// Whether the check has passed is no condition: the approved review says
+	// so in its header, and it is the person who decides on it.
+	if !s.config.AllowPullRequests || len(w.Conflicts) > 0 || !bounded(a.Title, 256) || strings.ContainsAny(a.Title, "\r\n") || !bounded(a.Body, 8192) {
+		return nil, errors.New("publication requires a draft without conflicts, a title, a body and enabled GitHub publishing")
 	}
 	var delta agentgithub.Delta
 	var review string
@@ -1339,12 +1345,12 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 			if err := s.save(a.Scope, w); err != nil {
 				return nil, err
 			}
-			return nil, errors.New("the base branch was rewritten since testing and no longer has the draft's commit. Save the patch with workspace_diff, close the task, apply the patch in a new one, run the check and request a new review")
+			return nil, errors.New("the base branch was rewritten and no longer has the draft's commit. Save the patch with workspace_diff, close the task, apply the patch in a new one, run the check and request a new review")
 		}
 		// GitHub refuses a branch that starts with a workflow file which no
 		// other branch has any more, unless the account may change workflows.
 		if move.workflows && w.PR == nil && w.PublishIntent == "" {
-			return nil, errors.New("workflow files changed on the base branch since testing, and GitHub can refuse a branch that starts with the older ones. The draft is unchanged. Use workspace_edit with refreshBase from workspace_preflight, run the check and request a new review")
+			return nil, errors.New("workflow files changed on the base branch since the draft's commit, and GitHub can refuse a branch that starts with the older ones. The draft is unchanged. Use workspace_edit with refreshBase from workspace_preflight, run the check and request a new review")
 		}
 	}
 	if w.PublishAttempts >= maxPublishAttempts {

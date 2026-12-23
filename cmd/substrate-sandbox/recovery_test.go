@@ -154,7 +154,7 @@ func TestWorktreeRewrittenBaseStopsBeforePublishing(t *testing.T) {
 	}
 	args.Review = diff.(map[string]any)["chunk"].(string)
 	runTestGit(t, f.remote, "commit", "--amend", "--allow-empty", "-m", "Rewritten")
-	if _, err = f.call(scope, "workspace_publish", args); err == nil || !strings.Contains(err.Error(), "rewritten since testing") {
+	if _, err = f.call(scope, "workspace_publish", args); err == nil || !strings.Contains(err.Error(), "was rewritten and no longer has the draft's commit") {
 		t.Fatalf("accepted old review: %v", err)
 	}
 	f.restart()

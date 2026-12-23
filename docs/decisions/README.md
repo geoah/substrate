@@ -493,3 +493,4 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0350](0350-an-agents-largest-tool-sources-wait-until-the-model-loads-them.md) | An agent's largest tool sources wait until the model loads them | accepted |
 | [0351](0351-a-new-chat-carries-what-most-of-its-requests-use.md) | A new chat carries what most of its requests use | accepted |
 | [0352](0352-a-run-that-ends-with-a-reply-is-asked-for-its-plan-once-more.md) | A run that ends with a reply is asked for its plan once more | accepted |
+| [0354](0354-a-person-may-publish-a-draft-whose-check-has-not-passed.md) | A person may publish a draft whose check has not passed | accepted |

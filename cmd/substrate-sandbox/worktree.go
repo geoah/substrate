@@ -366,7 +366,7 @@ func (s *workspaceStore) liveBase(ctx context.Context) (string, error) {
 	return s.resolveMirrorBaseSHA(ctx)
 }
 
-// baseMove is what the base branch did since the commit a draft was tested on.
+// baseMove is what the base branch did since the commit a draft stands on.
 // A branch that only moved on did neither.
 type baseMove struct {
 	rewritten bool // it no longer has that commit

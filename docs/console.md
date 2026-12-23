@@ -1177,7 +1177,8 @@ opens the agent's panel as a sheet.
   is over.
 - **A proposed pull request** is named on its approval's card: the title, the
   repository and branch it goes into, the GitHub account, how many files and
-  lines change, and whether the checks passed. Where the draft has a pull
+  lines change, and whether the repository's check passed on it, failed or has
+  not run to its end. Where the draft has a pull
   request already, the card says that this adds a commit to it, and the button
   reads **Update pull request**: the title is the commit's, and the pull
   request keeps its own title and description. **Review the change** opens all

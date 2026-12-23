@@ -659,7 +659,7 @@ func TestRejectsUntrustedConfiguration(t *testing.T) {
 }
 
 // The base branch may move on while a person reads the request. The pull request
-// starts at the tested commit all the same, unless the branch has lost it.
+// starts at the change's commit all the same, unless the branch has lost it.
 func TestPublishNeedsTheTestedCommitOnTheBase(t *testing.T) {
 	t.Parallel()
 	live := strings.Repeat("3", 40)

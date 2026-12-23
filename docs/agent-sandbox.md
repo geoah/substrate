@@ -45,8 +45,8 @@ An agent selects from the environments its grants allow.
    checkout, publishing rules and existing chats first.
 4. Under **Credentials**, manage connection authentication and optional
    [private checkout access](#private-checkout-access). Set a publishing
-   account on the environment only when needed. Publication requires
-   separate approval of the tested revision.
+   account on the environment only when needed. Each publication requires
+   an approval of its own, for exactly the revision that goes out.
 5. Under **Agent access**, select the connection and grant the agent its
    tools. For a live Git checkout, include `workspace_preflight`,
    `workspace_open`, `workspace_status` and `workspace_close`. Choose the
@@ -457,15 +457,31 @@ fails, read its output, make a targeted edit and repeat the check.
 Approval cards for publishing use the worker's context-bounded patch, including
 file modes and quoted source lines. The worker recomputes it and refuses
 a mismatch. Before it updates a branch or opens a PR, the broker checks that
-the base branch still has the commit the draft was tested on. The branch may
+the base branch still has the commit the draft stands on. The branch may
 have moved on since the check, as a busy one does while a request waits for
-its approval. The PR starts at the tested commit, and its checks run on the
+its approval. The PR starts at the draft's commit, and its checks run on the
 merge with the newer base. If the two conflict, GitHub says so and runs no
 checks until the conflict is resolved. The task branch can move between two
 requests. If it does, inspect it and the PR before proceeding.
 
+The check is no condition of a publication. The review in the approval starts
+with what it came to for this revision: `Verified true` with the SHA-256 of its
+output, `Verified false` with one where it failed, and `Verified false` without
+one where it has not run to its end, as when its time limit stopped it. The
+console says so beside the decision. An agent is told to run the check first, to
+ask for an unchecked PR only if you want one, and to say in its body what was
+not tested. While a check or a command runs on the draft in the background, no
+approval is asked for and nothing is published: wait for it, or cancel it. A
+check that starts later advances the revision, and an approval that still waits
+no longer fits.
+
+Upgrade the server before the workers. A server or a worker from before this
+rule refuses a draft whose check has not passed, once you have approved it. An
+older server does so after a newer worker has frozen the draft, which then waits
+for a newer server.
+
 Two moves of the base stop a publication. A rewritten branch no longer has
-the tested commit: save the patch with `workspace_diff`, close the task, apply
+the draft's commit: save the patch with `workspace_diff`, close the task, apply
 the patch in a new one, then test and ask again. A changed file under
 `.github/workflows` needs a refresh of the draft before its first
 publication, on a worktree with `fetchBeforeOpen`. GitHub
@@ -566,12 +582,12 @@ somebody wrote there since. A commit that is there already keeps its message,
 and a follow-up still leaves the words of the PR alone. Where the server
 publishes, `workspace_ci` reconciles too, without writing to GitHub. That is
 the way for a follow-up whose PR was merged or closed meanwhile, which a new
-try refuses. Either way the broker verifies the exact parents and tested
+try refuses. Either way the broker verifies the exact parents and
 tree against the frozen delta. A different head or patch leaves the draft
 frozen. Older pending attempts without a digest support inspection only
 through CI. Check the remote state before any further action on those.
 The broker finds `substrate/<task id>` and existing PRs before writing. Once confirmed open,
-further verified edits push follow-up commits onto the same branch instead
+further edits push follow-up commits onto the same branch instead
 of opening a second PR. A follow-up leaves the PR's title and body as they
 are, unless it is published with `retitle: true`. That also works for the
 revision that the PR has already, without a commit, and replaces what somebody
@@ -938,7 +954,7 @@ Register the endpoint (here `/widgets/mcp`) with its own credential and
 grant the agent only the tools it needs. The worker cannot select or
 authorize the agent's model. Keep publishing disabled until the server
 has a matching GitHub binding and approval policy. With `publish` enabled
-the server publishes the verified delta. The guest has no GitHub token.
+the server publishes the approved delta. The guest has no GitHub token.
 
 A positive `maxExecutions` caps command attempts per draft, including
 interrupted commands. Checks have a separate limit. After a restart, read
@@ -1246,7 +1262,7 @@ GitHub itself, so the draft may expire or close before the PR ends.
 
 A base that only moved on wakes nobody. A conflict does: refresh the draft
 onto the current base, resolve it, rerun the checks and obtain a fresh
-approval. A result names the tested and the current base commits. Checks on
+approval. A result names the draft's and the current base commits. Checks on
 the previous head cannot verify a new diff. A change to the published head
 outside the workspace still stops reconciliation.
 

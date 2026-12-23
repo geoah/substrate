@@ -113,7 +113,9 @@ func (l *agentLoop) workerArgs(ctx context.Context, row *erow, name string, args
 
 // Assemble the review independently of the model. The worker will recompute
 // this exact string against the same task and revision before contacting
-// GitHub. No approval is issued for an incomplete or stale preview.
+// GitHub. No approval is issued for an incomplete or stale preview, nor while
+// a check runs on the draft: the worker publishes nothing meanwhile, and the
+// check's outcome changes the review.
 func (l *agentLoop) preparePublication(ctx context.Context, row *erow, args map[string]any) (map[string]any, error) {
 	preview, tool, err := l.liveMCPTool(ctx, row.ID, "workspace_diff")
 	if err != nil {
@@ -149,12 +151,16 @@ func (l *agentLoop) preparePublication(ctx context.Context, row *erow, args map[
 			return nil, errors.New("cannot read the current patch. Check workspace_status and workspace_diff")
 		}
 		var page struct {
-			Chunk string `json:"chunk"`
-			Next  int    `json:"nextOffset"`
-			Bytes int    `json:"bytes"`
+			Chunk   string `json:"chunk"`
+			Next    int    `json:"nextOffset"`
+			Bytes   int    `json:"bytes"`
+			Running bool   `json:"running"`
 		}
 		if json.Unmarshal([]byte(response.Content), &page) != nil || page.Chunk == "" || page.Bytes > maxReview || review.Len()+len(page.Chunk) > page.Bytes {
 			break
+		}
+		if page.Running {
+			return nil, errors.New("a check or command is still running on this draft. Wait for it. If the owner wants the pull request without it, stop it with workspace_cancel")
 		}
 		review.WriteString(page.Chunk)
 		if page.Next == 0 && review.Len() == page.Bytes {
