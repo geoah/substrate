@@ -73,7 +73,8 @@ type fakeTurn struct {
 	// usage: a reply that reported part of its usage.
 	noCompletionCount bool
 	// noChoices answers a one-shot request with an empty choices list beside
-	// the usage: a reply the client refuses after the endpoint billed it.
+	// the usage, and closes a stream after its usage: a reply the client
+	// refuses after the endpoint billed it.
 	noChoices bool
 	// finish is the turn's finish_reason; empty sends "stop". A "length"
 	// turn is a reply cut off by its output ceiling.
@@ -236,6 +237,21 @@ func (f *fakeLLM) handle(w http.ResponseWriter, r *http.Request) {
 		buf, _ := json.Marshal(payload)
 		_, _ = fmt.Fprintf(w, "data: %s\n\n", buf)
 	}
+	drop := func() {
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		if hj, ok := w.(http.Hijacker); ok {
+			if conn, _, err := hj.Hijack(); err == nil {
+				_ = conn.Close()
+			}
+		}
+	}
+	if turn.noChoices {
+		chunk(map[string]any{"object": "chat.completion.chunk", "choices": []any{}, "usage": usage})
+		drop()
+		return
+	}
 	if turn.reasoning != "" {
 		runes := []rune(turn.reasoning)
 		half := len(runes) / 2
@@ -264,14 +280,7 @@ func (f *fakeLLM) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		for i, part := range parts {
 			if turn.dropAfter > 0 && i == turn.dropAfter {
-				if f, ok := w.(http.Flusher); ok {
-					f.Flush()
-				}
-				if hj, ok := w.(http.Hijacker); ok {
-					if conn, _, err := hj.Hijack(); err == nil {
-						_ = conn.Close()
-					}
-				}
+				drop()
 				return
 			}
 			if part == "" {

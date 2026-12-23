@@ -1289,6 +1289,7 @@ loop:
 		for _, m := range sent {
 			// A new request can use tools in its own right.
 			answerOnly = false
+			l.planBehind = true
 			messages = append(messages, m.message)
 			// The sender continued the run: the rest of it is held to
 			// them too (run.go).

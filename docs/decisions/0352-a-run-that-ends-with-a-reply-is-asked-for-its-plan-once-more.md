@@ -32,23 +32,29 @@ ended, and not whether a step still waits for a merge or a delivery. The words
 are there already and were not followed.
 
 - **When.** A chat's run that ended with a whole reply, where the agent did or
-  was told anything since it saved a plan, and the plan it saved last is not
-  finished. What started a run by itself, such as an approval or a job's end,
-  counts as told.
+  was told anything since it saved a plan. It asks for the newest plan that is
+  not finished. What started a run by itself, such as an approval or a job's
+  end, counts as told, and so does a message read while the run worked. One
+  that the run only answered does not, or the person would pay for the call
+  after every word on something else.
 - **When not.** Where another run is about to start and can save it: for a
-  queued message, an open approval or question, a job or what a sandbox runs. A
-  followed pull request does not count, since it can take days. Also not in a
-  chat that only plans, or where the person reviews every write and would have
-  to approve this one.
+  queued message, for what this run put to its person, a job or what a sandbox
+  runs. A followed pull request does not count, since it can take days, nor
+  does what an earlier run left undecided. Also not in a chat that only plans,
+  or where the person reviews every write and would have to approve this one.
 - **What is sent.** The run's last request, the reply and the question, so the
-  provider reads all but the end from its cache. The first plan the answer saves
-  is saved under the checks every call has. Nothing else in it is carried out.
+  provider reads all but the end from its cache. Where the last turn had its
+  tools withheld it reads the tools and the system prompt alone from there. The
+  answer's save of that plan is made under the checks every call has. Nothing
+  else in it is carried out.
 - **What is kept.** The plan alone. The reply stays the conversation's last
   word, no later run reads the question, and no event tells of it. Its tokens
   and cost count in the thread's totals and the spend caps, and it is no turn.
 - **What bounds it.** One call of at most a minute, before the run settles. A
   provider's failure, a refused save or an answer without one leaves the plan as
   it was, with a line in the server's log. A stop ends it and keeps the reply.
+  A server that dies meanwhile takes the work up again as after any crash, and
+  that run can save the plan.
 
 ### Consequences
 
@@ -69,6 +75,7 @@ are there already and were not followed.
 `TestAPlanThatNeedsNoSaveIsNotAskedFor`,
 `TestOnlyASaveAfterTheWorkKeepsUpWithIt`,
 `TestAResumedRunIsAskedForThePlan`, `TestAQueuedMessageGoesBeforeThePlan`,
+`TestAMessageReadWhileItWorkedDoesNotHoldBackThePlan`,
 `TestOnlyThePlanIsSavedAfterTheReply`,
 `TestAStopWhileThePlanIsAskedForKeepsTheReply` and
 `TestThePlanIsNotAskedForPastTheSandboxsModels`.

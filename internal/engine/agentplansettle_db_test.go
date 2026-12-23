@@ -177,6 +177,21 @@ func TestAPlanThatNeedsNoSaveIsNotAskedFor(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a chat that holds every call", func(t *testing.T) {
+		t.Parallel()
+		ds, fake := openShopper(t)
+		fake.script("cbuyer", open, reply, looksUp, says("May I look?"))
+		thread := tells(t, ds, substrate.ChatInput{Message: "Plan dinner"}).Thread
+		tells(t, ds, substrate.ChatInput{Thread: thread, Message: "And?", Autonomy: autonomyAsk})
+		fake.script("cbuyer", reply)
+		if err := decideApproval(t, ds, substrate.ActorPerson, approvalsOf(t, ds, thread)[0].ID, approvalApproved); err != nil {
+			t.Fatal(err)
+		}
+		settledOn(t, ds, thread, threadOK, reply.content)
+		if got := dinner(t, ds, thread); got != "active" || len(fake.requestsOf("cbuyer")) != 5 {
+			t.Fatalf("the plan is %q after %d model calls", got, len(fake.requestsOf("cbuyer")))
+		}
+	})
 	t.Run("a run that is no chat", func(t *testing.T) {
 		t.Parallel()
 		ds, fake := openShopper(t)
@@ -199,7 +214,7 @@ func TestOnlyASaveAfterTheWorkKeepsUpWithIt(t *testing.T) {
 	for name, script := range map[string][]fakeTurn{
 		"a call beside it":  {{calls: append(slices.Clone(looksUp.calls), open.calls...)}},
 		"the plan read":     {open, looksUp, readsPlans},
-		"a save that fails": {open, looksUp, {calls: []fakeCall{{"threadtask", `{"op":"plan","name":"dinner","steps":[]}`}}}},
+		"a save that fails": {open, {calls: []fakeCall{{"threadtask", `{"op":"plan","name":"dinner","steps":[]}`}}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -211,6 +226,24 @@ func TestOnlyASaveAfterTheWorkKeepsUpWithIt(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a message read after it", func(t *testing.T) {
+		t.Parallel()
+		ds, fake := openShopper(t)
+		held, release := heldTurn(t)
+		save := savesPlan("waiting")
+		save.arrived, save.release = make(chan struct{}), held
+		fake.script("cbuyer", save, says("Good."), savesPlan("done"))
+		turn := startChat(ds, planner, substrate.ChatInput{Message: "Plan dinner"})
+		waitArrived(t, save.arrived, "the save's call")
+		thread := turn.log.waitFor(t, substrate.AgentEventThread).Thread
+		p := &pausable{ds: ds, fake: fake, person: context.Background(), agent: planner, model: "cbuyer", thread: thread}
+		p.queues(t, p.person, substrate.ActorPerson, "q1", "I bought the rice")
+		release()
+		settledOn(t, ds, thread, threadOK, "Good.")
+		if got := dinner(t, ds, thread); got != "completed" || !requestCarries(fake.requestsOf("cbuyer")[1], "I bought the rice") {
+			t.Fatalf("the plan is %q", got)
+		}
+	})
 	t.Run("a job's end beside it", func(t *testing.T) {
 		t.Parallel()
 		ds, fake := openShopper(t)
@@ -322,6 +355,42 @@ func TestAResumedRunIsAskedForThePlan(t *testing.T) {
 			t.Fatalf("the plan is %q after the answer", got)
 		}
 	})
+	t.Run("an answer while it worked", func(t *testing.T) {
+		t.Parallel()
+		ds, fake := openShopper(t)
+		held, release := heldTurn(t)
+		works := looksUp
+		works.arrived, works.release = make(chan struct{}), held
+		fake.script("cbuyer", savesPlan("working"), fakeTurn{calls: []fakeCall{{"ask", askArgs}}}, works, says("Which one?"), says("Red it is."), savesPlan("done"))
+		turn := startChat(ds, planner, substrate.ChatInput{Message: "Plan dinner"})
+		waitArrived(t, works.arrived, "the call beside the question")
+		thread := turn.log.waitFor(t, substrate.AgentEventThread).Thread
+		answer(t, ds, onlyInteraction(t, ds))
+		release()
+		settledOn(t, ds, thread, threadOK, "Red it is.")
+		if got := dinner(t, ds, thread); got != "completed" || len(fake.requestsOf("cbuyer")) != 6 {
+			t.Fatalf("the plan is %q after %d model calls", got, len(fake.requestsOf("cbuyer")))
+		}
+	})
+	t.Run("work beside a question left open", func(t *testing.T) {
+		t.Parallel()
+		ds, fake, thread := start(t, savesPlan("working"), fakeTurn{calls: []fakeCall{{"ask", askArgs}}}, says("Which one?"))
+		fake.script("cbuyer", looksUp, says("I take red."), savesPlan("done"))
+		tells(t, ds, substrate.ChatInput{Thread: thread, Message: "Go on"})
+		if got := dinner(t, ds, thread); got != "completed" {
+			t.Fatalf("the plan is %q after it", got)
+		}
+	})
+	t.Run("an agent that nothing resumes", func(t *testing.T) {
+		t.Parallel()
+		ds, fake := openShopper(t)
+		mustPatchInternal(t, ds, kindAgent, planner, map[string]any{"resume": vocabulary.AgentResumeNever})
+		fake.script("cbuyer", savesPlan("working"), fakeTurn{calls: []fakeCall{{"ask", askArgs}}}, says("Which one?"), savesPlan("waiting"))
+		thread := tells(t, ds, substrate.ChatInput{Message: "Plan dinner"}).Thread
+		if calls := len(fake.requestsOf("cbuyer")); calls != 4 {
+			t.Fatalf("%d calls, and the plan is %q", calls, dinner(t, ds, thread))
+		}
+	})
 	t.Run("work a limit cut", func(t *testing.T) {
 		t.Parallel()
 		ds, fake := openShopper(t)
@@ -373,11 +442,33 @@ func TestAQueuedMessageGoesBeforeThePlan(t *testing.T) {
 	}
 }
 
+// One that the run read while it worked waits no longer.
+func TestAMessageReadWhileItWorkedDoesNotHoldBackThePlan(t *testing.T) {
+	t.Parallel()
+	ds, fake := openShopper(t)
+	held, release := heldTurn(t)
+	works := looksUp
+	works.arrived, works.release = make(chan struct{}), held
+	fake.script("cbuyer", savesPlan("working"), works, looksUp, says("Dinner is planned."), savesPlan("done"))
+	turn := startChat(ds, planner, substrate.ChatInput{Message: "Plan dinner"})
+	waitArrived(t, works.arrived, "the call that works")
+	thread := turn.log.waitFor(t, substrate.AgentEventThread).Thread
+	p := &pausable{ds: ds, fake: fake, person: context.Background(), agent: planner, model: "cbuyer", thread: thread}
+	p.queues(t, p.person, substrate.ActorPerson, "q1", "Make it rice")
+	release()
+	settledOn(t, ds, thread, threadOK, "Dinner is planned.")
+	if got := dinner(t, ds, thread); got != "completed" || !requestCarries(fake.requestsOf("cbuyer")[2], "Make it rice") {
+		t.Fatalf("the plan is %q", got)
+	}
+}
+
 // Whatever the model makes of it, the run ends as it was, and nothing but the
 // save is carried out.
 func TestOnlyThePlanIsSavedAfterTheReply(t *testing.T) {
 	t.Parallel()
 	notes := fakeCall{"threadtask", `{"op":"save","name":"notes","goal":"Keep notes","artifact":"rice"}`}
+	wine := fakeCall{"threadtask", `{"op":"plan","name":"wine","goal":"Buy wine","steps":[{"label":"Buy","status":"done"}]}`}
+	asks := fakeCall{"ask", strings.Replace(askArgs, "{", `{"op":"plan","name":"dinner",`, 1)}
 	for name, tc := range map[string]struct {
 		turn   fakeTurn
 		phase  string
@@ -386,6 +477,8 @@ func TestOnlyThePlanIsSavedAfterTheReply(t *testing.T) {
 		"words":                   {fakeTurn{content: "All done.", promptTokens: 50}, "active", 80},
 		"another call":            {fakeTurn{calls: []fakeCall{notes, {"query", `{"first":1}`}}, promptTokens: 50}, "active", 80},
 		"another call beside it":  {fakeTurn{calls: []fakeCall{notes, savesPlan("done").calls[0]}, promptTokens: 50}, "completed", 80},
+		"another plan":            {fakeTurn{calls: []fakeCall{wine}, promptTokens: 50}, "active", 80},
+		"another tool":            {fakeTurn{calls: []fakeCall{asks}, promptTokens: 50}, "active", 80},
 		"a call that is no JSON":  {fakeTurn{calls: []fakeCall{{"threadtask", `{"op":"plan"`}}, promptTokens: 50}, "active", 80},
 		"a goal the plan has not": {fakeTurn{calls: []fakeCall{{"threadtask", `{"op":"plan","name":"dinner","goal":"Buy wine","steps":[{"label":"Buy","status":"done"}]}`}}, promptTokens: 50}, "active", 80},
 		"a failure":               {fakeTurn{status: 400}, "active", 30},
@@ -402,9 +495,15 @@ func TestOnlyThePlanIsSavedAfterTheReply(t *testing.T) {
 			if got := dinner(t, ds, res.Thread); got != tc.phase {
 				t.Fatalf("the plan is %q, want %q", got, tc.phase)
 			}
+			if got := fake.requestsOf("cbuyer")[3]["stream"]; got != true {
+				t.Fatalf("the call for the plan streams: %v", got)
+			}
 			tasks, err := ds.liveRowsOf(t.Context(), vocabulary.KindLLMTask)
 			if err != nil || len(tasks) != 1 {
 				t.Fatalf("%d records of work, want the plan alone: %v", len(tasks), err)
+			}
+			if asked, err := ds.liveRowsOf(t.Context(), vocabulary.KindLLMInteraction); err != nil || len(asked) != 0 {
+				t.Fatalf("%d questions after the reply: %v", len(asked), err)
 			}
 		})
 	}
