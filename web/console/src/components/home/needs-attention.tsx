@@ -1,6 +1,7 @@
 /** Home's count of open alerts (decision record 0148), each linking to the
  * page where it lives: the agent's or the tool's page, which lists the alert
- * with its detail. Nothing renders while nothing is open, so a healthy Home
+ * with its detail, or the page of the connection that needs a new sign-in.
+ * Nothing renders while nothing is open, so a healthy Home
  * is unchanged. It is a count and a set of links, not an inbox (decision
  * 0130): nothing is decided here. */
 
@@ -44,6 +45,13 @@ function PlaceLink({ alert }: { alert: Alert }) {
         }}
         className={LINK}
       >
+        {alert.summary}
+      </Link>
+    )
+  }
+  if (place?.to === "connection") {
+    return (
+      <Link to="/providers/mcp/$id" params={{ id: place.id }} className={LINK}>
         {alert.summary}
       </Link>
     )

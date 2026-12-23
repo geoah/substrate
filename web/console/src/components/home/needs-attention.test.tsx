@@ -117,6 +117,25 @@ describe("NeedsAttention", () => {
     expect(section.textContent).not.toContain("more")
   })
 
+  it("links a lost sign-in to the connection's page", () => {
+    const summary = 'Connection "Mail" needs its sign-in again'
+    renderHome(
+      [
+        open(
+          "connection.failing/mail",
+          summary,
+          "substrate.reamde.dev/llm/mcpserver/mail"
+        ),
+      ],
+      1
+    )
+    const link = screen.getByText(summary).closest("a")
+    expect(link?.getAttribute("data-to")).toBe("/providers/mcp/$id")
+    expect(JSON.parse(link?.getAttribute("data-params") ?? "{}")).toEqual({
+      id: "mail",
+    })
+  })
+
   it("names how many more there are past the first five", () => {
     const records = Array.from({ length: 6 }, (_, i) =>
       open(

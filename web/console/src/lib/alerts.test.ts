@@ -98,6 +98,13 @@ describe("alertPlace", () => {
     })
   })
 
+  it("is the connection's page, where a new sign-in starts", () => {
+    const a = readAlert(
+      alert({ about: [{ ref: "substrate.reamde.dev/llm/mcpserver/mail" }] })
+    )
+    expect(alertPlace(a)).toEqual({ to: "connection", id: "mail" })
+  })
+
   it("is nothing when the alert names no callable", () => {
     const a = readAlert(alert({ about: [{ ref: `${CORE}/trigger/on-gmail` }] }))
     expect(alertPlace(a)).toBeUndefined()

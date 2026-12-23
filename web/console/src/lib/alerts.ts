@@ -6,7 +6,7 @@
 import { readReference, type SubstrateRecord } from "@/lib/api/types"
 import { splitRecordPath } from "@/lib/record-path"
 import { CORE_PACKAGE } from "@/lib/api/http"
-import { AGENT_KIND, FUNCTION_KIND } from "@/lib/core-kinds"
+import { AGENT_KIND, FUNCTION_KIND, MCP_SERVER_KIND } from "@/lib/core-kinds"
 
 export const ALERT_KIND = `${CORE_PACKAGE}/alert`
 
@@ -63,17 +63,20 @@ export function detailLine(alert: Alert): string {
   return alert.detail.split("\n", 1)[0].trim()
 }
 
-/** Where an alert lives in the console: the page of the agent or the tool
- * it is about, the first one its `about` names. Undefined when it names
- * neither, and the alert's own record is the place. */
+/** Where an alert lives in the console: the page of the agent, the tool or
+ * the connection it is about, the first one its `about` names. Undefined when
+ * it names none, and the alert's own record is the place. */
 export type AlertPlace =
   | { to: "agent"; id: string; name: string }
   | { to: "tool"; authority: string; pkg: string; name: string }
+  | { to: "connection"; id: string }
 
 export function alertPlace(alert: Alert): AlertPlace | undefined {
   for (const path of alert.about) {
     const parts = splitRecordPath(path)
     if (!parts) continue
+    if (parts.kind === MCP_SERVER_KIND)
+      return { to: "connection", id: parts.id }
     const segments = parts.id.split("/")
     if (segments.length !== 3) continue
     const [authority, pkg, name] = segments

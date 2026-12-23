@@ -106,6 +106,10 @@ func (ds *dataset) RefreshMCPServers(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	// First, since a slow server can use up the pass.
+	if err := ds.settleConnectionAlerts(ctx, rows); err != nil {
+		ds.svc.log.Warn("substrate: settle the alerts of the mcp servers", "error", err)
+	}
 	now := nowUTC()
 	refreshed := 0
 	for _, row := range rows {

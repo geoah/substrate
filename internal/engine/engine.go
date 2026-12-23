@@ -127,8 +127,9 @@ type options struct {
 	// once (WithChatTurnsPerPerson).
 	chatTurnsPerPerson int
 	// healthFailingAfter is how long a trigger's deliveries must all have
-	// parked before its failing alert opens (WithHealthFailingAfter); zero or
-	// less is DefaultHealthFailingAfter.
+	// parked, or an MCP connection have failed, before its failing alert
+	// opens (WithHealthFailingAfter); zero or less is
+	// DefaultHealthFailingAfter.
 	healthFailingAfter time.Duration
 	// catchUpBatch is the page size of the boot's table-to-file catch-up
 	// (appendFromTable); rebuildBatch when not positive. Only a test sets it
@@ -504,7 +505,9 @@ func WithChatTurnsPerPerson(n int) Option { return func(o *options) { o.chatTurn
 // WithHealthFailingAfter sets how long every delivery of a trigger must have
 // parked, since its newest ok run, before the dispatcher opens the trigger's
 // `trigger.failing/<trigger id>` alert (SUBSTRATE_HEALTH_FAILING_AFTER,
-// health.go). Zero or less, or not given, is DefaultHealthFailingAfter.
+// health.go), and how long an MCP connection must have failed past its due
+// refresh before its own opens (mcpalerts.go). Zero or less, or not given, is
+// DefaultHealthFailingAfter.
 func WithHealthFailingAfter(d time.Duration) Option {
 	return func(o *options) { o.healthFailingAfter = d }
 }
