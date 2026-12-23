@@ -4,7 +4,7 @@ metadata:
 data:
   authority: substrate.reamde.dev
   package: llm
-  version: 21
+  version: 22
   description: >-
     A unit of work in any conversation. The latest checkpoint describes how
     to continue, with an optional workspace for execution.
@@ -56,6 +56,9 @@ data:
     expiresAt:
       type: datetime
       description: when the provider discards its working copy
+    savedAt:
+      type: datetime
+      description: when the agent last saved this, whether or not it changed
     completed:
       type: text
       description: progress at the last checkpoint

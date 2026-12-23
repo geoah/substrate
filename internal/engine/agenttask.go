@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/geoah/substrate/internal/llm"
 	"github.com/geoah/substrate/internal/substrate"
@@ -87,7 +88,9 @@ func (l *agentLoop) dispatchThreadTask(ctx context.Context, fn *vocabulary.Funct
 	}
 	key, _ := json.Marshal([]string{operation, l.threadID, l.ag.Identity(), name})
 	id := fmt.Sprintf("%x", sha256.Sum256(key))
-	props := map[string]any{"thread": l.threadID, "agent": l.ag.Identity(), "name": name, "operation": operation}
+	props := map[string]any{
+		"thread": l.threadID, "agent": l.ag.Identity(), "name": name, "operation": operation,
+	}
 	if goal, ok := args["goal"].(string); ok {
 		if op == "plan" && strings.TrimSpace(goal) == "" {
 			return toolError("give the task a goal"), false
@@ -129,6 +132,16 @@ func (l *agentLoop) dispatchThreadTask(ctx context.Context, fn *vocabulary.Funct
 			if props["phase"] == nil {
 				props["phase"] = "active"
 			}
+		}
+		// A write of the values a row holds leaves the row's own time as it
+		// was, and a plan saved as it stands was saved all the same (openPlan).
+		// A repository whose upgrade has not declared the property keeps none.
+		ty, err := t.resolveType(vocabulary.KindLLMTask)
+		if err != nil {
+			return err
+		}
+		if ty.Props["savedAt"] != nil {
+			props["savedAt"] = nowUTC().Format(time.RFC3339Nano)
 		}
 		if output, _ := args["artifact"].(string); output != "" {
 			aid, err := newID()

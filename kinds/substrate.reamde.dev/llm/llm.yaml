@@ -72,7 +72,8 @@ data:
   # Version 24 counts a thread's cost by the hour and says which limit its
   # next run waits at (decision record 0349).
   # Version 25 says anew what the breakpoints of a provider's `cache` mark.
-  version: 25
+  # Version 26 keeps when an agent last saved a task, changed or not.
+  version: 26
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not
