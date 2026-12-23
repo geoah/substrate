@@ -121,58 +121,80 @@ func (e *mcpEvidence) capture(t *resolvedMCPTool, content string, limit int) str
 	return ""
 }
 
-// Compaction can drop the preview while the original read is still live, and
-// the part of a repository's guide that came with a worker's answer.
-func (e *mcpEvidence) omitted(content string) string {
+// omitted stands for a read that compaction drops. The preview of an oversized
+// one keeps its handle while the original is live, and the answer of a sandbox
+// the name of the part of a guide that came with it.
+func (e *mcpEvidence) omitted(content string, sandbox bool) string {
+	out := map[string]any{"compacted": true, "note": omittedReadNote}
 	if e != nil && len(e.sources) > 0 && strings.Contains(content, `"reader"`) {
 		var preview struct{ Handle, Reader string }
 		if json.Unmarshal([]byte(content), &preview) == nil && preview.Reader == e.name {
 			if _, ok := e.sources[preview.Handle]; ok {
-				return toolJSON(map[string]any{"compacted": true, "reader": e.name, "handle": preview.Handle})
+				out = map[string]any{"compacted": true, "reader": e.name, "handle": preview.Handle}
 			}
 		}
 	}
-	return cmp.Or(omittedGuide(content), omittedReadResult)
+	var result struct{ Output, Head string }
+	if sandbox && strings.Contains(content, `\"guide\":{`) && json.Unmarshal([]byte(content), &result) == nil {
+		// The name stays inside the mark that says whose words these are.
+		mark, answer, _ := strings.Cut(cmp.Or(result.Output, result.Head), "\n")
+		if guide := guideIn(answer); guide != nil {
+			out["output"] = mark + "\n" + guide.standFor("{}") + "\n</mcp-tool-result>"
+		}
+	}
+	return toolJSON(out)
 }
 
-// omittedGuide stands for an answer that a part of a guide came with, and is ""
-// for any other. The part stays named inside the mark that says whose words
-// these are.
-func omittedGuide(content string) string {
-	const end = "\n</mcp-tool-result>"
-	var result struct{ Output string }
-	if !strings.Contains(content, `\"guide\":{`) || json.Unmarshal([]byte(content), &result) != nil {
-		return ""
-	}
-	mark, body, _ := strings.Cut(result.Output, "\n")
-	answer := nameGuide(strings.TrimSuffix(body, end))
-	if answer == nil {
-		return ""
-	}
-	return toolJSON(map[string]any{
-		"compacted": true, "note": omittedReadNote,
-		"output": mark + "\n" + toolJSON(map[string]any{"guide": answer["guide"]}) + end,
-	})
+// guideName is the part of a repository's guide in a sandbox's answer
+// (cmd/substrate-sandbox/guides.go) without its text. The worker hands each
+// part out once and the agent is still to follow it, so it has to know which
+// lines it lacks.
+type guideName struct {
+	Path      string `json:"path"`
+	StartLine int    `json:"startLine"`
+	EndLine   int    `json:"endLine"`
+	Note      string `json:"note"`
 }
 
-// nameGuide cuts the part of a repository's guide in a worker's answer
-// (cmd/substrate-sandbox/guides.go) to its path and lines, and is nil for an
-// answer without one. The worker hands each part out once and the agent is
-// still to follow it, so it has to know which lines it lacks.
-func nameGuide(answer string) map[string]json.RawMessage {
-	var out map[string]json.RawMessage
-	var guide struct {
-		Note      string `json:"note"`
-		Path      string `json:"path"`
-		StartLine int    `json:"startLine"`
-		EndLine   int    `json:"endLine"`
-	}
-	if json.Unmarshal([]byte(answer), &out) != nil || json.Unmarshal(out["guide"], &guide) != nil || !agentgithub.ValidPath(guide.Path) {
+// guideIn finds the part in an answer, which may be cut off after it.
+func guideIn(answer string) *guideName {
+	d := json.NewDecoder(strings.NewReader(answer))
+	if start, err := d.Token(); err != nil || start != json.Delim('{') {
 		return nil
 	}
-	guide.Note = "These lines of the repository's guide were left out to save room. They still hold: read them before work that they cover."
-	out["guide"] = json.RawMessage(toolJSON(guide))
-	return out
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return nil
+		}
+		var value json.RawMessage
+		if d.Decode(&value) != nil {
+			return nil
+		}
+		if key != "guide" {
+			continue
+		}
+		var guide guideName
+		if json.Unmarshal(value, &guide) != nil || !agentgithub.ValidPath(guide.Path) {
+			return nil
+		}
+		guide.Note = "These lines of the repository's guide were left out to save room. They still hold: read them before work that they cover."
+		return &guide
+	}
+	return nil
+}
+
+// standFor puts the name in the place of the part. It comes first, where a cut
+// of the answer's end does not reach it.
+func (g *guideName) standFor(answer string) string {
+	var rest map[string]json.RawMessage
+	_ = json.Unmarshal([]byte(answer), &rest) // guideIn has read it.
+	delete(rest, "guide")
+	named := toolJSON(map[string]any{"guide": g})
+	if len(rest) == 0 {
+		return named
+	}
+	return strings.TrimSuffix(named, "}") + "," + strings.TrimPrefix(toolJSON(rest), "{")
 }
 
 type evidenceQuery struct {

@@ -1091,8 +1091,8 @@ func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMC
 	// The worker fills an answer with guidance up to the usual cap. Under a
 	// lower one that gives way first, and the call keeps its own answer.
 	if len(out) > limit && tool.sandbox {
-		if answer := nameGuide(rawContent); answer != nil {
-			rawContent = toolJSON(answer)
+		if guide := guideIn(rawContent); guide != nil {
+			rawContent = guide.standFor(rawContent)
 			out = wrap()
 		}
 	}

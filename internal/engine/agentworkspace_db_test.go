@@ -174,6 +174,19 @@ func TestAGuideGivesWayToTheResultCap(t *testing.T) {
 	if own != chunk || guide["path"] != "AGENTS.md" || guide["startLine"] != 7.0 || guide["endLine"] != 506.0 || guide["text"] != nil || !strings.Contains(note, "left out") {
 		t.Errorf("a capped answer came as %d bytes with %.300v", len(own), guide)
 	}
+	// An answer that is over the cap by itself is cut behind the name.
+	chunk = strings.Repeat("package a\n", 400)
+	for _, limit := range []int{2 << 10, 1 << 10} {
+		var cut struct{ Head string }
+		out := read(limit)
+		if err := json.Unmarshal([]byte(out), &cut); err != nil {
+			t.Fatal(err)
+		}
+		_, inner, _ := strings.Cut(cut.Head, "\n")
+		if guide := guideIn(inner); guide == nil || guide.Path != "AGENTS.md" || guide.StartLine != 7 || guide.EndLine != 506 {
+			t.Errorf("under a cap of %d the answer names no guide: %s", limit, out)
+		}
+	}
 
 	mustPatchInternal(t, ds, vocabulary.KindLLMMCPServer, "demo", map[string]any{"preset": nil})
 	if _, err := ds.RefreshMCPServer(ctx, substrate.ActorPerson, "demo"); err != nil {

@@ -477,7 +477,8 @@ func (l *agentLoop) fitToolResults(messages []llm.Message) []llm.Message {
 	}
 	request := slices.Clone(messages)
 	for _, i := range p.omitted {
-		request[i].Content = l.evidence.omitted(messages[i].Content)
+		tool := l.byName[messages[i].ToolName].mcp
+		request[i].Content = l.evidence.omitted(messages[i].Content, tool != nil && tool.sandbox)
 	}
 	return request
 }

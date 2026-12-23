@@ -73,20 +73,23 @@ func TestTheRestOfALongGuideFollows(t *testing.T) {
 	}
 	t.Run("in sections", func(t *testing.T) {
 		t.Parallel()
-		restFollows(t, b.String(), "## Part ")
+		restFollows(t, map[string]string{"AGENTS.md": b.String()}, "AGENTS.md", "## Part ")
 	})
 	t.Run("in one section", func(t *testing.T) {
 		t.Parallel()
-		restFollows(t, "# Guide\n## All of it\n"+strings.Repeat(rules, 90), "Use ")
+		restFollows(t, map[string]string{"AGENTS.md": "# Guide\n## All of it\n" + strings.Repeat(rules, 90)}, "AGENTS.md", "Use ")
+	})
+	t.Run("beside one that is no text", func(t *testing.T) {
+		t.Parallel()
+		restFollows(t, map[string]string{"AGENTS.md": "a\fb\n", "CLAUDE.md": b.String()}, "CLAUDE.md", "## Part ")
 	})
 }
 
-func restFollows(t *testing.T, guide, start string) {
+func restFollows(t *testing.T, files map[string]string, root, start string) {
 	f := newWorktreeFixture(t, true, ".")
-	f.commit(map[string]string{
-		"AGENTS.md": guide, "src/AGENTS.md": "src rules\n",
-		"wide.txt": strings.Repeat("\"<wide>\" \\ line\n", 2000),
-	})
+	guide := files[root]
+	files["src/AGENTS.md"], files["wide.txt"] = "src rules\n", strings.Repeat("\"<wide>\" \\ line\n", 2000)
+	f.commit(files)
 	r, opened := readsGuides(t, f, strings.Repeat("a", 64))
 	if len(opened.Rest) == 0 {
 		t.Fatal("the guide was not cut")
@@ -108,7 +111,7 @@ func restFollows(t *testing.T, guide, start string) {
 			t.Fatalf("nothing came after line %d of %d", strings.Count(text, "\n"), total)
 		}
 		next := strings.Count(text, "\n") + 1
-		if part.Path != "AGENTS.md" || part.StartLine != next || part.EndLine != next+strings.Count(part.Text, "\n")-1 ||
+		if part.Path != root || part.StartLine != next || part.EndLine != next+strings.Count(part.Text, "\n")-1 ||
 			part.TotalLines != total || part.Note != guidePartNote || !strings.HasPrefix(part.Text, start) {
 			t.Fatalf("after line %d came %s, lines %d to %d of %d: %.40q", next-1, part.Path, part.StartLine, part.EndLine, part.TotalLines, part.Text)
 		}
@@ -304,11 +307,15 @@ func TestANewBaseBringsItsGuides(t *testing.T) {
 	}
 }
 
-// Where a draft covers one folder, a call that names no path is about it.
+// Where a draft covers one folder, a call that names no path is about it. A
+// guide outside, which the agent may not read, stays away from what it may.
 func TestAScopedDraftGetsItsFoldersGuide(t *testing.T) {
 	t.Parallel()
-	f := newWorktreeFixture(t, true, "src")
-	f.commit(map[string]string{"AGENTS.md": "# Guide\nBe brief.\n", "src/AGENTS.md": "src rules\n"})
+	f := newWorktreeFixture(t, true, "src/web")
+	f.commit(map[string]string{
+		"AGENTS.md": "# Guide\nBe brief.\n", "src/AGENTS.md": "src rules\n", "src/web/page.go": "package web\n\nconst Version = 1\n",
+		"skills/AGENTS.md": "skill rules\n", "skills/adr/SKILL.md": "---\nname: adr\ndescription: Records a decision.\n---\n",
+	})
 	for i, a := range []struct {
 		call string
 		args workspaceArgs
@@ -320,6 +327,13 @@ func TestAScopedDraftGetsItsFoldersGuide(t *testing.T) {
 		if part := r.does(a.call, a.args); part == nil || part.Path != "src/AGENTS.md" {
 			t.Errorf("%s came with %+v", a.call, part)
 		}
+	}
+	r, _ := readsGuides(t, f, strings.Repeat("c", 64))
+	if part := r.reads("skills/adr/SKILL.md"); part != nil {
+		t.Errorf("a skill came with %+v", part)
+	}
+	if _, err := f.call(r.scope, "workspace_read", workspaceArgs{Task: r.cp.Task, Revision: r.cp.Revision, Path: "skills/AGENTS.md"}); err == nil {
+		t.Error("the agent may read the guide that was kept back")
 	}
 }
 

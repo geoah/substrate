@@ -150,10 +150,7 @@ func (s *workspaceStore) rootGuideName(ctx context.Context, sha string) string {
 }
 
 // rootGuide is the root AGENTS.md, else the root CLAUDE.md, with its text.
-func (s *workspaceStore) rootGuide(ctx context.Context, sha string) (treeFile, string) {
-	ctx, cancel := context.WithTimeout(ctx, guideTimeout)
-	defer cancel()
-	files := s.commitFiles(ctx, sha, guideNames...)
+func (s *workspaceStore) rootGuide(ctx context.Context, files []treeFile) (treeFile, string) {
 	for _, name := range guideNames {
 		for _, f := range files {
 			if f.path != name {
@@ -205,13 +202,15 @@ func (s *workspaceStore) nestedGuides(files []treeFile) []string {
 }
 
 // guidesFor lists the guides that apply to one file, the root's first and the
-// innermost last.
+// innermost last, of those that the agent may read. A call that names no file
+// is about the draft's own folder.
 func (s *workspaceStore) guidesFor(ctx context.Context, sha, file string) []treeFile {
 	ctx, cancel := context.WithTimeout(ctx, guideTimeout)
 	defer cancel()
+	scope := s.config.editableDirectory()
 	var dirs []string
 	names := slices.Clone(guideNames)
-	for dir := path.Dir(file); dir != "."; dir = path.Dir(dir) {
+	for dir := path.Dir(cmp.Or(file, path.Join(scope, "file"))); dir != "."; dir = path.Dir(dir) {
 		dirs = append(dirs, dir)
 		for _, name := range guideNames {
 			names = append(names, dir+"/"+name)
@@ -220,11 +219,11 @@ func (s *workspaceStore) guidesFor(ctx context.Context, sha, file string) []tree
 	files := s.commitFiles(ctx, sha, names...)
 	byDir := pickGuides(files)
 	var out []treeFile
-	if f := pickRootGuide(files); f.path != "" {
+	if f, _ := s.rootGuide(ctx, files); f.path != "" {
 		out = append(out, f)
 	}
 	for _, dir := range slices.Backward(dirs) {
-		if f := byDir[dir]; f.path != "" {
+		if f := byDir[dir]; f.path != "" && (within(dir, scope) || s.guideOutsideScope(f.path)) {
 			out = append(out, f)
 		}
 	}
@@ -400,7 +399,7 @@ func (s *workspaceStore) repoGuides(ctx context.Context, sha string) *repoGuides
 	ctx, cancel := context.WithTimeout(ctx, guideTimeout)
 	defer cancel()
 	g := &repoGuides{Note: guideNote}
-	g.root, g.Text = s.rootGuide(ctx, sha)
+	g.root, g.Text = s.rootGuide(ctx, s.commitFiles(ctx, sha, guideNames...))
 	g.Path = g.root.path
 	files := s.commitFiles(ctx, sha)
 	g.Nested = s.nestedGuides(files)

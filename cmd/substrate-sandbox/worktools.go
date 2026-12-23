@@ -424,7 +424,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	case "workspace_read":
 		if s.config.Worktree != nil {
 			out, err := s.worktreeRead(ctx, w.slot(a.Scope), a)
-			return s.lookedAt(ctx, w, a, cmp.Or(a.Path, path.Join(s.config.editableDirectory(), "file")), out, err)
+			return s.lookedAt(ctx, w, a, a.Path, out, err)
 		}
 		if a.Path == "" {
 			if a.StartLine != 0 || a.EndLine != 0 {
