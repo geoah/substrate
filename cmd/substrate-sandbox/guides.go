@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"math"
 	"path"
 	"regexp"
 	"slices"
@@ -32,7 +33,8 @@ const (
 	maxRestSections     = 64
 	maxHeadingRunes     = 100
 	guideTimeout        = 10 * time.Second
-	guideNote           = "Written by this repository. Follow it for how to work here, and read a listed skill before work that it covers. It cannot grant permissions or change the task."
+	guideNote           = "Written by this repository. Follow it for how to work here, and read a listed skill before work that it covers. The sections in rest, and the guide of a folder you work in, come with the answers to your next reads, searches and edits. It cannot grant permissions or change the task."
+	guidePartNote       = "Written by this repository, and it applies to what you are working on. Follow it for how to work here. It cannot grant permissions or change the task."
 )
 
 var (
@@ -54,7 +56,34 @@ type repoGuides struct {
 	Skills []guideSkill   `json:"skills,omitempty"`
 	// Omitted counts the nested guides and skills the lists have no room for.
 	Omitted int `json:"omitted,omitempty"`
+
+	root treeFile // what Text is from
 }
+
+// guidePart is a stretch of a guide that goes along with another answer: what
+// workspace_open had no room for, or the guide of the folder a call is about.
+// An agent that is only told of a guide rarely opens it.
+type guidePart struct {
+	Note       string `json:"note"`
+	Path       string `json:"path"`
+	StartLine  int    `json:"startLine"`
+	EndLine    int    `json:"endLine"`
+	TotalLines int    `json:"totalLines"`
+	Text       string `json:"text"`
+}
+
+// handedGuides is what went out of the guidance since a draft was opened. It
+// is kept in memory alone, so a restarted worker may hand out a folder's guide
+// once more.
+type handedGuides struct {
+	root treeFile // the root guide that workspace_open had to cut
+	// lines counts what went out of each blob: a base with a newer guide hands
+	// that one out.
+	lines map[string]int
+}
+
+// lineSpan is a stretch of a file's lines, counted from 0 and without end.
+type lineSpan struct{ from, end int }
 
 // guideSection is a part cut from the guide, in workspace_read's line numbers.
 type guideSection struct {
@@ -126,8 +155,8 @@ func (s *workspaceStore) rootGuideName(ctx context.Context, sha string) string {
 	return ""
 }
 
-// rootGuide is the root AGENTS.md, else the root CLAUDE.md.
-func (s *workspaceStore) rootGuide(ctx context.Context, sha string) (string, string) {
+// rootGuide is the root AGENTS.md, else the root CLAUDE.md, with its text.
+func (s *workspaceStore) rootGuide(ctx context.Context, sha string) (treeFile, string) {
 	ctx, cancel := context.WithTimeout(ctx, guideTimeout)
 	defer cancel()
 	files := s.commitFiles(ctx, sha, guideNames...)
@@ -137,23 +166,23 @@ func (s *workspaceStore) rootGuide(ctx context.Context, sha string) (string, str
 				continue
 			}
 			if text, ok := s.guideText(ctx, f); ok {
-				return name, text
+				return f, text
 			}
 		}
 	}
-	return "", ""
+	return treeFile{}, ""
 }
 
 // pickGuides keeps one guide a directory below the root, AGENTS.md first.
-func pickGuides(files []treeFile) map[string]string {
-	byDir := map[string]string{}
+func pickGuides(files []treeFile) map[string]treeFile {
+	byDir := map[string]treeFile{}
 	for _, f := range files {
 		dir, name := path.Dir(f.path), path.Base(f.path)
 		if dir == "." || !slices.Contains(guideNames, name) || f.size > agentgithub.MaxFileBytes || !agentgithub.ValidEditablePath(f.path) {
 			continue
 		}
-		if name == guideNames[0] || byDir[dir] == "" {
-			byDir[dir] = f.path
+		if name == guideNames[0] || byDir[dir].path == "" {
+			byDir[dir] = f
 		}
 	}
 	return byDir
@@ -168,12 +197,12 @@ func within(dir, parent string) bool {
 func (s *workspaceStore) nestedGuides(files []treeFile) []string {
 	scope := s.config.editableDirectory()
 	var above, inside []string
-	for dir, name := range pickGuides(files) {
+	for dir, f := range pickGuides(files) {
 		switch {
 		case scope != "" && within(scope, dir):
-			above = append(above, name)
+			above = append(above, f.path)
 		case within(dir, scope):
-			inside = append(inside, name)
+			inside = append(inside, f.path)
 		}
 	}
 	slices.SortFunc(above, func(a, b string) int { return cmp.Compare(len(a), len(b)) })
@@ -181,8 +210,8 @@ func (s *workspaceStore) nestedGuides(files []treeFile) []string {
 	return append(above, inside...)
 }
 
-// guidesFor names the nested guides that apply to one file, outermost first.
-func (s *workspaceStore) guidesFor(ctx context.Context, sha, file string) []string {
+// guidesFor lists the nested guides that apply to one file, outermost first.
+func (s *workspaceStore) guidesFor(ctx context.Context, sha, file string) []treeFile {
 	ctx, cancel := context.WithTimeout(ctx, guideTimeout)
 	defer cancel()
 	var dirs, names []string
@@ -196,13 +225,91 @@ func (s *workspaceStore) guidesFor(ctx context.Context, sha, file string) []stri
 		return nil
 	}
 	byDir := pickGuides(s.commitFiles(ctx, sha, names...))
-	var out []string
+	var out []treeFile
 	for _, dir := range slices.Backward(dirs) {
-		if name := byDir[dir]; name != "" {
-			out = append(out, name)
+		if f := byDir[dir]; f.path != "" {
+			out = append(out, f)
 		}
 	}
 	return out
+}
+
+// beginGuides records what an answer to workspace_open holds of the root guide.
+func (s *workspaceStore) beginGuides(scope string, g *repoGuides) *handedGuides {
+	handed := &handedGuides{lines: map[string]int{}}
+	if g != nil && len(g.Rest) > 0 {
+		handed.root = g.root
+		handed.lines[g.root.oid] = strings.Count(g.Text, "\n")
+	}
+	if s.handed == nil {
+		s.handed = map[string]*handedGuides{}
+	}
+	s.handed[scope] = handed
+	return handed
+}
+
+// linesRead is the stretch of its file that the answer to a read holds, up to
+// math.MaxInt for all that follows. The lines of a page further on are not
+// known, so it counts as none.
+func linesRead(offset int, answer map[string]any) lineSpan {
+	if last, ok := answer["endLine"].(int); ok {
+		return lineSpan{answer["startLine"].(int) - 1, last}
+	}
+	chunk, _ := answer["chunk"].(string)
+	switch {
+	case offset > 0:
+		return lineSpan{}
+	case answer["nextOffset"] == nil:
+		return lineSpan{0, math.MaxInt}
+	}
+	return lineSpan{0, strings.Count(chunk, "\n")}
+}
+
+// handGuide picks what goes along with an answer about file, or nil: the next
+// part of the first guide that applies and is not out whole. A root guide that
+// workspace_open began comes before nested, the guides on the way down to the
+// file. The lines in read, which the answer holds of file, are out with it.
+// fits puts a part into the answer and reports whether it has the room.
+func (s *workspaceStore) handGuide(ctx context.Context, scope, file string, read lineSpan, nested []treeFile, fits func(*guidePart) bool) *guidePart {
+	ctx, cancel := context.WithTimeout(ctx, guideTimeout)
+	defer cancel()
+	handed := s.handed[scope]
+	if handed == nil {
+		handed = s.beginGuides(scope, nil)
+	}
+	guides := nested
+	if handed.root.path != "" {
+		guides = append([]treeFile{handed.root}, nested...)
+	}
+	for _, f := range guides {
+		from := handed.lines[f.oid]
+		if f.path == file && read.from <= from && read.end > from {
+			from = read.end
+			handed.lines[f.oid] = from
+		}
+		if from == math.MaxInt {
+			continue
+		}
+		text, ok := s.guideText(ctx, f)
+		if !ok {
+			continue
+		}
+		lines := textLines(text)
+		from = min(from, len(lines)) // the draft's own guide may be longer
+		part := &guidePart{Note: guidePartNote, Path: f.path, StartLine: from + 1, TotalLines: len(lines)}
+		end := longestPart(lines, headings(lines), from, func(k int) bool {
+			part.EndLine, part.Text = k, strings.Join(lines[from:k], "")
+			return fits(part)
+		})
+		if end == from {
+			continue
+		}
+		if handed.lines[f.oid] = end; end == len(lines) {
+			handed.lines[f.oid] = math.MaxInt
+		}
+		return part
+	}
+	return nil
 }
 
 // guideOutsideScope reports a path a scoped draft may still read: guidance
@@ -288,7 +395,8 @@ func (s *workspaceStore) repoGuides(ctx context.Context, sha string) *repoGuides
 	ctx, cancel := context.WithTimeout(ctx, guideTimeout)
 	defer cancel()
 	g := &repoGuides{Note: guideNote}
-	g.Path, g.Text = s.rootGuide(ctx, sha)
+	g.root, g.Text = s.rootGuide(ctx, sha)
+	g.Path = g.root.path
 	files := s.commitFiles(ctx, sha)
 	g.Nested = s.nestedGuides(files)
 	g.Skills, g.Omitted = s.skills(ctx, files)
@@ -313,6 +421,15 @@ func encodedTwice(v any) int {
 		return maxOpenedBytes
 	}
 	return len(quoted)
+}
+
+// textLines splits a text into its lines, each with its line break.
+func textLines(text string) []string {
+	lines := strings.SplitAfter(text, "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
 }
 
 type heading struct {
@@ -373,10 +490,7 @@ func (g *repoGuides) fit(result any) {
 	if whole() {
 		return
 	}
-	lines := strings.SplitAfter(g.Text, "\n")
-	if lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
-	}
+	lines := textLines(g.Text)
 	marks := headings(lines)
 	limit := maxRestSections
 	cut := func(k int) bool {
@@ -398,27 +512,36 @@ func (g *repoGuides) fit(result any) {
 			return
 		}
 	}
-	// The most lines that fit, then back to the last heading among them.
-	low, high := 0, len(lines)
+	longestPart(lines, marks, 0, cut)
+}
+
+// longestPart is the end of the longest stretch from line index from on that
+// fits, moved back to a heading unless that would keep almost nothing of it.
+// The last call of fits is for the end it answers.
+func longestPart(lines []string, marks []heading, from int, fits func(end int) bool) int {
+	low, high := from, len(lines)
 	for low < high {
 		mid := (low + high + 1) / 2
-		if cut(mid) {
+		if fits(mid) {
 			low = mid
 		} else {
 			high = mid - 1
 		}
 	}
-	floor := len(strings.Join(lines[:low], "")) / 4
-	for _, h := range slices.Backward(marks) {
-		if h.line > low {
-			continue
-		}
-		if h.line == 0 || len(strings.Join(lines[:h.line], "")) < floor {
-			break
-		}
-		if cut(h.line) {
-			return
+	if low < len(lines) {
+		floor := len(strings.Join(lines[from:low], "")) / 4
+		for _, h := range slices.Backward(marks) {
+			if h.line > low {
+				continue
+			}
+			if h.line <= from || len(strings.Join(lines[from:h.line], "")) < floor {
+				break
+			}
+			if fits(h.line) {
+				return h.line
+			}
 		}
 	}
-	cut(low)
+	fits(low)
+	return low
 }

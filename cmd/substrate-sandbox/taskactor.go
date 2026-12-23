@@ -132,6 +132,7 @@ func (s *workspaceStore) discardLocked(scope string) (bool, error) {
 	if err := s.disk.Remove(scope + ".task"); err != nil {
 		return false, err
 	}
+	delete(s.handed, scope)
 	if s.running(scope) {
 		s.pending.cancel()
 		return false, nil

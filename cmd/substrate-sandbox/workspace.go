@@ -84,6 +84,7 @@ type workspaceStore struct {
 	guests      *preparedGuests // nil without a prepared image
 	pending     *pendingCheck
 	inFlight    map[string]bool
+	handed      map[string]*handedGuides // by scope
 	actorBusy   bool
 	run         func(context.Context, string, agentgithub.Files, string, string) (result, []byte, error)
 	runWorktree func(context.Context, string, string, bool) (result, error)
@@ -703,7 +704,7 @@ func (s *workspaceStore) openLocked(ctx context.Context, a workspaceArgs, w *wor
 		if (a.SHA == "" || w.SHA == a.SHA) && w.Goal == a.Goal && w.Criteria == a.Criteria {
 			*locked = false
 			s.mu.Unlock()
-			return s.opened(ctx, w.checkpoint), nil
+			return s.opened(ctx, a.Scope, w.checkpoint), nil
 		}
 		return nil, errors.New("finish or close the existing task before opening another")
 	}
@@ -763,7 +764,7 @@ func (s *workspaceStore) openLocked(ctx context.Context, a workspaceArgs, w *wor
 		}
 		*locked = false
 		s.mu.Unlock()
-		return s.opened(ctx, w.checkpoint), nil
+		return s.opened(ctx, a.Scope, w.checkpoint), nil
 	default:
 		*locked = false
 		s.mu.Unlock()

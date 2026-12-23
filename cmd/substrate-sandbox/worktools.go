@@ -422,7 +422,8 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	switch name {
 	case "workspace_read":
 		if s.config.Worktree != nil {
-			return s.worktreeRead(ctx, w.slot(a.Scope), a)
+			out, err := s.worktreeRead(ctx, w.slot(a.Scope), a)
+			return s.lookedAt(ctx, w, a, a.Path, out, err)
 		}
 		if a.Path == "" {
 			if a.StartLine != 0 || a.EndLine != 0 {
@@ -460,7 +461,13 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		return page(string(file.Data), a.Offset)
 	case "workspace_search":
 		if s.config.Worktree != nil {
-			return s.worktreeSearch(ctx, w.slot(a.Scope), a)
+			// The path of a search may be a folder, whose own guide counts.
+			below := ""
+			if a.Path != "" {
+				below = a.Path + "/file"
+			}
+			out, err := s.worktreeSearch(ctx, w.slot(a.Scope), a)
+			return s.lookedAt(ctx, w, a, below, out, err)
 		}
 		if !bounded(a.Query, 512) || strings.ContainsAny(a.Query, "\r\n") || (a.Path != "" && !agentgithub.ValidPath(a.Path)) {
 			return nil, errors.New("supply a single-line literal query up to 512 bytes")
@@ -657,12 +664,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			if err := s.save(a.Scope, w); err != nil {
 				return nil, err
 			}
-			if a.Path != "" {
-				if guides := s.guidesFor(ctx, w.SHA, a.Path); len(guides) > 0 {
-					return editedDraft{checkpoint: w.checkpoint, Guides: guides}, nil
-				}
-			}
-			return w.checkpoint, nil
+			return s.edited(ctx, a.Scope, w, a.Path), nil
 		}
 		if dir := s.config.editableDirectory(); dir != "" && !strings.HasPrefix(a.Path, dir+"/") {
 			return nil, errors.New("edit outside configured directory")
