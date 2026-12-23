@@ -2794,11 +2794,11 @@ func (l *agentLoop) buildTools(ctx context.Context) error {
 		if t.Builtin == vocabulary.AgentToolQuery {
 			description += " " + l.queryLimits(ctx)
 			if l.ag.Reads != nil {
-				l.catalogue = kindsCatalogue(l.ds.registry().Kinds(), l.ag.Reads.Kinds)
+				l.catalogue = kindsCatalogue(l.ds.registry().Kinds(), l.ag.Reads.Kinds, true)
 			}
 		}
 		if t.Builtin == vocabulary.AgentToolNeighborhood && l.ag.Reads != nil && l.catalogue == "" {
-			l.catalogue = kindsCatalogue(l.ds.registry().Kinds(), l.ag.Reads.Kinds)
+			l.catalogue = kindsCatalogue(l.ds.registry().Kinds(), l.ag.Reads.Kinds, false)
 		}
 		tool := agentTool{fn: fn, builtin: t.Builtin, background: t.Background}
 		add(t.Name, description, params, tool)

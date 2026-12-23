@@ -62,7 +62,7 @@ func catalogueRegistry() []*vocabulary.Kind {
 }
 
 func TestKindsCatalogueRendersTheGrant(t *testing.T) {
-	got := kindsCatalogue(catalogueRegistry(), []string{"example.com/*"})
+	got := kindsCatalogue(catalogueRegistry(), []string{"example.com/*"}, true)
 	want := catalogueHeader + catalogueFullLegend + catalogueFooter + "\n\n```" + `
 example.com/people/
 - person: A person you know.
@@ -78,12 +78,12 @@ example.com/tasks/
 }
 
 // A long list is short lines where the agent can read what they leave out in
-// the kinds' declarations, and stays whole where it cannot.
+// the kinds' declarations, and stays whole where its grant or its tools cannot.
 func TestALongKindsCatalogueIsShortWhereDeclarationsAreReadable(t *testing.T) {
 	kinds := catalogueRegistry()
 	const grant = "example.com/*"
 	pad := 0
-	for size := len(kindsCatalogue(kinds, []string{grant})); size < catalogueFullBytes-300; size = len(kindsCatalogue(kinds, []string{grant})) {
+	for size := len(kindsCatalogue(kinds, []string{grant}, true)); size < catalogueFullBytes-300; size = len(kindsCatalogue(kinds, []string{grant}, true)) {
 		kinds = append(kinds, catalogueKind(fmt.Sprintf("example.com/more/k%03d", pad), vocabulary.PurposeSupporting,
 			"Something to keep, with what it is for and where it was found. It is one of many.",
 			catalogueRef{name: "task", to: "example.com/tasks/task"}))
@@ -91,21 +91,25 @@ func TestALongKindsCatalogueIsShortWhereDeclarationsAreReadable(t *testing.T) {
 	}
 	// A package's name is never cut, so one of the right length fills the rest.
 	end := len(kinds)
-	kinds = append(kinds, catalogueKind("example.com/z/last", "", "The last one."))
-	fill := strings.Repeat("z", 1+catalogueFullBytes-len(kindsCatalogue(kinds, []string{grant})))
+	kinds = append(kinds, catalogueKind("example.com/people/pet", "", ""), catalogueKind("example.com/z/last", "", "The last one."))
+	end++
+	fill := strings.Repeat("z", 1+catalogueFullBytes-len(kindsCatalogue(kinds, []string{grant}, true)))
 	kinds[end] = catalogueKind("example.com/"+fill+"/last", "", "The last one.")
 	// Both grants list the same kinds: core has no primary or supporting one here.
 	reads := []string{grant, kindKind}
-	full := kindsCatalogue(kinds, reads)
-	if len(full) != catalogueFullBytes || full != kindsCatalogue(kinds, []string{grant}) || !strings.HasPrefix(full, catalogueHeader+catalogueFullLegend) {
+	full := kindsCatalogue(kinds, reads, true)
+	if len(full) != catalogueFullBytes || full != kindsCatalogue(kinds, []string{grant}, true) || !strings.HasPrefix(full, catalogueHeader+catalogueFullLegend) {
 		t.Fatalf("a list of %d bytes is not whole:\n%s", len(full), full[:900])
 	}
 	kinds[end] = catalogueKind("example.com/"+fill+"z/last", "", "The last one.")
-	if whole := kindsCatalogue(kinds, []string{grant}); len(whole) != catalogueFullBytes+1 || !strings.HasPrefix(whole, catalogueHeader+catalogueFullLegend) {
+	if whole := kindsCatalogue(kinds, []string{grant}, true); len(whole) != catalogueFullBytes+1 || !strings.HasPrefix(whole, catalogueHeader+catalogueFullLegend) {
 		t.Fatalf("a list of %d bytes is short for an agent without the declarations", len(whole))
 	}
+	if whole := kindsCatalogue(kinds, reads, false); len(whole) != catalogueFullBytes+1 || !strings.HasPrefix(whole, catalogueHeader+catalogueFullLegend) {
+		t.Fatalf("a list of %d bytes is short for an agent that cannot query", len(whole))
+	}
 	for _, reads := range [][]string{reads, {"*"}} {
-		short := kindsCatalogue(kinds, reads)
+		short := kindsCatalogue(kinds, reads, true)
 		want := catalogueHeader + catalogueShortLegend + catalogueFooter + "\n\n```" + `
 example.com/more/
 - k000: Something to keep, with what it is for and where it was…
@@ -114,7 +118,7 @@ example.com/more/
 			t.Fatalf("under %v the list starts\n%s\nwant\n%s", reads, short[:min(len(short), len(want))], want)
 		}
 		for _, want := range []string{
-			"\nexample.com/people/\n- person: A person you know.\n",
+			"\nexample.com/people/\n- person: A person you know.\n- pet\n",
 			"\nexample.com/tasks/\n- comment: A comment on a task.\n- project: A group of tasks.\n- task: A thing to do, e.g. a chore.\n",
 		} {
 			if !strings.Contains(short, want) {
@@ -130,7 +134,7 @@ example.com/more/
 // A reference to a kind the list does not carry is left out: the agent would
 // read it as absent.
 func TestKindsCatalogueListsOnlyReferencesItCanFollow(t *testing.T) {
-	got := kindsCatalogue(catalogueRegistry(), []string{"example.com/tasks/*"})
+	got := kindsCatalogue(catalogueRegistry(), []string{"example.com/tasks/*"}, true)
 	want := "\n- task: A thing to do, e.g. a chore. -> byRole{} project, links[] *, project\n"
 	if !strings.Contains(got, want) {
 		t.Fatalf("the kinds list lacks %q:\n%s", want, got)
@@ -150,7 +154,7 @@ func TestKindsCatalogueShortensOnlyReferencesWithinAPackage(t *testing.T) {
 			catalogueRef{name: "thread", to: "a.example.com/llm/thread", repeated: true}),
 		catalogueKind("a.example.com/llmtools/agent", "", "A's agent."),
 		catalogueKind("z.example.com/llm/thread", "", "Z's thread."),
-	}, []string{"*"})
+	}, []string{"*"}, true)
 	for _, want := range []string{
 		"\n- message: A's message. -> agent a.example.com/llmtools/agent, thread z.example.com/llm/thread, threads[] thread\n",
 		"\n- thread: A's thread. -> thread[]\n",
@@ -164,21 +168,21 @@ func TestKindsCatalogueShortensOnlyReferencesWithinAPackage(t *testing.T) {
 // An internal kind is listed where the allowlist names it, never where only a
 // glob reaches it; an auth kind is never reached by a glob at all.
 func TestKindsCatalogueListsInternalKindsOnlyWhenNamed(t *testing.T) {
-	globbed := kindsCatalogue(catalogueRegistry(), []string{"*"})
+	globbed := kindsCatalogue(catalogueRegistry(), []string{"*"}, true)
 	if strings.Contains(globbed, "syncstate") || strings.Contains(globbed, "\n- token") {
 		t.Fatalf("a glob listed an internal or auth kind:\n%s", globbed)
 	}
-	named := kindsCatalogue(catalogueRegistry(), []string{"example.com/tasks/syncstate", "example.com/people/*"})
+	named := kindsCatalogue(catalogueRegistry(), []string{"example.com/tasks/syncstate", "example.com/people/*"}, true)
 	if !strings.Contains(named, "\nexample.com/tasks/\n- syncstate (internal): Where the task sync stopped.") {
 		t.Fatalf("a named internal kind is missing:\n%s", named)
 	}
 	if strings.Contains(named, "- task") {
 		t.Fatalf("a kind outside the grant is listed:\n%s", named)
 	}
-	if kindsCatalogue(catalogueRegistry(), nil) != "" {
+	if kindsCatalogue(catalogueRegistry(), nil, true) != "" {
 		t.Fatal("no reads grant rendered a kinds list")
 	}
-	if kindsCatalogue(catalogueRegistry(), []string{"nowhere.example.com/*"}) != "" {
+	if kindsCatalogue(catalogueRegistry(), []string{"nowhere.example.com/*"}, true) != "" {
 		t.Fatal("a grant reaching no kind rendered a kinds list")
 	}
 }
@@ -192,8 +196,8 @@ func TestKindsCatalogueKeepsAuthoritiesApart(t *testing.T) {
 		catalogueKind("a.example.com/llm/thread", "", "A's thread."),
 		catalogueKind("a.example.com/llm/message", "", "A's message."),
 	}
-	got := kindsCatalogue(kinds, []string{"*"})
-	reversed := kindsCatalogue([]*vocabulary.Kind{kinds[2], kinds[1], kinds[0]}, []string{"*"})
+	got := kindsCatalogue(kinds, []string{"*"}, true)
+	reversed := kindsCatalogue([]*vocabulary.Kind{kinds[2], kinds[1], kinds[0]}, []string{"*"}, true)
 	if got != reversed {
 		t.Fatal("the input order changed the bytes")
 	}
@@ -229,6 +233,8 @@ func TestKindsCatalogueCutsTheDescriptionToItsFirstSentence(t *testing.T) {
 		"A running task (one a worker took and still has).":     "A running task…",
 		"A trip — the flights, the stays, and what to do.":      "A trip — the flights…",
 		"One, two and three things in a row after each other.":  "One, two and three things in…",
+		"Work to do, by whom, and when it is due at last.":      "Work to do, by whom…",
+		"What came of a job, (and of others) in a week.":        "What came of a job…",
 		"Exactly thirty runes, and more.":                       "Exactly thirty runes…",
 		"Just thirty characters are ok.":                        "Just thirty characters are ok.",
 		"Ünïcode wörds öf ä löng dëscriptiön ärë cüt äs wëll.":  "Ünïcode wörds öf ä löng…",
@@ -262,7 +268,7 @@ func TestKindsCatalogueBoundsItsSize(t *testing.T) {
 				}
 				kinds = append(kinds, catalogueKind(fmt.Sprintf("%s/k%04d", tc.pkg(i), i), purpose, does+strings.Repeat(" words", 30)+"."))
 			}
-			got := kindsCatalogue(kinds, []string{tc.grant})
+			got := kindsCatalogue(kinds, []string{tc.grant}, true)
 			if short := strings.Contains(got, catalogueShortLegend); short != (tc.grant == "*") {
 				t.Fatalf("under %s the list is short: %v", tc.grant, short)
 			}

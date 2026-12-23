@@ -29,22 +29,65 @@ const (
 	// message that started it named none, and a repeat of that message must
 	// still be recognized.
 	propSandboxByAgent = "sandboxByAgent"
-	// workspaceToolPrefix starts the name of every tool that works on a
-	// repository's draft.
-	workspaceToolPrefix = "workspace_"
 )
+
+// What a sandbox's tool works on. Its others, run_script and sandbox_info, work
+// on nothing that stays.
+const (
+	onDraft = iota + 1
+	onImage
+	onDesktop
+)
+
+// worksOn is what a sandbox's tool works on, or 0. sandboxPermission is the
+// closed list of these names.
+func (o toolOffer) worksOn() int {
+	if o.tool.mcp == nil || !o.tool.mcp.sandbox {
+		return 0
+	}
+	switch name := o.tool.mcp.remoteName; {
+	case name == "workspace_source" || name == "workspace_run" || name == "workspace_cloud":
+		return onImage
+	case strings.HasPrefix(name, "workspace_"):
+		return onDraft
+	case strings.HasPrefix(name, "desktop_"):
+		return onDesktop
+	}
+	return 0
+}
 
 // sandboxChoice is a run's choose_sandbox: its name on the run's cards and the
 // environments it opens.
 type sandboxChoice struct {
 	name      string
 	sandboxes []string
+	// brings are the waiting tools for a draft in those environments. The model
+	// gets their cards by choosing, and in no other way.
+	brings map[string]bool
 }
 
 // opens reports whether the choice is there and opens the environment. An
 // environment and its connection share one id.
 func (c *sandboxChoice) opens(id string) bool {
 	return c != nil && slices.Contains(c.sandboxes, id)
+}
+
+func (c *sandboxChoice) bringsTool(name string) bool {
+	return c != nil && c.brings[name]
+}
+
+// first is what the model reads when it asks for tools the choice brings.
+func (c *sandboxChoice) first(names ...string) string {
+	return fmt.Sprintf("For %s call %s first. It opens a sandbox and brings its tools, callable from your next turn on.", strings.Join(names, " and "), c.name)
+}
+
+// note tells a model that looks through its waiting tools what is not among
+// them, or "".
+func (c *sandboxChoice) note() string {
+	if c == nil || len(c.brings) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("The tools for working on a repository in a sandbox are not listed. `%s` opens the sandbox a request needs and brings them.", c.name)
 }
 
 // sandboxOption is one environment as the card names it.
@@ -80,7 +123,7 @@ func (l *agentLoop) addSandboxChoice(ctx context.Context) error {
 	slices.SortFunc(rows, func(a, b *erow) int { return cmp.Compare(a.ID, b.ID) })
 	access := &connectionCatalog{grants: make(map[bool][]*erow)}
 	var options, ids []any
-	choice := &sandboxChoice{}
+	choice := &sandboxChoice{brings: map[string]bool{}}
 	cut := false
 	for _, env := range rows {
 		if keepsAnotherSandbox(inUse, env.ID) {

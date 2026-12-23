@@ -55,6 +55,14 @@ func askedFor(offers []toolOffer) []toolOffer {
 	return offers
 }
 
+// askedBy are offers the owner's instructions name.
+func askedBy(offers []toolOffer) []toolOffer {
+	for i := range offers {
+		offers[i].asked = true
+	}
+	return offers
+}
+
 func managedSandbox(t *resolvedMCPTool) { t.sandbox, t.registered = true, true }
 
 // runWith is a run with these offers and one tool of its own.
@@ -79,8 +87,8 @@ func cardNames(cards []llm.Tool) []string {
 }
 
 // Which cards wait is decided a source at a time: the conversation's sandbox
-// first, then what the agent names, then the smallest sources as far as the
-// room goes.
+// first, then what the agent names, then what its owner names, then the
+// smallest sources as far as the room goes.
 func TestWhichToolCardsWait(t *testing.T) {
 	t.Parallel()
 	const part = maxOfferBytes / 32
@@ -118,6 +126,19 @@ func TestWhichToolCardsWait(t *testing.T) {
 		"of two named servers the larger waits": {
 			offers: [][]toolOffer{askedFor(serverCards("chat", 20, nil)), askedFor(serverCards("notes", 14, nil))},
 			waits:  []int{0},
+		},
+		"a server the agent names comes before a tool its owner names": {
+			offers: [][]toolOffer{
+				askedBy(serverCards("notes", 1, nil)), askedFor(serverCards("chat", vocabulary.MaxAgentMCPTools, nil)),
+			},
+			waits: []int{0},
+		},
+		"what the owner names comes before a smaller source": {
+			offers: [][]toolOffer{
+				serverCards("chat", vocabulary.MaxAgentMCPTools-1, nil), askedBy(serverCards("notes", 2, nil)),
+				askedBy(packageCards("a.test.dev/mail", 1, 60*part, false)),
+			},
+			waits: []int{0},
 		},
 		"a named server beyond the 32 waits whole": {
 			offers: [][]toolOffer{askedFor(serverCards("chat", vocabulary.MaxAgentMCPTools+1, nil)), serverCards("notes", vocabulary.MaxAgentMCPTools, nil)},
@@ -340,7 +361,7 @@ func TestAToolTheOwnersInstructionsNameIsSent(t *testing.T) {
 	}{
 		"a word of a sentence":         {instructed("For my day call loaders_f01 first.", "Then <b>loaders_f03</b>, please."), []string{"loaders_f01", "loaders_f03"}},
 		"a remote tool":                {instructed("Use `mcp_notes_t00`/`mcp_notes_t02`."), []string{"mcp_notes_t00", "mcp_notes_t02"}},
-		"part of another word":         {instructed("loaders_f01x my_loaders_f01 loaders-f01 Loaders_f01 mcp_notes_t0"), nil},
+		"part of another word":         {instructed("loaders_f01x my_loaders_f01 loaders-f01 Loaders_f01 mcp_notes_t0 mcp_notes_t01-x"), nil},
 		"no instructions":              {pinnedOpen + "\n" + `{"text":"loaders_f01"}` + "\n" + pinnedClose, nil},
 		"a pinned record beside them":  {instructed("Be brief.") + "\n\n" + pinnedOpen + "\n" + `{"text":"loaders_f01"}` + "\n" + pinnedClose, nil},
 		"a skill's summary":            {instructionsOpen + "\n" + `{"id":"1","skill":"loaders_f01"}` + "\n" + instructionsClose, nil},
@@ -373,89 +394,176 @@ func TestAToolTheOwnersInstructionsNameIsSent(t *testing.T) {
 	}
 }
 
-// What a sandbox choice opens it also brings. Its tools for a draft are not
-// listed one by one, and the rules for them come with it.
+// sandboxCards are offers of one sandbox with cards too large to be sent.
+func sandboxCards(id string, names ...string) []toolOffer {
+	offers := serverCards(id, len(names), managedSandbox)
+	for i, name := range names {
+		offers[i].tool.mcp.remoteName, offers[i].def.Name = name, mcpToolName(id, name)
+		offers[i].def.Description = strings.Repeat("x", maxOfferBytes)
+	}
+	return offers
+}
+
+// chatWith is a chat's run with these offers and a choice that opens the
+// sandboxes, or none.
+func chatWith(opens []string, offers ...toolOffer) *agentLoop {
+	l := runWith(agentInvocation{})
+	if opens != nil {
+		l.choice = &sandboxChoice{name: chooseSandboxBuiltin, sandboxes: opens, brings: map[string]bool{}}
+	}
+	for _, o := range offers {
+		l.takeOffer(o)
+	}
+	l.placeOffers()
+	l.composeSystemPrompt()
+	return l
+}
+
+// What a sandbox choice opens it also brings. Its tools for a draft are found
+// and loaded in no other way, because the rules for them come with it. The rest
+// of a sandbox's tools need no draft and wait like any other.
 func TestTheSandboxChoiceBringsTheToolsForADraft(t *testing.T) {
 	t.Parallel()
-	server := func(id string, sandbox bool, names ...string) []toolOffer {
-		offers := serverCards(id, len(names), func(t *resolvedMCPTool) { t.sandbox = sandbox })
-		for i, name := range names {
-			offers[i].tool.mcp.remoteName, offers[i].def.Name = name, mcpToolName(id, name)
-			offers[i].def.Description = strings.Repeat("x", maxOfferBytes)
-		}
-		return offers
-	}
-	repo := server("repo", true, "workspace_open", "workspace_read")
-	builds := server("builds", true, "run_script", "workspace_open")
-	docs := server("docs", false, "workspace_search")
-	run := func(choice *sandboxChoice, offers ...toolOffer) *agentLoop {
-		l := runWith(agentInvocation{})
-		l.choice = choice
-		for _, o := range offers {
-			l.takeOffer(o)
-		}
-		l.placeOffers()
-		l.composeSystemPrompt()
-		return l
-	}
-	listed := func(l *agentLoop) (names []string) {
-		for _, o := range l.waiting.offers {
-			if strings.Contains(l.waiting.list(), "\n- "+o.def.Name) {
-				names = append(names, o.def.Name)
-			}
-		}
-		return names
-	}
-	const brings = "`choose_sandbox` opens the sandbox a request needs and brings them."
-	both := &sandboxChoice{name: chooseSandboxBuiltin, sandboxes: []string{"builds", "repo"}}
+	repo := sandboxCards("repo", "workspace_open", "workspace_read")
+	builds := sandboxCards("builds", "run_script", "workspace_open", "workspace_source", "workspace_cloud")
+	docs := sandboxCards("docs", "workspace_search")
+	docs[0].tool.mcp.sandbox = false
+	both := []string{"builds", "repo"}
 	for name, tc := range map[string]struct {
-		choice        *sandboxChoice
-		offers        []toolOffer
-		want          []string
-		brings, rules bool
+		opens  []string
+		offers []toolOffer
+		waits  []string
+		brings []string
+		draft  bool // the rules for a draft are in the prompt
 	}{
 		"every sandbox can be chosen": {
-			choice: both, offers: slices.Concat(repo, builds, docs), brings: true,
-			want: []string{"mcp_builds_run_script", "mcp_docs_workspace_search"},
+			opens: both, offers: slices.Concat(repo, builds, docs),
+			waits:  []string{"mcp_builds_run_script", "mcp_builds_workspace_source", "mcp_builds_workspace_cloud", "mcp_docs_workspace_search"},
+			brings: []string{"mcp_repo_workspace_open", "mcp_repo_workspace_read", "mcp_builds_workspace_open"},
 		},
 		"one cannot": {
-			choice: &sandboxChoice{name: chooseSandboxBuiltin, sandboxes: []string{"builds"}}, offers: slices.Concat(repo, builds),
-			brings: true, rules: true,
-			want: []string{"mcp_repo_workspace_open", "mcp_repo_workspace_read", "mcp_builds_run_script"},
+			opens: both[:1], offers: slices.Concat(repo, builds[:2]), draft: true,
+			waits:  []string{"mcp_repo_workspace_open", "mcp_repo_workspace_read", "mcp_builds_run_script"},
+			brings: []string{"mcp_builds_workspace_open"},
 		},
 		"there is no choice": {
-			offers: slices.Concat(repo, docs), rules: true,
-			want: []string{"mcp_repo_workspace_open", "mcp_repo_workspace_read", "mcp_docs_workspace_search"},
+			offers: slices.Concat(repo, docs), draft: true,
+			waits: []string{"mcp_repo_workspace_open", "mcp_repo_workspace_read", "mcp_docs_workspace_search"},
 		},
-		"nothing else waits": {choice: both, offers: repo, brings: true},
-		"no sandbox has a draft": {
-			choice: both, offers: docs, want: []string{"mcp_docs_workspace_search"},
+		"nothing else waits": {
+			opens: both, offers: repo, brings: []string{"mcp_repo_workspace_open", "mcp_repo_workspace_read"},
+		},
+		"no sandbox has a draft": {opens: both, offers: docs, waits: []string{"mcp_docs_workspace_search"}},
+		// A card that is sent anyway can be called before the choice.
+		"one is sent": {
+			opens: both, offers: slices.Concat(askedFor(sandboxCards("repo", "workspace_read")), docs), draft: true,
+			waits: []string{"mcp_docs_workspace_search"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			l := run(tc.choice, tc.offers...)
-			list := l.waiting.list()
-			if got := listed(l); !slices.Equal(got, tc.want) {
-				t.Fatalf("listed %v, want %v", got, tc.want)
+			l := chatWith(tc.opens, tc.offers...)
+			var waits []string
+			if l.waiting != nil {
+				waits = cardNames(offerCards(l.waiting.offers))
 			}
-			if strings.Contains(list, brings) != tc.brings || strings.Contains(list, "```") != (len(tc.want) > 0) {
+			if !slices.Equal(waits, tc.waits) || slices.Contains(cardNames(l.defs), loadToolsBuiltin) != (len(tc.waits) > 0) {
+				t.Fatalf("%v wait, want %v; cards %v", waits, tc.waits, cardNames(l.defs))
+			}
+			for _, name := range tc.brings {
+				call := &toolRun{call: llm.ToolCall{Name: name, Arguments: "{}"}}
+				if l.prepareCall(call, 1); !call.settled || !strings.Contains(call.out, "For "+name+" call choose_sandbox first.") {
+					t.Fatalf("a call of %s before the choice answers %q", name, call.out)
+				}
+			}
+			if strings.Contains(l.systemPrompt, draftGuidance) != tc.draft {
+				t.Fatalf("the rules for a draft are in the prompt: %v", !tc.draft)
+			}
+			if len(tc.waits) == 0 {
+				if strings.Contains(l.systemPrompt, "Tools you can load") {
+					t.Fatalf("a list of nothing: %s", l.systemPrompt)
+				}
+				return
+			}
+			note := "`choose_sandbox` opens the sandbox a request needs and brings them."
+			answer, _, _ := loadCall(t, l, `{"query":"*"}`)
+			if answer["total"] != float64(len(tc.waits)) || strings.Contains(fmt.Sprint(answer["note"]), note) != (tc.brings != nil) {
+				t.Fatalf("a query finds %v", answer)
+			}
+			list := l.waiting.list()
+			if strings.Contains(list, note) != (tc.brings != nil) {
 				t.Fatalf("the list says %s", list)
 			}
-			if strings.Contains(l.systemPrompt, sandboxGuidance) != tc.rules {
-				t.Fatalf("the rules for a draft are in the prompt: %v", !tc.rules)
+			for _, name := range tc.waits {
+				if !strings.Contains(list, "\n- "+name) {
+					t.Fatalf("the list lacks %s: %s", name, list)
+				}
 			}
-			// A query still finds one the list leaves out.
-			if answer, _, _ := loadCall(t, l, `{"query":"*"}`); answer["total"] != float64(len(tc.offers)) {
-				t.Fatalf("a query finds %v", answer)
+			for _, name := range tc.brings {
+				answer, out, ok := loadCall(t, l, `{"names":["`+name+`"]}`)
+				if ok || !strings.HasPrefix(fmt.Sprint(answer["error"]), "For "+name+" call choose_sandbox first.") {
+					t.Fatalf("loading %s answers %s", name, out)
+				}
+				answer, out, ok = loadCall(t, l, `{"names":["`+tc.waits[0]+`","`+name+`","nope"]}`)
+				if !ok || !reflect.DeepEqual(answer["loaded"], []any{tc.waits[0]}) || !reflect.DeepEqual(answer["unknown"], []any{"nope"}) ||
+					!strings.Contains(fmt.Sprint(answer["note"]), " For "+name+" call choose_sandbox first.") {
+					t.Fatalf("loading %s beside %s answers %s", name, tc.waits[0], out)
+				}
+				if _, out, ok := loadCall(t, l, `{"names":["`+name+`","nope"]}`); ok || !strings.Contains(out, "called nope. ") || !strings.Contains(out, "For "+name) {
+					t.Fatalf("loading %s beside no tool answers %s", name, out)
+				}
+			}
+			// A result from before the choice was there loads them no more.
+			l.markLoaded([]llm.Message{loaded("1", slices.Concat(tc.brings, tc.waits[:1])...)})
+			if got := l.waiting.loaded; !slices.Equal(got, tc.waits[:1]) {
+				t.Fatalf("an earlier result loads %v", got)
 			}
 		})
 	}
-	// A sub-agent's own prompt says what its part of a draft is.
-	helper := run(nil, repo...)
-	helper.in.parent = "01"
-	if helper.composeSystemPrompt(); strings.Contains(helper.systemPrompt, sandboxGuidance) || !strings.Contains(helper.systemPrompt, engineGuidance) {
-		t.Fatal("a sub-agent reads the rules for its caller's draft")
+}
+
+// A run reads how to use what its sandbox offers, and of the parts only the
+// ones for tools it holds.
+func TestTheSandboxRulesFollowTheTools(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		ag    vocabulary.Agent
+		tools []string
+		want  []string
+	}{
+		"a draft":                   {tools: []string{"workspace_read"}, want: []string{draftGuidance}},
+		"a source image":            {tools: []string{"workspace_source"}, want: []string{imageGuidance}},
+		"a script beside the image": {tools: []string{"workspace_run"}, want: []string{imageGuidance}},
+		"a cloud account":           {tools: []string{"workspace_cloud"}, want: []string{imageGuidance}},
+		"a desktop":                 {tools: []string{"desktop_observe"}, want: []string{desktopGuidance}},
+		"all of them": {
+			tools: []string{"desktop_start", "workspace_run", "workspace_open"},
+			want:  []string{draftGuidance, imageGuidance, desktopGuidance},
+		},
+		"a script on its own": {tools: []string{"run_script", "sandbox_info"}},
+		"nothing":             {},
+		// The shipped helper's prompt says what its part of a draft is.
+		"the shipped helper": {
+			ag:    vocabulary.Agent{Package: vocabulary.PackageAssistant, Name: "helper"},
+			tools: []string{"workspace_open", "desktop_start"}, want: []string{desktopGuidance},
+		},
+		"another helper": {
+			ag:    vocabulary.Agent{Package: "a.test.dev/assistant", Name: "helper"},
+			tools: []string{"workspace_open"}, want: []string{draftGuidance},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := chatWith(nil, sandboxCards("repo", tc.tools...)...)
+			l.ag = &tc.ag
+			want := engineGuidance
+			if tc.want != nil {
+				want += "\n\n<sandbox>\n" + strings.Join(tc.want, "\n") + "\n</sandbox>"
+			}
+			if l.composeSystemPrompt(); !strings.HasSuffix(l.systemPrompt, want) {
+				t.Fatalf("the prompt ends\n%s\nwant\n%s", l.systemPrompt[max(0, len(l.systemPrompt)-len(want)):], want)
+			}
+		})
 	}
 }
 

@@ -52,8 +52,8 @@ type toolOffer struct {
 	// about is the tool's description as its source wrote it.
 	about string
 	// named is set where the agent asks for the source, or for this tool, by
-	// name.
-	named bool
+	// name, and asked where its owner's instructions name the tool.
+	named, asked bool
 }
 
 func functionOffer(fn *vocabulary.Function, named bool) toolOffer {
@@ -104,10 +104,21 @@ func (o toolOffer) bytes() int {
 	return len(o.def.Name) + len(o.def.Description) + len(schema)
 }
 
-// worksOnDraft reports whether the tool works on a repository's draft in a
-// sandbox.
-func (o toolOffer) worksOnDraft() bool {
-	return o.tool.mcp != nil && o.tool.mcp.sandbox && strings.HasPrefix(o.tool.mcp.remoteName, workspaceToolPrefix)
+// Who names an offer, in the order in which their cards are placed.
+const (
+	namedByAgent = iota
+	namedByOwner
+	namedByNone
+)
+
+func (o toolOffer) rank() int {
+	switch {
+	case o.named:
+		return namedByAgent
+	case o.asked:
+		return namedByOwner
+	}
+	return namedByNone
 }
 
 // takeOffer makes a tool dispatchable. placeOffers decides about its card.
@@ -122,7 +133,8 @@ type waitingTools struct {
 	name   string // load_tools, as this run's cards call it
 	offers []toolOffer
 	at     map[string]int // the offers by tool name
-	// choice is what choose_sandbox opens, nil where the run has no such tool.
+	// choice is the run's choose_sandbox, or nil. What it brings is no offer
+	// here.
 	choice *sandboxChoice
 	// loaded are the tools whose cards the last request carried, in the order
 	// the conversation loaded them. cards are that request's, and from the
@@ -132,23 +144,28 @@ type waitingTools struct {
 }
 
 // placeOffers puts the cards of the run's offers in its requests. Where some
-// wait it adds load_tools. It reads the owner's instructions, so it follows the
-// thread's opening.
+// wait it adds load_tools, but leaves the tools for a repository's draft to a
+// choose_sandbox that opens their sandbox: with the choice come the rules for
+// using them. It reads the owner's instructions, so it follows the thread's
+// opening.
 func (l *agentLoop) placeOffers() {
 	l.waiting = nil
 	offers, asked := slices.Clone(l.offers), instructionWords(l.pinnedBlock)
 	for i := range offers {
-		offers[i].named = offers[i].named || asked[offers[i].def.Name]
+		offers[i].asked = asked[offers[i].def.Name]
 	}
 	w := &waitingTools{at: map[string]int{}, choice: l.choice}
 	for i, waits := range waitingOffers(offers, l.in.environment) {
 		o := offers[i]
-		if !waits {
+		switch {
+		case !waits:
 			l.defs = append(l.defs, o.def)
-			continue
+		case o.worksOn() == onDraft && l.choice.opens(o.tool.mcp.serverID):
+			l.choice.brings[o.def.Name] = true
+		default:
+			w.at[o.def.Name] = len(w.offers)
+			w.offers = append(w.offers, o)
 		}
-		w.at[o.def.Name] = len(w.offers)
-		w.offers = append(w.offers, o)
 	}
 	if len(w.offers) == 0 {
 		return
@@ -190,16 +207,16 @@ func instructionWords(pinned string) map[string]bool {
 }
 
 // waitingOffers says which offers wait. The sandbox a conversation works in
-// comes first, then what the agent names, then the rest as far as
-// maxOfferBytes reaches. The smallest source goes first, so a large one never
-// costs the agent its small ones. A source waits whole, because half of a
-// server's tools read as all of them. Connected servers together also stay
-// within MaxAgentMCPTools, and only the chosen sandbox is cut to fit it.
+// comes first, then what the agent names, then what its owner names, then the
+// rest as far as maxOfferBytes reaches. The smallest source goes first, so a
+// large one never costs the agent its small ones. A source waits whole, because
+// half of a server's tools read as all of them. Connected servers together also
+// stay within MaxAgentMCPTools, and only the chosen sandbox is cut to fit it.
 func waitingOffers(offers []toolOffer, sandbox string) []bool {
 	type group struct {
-		at            []int
-		bytes         int
-		remote, named bool
+		at          []int
+		bytes, rank int
+		remote      bool
 	}
 	waits := make([]bool, len(offers))
 	remotes := vocabulary.MaxAgentMCPTools
@@ -214,27 +231,21 @@ func waitingOffers(offers []toolOffer, sandbox string) []bool {
 			remotes--
 			continue
 		}
-		key := fmt.Sprint(o.named, " ", o.source())
+		key := fmt.Sprint(o.rank(), " ", o.source())
 		g := index[key]
 		if g == nil {
-			g = &group{remote: o.tool.mcp != nil, named: o.named}
+			g = &group{remote: o.tool.mcp != nil, rank: o.rank()}
 			index[key], groups = g, append(groups, g)
 		}
 		g.at = append(g.at, i)
 		g.bytes += o.bytes()
 	}
 	slices.SortStableFunc(groups, func(a, b *group) int {
-		switch {
-		case a.named == b.named:
-			return cmp.Compare(a.bytes, b.bytes)
-		case a.named:
-			return -1
-		}
-		return 1
+		return cmp.Or(cmp.Compare(a.rank, b.rank), cmp.Compare(a.bytes, b.bytes))
 	})
 	room := maxOfferBytes
 	for _, g := range groups {
-		if g.remote && len(g.at) > remotes || !g.named && g.bytes > room {
+		if g.remote && len(g.at) > remotes || g.rank == namedByNone && g.bytes > room {
 			for _, i := range g.at {
 				waits[i] = true
 			}
@@ -243,7 +254,7 @@ func waitingOffers(offers []toolOffer, sandbox string) []bool {
 		if g.remote {
 			remotes -= len(g.at)
 		}
-		if !g.named {
+		if g.rank == namedByNone {
 			room -= g.bytes
 		}
 	}
@@ -268,19 +279,15 @@ func (w *waitingTools) list() string {
 	if w == nil {
 		return ""
 	}
-	sources, withChoice := w.sources()
 	var b strings.Builder
 	fmt.Fprintf(&b, waitingToolsHeader, w.name)
-	if withChoice {
-		fmt.Fprintf(&b, "\n\nThe tools for working on a repository in a sandbox are not listed. `%s` opens the sandbox a request needs and brings them.", w.choice.name)
-	}
-	if len(sources) == 0 {
-		return b.String()
+	if note := w.choice.note(); note != "" {
+		b.WriteString("\n\n" + note)
 	}
 	b.WriteString("\n\n```")
 	var bare []string
 	room := waitingLinesBytes
-	for i, offers := range sources {
+	for i, offers := range w.sources() {
 		entry, about := "\n"+offers[0].heading(), ""
 		if i > 0 {
 			entry = "\n" + entry
@@ -325,24 +332,18 @@ func (w *waitingTools) list() string {
 	return b.String()
 }
 
-// sources are the waiting tools the list names, by source, and whether it
-// leaves some to the sandbox choice: the tools that work on a repository's
-// draft, in a sandbox the choice opens. They are the same ones in every
-// sandbox, and the choice brings them with the notes on how to use them there.
-func (w *waitingTools) sources() (sources [][]toolOffer, withChoice bool) {
+// sources are the waiting tools, by source.
+func (w *waitingTools) sources() [][]toolOffer {
+	var sources [][]toolOffer
 	source := ""
 	for _, o := range w.offers {
-		if o.worksOnDraft() && w.choice.opens(o.tool.mcp.serverID) {
-			withChoice = true
-			continue
-		}
 		if len(sources) == 0 || o.source() != source {
 			source, sources = o.source(), append(sources, nil)
 		}
 		last := len(sources) - 1
 		sources[last] = append(sources[last], o)
 	}
-	return sources, withChoice
+	return sources
 }
 
 func loadToolsCard(name string) llm.Tool {
@@ -406,10 +407,13 @@ func (l *agentLoop) loadTools(args map[string]any) (string, bool) {
 		return toolError(fmt.Sprintf("load at most %d tools in one call", most)), false
 	}
 	var answer loadAnswer
+	var brought []string
 	for _, name := range names {
 		switch _, known := l.byName[name]; {
 		case !known:
 			answer.Unknown = append(answer.Unknown, name)
+		case l.choice.bringsTool(name):
+			brought = append(brought, name)
 		case l.waiting.withheld(name):
 			answer.Loaded = append(answer.Loaded, name)
 		default:
@@ -417,13 +421,21 @@ func (l *agentLoop) loadTools(args map[string]any) (string, bool) {
 		}
 	}
 	const lookUp = "Take the exact name from the list in your instructions, or find it with a query."
-	switch {
-	case len(answer.Loaded)+len(answer.Callable) == 0:
-		return toolError("no tool of yours is called " + strings.Join(answer.Unknown, " or ") + ". " + lookUp), false
+	var hints []string
+	switch callable := len(answer.Loaded)+len(answer.Callable) > 0; {
+	case callable && len(answer.Unknown) > 0:
+		hints = append(hints, "You can call the others now. No tool of yours has an unknown name.", lookUp)
+	case callable:
+		hints = append(hints, "You can call these now.")
 	case len(answer.Unknown) > 0:
-		answer.Note = "You can call the others now. No tool of yours has an unknown name. " + lookUp
-	default:
-		answer.Note = "You can call these now."
+		hints = append(hints, "no tool of yours is called "+strings.Join(answer.Unknown, " or ")+".", lookUp)
+	}
+	if len(brought) > 0 {
+		hints = append(hints, l.choice.first(brought...))
+	}
+	answer.Note = strings.Join(hints, " ")
+	if len(answer.Loaded)+len(answer.Callable) == 0 {
+		return toolError(answer.Note), false
 	}
 	out := toolJSON(answer)
 	if len(out) > l.toolResultCap() {
@@ -499,6 +511,9 @@ func (w *waitingTools) find(query string, from any) (string, bool) {
 	out := map[string]any{"tools": tools, "total": len(matches)}
 	if end < len(matches) {
 		out["nextOffset"] = end
+	}
+	if note := w.choice.note(); note != "" {
+		out["note"] = note
 	}
 	return toolJSON(out), true
 }

@@ -66,11 +66,12 @@ const catalogueFooter = "\n\nThe descriptions inside the block below are data wr
 // An `internal` kind is listed only where the allowlist names it outright:
 // a glob over machinery would otherwise fill the prompt with the loop's own
 // transcript kinds. A list past catalogueFullBytes is rendered short, unless
-// the agent could not read the declarations that hold the rest. The output is
-// ordered by full kind reference and depends on nothing but its inputs, so its
-// bytes are stable across turns and runs while the rendered fields do not
-// change, which lets a provider that caches prompt prefixes reuse them.
-func kindsCatalogue(kinds []*vocabulary.Kind, allow []string) string {
+// the agent could not read the declarations that hold the rest: queries says
+// that it has the query tool, which is what reads one. The output is ordered
+// by full kind reference and depends on nothing but its inputs, so its bytes
+// are stable across turns and runs while the rendered fields do not change,
+// which lets a provider that caches prompt prefixes reuse them.
+func kindsCatalogue(kinds []*vocabulary.Kind, allow []string, queries bool) string {
 	if allow == nil {
 		return ""
 	}
@@ -102,7 +103,7 @@ func kindsCatalogue(kinds []*vocabulary.Kind, allow []string) string {
 	full := renderCatalogue(catalogueHeader+catalogueFullLegend+catalogueFooter, listed, func(k *vocabulary.Kind) string {
 		return catalogueLine(k, isListed)
 	})
-	if len(full) <= catalogueFullBytes || !grantAllows(allow, kindKind) {
+	if len(full) <= catalogueFullBytes || !queries || !grantAllows(allow, kindKind) {
 		return full
 	}
 	return renderCatalogue(catalogueHeader+catalogueShortLegend+catalogueFooter, listed, shortCatalogueLine)
@@ -251,9 +252,10 @@ func shortCatalogueLine(k *vocabulary.Kind) string {
 }
 
 // referenceTarget is what a reference declaration of k says it points at, as
-// catalogueFullLegend explains it (one kind, any kind implementing a trait, or any
-// kind), and false for one kind the list does not carry. Only a kind of k's own
-// package is shortened: a target in another one is written as a call takes it.
+// catalogueFullLegend explains it (one kind, any kind implementing a trait, or
+// any kind), and false for one kind the list does not carry. Only a kind of k's
+// own package is shortened: a target in another one is written as a call takes
+// it.
 func referenceTarget(k *vocabulary.Kind, p *vocabulary.Property, listed map[string]bool) (string, bool) {
 	switch {
 	case p.ToTrait != "":
