@@ -149,6 +149,12 @@ function PlanProgress({ plan, paused }: { plan: Plan; paused: boolean }) {
   )
 }
 
+function planWords(plan: Plan, paused: boolean): string {
+  const at = currentStep(plan)?.label ?? plan.goal
+  const [status] = planStatus(plan, paused)
+  return `${at}: ${status}, ${doneSteps(plan)} of ${plan.steps.length} done`
+}
+
 /** Where the work stands: the step a plan is at, or its goal once no step is
  * left. */
 function PlanLine({
@@ -163,6 +169,7 @@ function PlanLine({
 }) {
   const [status, tone] = planStatus(plan, paused)
   const step = currentStep(plan)
+  const stopped = paused || plan.phase === "blocked"
   const [, Icon, color] =
     STEP_STATES[
       step
@@ -177,7 +184,8 @@ function PlanLine({
       <span className="min-w-0 flex-1 truncate font-medium">
         {step?.label ?? plan.goal}
       </span>
-      <Pill tone={tone} className="max-sm:sr-only">
+      {/* On a phone the step has the room, unless the work has stopped. */}
+      <Pill tone={tone} className={stopped ? undefined : "max-sm:sr-only"}>
         {status}
       </Pill>
       <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
@@ -207,6 +215,7 @@ export function ChatWork({
   const unfinished = plans.filter((p) => !p.finished)
   const lead = unfinished[0] ?? plans[0]
   const planWord = plans.length > 1 ? "Plans" : "Plan"
+  const standing = workspace?.standing
 
   function toggle() {
     setOpen(!open)
@@ -215,6 +224,12 @@ export function ChatWork({
 
   return (
     <div className="px-3.5 pt-2 sm:px-4 md:px-6">
+      {/* A button's own words are not announced as they change. */}
+      <p role="status" className="sr-only">
+        {lead
+          ? planWords(lead.plan, paused)
+          : standing && `Sandbox: ${standing.words}`}
+      </p>
       <div className="overflow-hidden rounded-lg border border-border bg-panel/70 text-[13px]">
         <button
           type="button"
@@ -223,11 +238,7 @@ export function ChatWork({
           onClick={toggle}
           className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset [@media(pointer:coarse)]:min-h-11"
         >
-          <span
-            aria-live="polite"
-            aria-atomic="true"
-            className="flex min-w-0 flex-1 items-center gap-2"
-          >
+          <span className="flex min-w-0 flex-1 items-center gap-2">
             {lead && !open ? (
               <PlanLine
                 plan={lead.plan}
@@ -243,13 +254,15 @@ export function ChatWork({
                     : planWord}
               </span>
             )}
-            {workspace?.phase && !open && (
+            {standing && !open && (
               <Pill
-                tone={workspace.phase[1]}
-                live={workspace.checking}
-                className={lead ? "max-sm:hidden" : undefined}
+                tone={standing.tone}
+                live={standing.live}
+                className={
+                  lead && !standing.pressing ? "max-sm:hidden" : undefined
+                }
               >
-                {workspace.phase[0]}
+                {standing.words}
               </Pill>
             )}
           </span>

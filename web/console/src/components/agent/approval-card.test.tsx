@@ -2,7 +2,8 @@
 /** The approval card: a waiting call shows which agent asks, what would run
  * with exactly what, and Approve and Decline; approving sends the state
  * alone, against the version read. A decided call shows where it ended. A
- * chat shows an open one after its transcript and an ended one at its row. */
+ * chat shows an open one after its transcript and an ended one at its row,
+ * and has one page for a proposed change, whatever its cards do. */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import {
@@ -13,11 +14,12 @@ import {
   waitFor,
   within,
 } from "@testing-library/react"
-import { NuqsTestingAdapter } from "nuqs/adapters/testing"
+import { NuqsAdapter } from "nuqs/adapters/react"
 import type { ReactNode } from "react"
-import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ApprovalCard, OpenApprovals } from "./approval-card"
+import { ApprovalReview } from "./approval-review"
 import { ApprovalsBelowContext } from "./approvals-below"
 import type { SubstrateRecord } from "@/lib/api/types"
 
@@ -87,10 +89,14 @@ function renderCard(card: ReactNode = <ApprovalCard id="a1" />) {
     defaultOptions: { queries: { retry: false } },
   })
   render(
-    <NuqsTestingAdapter hasMemory>
-      <QueryClientProvider client={client}>{card}</QueryClientProvider>
-    </NuqsTestingAdapter>
+    <NuqsAdapter>
+      <QueryClientProvider client={client}>
+        {card}
+        <ApprovalReview />
+      </QueryClientProvider>
+    </NuqsAdapter>
   )
+  return client
 }
 
 /** The bodies of the decisions sent. */
@@ -290,6 +296,70 @@ it("declines with the state alone", async () => {
   })
 })
 
+it("keeps the card, and says what went wrong, when the network is gone", async () => {
+  serve(approval("pending"))
+  const client = renderCard()
+  const approve = await screen.findByRole("button", { name: "Approve" })
+  fetchMock.mockRejectedValue(new TypeError("Load failed"))
+  fireEvent.click(approve)
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "That didn’t go through"
+  )
+  // Reading it again fails as well.
+  await waitFor(() =>
+    expect(
+      client
+        .getQueryCache()
+        .getAll()
+        .some((query) => query.state.status === "error")
+    ).toBe(true)
+  )
+  expect(screen.getByRole("alert")).toBeTruthy()
+  expect(
+    screen.getByRole("button", { name: "Approve" }).hasAttribute("disabled")
+  ).toBe(false)
+})
+
+it("sends one decision at a time", async () => {
+  serve(approval("pending"))
+  const answer = fetchMock.getMockImplementation()!
+  let land = () => {}
+  fetchMock.mockImplementation(async (input, init) => {
+    if (init?.method === "PATCH")
+      await new Promise<void>((resolve) => (land = resolve))
+    return answer(input, init)
+  })
+  renderCard()
+  const approve = await screen.findByRole("button", { name: "Approve" })
+  const decline = screen.getByRole("button", { name: "Decline" })
+  const held = () => [approve, decline].map((b) => b.hasAttribute("disabled"))
+  expect(held()).toEqual([false, false])
+  fireEvent.click(approve)
+  await waitFor(() => expect(held()).toEqual([true, true]))
+  fireEvent.click(decline)
+  land()
+  await waitFor(() => expect(held()).toEqual([false, false]))
+  expect(patches()).toEqual([
+    { properties: { state: "approved" }, ifVersion: 4 },
+  ])
+})
+
+it("reads an ended call once, and an open one again whenever it is asked to", async () => {
+  const reads = () =>
+    fetchMock.mock.calls.filter(([url]) =>
+      String(url).includes("/llm/approval/a1")
+    ).length
+  serve(approval("running"))
+  const client = renderCard()
+  await screen.findByText("Approved, running")
+  serve(approval("done"))
+  await client.invalidateQueries()
+  await screen.findByText("Approved and done")
+  expect(reads()).toBe(2)
+  await client.invalidateQueries()
+  expect(reads()).toBe(2)
+})
+
 it("shows where a decided call ended, and offers nothing", async () => {
   serve(approval("failed", { error: "google answered HTTP 403" }))
   renderCard()
@@ -312,6 +382,7 @@ function publication(state: string, extra: Record<string, unknown> = {}) {
     arguments: {
       task: "task123",
       revision: 3,
+      draft: true,
       title: "Add widget safety check",
       body: "**Checked** locally",
       githubAccount: `ada-github (${ACCOUNT_DIGEST})`,
@@ -350,6 +421,8 @@ it("names a proposed pull request beside its decision, and keeps what pins the d
   expect(details.open).toBe(false)
   expect(details.textContent).toContain("task123")
   expect(details.textContent).toContain(ACCOUNT_DIGEST)
+  expect(details.textContent).toContain("Draft Yes")
+  expect(details.textContent).not.toContain("Checked")
 
   fireEvent.click(screen.getByRole("button", { name: "Review the change" }))
   const page = within(await screen.findByRole("dialog"))
@@ -363,68 +436,14 @@ it("names a proposed pull request beside its decision, and keeps what pins the d
   expect(injected.querySelector("script")).toBeNull()
 })
 
-it.each([
-  ["Open pull request", "approved"],
-  ["Decline", "denied"],
-])(
-  "%s on the review page sends the state alone and closes the page",
-  async (name, state) => {
-    const back = vi.spyOn(window.history, "back").mockImplementation(() => {})
-    serve(publication("pending"))
-    renderCard()
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Review the change" })
-    )
-    const page = within(await screen.findByRole("dialog"))
-    fireEvent.click(page.getByRole("button", { name }))
-    await waitFor(() => expect(back).toHaveBeenCalledTimes(1))
-    expect(patches()).toEqual([{ properties: { state }, ifVersion: 4 }])
-  }
-)
-
-it("keeps the review page open, and says why, when the decision is refused", async () => {
-  const back = vi.spyOn(window.history, "back").mockImplementation(() => {})
-  serve(publication("pending"))
-  const answer = fetchMock.getMockImplementation()!
-  fetchMock.mockImplementation(async (input, init) =>
-    init?.method === "PATCH"
-      ? Response.json(
-          { error: { code: "conflict", message: "it changed meanwhile" } },
-          { status: 409 }
-        )
-      : answer(input, init)
-  )
-  renderCard()
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Review the change" })
-  )
-  const page = within(await screen.findByRole("dialog"))
-  fireEvent.click(page.getByRole("button", { name: "Open pull request" }))
-  expect((await page.findByRole("alert")).textContent).toContain(
-    "it changed meanwhile"
-  )
-  expect(page.getByRole("button", { name: "Open pull request" })).toBeTruthy()
-  expect(back).not.toHaveBeenCalled()
-})
-
-it("still shows the change once it was decided, with nothing left to decide", async () => {
-  serve(publication("done"))
-  renderCard()
-  fireEvent.click(await screen.findByRole("button", { name: "See the change" }))
-  const page = within(await screen.findByRole("dialog"))
-  expect(page.getByText("src/app.ts")).toBeTruthy()
-  expect(page.queryByRole("button", { name: "Open pull request" })).toBeNull()
-  expect(page.queryByRole("button", { name: "Decline" })).toBeNull()
-})
-
 /** A chat with the call's row in its transcript and the card after it. */
 function renderChat() {
-  renderCard(
+  return renderCard(
     <ApprovalsBelowContext.Provider value={new Set(["a1"])}>
       <div data-testid="row">
         <ApprovalCard id="a1" />
       </div>
-      <OpenApprovals ids={["a1"]} />
+      <OpenApprovals ids={new Set(["a1"])} />
     </ApprovalsBelowContext.Provider>
   )
 }
@@ -452,6 +471,16 @@ it.each([
   expect(await screen.findByText(heading)).toBeTruthy()
   expect(within(screen.getByTestId("row")).getByText(heading)).toBeTruthy()
   expect(screen.getByRole("region", { name: "Approvals" }).textContent).toBe("")
+})
+
+it("shows an ended call below while no row shows it", async () => {
+  serve(approval("failed", { error: "the worker went away" }))
+  renderCard(<OpenApprovals ids={new Set(["a1"])} kept={new Set(["a1"])} />)
+  const below = await screen.findByRole("region", { name: "Approvals" })
+  expect(
+    await within(below).findByText("Approved, but it didn’t work")
+  ).toBeTruthy()
+  expect(screen.getAllByText("the worker went away")).toHaveLength(1)
 })
 
 it("shows an open call at its row where nothing shows it below", async () => {
@@ -531,4 +560,214 @@ it("shows a PR link on decided sandbox workspace_publish and Background pill on 
     await screen.findByText(/takes the files it changes into the draft/)
   ).toBeTruthy()
   expect(screen.queryByText(/without changing check verification/)).toBeNull()
+})
+
+describe("the page of a proposed change", () => {
+  /** The chat is one step after another page, as it is in a browser. */
+  beforeEach(() => {
+    window.history.pushState(null, "", "/before")
+    window.history.pushState(null, "", "/agents?thread=t1")
+  })
+  const address = () => window.location.pathname + window.location.search
+  /** One step back leaves the chat: nothing of the page is left behind. */
+  async function backLeavesTheChat() {
+    window.history.back()
+    await waitFor(() => expect(address()).toBe("/before"))
+  }
+
+  async function open(name = "Review the change") {
+    fireEvent.click(await screen.findByRole("button", { name }))
+    const page = await screen.findByRole("dialog")
+    await waitFor(() => expect(address()).toBe("/agents?thread=t1&review=a1"))
+    return page
+  }
+  const closed = () =>
+    waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull()
+      expect(address()).toBe("/agents?thread=t1")
+    })
+
+  it("is a step in the address that closing takes back", async () => {
+    serve(publication("pending"))
+    renderCard()
+    const page = await open()
+    fireEvent.click(within(page).getByRole("button", { name: "Close" }))
+    await closed()
+    await backLeavesTheChat()
+  })
+
+  it("opens from a link without a card, and closing leaves no step behind", async () => {
+    window.history.replaceState(null, "", "/agents?thread=t1&review=a1")
+    serve(publication("done"))
+    renderCard(null)
+    const page = await screen.findByRole("dialog", { name: "The change" })
+    fireEvent.click(within(page).getByRole("button", { name: "Close" }))
+    await closed()
+    await backLeavesTheChat()
+  })
+
+  it.each([
+    ["a call that proposes none", approval("pending")],
+    [
+      "another server's tool of the same name",
+      publication("pending", {
+        mcp: {
+          server: { ref: "substrate.reamde.dev/llm/mcpserver/worker-1" },
+          tool: "workspace_publish",
+        },
+      }),
+    ],
+  ])("stays closed for %s", async (_, record) => {
+    window.history.replaceState(null, "", "/agents?thread=t1&review=a1")
+    serve(record)
+    renderCard()
+    await screen.findByText("Waiting for your approval")
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
+  it.each([
+    ["Open pull request", "approved"],
+    ["Decline", "denied"],
+  ])("%s sends the state alone and closes it", async (name, state) => {
+    serve(publication("pending"))
+    renderCard()
+    const page = await open()
+    fireEvent.click(within(page).getByRole("button", { name }))
+    await closed()
+    expect(patches()).toEqual([{ properties: { state }, ifVersion: 4 }])
+    await backLeavesTheChat()
+  })
+
+  it("stays open and says why when the decision is refused, as the card does", async () => {
+    serve(publication("pending"))
+    refuse()
+    renderCard()
+    const page = await open()
+    fireEvent.click(
+      within(page).getByRole("button", { name: "Open pull request" })
+    )
+    expect((await within(page).findByRole("alert")).textContent).toContain(
+      "it changed meanwhile"
+    )
+    expect(address()).toBe("/agents?thread=t1&review=a1")
+    fireEvent.click(within(page).getByRole("button", { name: "Close" }))
+    await closed()
+    expect(screen.getByRole("alert").textContent).toContain(
+      "it changed meanwhile"
+    )
+  })
+
+  /** The PATCH, answered when the test says so. */
+  function hold() {
+    const answer = fetchMock.getMockImplementation()!
+    let land = () => {}
+    fetchMock.mockImplementation(async (input, init) => {
+      if (init?.method === "PATCH")
+        await new Promise<void>((resolve) => (land = resolve))
+      return answer(input, init)
+    })
+    return () => land()
+  }
+  function refuse() {
+    const answer = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (input, init) =>
+      init?.method === "PATCH"
+        ? Response.json(
+            { error: { code: "conflict", message: "it changed meanwhile" } },
+            { status: 409 }
+          )
+        : answer(input, init)
+    )
+  }
+
+  it("closes once when Back comes before the decision has landed", async () => {
+    serve(publication("pending"))
+    const land = hold()
+    renderCard()
+    const page = await open()
+    fireEvent.click(
+      within(page).getByRole("button", { name: "Open pull request" })
+    )
+    await waitFor(() => expect(patches()).toHaveLength(1))
+    window.history.back()
+    await closed()
+    // The card knows that it is being sent.
+    const card = await screen.findByRole("button", {
+      name: /Open pull request$/,
+    })
+    expect(card.hasAttribute("disabled")).toBe(true)
+    land()
+    await waitFor(() => expect(card.hasAttribute("disabled")).toBe(false))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(address()).toBe("/agents?thread=t1")
+    await backLeavesTheChat()
+  })
+
+  it("stays as it was left while the call ends and its card moves", async () => {
+    serve(publication("running"))
+    const client = renderChat()
+    const page = await open("See the change")
+    const file = within(page).getByRole("button", { name: "src/app.ts" })
+    fireEvent.click(file)
+    expect(file.getAttribute("aria-expanded")).toBe("false")
+
+    serve(publication("done"))
+    await client.invalidateQueries()
+    await waitFor(() =>
+      expect(screen.getByTestId("row").textContent).toContain(
+        "Approved and done"
+      )
+    )
+    expect(screen.getByRole("dialog")).toBe(page)
+    expect(file.isConnected).toBe(true)
+    expect(file.getAttribute("aria-expanded")).toBe("false")
+    fireEvent.click(within(page).getByRole("button", { name: "Close" }))
+    await closed()
+    await backLeavesTheChat()
+  })
+
+  it("takes the decision away once the call was decided elsewhere", async () => {
+    serve(publication("pending"))
+    const client = renderCard()
+    const page = await open()
+    serve(publication("approved"))
+    await client.invalidateQueries()
+    await waitFor(() =>
+      expect(
+        within(page).queryByRole("button", { name: "Open pull request" })
+      ).toBeNull()
+    )
+    expect(within(page).getByText("The change")).toBeTruthy()
+    expect(within(page).getByText("src/app.ts")).toBeTruthy()
+  })
+
+  it("says that it updates a pull request that is open already", async () => {
+    const args = publication("pending").properties.arguments as {
+      review: string
+    }
+    const base = "0123456789abcdef0123456789abcdef01234567"
+    serve(
+      publication("pending", {
+        arguments: {
+          ...args,
+          review: args.review.replace(
+            "\n\nFile",
+            `\nUpdate PR #7 at ${"d".repeat(40)}, merging base ${base} (previous base ${"e".repeat(40)})\n\nFile`
+          ),
+        },
+      })
+    )
+    renderCard()
+    expect(
+      await screen.findByText(/wants to update a pull request/)
+    ).toBeTruthy()
+    expect(screen.getByText(/Updates PR #7/)).toBeTruthy()
+    expect(
+      screen.getByRole("button", { name: "Update pull request" })
+    ).toBeTruthy()
+    const page = await open()
+    expect(
+      within(page).getByRole("button", { name: "Update pull request" })
+    ).toBeTruthy()
+  })
 })

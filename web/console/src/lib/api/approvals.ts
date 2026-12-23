@@ -184,7 +184,7 @@ export function openApprovalsQueryOptions(thread: string) {
       },
       properties: { state: { in: [...OPEN_STATES] } },
     },
-    first: 20,
+    first: 100,
   })
 }
 

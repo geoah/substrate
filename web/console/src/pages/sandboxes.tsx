@@ -9,6 +9,7 @@ import { githubCloneUrl } from "@/lib/sandbox-catalog"
 import { sandboxSections } from "@/lib/sandbox-sections"
 import { WorkspaceLease } from "@/components/agent/workspace-lease"
 import { ApprovalCard } from "@/components/agent/approval-card"
+import { ApprovalReview } from "@/components/agent/approval-review"
 import { ExternalLink } from "@/components/external-link"
 import { PageHeader } from "@/components/identity/page-header"
 import { DocPage } from "@/components/identity/page-layout"
@@ -124,6 +125,7 @@ export function SandboxesPage() {
           This server doesn’t support sandbox activity yet.
         </p>
       )}
+      <ApprovalReview />
     </DocPage>
   )
 }

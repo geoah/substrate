@@ -333,41 +333,117 @@ describe("ChatWork", () => {
     })
   })
 
+  const draft = (phase = "verified"): Row => ({
+    id: "task1",
+    properties: {
+      operation: "workspace_open",
+      phase,
+      revision: 4,
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      workspace: { ref: `${LLM_PACKAGE}/workspace/ws1` },
+    },
+  })
+  const watch = (kind: string, more: Record<string, unknown> = {}): Row => ({
+    id: "w1",
+    properties: { kind, state: "active", prNumber: 42, ...more },
+  })
+
   // A draft that follows up on its pull request can be ended while the pull
   // request is followed. One whose command runs cannot.
   it.each([
-    ["githubci", "Following the pull request", true],
-    ["sandboxexec", "Workspace command running", false],
-  ])("a %s watch and the end of the sandbox", async (watch, said, offered) => {
+    ["githubci", "Checks passed", "Following the pull request", true],
+    ["sandboxexec", "Running", "Workspace command running", false],
+  ])(
+    "a %s watch on the line and at the end of the sandbox",
+    async (kind, short, said, offered) => {
+      rows.plans = [plan()]
+      rows.tasks = [draft()]
+      rows.watches = [watch(kind)]
+      show({ watchesEnabled: true, manageWorkspace: true })
+      // One line for both, the sandbox's standing at its end.
+      const button = await screen.findByRole("button", {
+        name: new RegExp(`Choose lunch.*${short}`),
+      })
+      fireEvent.click(button)
+      expect(button.textContent).toBe("Plan and sandbox")
+      const open = within(panel()!)
+      expect(open.getByText("Plan a day out")).toBeTruthy()
+      expect(open.getByText(said)).toBeTruthy()
+      expect(open.getByText(/^Expires /)).toBeTruthy()
+      expect(Boolean(open.queryByRole("button", { name: "End sandbox" }))).toBe(
+        offered
+      )
+    }
+  )
+
+  it("keeps for a phone's narrow line what has stopped, what runs and what gets no answer", async () => {
+    /** The line's pills, by whether a phone leaves them out. */
+    const pills = (words: string) =>
+      waitFor(async () => {
+        const shown = (await line()).querySelectorAll('[data-slot="pill"]')
+        expect(
+          Array.from(shown, (pill) =>
+            /max-sm:(hidden|sr-only)/.test(pill.className)
+              ? `(${pill.textContent})`
+              : pill.textContent
+          ).join(", ")
+        ).toBe(words)
+      })
     rows.plans = [plan()]
-    rows.tasks = [
-      {
-        id: "task1",
-        properties: {
-          operation: "workspace_open",
-          phase: "verified",
-          revision: 4,
-          expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-          workspace: { ref: `${LLM_PACKAGE}/workspace/ws1` },
-        },
-      },
-    ]
+    rows.tasks = [draft()]
+    const { again, refresh } = show({ watchesEnabled: true })
+    await pills("(In progress), (Checks passed)")
+    again({ watchesEnabled: true, paused: true })
+    await pills("Paused, (Checks passed)")
+    again({ watchesEnabled: true })
+
+    rows.plans = [plan({ phase: "blocked" })]
+    rows.watches = [watch("sandboxexec")]
+    await refresh()
+    await pills("Blocked, Running")
+
+    rows.plans = [plan()]
     rows.watches = [
-      { id: "w1", properties: { kind: watch, state: "active", prNumber: 42 } },
+      watch("githubci", {
+        failures: 3,
+        failingSince: new Date(Date.now() - 600_000).toISOString(),
+      }),
     ]
-    show({ watchesEnabled: true, manageWorkspace: true })
-    // One line for both, the sandbox's standing at its end.
-    const button = await screen.findByRole("button", {
-      name: /Choose lunch.*Checks passed/,
-    })
+    await refresh()
+    await pills("(In progress), Having trouble")
+
+    // Without a plan the sandbox has the line for itself.
+    rows.plans = []
+    rows.watches = []
+    await refresh()
+    await pills("Checks passed")
+    // A pull request that is followed needs no sandbox.
+    rows.tasks = []
+    rows.watches = [watch("githubci")]
+    await refresh()
+    await pills("Following the pull request")
+  })
+
+  it("announces where the work stands, and nothing when it is opened", async () => {
+    rows.plans = [plan()]
+    const { refresh } = show()
+    const button = await line()
+    const said = screen.getByRole("status")
+    expect(said.closest("button")).toBeNull()
+    expect(said.textContent).toBe("Choose lunch: In progress, 1 of 4 done")
     fireEvent.click(button)
-    expect(button.textContent).toBe("Plan and sandbox")
-    const open = within(panel()!)
-    expect(open.getByText("Plan a day out")).toBeTruthy()
-    expect(open.getByText(said)).toBeTruthy()
-    expect(open.getByText(/^Expires /)).toBeTruthy()
-    expect(Boolean(open.queryByRole("button", { name: "End sandbox" }))).toBe(
-      offered
+    expect(said.textContent).toBe("Choose lunch: In progress, 1 of 4 done")
+
+    rows.plans = [
+      plan({ phase: "completed", steps: [{ label: "Book", status: "done" }] }),
+    ]
+    await refresh()
+    await waitFor(() =>
+      expect(said.textContent).toBe("Plan a day out: Completed, 1 of 1 done")
     )
+    rows.plans = []
+    rows.tasks = [draft("checking")]
+    await refresh()
+    await waitFor(() => expect(said.textContent).toBe("Sandbox: Checking"))
   })
 })

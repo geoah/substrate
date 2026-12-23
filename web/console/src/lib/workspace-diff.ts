@@ -45,6 +45,17 @@ export interface ParsedWorkspaceReview {
   totalDeletions: number
 }
 
+/** What a `workspace_publish` call proposes: the review of its draft and the
+ * words of the pull request. */
+export interface ProposedChange {
+  review: ParsedWorkspaceReview
+  rawReview: string
+  title?: string
+  body?: string
+  /** The GitHub account that opens it, without the digest that pins it. */
+  account?: string
+}
+
 export interface PublishedPullRequest {
   number: number
   url: string
@@ -369,6 +380,25 @@ function readPRFromObject(
     }
   }
   return null
+}
+
+/** Null where the arguments hold no review, or one this parser cannot read:
+ * the caller then shows them as they are. */
+export function proposedChange(
+  args: Record<string, unknown>
+): ProposedChange | null {
+  const word = (value: unknown) =>
+    typeof value === "string" && value ? value : undefined
+  const rawReview = word(args.review)
+  const review = rawReview && parseWorkspaceReview(rawReview)
+  if (!rawReview || !review) return null
+  return {
+    review,
+    rawReview,
+    title: word(args.title),
+    body: word(args.body),
+    account: word(args.githubAccount)?.replace(/ \([0-9a-f]{64}\)$/, ""),
+  }
 }
 
 /** Extract a safe `https://` pull request link from workspace_publish output

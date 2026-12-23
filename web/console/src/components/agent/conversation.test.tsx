@@ -20,6 +20,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react"
+import { NuqsTestingAdapter } from "nuqs/adapters/testing"
 import { useState, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { VoiceClientOptions } from "@substrate/client"
@@ -138,7 +139,16 @@ import {
   RESEND_DELAYS_MS,
   resetUnsent,
 } from "@/lib/unsent-messages"
-import { Conversation, RELOAD_WAIT_MS } from "./conversation"
+import { Conversation as Chat, RELOAD_WAIT_MS } from "./conversation"
+
+/** The address can name a change to review, so a chat stands in one. */
+function Conversation(props: Parameters<typeof Chat>[0]) {
+  return (
+    <NuqsTestingAdapter hasMemory>
+      <Chat {...props} />
+    </NuqsTestingAdapter>
+  )
+}
 
 // The waits before an unanswered send goes again, shortened for the tests.
 const RESEND_WAITS = [...RESEND_DELAYS_MS]
@@ -2941,17 +2951,28 @@ describe("calls that wait for the owner", () => {
   ]
 
   /** The chat's rows, and its approvals as they stand now. `listed` is what
-   * the read of the open ones knows of. */
+   * the read of the open ones knows of. The answer says that one moved. */
   function serve(
     approvals: () => ReturnType<typeof approval>[],
-    listed = approvals
+    { listed = approvals, messages = () => rows } = {}
   ) {
+    const feeds: ReadableStreamDefaultController<Uint8Array>[] = []
+    const line = (value: unknown) =>
+      new TextEncoder().encode(JSON.stringify(value) + "\n")
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = new URL(String(input), "https://example.test")
         if (url.pathname.endsWith("/changes"))
-          return new Promise<Response>(() => {})
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(feed) {
+                feeds.push(feed)
+                feed.enqueue(line({ bookmark: 1, generation: "g" }))
+              },
+            }),
+            { headers: { "content-type": "application/x-ndjson" } }
+          )
         const [, id] = url.pathname.split("/llm/approval/")
         if (id) {
           const one = approvals().find((a) => a.id === id)
@@ -2967,13 +2988,26 @@ describe("calls that wait for the owner", () => {
             kind === APPROVAL
               ? listed().filter((a) => open.includes(a.properties.state))
               : kind?.endsWith("/message") || url.pathname.includes("/message")
-                ? rows
+                ? messages()
                 : [],
           head: 1,
           included: {},
         })
       })
     )
+    return (id: string) =>
+      feeds.forEach((feed) =>
+        feed.enqueue(
+          line({
+            seq: 2,
+            ts: "2026-10-17T10:00:05Z",
+            actor: "act-person",
+            op: "put",
+            kind: APPROVAL,
+            recordId: id,
+          })
+        )
+      )
   }
 
   /** Where the first of two words stands against the second. */
@@ -3008,15 +3042,58 @@ describe("calls that wait for the owner", () => {
   })
 
   it("shows one after the last reply before the read of the open ones holds it", async () => {
-    serve(
-      () => [approval("own", "pending")],
-      () => []
-    )
+    serve(() => [approval("own", "pending")], { listed: () => [] })
     mount("t-60")
     const approve = await screen.findByRole("button", { name: "Approve" })
     expect(comesAfter(approve, screen.getByText("It waits for you."))).toBe(
       true
     )
+  })
+
+  it("takes the decision away once it was made somewhere else", async () => {
+    let state = "pending"
+    const moved = serve(() => [approval("own", state)])
+    mount("t-60")
+    await screen.findByRole("button", { name: "Approve" })
+    state = "denied"
+    act(() => moved("own"))
+    expect(await screen.findByText("Declined")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
+  })
+
+  it("keeps a call that has ended below until the run that asked it has a row for it", async () => {
+    let approvals: ReturnType<typeof approval>[] = []
+    let messages = rows.slice(-1)
+    const moved = serve(() => approvals, { messages: () => messages })
+    mount("t-60", { threadRecord: runningThread("t-60") })
+    await waitFor(() => expect(attaches).toHaveLength(1))
+    act(() =>
+      attaches[0].onEvent({ kind: "delta", text: "On it.", turn: 1, at: 0 })
+    )
+    const below = () => screen.queryByRole("region", { name: "Approvals" })
+    expect(below()).toBeNull()
+
+    approvals = [approval("own", "pending")]
+    act(() => moved("own"))
+    await screen.findByRole("button", { name: "Approve" })
+    approvals = [approval("own", "failed", { error: "no such address" })]
+    act(() => moved("own"))
+    await screen.findByText("Approved, but it didn’t work")
+    expect(below()?.textContent).toContain("no such address")
+
+    // The run ends and its rows are read: the card is at the call's row.
+    messages = rows
+    act(() => {
+      attaches[0].onEvent({
+        kind: "done",
+        result: { ...settled, thread: "t-60" },
+      })
+      attaches[0].onDone?.()
+    })
+    await screen.findByText("It waits for you.")
+    await waitFor(() => expect(below()?.textContent ?? "").toBe(""))
+    const ended = screen.getByText("Approved, but it didn’t work")
+    expect(comesAfter(screen.getByText("It waits for you."), ended)).toBe(true)
   })
 
   it("shows a sub-agent's as well, whose row is in another thread", async () => {

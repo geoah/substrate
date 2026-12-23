@@ -1160,22 +1160,26 @@ opens the agent's panel as a sheet.
   in the chat, under the agent's reply, where the chat opens. While you read
   further up, the button down to the end says **Waiting for your approval**.
   An approved call keeps its card there while it runs (**Approved,
-  running**). Then the card moves to the tool row that asked and says how the
-  call ended: **Approved and done**, **Approved, but it didn't work** with
-  the error, or **Declined**. The outcome line the engine writes into the
-  thread resumes the agent. A sub-agent's call waits at the end too, though
-  its tool rows are in its own thread ([agents](agents.md#approvals)).
+  running**). Once it has ended, the card says how: **Approved and done**,
+  **Approved, but it didn't work** with the error, or **Declined**. It then
+  moves to the tool row that asked, as soon as the run that asked is over.
+  The outcome line the engine writes into the thread resumes the agent. A
+  sub-agent's call waits at the end too, though its tool rows are in its own
+  thread ([agents](agents.md#approvals)).
 - **A proposed pull request** is named on its approval's card: the title, the
-  repository and branch it goes into, the GitHub account, how many files and
-  lines change, and whether the checks passed. **Review the change** opens
-  all of it on a page over the chat, which fills a phone's screen: the
-  description, then every file, each folding to its name and opening again.
-  The decision stays at the bottom of that page. Back closes it.
+  repository and branch it goes into, the pull request it updates if one is
+  open already, the GitHub account, how many files and lines change, and
+  whether the checks passed. **Review the change** opens all of it on a page
+  over the chat, which fills a phone's screen: the description, then every
+  file, each folding to its name and opening again. The decision stays at the
+  bottom of that page. Back closes it.
 - **The plans and the sandbox** of a chat share one line above the message
-  box: the step the agent is at and how many are done. It opens to every
-  unfinished plan with its steps, the latest finished one, and the sandbox
-  with its pull request and what still runs in it, and folds again. A chat
-  starts with it folded, or, on a wide screen, as you last left it.
+  box: the step the agent is at and how many are done, and how the sandbox
+  stands. A phone leaves the last out unless something runs in the sandbox or
+  gets no answer. The line opens to every unfinished plan with its steps, the
+  latest finished one, and the sandbox with its pull request and what still
+  runs in it, and folds again. A chat starts with it folded, or, on a wide
+  screen, as you last left it.
 - **The panel** says what the agent runs on (**Runs on OpenAI, gpt-5**, the
   AI model linking to its card on [Providers](#providers)), what it can see,
   change and ask, what it is always allowed to do (each rule with

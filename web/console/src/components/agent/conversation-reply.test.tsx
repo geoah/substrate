@@ -7,6 +7,7 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { NuqsTestingAdapter } from "nuqs/adapters/testing"
 import { useState, type ReactNode } from "react"
 import { afterEach, expect, it, vi } from "vitest"
 
@@ -145,14 +146,16 @@ function serveAskedThread() {
 function Harness() {
   const [draft, setDraft] = useState("")
   return (
-    <Conversation
-      agentId="helper"
-      thread="t1"
-      title="Plan my week"
-      onThread={() => {}}
-      draft={draft}
-      onDraft={setDraft}
-    />
+    <NuqsTestingAdapter>
+      <Conversation
+        agentId="helper"
+        thread="t1"
+        title="Plan my week"
+        onThread={() => {}}
+        draft={draft}
+        onDraft={setDraft}
+      />
+    </NuqsTestingAdapter>
   )
 }
 

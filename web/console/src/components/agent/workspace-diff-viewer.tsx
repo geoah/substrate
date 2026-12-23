@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { ChevronRightIcon } from "lucide-react"
-import { parseAsString, useQueryState } from "nuqs"
 
 import { MessageText } from "@/components/agent/message-text"
 import { TokenSpan } from "@/components/code-block"
@@ -23,6 +22,7 @@ import type {
   DiffHunk,
   DiffLine,
   ParsedWorkspaceReview,
+  ProposedChange,
 } from "@/lib/workspace-diff"
 
 type DiffLayout = "unified" | "split"
@@ -457,18 +457,11 @@ function repositoryUrl(review: ParsedWorkspaceReview): string {
   return githubCloneUrl(review.repository) || review.repository
 }
 
-/** The whole change on one page: what the pull request will say, then every
- * file. Nothing in it scrolls but the page, so a thumb is never caught. */
-function ReviewPage({
-  review,
-  rawReview,
-  title,
-  body,
+/** What the pull request will say, then every file. */
+function WholeChange({
+  change: { review, rawReview, title, body },
 }: {
-  review: ParsedWorkspaceReview
-  rawReview: string
-  title?: string
-  body?: string
+  change: ProposedChange
 }) {
   const [layout, setLayout] = useState<DiffLayout>("unified")
   const [bodyView, setBodyView] = useState<BodyView>("preview")
@@ -601,54 +594,18 @@ function ReviewPage({
   )
 }
 
-/** The review page's place in the address, `?review=<id>`: Back closes it,
- * and a link opens it. */
-function useReviewPage(id: string) {
-  const [shown, setShown] = useQueryState(
-    "review",
-    parseAsString.withOptions({ history: "push" })
-  )
-  const openedHere = useRef(false)
-  return {
-    open: shown === id,
-    show: () => {
-      openedHere.current = true
-      void setShown(id)
-    },
-    close: () => {
-      // Opening it added a step to the history, and closing takes it back.
-      // A page that a link opened has no such step.
-      if (openedHere.current) window.history.back()
-      else void setShown(null, { history: "replace" })
-      openedHere.current = false
-    },
-  }
-}
-
-/** A proposed pull request: what it is called, where it goes and how big it
- * is, with the change itself on a page of its own. That page fills a phone's
- * screen and keeps the decision, while there is one to make, in view. */
-export function WorkspaceDiffViewer({
-  id,
-  review,
-  rawReview,
-  title,
-  body,
-  account,
-  decision,
+/** A proposed pull request on its card: what it is called, where it goes and
+ * how big it is. The change itself is a press away, on a page of its own. */
+export function WorkspaceChange({
+  change: { review, title, account },
+  decided,
+  onOpen,
 }: {
-  /** The approval that proposes it. */
-  id: string
-  review: ParsedWorkspaceReview
-  rawReview: string
-  title?: string
-  body?: string
-  /** The GitHub account that opens the pull request. */
-  account?: string
-  /** What decides, given how to close the page. */
-  decision?: (close: () => void) => ReactNode
+  change: ProposedChange
+  /** Nothing is left to decide. */
+  decided: boolean
+  onOpen: () => void
 }) {
-  const { open, show, close } = useReviewPage(id)
   return (
     <div className="flex min-w-0 flex-col items-start gap-1.5">
       {title && (
@@ -662,6 +619,12 @@ export function WorkspaceDiffViewer({
         </span>{" "}
         into <span className="font-mono text-foreground">{review.base}</span>
       </p>
+      {review.baseUpdate && (
+        <p className="text-xs [overflow-wrap:anywhere] text-foreground">
+          Updates PR #{review.baseUpdate.number} and merges the newer{" "}
+          <span className="font-mono">{review.base}</span> into it
+        </p>
+      )}
       {account && (
         <p className="text-xs [overflow-wrap:anywhere] text-muted-foreground">
           GitHub account{" "}
@@ -671,36 +634,50 @@ export function WorkspaceDiffViewer({
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
         <ReviewCounts review={review} />
       </div>
-      <Button size="sm" variant="outline" className="mt-1" onClick={show}>
-        {decision ? "Review the change" : "See the change"}
+      <Button size="sm" variant="outline" className="mt-1" onClick={onOpen}>
+        {decided ? "See the change" : "Review the change"}
       </Button>
-      <Dialog
-        open={open}
-        onOpenChange={(next) => {
-          if (!next) close()
-        }}
-      >
-        <DialogContent className="flex h-[88dvh] flex-col gap-0 overflow-hidden p-0 max-sm:inset-0 max-sm:h-dvh max-sm:max-h-none max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none sm:max-w-[min(92vw,72rem)]">
-          <DialogHeader className="shrink-0 border-b border-border py-3.5 pr-12 pl-4">
-            <DialogTitle>
-              {decision ? "Review the change" : "The change"}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
-            <ReviewPage
-              review={review}
-              rawReview={rawReview}
-              title={title}
-              body={body}
-            />
-          </div>
-          {decision && (
-            <div className="flex shrink-0 flex-col gap-2 border-t border-border px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-              {decision(close)}
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
     </div>
+  )
+}
+
+/** The whole change on a page over the chat, which fills a phone's screen.
+ * Nothing in it scrolls but the page, so a thumb is never caught, and what
+ * decides on it stays in view under it. */
+export function WorkspaceChangePage({
+  change,
+  open,
+  onClose,
+  children,
+}: {
+  change: ProposedChange
+  open: boolean
+  onClose: () => void
+  /** What decides on the change, while there is something to decide. */
+  children?: ReactNode
+}) {
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose()
+      }}
+    >
+      <DialogContent className="flex h-[88dvh] flex-col gap-0 overflow-hidden p-0 max-sm:inset-0 max-sm:h-dvh max-sm:max-h-none max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none sm:max-w-[min(92vw,72rem)]">
+        <DialogHeader className="shrink-0 border-b border-border py-3.5 pr-12 pl-4">
+          <DialogTitle>
+            {children ? "Review the change" : "The change"}
+          </DialogTitle>
+        </DialogHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
+          <WholeChange change={change} />
+        </div>
+        {children && (
+          <div className="flex shrink-0 flex-col gap-2 border-t border-border px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            {children}
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
   )
 }

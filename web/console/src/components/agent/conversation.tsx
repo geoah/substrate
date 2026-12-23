@@ -69,7 +69,11 @@ import {
 import { AgentMark } from "@/components/agent/agent-mark"
 import { reviewOption } from "@/components/agent/review-options"
 import { OpenApprovals } from "@/components/agent/approval-card"
-import { ApprovalsBelowContext } from "@/components/agent/approvals-below"
+import { ApprovalReview } from "@/components/agent/approval-review"
+import {
+  ApprovalsBelowContext,
+  useApprovalsBelow,
+} from "@/components/agent/approvals-below"
 import { ChatWork } from "@/components/agent/chat-work"
 import { HandoffDialog } from "@/components/agent/handoff-dialog"
 import { AddKeyButton } from "@/components/agent/model-key-link"
@@ -156,7 +160,7 @@ import {
   type ChatRequest,
   voiceCapabilitiesQueryOptions,
 } from "@/lib/api/agents"
-import { openApprovalsQueryOptions } from "@/lib/api/approvals"
+import { APPROVAL_NAME, openApprovalsQueryOptions } from "@/lib/api/approvals"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
 import { CORE_AUTHORITY, LLM_PACKAGE, LLM_PACKAGE_NAME } from "@/lib/api/http"
 import { recordsQueryOptions } from "@/lib/api/records"
@@ -1155,6 +1159,7 @@ export function Conversation({
     if (!current) return []
     return [
       ["records", [APPROVAL_KIND]],
+      ["record", CORE_AUTHORITY, LLM_PACKAGE_NAME, APPROVAL_NAME],
       ["records", [TASK_KIND]],
       ...(watchesEnabled ? [["records", [WATCH_KIND]]] : []),
       [...THREAD_LISTS_KEY],
@@ -1303,17 +1308,15 @@ export function Conversation({
     voiceSnap
   )
   const turns = voiceMerged.turns
-  // Every approval that can be open: the ones read as open, whose rows may
-  // not be loaded or belong to a sub-agent, and the ones the turns name,
-  // which that read may not hold yet. Each card knows whether it is.
-  const approvalsBelow = new Set([
-    ...openApprovals.map((r) => r.id),
-    ...turns.flatMap((t) => t.tools.flatMap((c) => approvalIdOf(c) ?? [])),
-  ])
   // A run that has settled but whose rows have not arrived is still busy: a
   // send in that window would push onto an overlay the refetch is about to
   // duplicate.
   const busy = streaming || (settledAt > 0 && !handedOver && !reloadFailed)
+  const approvalCards = useApprovalsBelow({
+    open: openApprovals.map((r) => r.id),
+    named: turns.flatMap((t) => t.tools.flatMap((c) => approvalIdOf(c) ?? [])),
+    busy,
+  })
   // Why a turn cannot be started now: a send that opens one, a continue, a
   // message sent again.
   const turnBlocked = resending
@@ -2762,7 +2765,7 @@ export function Conversation({
                     </Button>
                   </div>
                 )}
-                <ApprovalsBelowContext.Provider value={approvalsBelow}>
+                <ApprovalsBelowContext.Provider value={approvalCards.below}>
                   <Transcript
                     turns={turns}
                     liveKey={liveKey}
@@ -2780,7 +2783,10 @@ export function Conversation({
                       : `${name} reads your ${waitingCount} messages at its next step. If you stop it first, they stay here and are read when you continue.`}
                   </p>
                 )}
-                <OpenApprovals ids={approvalsBelow} />
+                <OpenApprovals
+                  ids={approvalCards.below}
+                  kept={approvalCards.kept}
+                />
                 {background && (
                   <p role="status" className="text-sm text-muted-foreground">
                     {name} is working on this chat in the background. Its answer
@@ -2928,6 +2934,7 @@ export function Conversation({
           onConfirm={(target) => onHandoffToAgent(target, current)}
         />
       )}
+      <ApprovalReview />
     </QuestionReplyContext.Provider>
   )
 }

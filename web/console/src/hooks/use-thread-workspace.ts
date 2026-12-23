@@ -10,7 +10,13 @@ import {
   threadWatchesQueryOptions,
 } from "@/lib/api/agents"
 import { readReference, type SubstrateRecord } from "@/lib/api/types"
-import { liveWorkspace, taskStatus, type WatchStatusTone } from "@/lib/sandbox"
+import {
+  liveWorkspace,
+  sandboxStanding,
+  taskStatus,
+  type SandboxStanding,
+  type WatchStatusTone,
+} from "@/lib/sandbox"
 import { githubCloneUrl } from "@/lib/sandbox-catalog"
 import { refId } from "@/lib/tools"
 import { safeHttpsUrl } from "@/lib/workspace-diff"
@@ -29,6 +35,8 @@ export interface ThreadWorkspace {
   name?: string
   phase?: [string, WatchStatusTone]
   checking: boolean
+  /** All of it in a word or two, for one line. */
+  standing?: SandboxStanding
   revision?: number
   pullRequest?: { number: number; url: string }
   draft?: SubstrateRecord
@@ -94,6 +102,7 @@ export function useThreadWorkspace({
     name: latest && (refId(latest.properties.workspace) ?? latest.id),
     phase: latest && taskStatus(latest.properties.phase),
     checking: latest?.properties.phase === "checking",
+    standing: sandboxStanding(latest?.properties.phase, watches, now),
     revision: typeof revision === "number" ? revision : undefined,
     pullRequest: watchRecords.map(pullRequestOf).find(Boolean),
     draft: manageWorkspace

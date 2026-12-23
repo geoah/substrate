@@ -149,6 +149,7 @@ async function open({
   })
   const app = createRouter({
     routeTree: router.routeTree,
+    InnerWrap: router.options.InnerWrap,
     history: createMemoryHistory({ initialEntries: [path] }),
   })
   render(

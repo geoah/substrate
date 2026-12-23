@@ -1,26 +1,21 @@
 // @vitest-environment jsdom
 /** A proposed pull request: the card names the change, and a page of its own
- * holds all of it. That page has a place in the address, folds its files and
- * opens them again, and keeps the decision with it while there is one. */
+ * holds all of it. That page folds its files and opens them again, and keeps
+ * what decides on the change with it while there is something to decide. */
 
 import {
   cleanup,
   fireEvent,
   render,
   screen,
-  waitFor,
   within,
 } from "@testing-library/react"
-import { NuqsTestingAdapter, type UrlUpdateEvent } from "nuqs/adapters/testing"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { WorkspaceDiffViewer } from "./workspace-diff-viewer"
-import { parseWorkspaceReview } from "@/lib/workspace-diff"
+import { WorkspaceChange, WorkspaceChangePage } from "./workspace-diff-viewer"
+import { parseWorkspaceReview, proposedChange } from "@/lib/workspace-diff"
 
-afterEach(() => {
-  cleanup()
-  vi.restoreAllMocks()
-})
+afterEach(cleanup)
 
 const SAMPLE = [
   "Repository acme/widgets",
@@ -42,36 +37,21 @@ const SAMPLE = [
   '+ "another line"',
 ].join("\n")
 
-function show(
-  raw = SAMPLE,
-  props: Partial<Parameters<typeof WorkspaceDiffViewer>[0]> = {},
-  searchParams = "?thread=t1"
+const change = (review = SAMPLE, more: Record<string, unknown> = {}) =>
+  proposedChange({ review, ...more })!
+
+function openPage(
+  shown = change(),
+  props: Partial<Parameters<typeof WorkspaceChangePage>[0]> = {}
 ) {
-  const updates: UrlUpdateEvent[] = []
   render(
-    <NuqsTestingAdapter
-      hasMemory
-      searchParams={searchParams}
-      onUrlUpdate={(event) => updates.push(event)}
-    >
-      <WorkspaceDiffViewer
-        id="a1"
-        review={parseWorkspaceReview(raw)!}
-        rawReview={raw}
-        {...props}
-      />
-    </NuqsTestingAdapter>
+    <WorkspaceChangePage change={shown} open onClose={() => {}} {...props} />
   )
-  return updates
+  return within(screen.getByRole("dialog"))
 }
 
-async function openPage() {
-  fireEvent.click(screen.getByRole("button", { name: /the change$/ }))
-  return within(await screen.findByRole("dialog"))
-}
-
-describe("WorkspaceDiffViewer", () => {
-  it("shows the existing PR, head and both bases for a reviewed merge", async () => {
+describe("a proposed change", () => {
+  it("says on the card which open PR it updates, and on the page its head and both bases", () => {
     const base = "1234567890abcdef1234567890abcdef12345678"
     const update = `Update PR #23 at ${"c".repeat(40)}, merging base ${base} (previous base ${"d".repeat(40)})`
     const raw = SAMPLE.replace("\n\nFile", `\n${update}\n\nFile`)
@@ -82,31 +62,57 @@ describe("WorkspaceDiffViewer", () => {
         raw.replace(`merging base ${base}`, `merging base ${"e".repeat(40)}`)
       )
     ).toBeNull()
-    show(raw)
-    const page = await openPage()
-    expect(page.getByText(/Update PR #23/).textContent).toContain(
+    const { container, unmount } = render(
+      <WorkspaceChange change={change(raw)} decided={false} onOpen={() => {}} />
+    )
+    expect(container.textContent).toContain(
+      "Updates PR #23 and merges the newer main into it"
+    )
+    unmount()
+    expect(
+      openPage(change(raw)).getByText(/Update PR #23/).textContent
+    ).toContain(
       "Update PR #23 at ccccccccc by merging main from ddddddddd to 123456789"
     )
   })
 
-  it("names the change, and shows all of it on a page of its own as plain text", async () => {
-    show(SAMPLE, {
+  it("names the change on the card, and leaves its files to the page", () => {
+    const onOpen = vi.fn()
+    const shown = change(SAMPLE, {
       title: "Fix widget greeting",
-      body: "**Bold summary**\n\n- item one",
-      account: "ada-github",
+      githubAccount: `ada-github (${"a1".repeat(32)})`,
     })
-    expect(screen.getByText("Fix widget greeting")).toBeTruthy()
-    expect(screen.getByText("https://github.com/acme/widgets.git")).toBeTruthy()
-    expect(screen.getByText("ada-github")).toBeTruthy()
-    expect(screen.getByText("2 files")).toBeTruthy()
-    expect(screen.getByText("+2")).toBeTruthy()
-    expect(screen.getByText("-1")).toBeTruthy()
-    expect(screen.getByText("Checks verified")).toBeTruthy()
-    // The files wait on the page: in the card they would push what decides
-    // off the screen.
+    const { rerender } = render(
+      <WorkspaceChange change={shown} decided={false} onOpen={onOpen} />
+    )
+    for (const words of [
+      "Fix widget greeting",
+      "https://github.com/acme/widgets.git",
+      "ada-github",
+      "2 files",
+      "+2",
+      "-1",
+      "Checks verified",
+    ])
+      expect(screen.getByText(words)).toBeTruthy()
+    expect(screen.queryByText(/Updates PR/)).toBeNull()
+    // In the card they would push what decides off the screen.
     expect(screen.queryByText("src/hello.txt")).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Review the change" }))
+    expect(onOpen).toHaveBeenCalledTimes(1)
 
-    const page = await openPage()
+    rerender(<WorkspaceChange change={shown} decided onOpen={onOpen} />)
+    expect(screen.getByRole("button", { name: "See the change" })).toBeTruthy()
+  })
+
+  it("shows all of it on the page as plain text", () => {
+    const page = openPage(
+      change(SAMPLE, {
+        title: "Fix widget greeting",
+        body: "**Bold summary**\n\n- item one",
+      })
+    )
+    expect(page.getByText("Fix widget greeting")).toBeTruthy()
     expect(page.getByText("https://github.com/acme/widgets.git")).toBeTruthy()
     expect(page.getByText("Revision 2")).toBeTruthy()
     expect(page.getByText("100644 → 100755")).toBeTruthy()
@@ -124,9 +130,8 @@ describe("WorkspaceDiffViewer", () => {
     expect(page.getByText("old line")).toBeTruthy()
   })
 
-  it("keeps a folded file in the list, and opens it again", async () => {
-    show()
-    const page = await openPage()
+  it("keeps a folded file in the list, and opens it again", () => {
+    const page = openPage()
     const file = page.getByRole("button", { name: "src/hello.txt" })
     expect(file.getAttribute("aria-expanded")).toBe("true")
     fireEvent.click(file)
@@ -149,77 +154,67 @@ describe("WorkspaceDiffViewer", () => {
     expect(page.getByText("old line")).toBeTruthy()
   })
 
-  it("opens a long change with its files folded", async () => {
+  it("opens a long change with its files folded", () => {
     const added = Array.from({ length: 1501 }, (_, i) => `+ "line ${i}"`)
-    show(
-      SAMPLE.replace(
-        '@@ -1,1 +1,2 @@\n  "kept"\n+ "another line"',
-        ["@@ -1,1 +1,1502 @@", '  "kept"', ...added].join("\n")
+    const page = openPage(
+      change(
+        SAMPLE.replace(
+          '@@ -1,1 +1,2 @@\n  "kept"\n+ "another line"',
+          ["@@ -1,1 +1,1502 @@", '  "kept"', ...added].join("\n")
+        )
       )
     )
-    const page = await openPage()
     expect(page.queryByText("old line")).toBeNull()
     fireEvent.click(page.getByRole("button", { name: "src/hello.txt" }))
     expect(page.getByText("old line")).toBeTruthy()
   })
 
-  it("opens as a step in the address that closing takes back", async () => {
-    const back = vi.spyOn(window.history, "back").mockImplementation(() => {})
-    const updates = show()
-    const page = await openPage()
-    await waitFor(() => expect(updates).toHaveLength(1))
-    expect(updates[0].searchParams.toString()).toBe("thread=t1&review=a1")
-    expect(updates[0].options.history).toBe("push")
-    fireEvent.click(page.getByRole("button", { name: "Close" }))
-    expect(back).toHaveBeenCalledTimes(1)
-    expect(updates).toHaveLength(1)
-  })
-
-  it("opens from a link, and then closing leaves no step to go back to", async () => {
-    const back = vi.spyOn(window.history, "back").mockImplementation(() => {})
-    const updates = show(SAMPLE, {}, "?thread=t1&review=a1")
-    const page = within(await screen.findByRole("dialog"))
-    fireEvent.click(page.getByRole("button", { name: "Close" }))
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
-    expect(updates[0].searchParams.toString()).toBe("thread=t1")
-    expect(updates[0].options.history).toBe("replace")
-    expect(back).not.toHaveBeenCalled()
-
-    cleanup()
-    show(SAMPLE, {}, "?thread=t1&review=another")
-    expect(screen.queryByRole("dialog")).toBeNull()
-  })
-
-  it("keeps the decision on the page while there is one", async () => {
-    const back = vi.spyOn(window.history, "back").mockImplementation(() => {})
-    const decided = vi.fn()
-    show(SAMPLE, {
-      decision: (close) => (
-        <button
-          type="button"
-          onClick={() => {
-            decided()
-            close()
-          }}
-        >
-          Approve
-        </button>
-      ),
+  it("keeps what decides on the page while there is something to decide", () => {
+    const onClose = vi.fn()
+    const page = openPage(change(), {
+      onClose,
+      children: <button type="button">Approve</button>,
     })
-    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
-    fireEvent.click(screen.getByRole("button", { name: "Review the change" }))
-    const page = within(
-      await screen.findByRole("dialog", { name: "Review the change" })
-    )
-    fireEvent.click(page.getByRole("button", { name: "Approve" }))
-    expect(decided).toHaveBeenCalledTimes(1)
-    expect(back).toHaveBeenCalledTimes(1)
+    expect(page.getByText("Review the change")).toBeTruthy()
+    // Beside the part that scrolls, never in it.
+    const approve = page.getByRole("button", { name: "Approve" })
+    expect(approve.closest(".overflow-y-auto")).toBeNull()
+    fireEvent.click(page.getByRole("button", { name: "Close" }))
+    expect(onClose).toHaveBeenCalledTimes(1)
 
     cleanup()
-    show()
-    fireEvent.click(screen.getByRole("button", { name: "See the change" }))
     expect(
-      await screen.findByRole("dialog", { name: "The change" })
+      openPage(change(), { children: false }).getByText("The change")
     ).toBeTruthy()
+  })
+})
+
+describe("proposedChange", () => {
+  it("leaves out empty words, and the digest that pins the account", () => {
+    const digest = "0f".repeat(32)
+    expect(
+      change(SAMPLE, {
+        title: "",
+        body: 3,
+        githubAccount: `ada-github (${digest})`,
+      })
+    ).toMatchObject({
+      rawReview: SAMPLE,
+      title: undefined,
+      body: undefined,
+      account: "ada-github",
+    })
+    expect(change(SAMPLE, { githubAccount: "ada-github" }).account).toBe(
+      "ada-github"
+    )
+    expect(change().account).toBeUndefined()
+  })
+
+  it.each([
+    ["no review", {}],
+    ["a review of another shape", { review: "Base main at 123" }],
+    ["a review that is no text", { review: { files: [] } }],
+  ])("is nothing for %s", (_, args) => {
+    expect(proposedChange(args)).toBeNull()
   })
 })
