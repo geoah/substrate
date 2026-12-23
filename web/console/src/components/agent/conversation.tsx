@@ -1081,6 +1081,7 @@ export function Conversation({
     INITIAL_VOICE_SNAPSHOT
   )
   const voiceActive = voiceSnap.phase !== "idle" && voiceSnap.phase !== "error"
+  const inVoice = voiceActive || (voiceChosen && voiceAvailable)
   const voiceClientRef = useRef<VoiceClient | null>(null)
   const voiceThreadRef = useRef("")
   const onThreadRef = useRef(onThread)
@@ -1404,13 +1405,17 @@ export function Conversation({
     setVoiceSnap(INITIAL_VOICE_SNAPSHOT)
   }
 
-  async function startVoice() {
+  // `opening` is a message that starts the call: the microphone stays off,
+  // and the text stays in the box until the call can take it.
+  async function startVoice(opening?: string) {
     if (!agentId || !voiceChoice || voiceActive) return
     const session = sessionRequest()
     await voiceClientRef.current?.stop()
     if (!session.active()) return
     voiceThreadRef.current = current
+    let unsaid = opening
     const vc = new VoiceClient({
+      muted: Boolean(opening),
       client: new SubstrateClient(
         window.location.origin,
         session.token ?? undefined
@@ -1442,6 +1447,13 @@ export function Conversation({
             onThreadRef.current(next.threadId)
           }
           void client.invalidateQueries({ queryKey: THREAD_LISTS_KEY })
+        }
+        if (unsaid && next.sessionId) {
+          const message = unsaid
+          // Sending changes the state again.
+          unsaid = undefined
+          if (vc.sendText(message) && draftRef.current.trim() === message)
+            onDraft("")
         }
       },
     })
@@ -1876,6 +1888,14 @@ export function Conversation({
         onSpoke?.()
         if (text === draft) onDraft("")
       }
+      return
+    }
+    // The live model needs no key of the chat's model. A turn that runs is
+    // still joined where it is, as a typed one.
+    if (inVoice && !again && !canQueue) {
+      if (turnBlocked || !voiceChoice) return
+      onSpoke?.()
+      void startVoice(message)
       return
     }
     if (!to || effectiveKeylessProvider) return
@@ -2513,7 +2533,6 @@ export function Conversation({
       ? [{ label: "Accounts it may use", value: String(pinnedAccounts) }]
       : []),
   ]
-  const inVoice = voiceActive || (voiceChosen && voiceAvailable)
   const composerNode = (
     <Composer
       variant={isLanding ? "landing" : "docked"}

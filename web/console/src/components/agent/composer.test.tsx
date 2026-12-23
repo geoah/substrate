@@ -197,7 +197,7 @@ it.each([
   ).toBe("true")
 })
 
-it("offers voice settings and Start without starting or sending the draft", () => {
+it("offers voice settings, the microphone and Send without starting by itself", () => {
   const onSend = vi.fn()
   const onChange = vi.fn()
   const props = {
@@ -235,17 +235,44 @@ it("offers voice settings and Start without starting or sending the draft", () =
       .hasAttribute("disabled")
   ).toBe(true)
   screen.getByText(/These apply to typed chat/)
-  expect(screen.queryByRole("button", { name: "Send" })).toBeNull()
-  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
   expect(chosen.onStart).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole("button", { name: "Start" }))
   expect(chosen.onStart).toHaveBeenCalledOnce()
+  expect(onSend).not.toHaveBeenCalled()
 
   fireEvent.click(screen.getByRole("button", { name: "Chat" }))
   expect(chosen.onSelect).toHaveBeenLastCalledWith(false)
   expect(onSend).not.toHaveBeenCalled()
   expect(onChange).not.toHaveBeenCalled()
   expect(document.activeElement).toBe(screen.getByRole("textbox"))
+})
+
+it("sends what is typed in Voice before a call, once a voice model can take it", () => {
+  const onSend = vi.fn()
+  const chosen = voice()
+  const composer = (value: string, model?: typeof LIVE_MODEL) => (
+    <Composer
+      value={value}
+      onChange={vi.fn()}
+      onSend={onSend}
+      busy={false}
+      agentId="moss"
+      voice={{ ...chosen, model }}
+    />
+  )
+  const { rerender } = render(composer("Find it"))
+  const enter = () =>
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+  enter()
+  expect(onSend).not.toHaveBeenCalled()
+  rerender(composer("", LIVE_MODEL))
+  enter()
+  expect(onSend).not.toHaveBeenCalled()
+  rerender(composer("Find it", LIVE_MODEL))
+  enter()
+  fireEvent.click(screen.getByRole("button", { name: "Send" }))
+  expect(onSend).toHaveBeenCalledTimes(2)
+  expect(chosen.onStart).not.toHaveBeenCalled()
 })
 
 it("shows a call's work where Interrupt stands, and never a second Stop", () => {

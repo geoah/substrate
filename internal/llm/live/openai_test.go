@@ -15,8 +15,8 @@ import (
 )
 
 // fakeOpenAILive is a Live sessions endpoint: it answers session.start with
-// session.started, records every client message, and lets the test push
-// server events.
+// session.started, records every client message but silent audio, which it
+// reports apart, and lets the test push server events.
 type fakeOpenAILive struct {
 	t       *testing.T
 	srv     *httptest.Server
@@ -25,6 +25,7 @@ type fakeOpenAILive struct {
 	start   map[string]any
 	got     []map[string]any
 	gotCh   chan map[string]any
+	silence chan int
 	conn    *websocket.Conn
 	ready   chan struct{}
 	refuse  bool
@@ -32,7 +33,7 @@ type fakeOpenAILive struct {
 }
 
 func newFakeOpenAILive(t *testing.T) *fakeOpenAILive {
-	f := &fakeOpenAILive{t: t, gotCh: make(chan map[string]any, 64), ready: make(chan struct{})}
+	f := &fakeOpenAILive{t: t, gotCh: make(chan map[string]any, 64), silence: make(chan int, 1), ready: make(chan struct{})}
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := upgrader.Upgrade(w, r, nil)
@@ -62,6 +63,16 @@ func newFakeOpenAILive(t *testing.T) *fakeOpenAILive {
 			var msg map[string]any
 			if err := c.ReadJSON(&msg); err != nil {
 				return
+			}
+			// The silence that keeps the clock running is no message of a test's.
+			if audio, ok := msg["audio"].(string); ok {
+				if pcm, _ := base64.StdEncoding.DecodeString(audio); pcmPeak(pcm) == 0 {
+					select {
+					case f.silence <- len(pcm):
+					default:
+					}
+					continue
+				}
 			}
 			f.mu.Lock()
 			f.got = append(f.got, msg)
@@ -300,6 +311,28 @@ func TestOpenAILiveSendsTypedTurnsAndUpdatesAsContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.next(t, "session.close")
+}
+
+// The service answers nothing while no audio arrives, so a caller who is muted
+// and types is heard only over silence.
+func TestOpenAILiveSendsSilenceWhileTheCallerSendsNoAudio(t *testing.T) {
+	f := newFakeOpenAILive(t)
+	s, err := Dial(context.Background(), Config{Wire: WireOpenAILive, BaseURL: f.url(), Dialer: websocket.DefaultDialer})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	for range 2 {
+		select {
+		case n := <-f.silence:
+			// 100 ms of 16-bit audio at 24 kHz.
+			if n != 4800 {
+				t.Fatalf("silence of %d bytes, want 4800", n)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("no silence was sent to a session without audio")
+		}
+	}
 }
 
 func TestOpenAILiveWithoutTheDelegateToolAnswersADelegationInPlace(t *testing.T) {

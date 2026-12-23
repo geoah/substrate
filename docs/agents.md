@@ -2950,11 +2950,14 @@ asks for no review even under **Ask every time**. Each call in the sandbox
 keeps the review it has.
 The console offers these choices in **Advanced → Environment**. The same
 selection applies when starting in Voice. Choosing **Voice** in the composer
-offers the live voice models and a **Start** button, and nothing listens until
-it is pressed: the microphone, where **Send** was. Started in a new chat, a call
-opens a new thread. Started in an open chat, it goes on there. During the call
-**Mute** and what the call is doing stand where the Chat and Voice switch was,
-**Stop** ends the call, and a typed message is sent into it. Whether the agent
+offers the live voice models and a **Start** button, the microphone beside
+**Send**, and nothing listens until it is pressed. A message sent first starts
+the call with the microphone off, and the live model answers it aloud. The
+browser asks for the microphone at the first **Unmute**. Started in a new chat,
+a call opens a new thread. Started in an open chat, it goes on there. During the
+call **Mute** and what the call is doing stand where the Chat and Voice switch
+was, **Stop** ends the call, and a typed message is sent into it and answered
+aloud, muted or not. Whether the agent
 speaks background updates is under **Advanced**. Returning to Chat keeps the
 thread.
 The account allowlist remains available through the API. It limits the

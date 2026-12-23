@@ -8,10 +8,11 @@
  * the agent at its next step. On an older server Stop takes Send's place.
  *
  * An agent with live voice adds a Chat and Voice switch. Voice changes only
- * what the box offers: the voice models, and a microphone where Send was.
- * Nothing listens until it is pressed. During the call the switch's place
- * says how the call goes and mutes it, Stop ends it, and what is typed is
- * sent into it.
+ * what the box offers: the voice models, and a microphone beside Send.
+ * Nothing listens until it is pressed. A message sent first starts the call
+ * with the microphone off, and the live model answers it aloud. During the
+ * call the switch's place says how the call goes and mutes it, Stop ends it,
+ * and what is typed is sent into it.
  *
  * Typing, a running turn, Voice and a call share one layout: agent, model
  * and Advanced on the left; the switch, Stop and one main button on the
@@ -523,7 +524,7 @@ function ChatMode({
               {mode ? "Voice" : "Chat"}
             </TooltipTrigger>
             <TooltipContent>
-              {mode ? "Talk, and type while you talk" : "Type messages"}
+              {mode ? "Talk or type, and hear the answer" : "Type messages"}
             </TooltipContent>
           </Tooltip>
         )
@@ -715,10 +716,11 @@ export function Composer({
 
   const name = agentId ? agentName(agentId) : "an agent"
   const call = voice?.call
-  // Voice is chosen and no call runs: Start takes Send's place.
+  // Voice is chosen and no call runs: the microphone or a message starts one.
   const voiceReady = Boolean(voice?.selected) && !call
   const canSend =
-    !voiceReady &&
+    // A message into a running turn needs no call.
+    (!voiceReady || queues || Boolean(voice?.model)) &&
     (call ? call.phase !== "connecting" : !busy && !blockedReason) &&
     !disabled &&
     value.trim().length > 0
@@ -782,13 +784,11 @@ export function Composer({
             if (canSend) onSend()
           }}
           placeholder={
-            call
-              ? `Talk to ${name}, or type a message…`
-              : voiceReady
-                ? `Press the microphone to talk to ${name}…`
-                : queues
-                  ? `Add to what ${name} is working on…`
-                  : `Ask ${name} anything about your data…`
+            !call && queues
+              ? `Add to what ${name} is working on…`
+              : voice?.selected
+                ? `Talk to ${name}, or type a message…`
+                : `Ask ${name} anything about your data…`
           }
           aria-label={`Message ${name}`}
           disabled={disabled}
@@ -1080,9 +1080,10 @@ export function Composer({
                   </Button>
                 )
               )}
-              {voiceReady && voice ? (
+              {voiceReady && voice && (
                 <Button
                   size="icon-sm"
+                  variant={value.trim() ? "outline" : "default"}
                   aria-label="Start"
                   title="Start talking"
                   disabled={
@@ -1096,22 +1097,21 @@ export function Composer({
                 >
                   <MicIcon />
                 </Button>
-              ) : (
-                (!onStop || !busy || call) && (
-                  <Button
-                    size="icon-sm"
-                    aria-label="Send"
-                    disabled={!canSend}
-                    onClick={onSend}
-                    className="rounded-xl"
-                  >
-                    {!call && (busy || blockedReason) ? (
-                      <Spinner className="size-3.5" />
-                    ) : (
-                      <ArrowUpIcon />
-                    )}
-                  </Button>
-                )
+              )}
+              {(!onStop || !busy || call) && (
+                <Button
+                  size="icon-sm"
+                  aria-label="Send"
+                  disabled={!canSend}
+                  onClick={onSend}
+                  className="rounded-xl"
+                >
+                  {!call && (busy || blockedReason) ? (
+                    <Spinner className="size-3.5" />
+                  ) : (
+                    <ArrowUpIcon />
+                  )}
+                </Button>
               )}
             </div>
           </div>

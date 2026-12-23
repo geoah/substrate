@@ -76,6 +76,56 @@ describe("VoiceClient", () => {
     await client.stop()
   })
 
+  it("starts muted for a typed session and asks for the microphone at the first unmute", async () => {
+    const api = new SubstrateClient("https://sub.example.com", "fixture")
+    vi.spyOn(api, "json").mockResolvedValue({ ticket: "ticket" })
+    const socket = new FakeWebSocket()
+    let answer: (allowed: boolean) => void = () => {}
+    const setMuted = vi.fn((muted: boolean) =>
+      muted
+        ? undefined
+        : new Promise<void>((resolve, reject) => {
+            answer = (allowed) =>
+              allowed ? resolve() : reject(new Error("NotAllowedError"))
+          })
+    )
+    const audioFactory = vi.fn(async () => ({
+      enqueuePCM16: vi.fn(),
+      flushPlayback: vi.fn(),
+      setMuted,
+      stop: vi.fn().mockResolvedValue(undefined),
+    }))
+    const client = new VoiceClient({
+      client: api,
+      agent: "substrate.reamde.dev/assistant/moss",
+      muted: true,
+      webSocketFactory: () => {
+        queueMicrotask(() => socket.triggerOpen())
+        return socket as unknown as WebSocket
+      },
+      audioFactory,
+      onStateChange: vi.fn(),
+    })
+    await client.start()
+    expect(audioFactory).toHaveBeenCalledWith(
+      expect.objectContaining({ muted: true })
+    )
+    expect(client.getSnapshot().muted).toBe(true)
+
+    client.setMuted(false)
+    expect(client.getSnapshot().muted).toBe(true)
+    answer(false)
+    await vi.waitFor(() =>
+      expect(client.getSnapshot().notice).toMatch(/microphone could not/)
+    )
+    expect(client.getSnapshot().muted).toBe(true)
+
+    client.setMuted(false)
+    answer(true)
+    await vi.waitFor(() => expect(client.getSnapshot().muted).toBe(false))
+    await client.stop()
+  })
+
   it("mints a ticket, sends session.start, enforces epoch fence, and handles approvals", async () => {
     const fakeWS = new FakeWebSocket()
     const enqueued: number[] = []

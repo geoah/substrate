@@ -1,11 +1,25 @@
 export interface AudioHandle {
   enqueuePCM16: (pcm: Uint8Array, epoch: number) => void
   flushPlayback: (nextEpoch: number) => void
-  setMuted: (muted: boolean) => void
+  /** Opens the microphone the first time it is unmuted: a promise while it
+   * does, which rejects where the browser refuses it. */
+  setMuted: (muted: boolean) => void | Promise<void>
   stop: () => Promise<void>
 }
 
+const openMicrophone = () =>
+  navigator.mediaDevices.getUserMedia({
+    audio: {
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    },
+  })
+
 export async function openVoiceAudio(callbacks: {
+  /** Plays without opening the microphone, until it is unmuted. */
+  muted?: boolean
   onCapturePCM: (pcm: Uint8Array) => void
   onLevels: (l: {
     epoch: number
@@ -15,14 +29,7 @@ export async function openVoiceAudio(callbacks: {
     playing: boolean
   }) => void
 }): Promise<AudioHandle> {
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      channelCount: 1,
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-    },
-  })
+  let stream = callbacks.muted ? undefined : await openMicrophone()
   let context: AudioContext | undefined
   try {
     const ctx = new window.AudioContext()
@@ -34,7 +41,6 @@ export async function openVoiceAudio(callbacks: {
     // processor out of blob: and data: URLs even in a production build.
     const moduleURL = new URL("./voice-processor.js?no-inline", import.meta.url)
     await ctx.audioWorklet.addModule(moduleURL.href)
-    const source = ctx.createMediaStreamSource(stream)
     const node = new AudioWorkletNode(ctx, "substrate-voice", {
       numberOfInputs: 1,
       numberOfOutputs: 1,
@@ -59,8 +65,24 @@ export async function openVoiceAudio(callbacks: {
         callbacks.onLevels(m)
       }
     }
-    source.connect(node)
+    let source = stream && ctx.createMediaStreamSource(stream)
+    source?.connect(node)
     node.connect(ctx.destination)
+    let opening: Promise<void> | undefined
+    let stopped = false
+    const mute = (muted: boolean) =>
+      node.port.postMessage({ type: "mute", muted })
+    const unmuteFirst = async () => {
+      const opened = await openMicrophone()
+      if (stopped) {
+        for (const t of opened.getTracks()) t.stop()
+        return
+      }
+      stream = opened
+      source = ctx.createMediaStreamSource(opened)
+      source.connect(node)
+      mute(false)
+    }
     return {
       enqueuePCM16(pcm, epoch) {
         const copy = new Uint8Array(pcm)
@@ -77,18 +99,23 @@ export async function openVoiceAudio(callbacks: {
         node.port.postMessage({ type: "flush", epoch: nextEpoch })
       },
       setMuted(muted) {
-        node.port.postMessage({ type: "mute", muted })
+        if (muted || stream) return mute(muted)
+        opening ??= unmuteFirst().finally(() => {
+          opening = undefined
+        })
+        return opening
       },
       async stop() {
+        stopped = true
         node.port.onmessage = null
-        for (const t of stream.getTracks()) t.stop()
+        for (const t of stream?.getTracks() ?? []) t.stop()
         node.disconnect()
-        source.disconnect()
+        source?.disconnect()
         await ctx.close()
       },
     }
   } catch (error) {
-    for (const track of stream.getTracks()) track.stop()
+    for (const track of stream?.getTracks() ?? []) track.stop()
     await context?.close().catch(() => {})
     throw error
   }

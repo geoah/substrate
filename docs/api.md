@@ -2620,7 +2620,8 @@ Open the agent's voice WebSocket using a bearer token or a single-use
 ticket from `POST /api/v1/voice/tickets`. Send a JSON `session.start`
 frame with a `threadId` to continue a chat. Wait for `session.ready` and
 use its `threadId`, `codec`, `sampleRateIn` and `sampleRateOut`. Typed
-input goes over the same connection as `{"type":"text","text":"…"}`.
+input goes over the same connection as `{"type":"text","text":"…"}`, and
+is answered aloud whether or not the client is sending audio.
 The server sends `transcript.user` and `transcript.assistant` with `text`
 and `final`. Replace partial words in place. Reconcile a final with the
 thread by its `messageId` when present. The thread keeps the history.

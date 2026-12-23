@@ -32,6 +32,9 @@ vi.mock("@tanstack/react-router", () => ({
 }))
 
 const voiceStarts: VoiceClientOptions[] = []
+const voiceTexts: string[] = []
+/** Connects the next calls instead of refusing them; each waits for it. */
+let voiceConnects: Promise<void> | undefined
 vi.mock("@substrate/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@substrate/client")>()
   return {
@@ -42,7 +45,28 @@ vi.mock("@substrate/client", async (importOriginal) => {
         this.options = options
         voiceStarts.push(options)
       }
+      sendText(text: string) {
+        voiceTexts.push(text)
+        return true
+      }
       async start() {
+        if (voiceConnects) {
+          const snapshot = {
+            ...actual.INITIAL_VOICE_SNAPSHOT,
+            muted: this.options.muted ?? false,
+          }
+          this.options.onStateChange({ ...snapshot, phase: "connecting" })
+          await voiceConnects
+          const ready = {
+            ...snapshot,
+            phase: "listening" as const,
+            sessionId: "voice-1",
+            threadId: this.options.threadId ?? "t-minted",
+          }
+          this.options.onStateChange(ready)
+          this.options.onStateChange({ ...ready, phase: "speaking" })
+          return
+        }
         this.options.onStateChange({
           ...actual.INITIAL_VOICE_SNAPSHOT,
           phase: "error",
@@ -167,6 +191,8 @@ afterEach(() => {
   agentsRevision = 5
   stops.length = 0
   voiceStarts.length = 0
+  voiceTexts.length = 0
+  voiceConnects = undefined
   stopAnswer = () => new Promise(() => {})
   vi.unstubAllGlobals()
   vi.useRealTimers()
@@ -657,6 +683,44 @@ describe("Conversation", () => {
       provider: "openai",
       model: "gpt-live-1.2",
     })
+  })
+
+  it("starts a call with a typed message, the microphone off, and sends it once", async () => {
+    let connect = () => {}
+    voiceConnects = new Promise((resolve) => (connect = resolve))
+    mount("", {
+      agent: stubVoice(),
+      initialDraft: "What is due today?",
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }))
+    await voiceStart()
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
+    await waitFor(() => expect(voiceStarts).toHaveLength(1))
+    expect(voiceStarts[0]).toMatchObject({ muted: true, newThread: true })
+    // Until the call can take it the message stays where it was typed.
+    await screen.findByText("Connecting…")
+    expect(voiceTexts).toEqual([])
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe(
+      "What is due today?"
+    )
+    await act(async () => connect())
+    expect(voiceTexts).toEqual(["What is due today?"])
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("")
+    screen.getByRole("button", { name: "Unmute" })
+    // Nothing went to the typed chat.
+    expect(calls).toHaveLength(0)
+  })
+
+  it("keeps a typed message whose call could not start", async () => {
+    mount("", { agent: stubVoice(), initialDraft: "still here" })
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }))
+    await voiceStart()
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    await screen.findByRole("alert")
+    expect(voiceTexts).toEqual([])
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe(
+      "still here"
+    )
   })
 
   it("goes on in the open chat, with the model it last spoke with", async () => {

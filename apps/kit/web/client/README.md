@@ -57,6 +57,8 @@ Device tools must be declared in `clientTools`. A handler receives its cancellat
 signal as the third argument to `onClientTool`.
 
 `bargeIn()` interrupts speech. `setMuted(true)` mutes the microphone.
+Pass `muted: true` to start a session by typing: the browser is asked for the
+microphone at the first `setMuted(false)`.
 `setProactiveSpeech(true)` asks to hear background updates for this session if
 `proactive` is available. Wait for `proactiveSpeech` in the updated state before
 showing it as enabled. Call `stop()` on disconnect or when changing conversations.
