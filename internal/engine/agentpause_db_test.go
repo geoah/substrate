@@ -318,10 +318,10 @@ func TestAReportAndAQueuedMessagePauseAtASpendCap(t *testing.T) {
 			}
 			p.quiet(t, "at the cap")
 			p.cap(t, 300)
-			p.goesOn(t, "Fish it is.")
+			p.goesOn(t, "Fish it is.", savesPlan("done"))
 			reqs := p.fake.requestsOf(p.model)
-			if len(reqs) != 4 || !requestCarries(reqs[3], "No meat, please") || requestCarries(reqs[3], "toolCompleted") != (reports > 0) {
-				t.Fatalf("the %d calls: the last read %v", len(reqs), conversation(t, reqs[len(reqs)-1]))
+			if len(reqs) != 5 || !requestCarries(reqs[3], "No meat, please") || requestCarries(reqs[3], "toolCompleted") != (reports > 0) {
+				t.Fatalf("the %d calls: the run read %v", len(reqs), conversation(t, reqs[3]))
 			}
 		})
 	}

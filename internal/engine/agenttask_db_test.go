@@ -253,7 +253,8 @@ func TestAPlanCarriesItsNextStep(t *testing.T) {
 		}
 		return rows[0].Props
 	}
-	fake.script("cbuyer", saves(`,"next":"Buy bread","completed":"Chose a menu","evidence":"Menu in the notes"`), fakeTurn{content: "Shopping."})
+	shopping := saves(`,"next":"Buy bread","completed":"Chose a menu","evidence":"Menu in the notes"`)
+	fake.script("cbuyer", shopping, fakeTurn{content: "Shopping."}, shopping)
 	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
 	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, planner, substrate.ChatInput{Message: "Plan dinner"}, nil)
 	if err != nil {
@@ -265,11 +266,11 @@ func TestAPlanCarriesItsNextStep(t *testing.T) {
 		t.Fatalf("the plan = %v", got)
 	}
 	// The run that goes on with the work reads them with the steps.
-	if reqs := fake.requestsOf("cbuyer"); !strings.Contains(lastMessageText(reqs[len(reqs)-1]), `"next":"Buy bread"`) {
-		t.Fatalf("the next run reads %q", lastMessageText(reqs[len(reqs)-1]))
+	if reqs := fake.requestsOf("cbuyer"); !strings.Contains(lastMessageText(reqs[1]), `"next":"Buy bread"`) {
+		t.Fatalf("the next run reads %q", lastMessageText(reqs[1]))
 	}
 
-	fake.script("cbuyer", saves(``), fakeTurn{content: "Still shopping."})
+	fake.script("cbuyer", saves(``), fakeTurn{content: "Still shopping."}, saves(``))
 	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, planner, substrate.ChatInput{Thread: res.Thread, Message: "And?"}, nil); err != nil {
 		t.Fatal(err)
 	}

@@ -275,11 +275,18 @@ func TestALongRequestIsAskedForItsPlanOnce(t *testing.T) {
 // has no reply yet: the next run gives it.
 func TestAPlanThatEndsOnTheLastTurnGetsItsReply(t *testing.T) {
 	t.Parallel()
-	for name, last := range map[string]fakeTurn{"finished": savesPlan("done", "done"), "blocked": savesPlan("done", "blocked")} {
+	for name, tc := range map[string]struct {
+		last fakeTurn
+		// A plan that is still open is saved once more after the reply.
+		calls int
+	}{
+		"finished": {savesPlan("done", "done"), 4},
+		"blocked":  {savesPlan("done", "blocked"), 5},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ds, fake := openPlannerDataset(t, map[string]any{"maxTurns": 3})
-			fake.script("cbuyer", savesPlan("done", "working"), readsPlans, last, fakeTurn{content: "This is where it stands."})
+			fake.script("cbuyer", savesPlan("done", "working"), readsPlans, tc.last, fakeTurn{content: "This is where it stands."}, tc.last)
 			ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
 			res, err := ds.ChatAgent(ctx, substrate.ActorPerson, planner, substrate.ChatInput{Message: "Plan dinner"}, nil)
 			if err != nil || res.Status != threadOverBudget || !res.Continues || res.Reply != "" || res.Turns != 3 {
@@ -290,8 +297,8 @@ func TestAPlanThatEndsOnTheLastTurnGetsItsReply(t *testing.T) {
 				t.Fatalf("the rows that started a run = %+v", went)
 			}
 			reqs := fake.requestsOf("cbuyer")
-			if len(reqs) != 4 {
-				t.Fatalf("%d model calls, want 4", len(reqs))
+			if len(reqs) != tc.calls {
+				t.Fatalf("%d model calls, want %d", len(reqs), tc.calls)
 			}
 			if !requestCarries(reqs[3], nextRunAfterLimit+nextRunReply) || requestCarries(reqs[3], nextRunWork) {
 				t.Fatalf("the run that only replies opened with %v", conversation(t, reqs[3]))
@@ -334,15 +341,15 @@ func TestWorkGoesOnPastARunsToolCallsAndDeadline(t *testing.T) {
 					time.AfterFunc(6300*time.Millisecond, release)
 				}()
 			}
-			fake.script("cbuyer", append(tc.turns, fakeTurn{content: "Dinner is planned."})...)
+			fake.script("cbuyer", append(tc.turns, fakeTurn{content: "Dinner is planned."}, savesPlan("done"))...)
 			ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
 			res, err := ds.ChatAgent(ctx, substrate.ActorPerson, planner, substrate.ChatInput{Message: "Plan dinner"}, nil)
 			if err != nil || res.Status != threadOverBudget || res.Cause != tc.cause || !res.Continues {
 				t.Fatalf("the first run = %+v, %v", res, err)
 			}
 			settledOn(t, ds, res.Thread, threadOK, "Dinner is planned.")
-			if got := len(fake.requestsOf("cbuyer")); got != len(tc.turns)+1 {
-				t.Fatalf("%d model calls, want %d", got, len(tc.turns)+1)
+			if got := len(fake.requestsOf("cbuyer")); got != len(tc.turns)+2 {
+				t.Fatalf("%d model calls, want %d", got, len(tc.turns)+2)
 			}
 			rows := toolRowsOf(t, ds, res.Thread)
 			last := rows[len(rows)-1]

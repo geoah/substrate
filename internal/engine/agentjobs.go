@@ -107,6 +107,20 @@ func (r *agentJobs) get(thread, callID string) *agentJob {
 	return r.byThread[thread][callID]
 }
 
+// working reports whether a job of the thread still runs.
+func (r *agentJobs) working(thread string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, j := range r.byThread[thread] {
+		select {
+		case <-j.done:
+		default:
+			return true
+		}
+	}
+	return false
+}
+
 // stop cancels every working job of a thread on behalf of actor and reports
 // how many it reached.
 func (r *agentJobs) stop(thread string, actor substrate.Actor) int {

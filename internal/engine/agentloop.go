@@ -898,6 +898,9 @@ type agentLoop struct {
 	// row (cacheEnds).
 	stored   int
 	pressure toolPressure
+	// planBehind says that the run did or was told something since it last
+	// saved a plan (agentplansettle.go).
+	planBehind bool
 	// leaseAt is the lease this run last wrote on the thread row.
 	leaseAt time.Time
 	// spend is the root run's spend (spend.go), set on the root loop alone:
@@ -1188,6 +1191,9 @@ func (l *agentLoop) run(ctx context.Context) (res *substrate.AgentResult, err er
 	ctx, joiners := withRunJoiners(ctx)
 	messages := l.compactAtOpen(ctx, l.opening)
 	l.stored = len(messages)
+	// What started a run by itself is news, and Continue takes up a run that
+	// never came to its plan.
+	l.planBehind = l.in.resume || l.in.continued
 	answerOnly := l.in.continued && cutReplyAfterTools(l.rows)
 	if n := len(messages); (l.in.continued || l.in.resume) && n > 0 && messages[n-1].Role == llm.RoleAssistant && len(messages[n-1].ToolCalls) == 0 {
 		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: continueNudge})
@@ -1394,6 +1400,9 @@ loop:
 				return nil, l.failWrite(ctx, err)
 			}
 			status, reply = threadOK, content
+			messages = append(messages, llm.Message{
+				Role: llm.RoleAssistant, Content: content, Reasoning: res.Reasoning, ReasoningBlocks: res.ReasoningBlocks,
+			})
 			// A completed call may have spent its whole allowance before
 			// producing any visible text. Settle with its tally and effects:
 			// returning a transport error could retry work already done.
@@ -1531,7 +1540,9 @@ loop:
 		}
 		l.publishEvidenceReader()
 		// Jobs that finished meanwhile follow the batch's results.
+		read := len(messages)
 		messages = l.deliverJobs(messages)
+		l.markPlan(batch, len(messages) > read)
 		if stopped, why := l.stopReason(ctx); stopped {
 			status, reason = threadStopped, why
 			break loop
@@ -1560,6 +1571,9 @@ loop:
 			// reply: the next run gives it.
 			l.next = &nextRun{plan: l.promised.plan, planSteps: l.promised.planSteps, continuation: l.promised.continuation}
 		}
+	}
+	if status == threadOK && cutBy == "" && strings.TrimSpace(reply) != "" && l.stopRequested() == "" {
+		l.savePlanAtSettle(ctx, messages)
 	}
 	if (status == threadOK || l.next != nil) && l.stopRequested() == "" {
 		// Before the result and the settle, so the summarizer's tokens land
@@ -4431,15 +4445,23 @@ func (l *agentLoop) turnRequest(messages []llm.Message, withoutTools bool) llm.R
 	return req
 }
 
+// admitted fails once the conversation's sandbox no longer lets it go to this
+// model.
+func (l *agentLoop) admitted(ctx context.Context) error {
+	if l.in.environmentBinding == "" {
+		return nil
+	}
+	_, err := l.ds.sandboxAdmission(ctx, l.in, l.ag, l.provider.id, l.model)
+	return err
+}
+
 // complete runs one model turn through the provider's wire adapter:
 // streaming (deltas through emit) when a client is attached, one-shot
 // otherwise. The wire lives in internal/llm; the loop only ever sees the
 // neutral request and result.
 func (l *agentLoop) complete(ctx context.Context, req llm.Request) (*llm.Result, error) {
-	if l.in.environmentBinding != "" {
-		if _, err := l.ds.sandboxAdmission(ctx, l.in, l.ag, l.provider.id, l.model); err != nil {
-			return nil, err
-		}
+	if err := l.admitted(ctx); err != nil {
+		return nil, err
 	}
 	l.reasoning = turnReasoning{}
 	l.partial.Reset()
