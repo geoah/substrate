@@ -403,6 +403,9 @@ func (l *agentLoop) registerWorkspaceWatches(ctx context.Context, srvRow *erow, 
 		if watchID != "" {
 			resMap["watch"] = watchID
 		}
+		if said, _ := resMap["note"].(string); said != "" {
+			note = said + " " + note
+		}
 		resMap["note"] = note
 		return encodeWorkspaceResult(resMap, rootMap, wrappedAnswer)
 	default:

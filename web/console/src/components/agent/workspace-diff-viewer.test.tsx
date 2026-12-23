@@ -68,13 +68,58 @@ describe("a proposed change", () => {
     expect(container.textContent).toContain(
       "Updates PR #23 and merges the newer main into it"
     )
+    expect(container.textContent).not.toContain("title and description")
     unmount()
     expect(
       openPage(change(raw)).getByText(/Update PR #23/).textContent
     ).toContain(
       "Update PR #23 at ccccccccc by merging main from ddddddddd to 123456789"
     )
+    cleanup()
+
+    const both = change(raw, { retitle: true })
+    const card = render(
+      <WorkspaceChange change={both} decided={false} onOpen={() => {}} />
+    )
+    expect(card.container.textContent).toContain(
+      "Updates PR #23 and merges the newer main into it, and changes its title and description"
+    )
+    card.unmount()
+    expect(
+      openPage(both).getByText(
+        "Adds a commit to PR #23 and changes its title and description."
+      )
+    ).toBeTruthy()
   })
+
+  it.each([
+    [
+      false,
+      false,
+      "Adds a commit to PR #7, which keeps its title and description.",
+    ],
+    [
+      false,
+      true,
+      "Adds a commit to PR #7 and changes its title and description.",
+    ],
+    [
+      true,
+      false,
+      "PR #7 has these files already and keeps its title and description, so nothing changes.",
+    ],
+    [
+      true,
+      true,
+      "Changes the title and description of PR #7, which has these files already.",
+    ],
+  ])(
+    "says on the page what the pull request gets (has the revision: %s, new words: %s)",
+    (published, retitle, words) => {
+      const shown = { ...change(SAMPLE, { retitle }), updates: 7, published }
+      expect(openPage(shown).getByText(words)).toBeTruthy()
+    }
+  )
 
   it("names the change on the card, and leaves its files to the page", () => {
     const onOpen = vi.fn()

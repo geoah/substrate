@@ -28,11 +28,16 @@ export function useProposedChange(
     // It is read for a decision, and not again for a call that has ended.
     enabled: Boolean(change) && !named && pending,
   })
-  const updates =
-    named ??
-    // Nearly every publication opens one, so that is said until it is known.
-    (pending && !earlier.isError ? (earlier.data ?? null) : earlier.data)
-  return useMemo(() => change && { ...change, updates }, [change, updates])
+  // Nearly every publication opens one, so that is said until it is known.
+  // One that rewords a pull request has one, and which is not known yet.
+  const opens = pending && !earlier.isError && !change?.rewords
+  const before = opens ? (earlier.data ?? null) : earlier.data
+  const updates = named ?? (before ? before.number : before)
+  const published = !named && !!before && before.revision === args?.revision
+  return useMemo(
+    () => change && { ...change, updates, published },
+    [change, updates, published]
+  )
 }
 
 /** The approval whose change is under review, as the address names it:

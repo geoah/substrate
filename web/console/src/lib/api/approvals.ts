@@ -192,14 +192,17 @@ export function openApprovalsQueryOptions(thread: string) {
 }
 
 /** The pull request that a draft had when this publication of it was asked
- * for: one that went through on the same conversation before opened it, or
- * added to it. Null where there was none, so that this one opens it. */
+ * for, and the draft's revision that it had by then: one that went through on
+ * the same conversation before opened it, or added to it. Null where there was
+ * none, so that this one opens it. */
 export function earlierPullRequestQueryOptions(view: ApprovalView | undefined) {
   return queryOptions({
     queryKey: ["earlier-pull-request", view?.id],
     // What went before a call never changes.
     staleTime: Infinity,
-    queryFn: async ({ signal }): Promise<number | null> => {
+    queryFn: async ({
+      signal,
+    }): Promise<{ number: number; revision: unknown } | null> => {
       const task = view?.rawArguments?.task
       if (!view?.thread || !view.createdAt || !task) return null
       const { records } = await fetchRecordsPage(
@@ -225,7 +228,11 @@ export function earlierPullRequestQueryOptions(view: ApprovalView | undefined) {
         )
           continue
         const pull = parsePublishedPullRequest(earlier.output)
-        if (pull) return pull.number
+        if (pull)
+          return {
+            number: pull.number,
+            revision: earlier.rawArguments.revision,
+          }
       }
       return null
     },

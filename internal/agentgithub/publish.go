@@ -32,6 +32,8 @@ type pullBranch struct {
 type pull struct {
 	Number   int
 	State    string
+	Title    string
+	Body     string
 	Merged   bool
 	MergedAt string `json:"merged_at"`
 	Base     pullBranch
@@ -89,6 +91,63 @@ func (c *Client) UpdatePullRequest(ctx context.Context, taskID, baseSHA, expecte
 		return had && slices.Equal(old.Data, f.Data), hex.EncodeToString(objectID("blob", f.Data))
 	})
 	return c.updateBranchTree(ctx, taskID, baseSHA, expectedHead, "", "", afterTree, "", entries, message, nil)
+}
+
+// PublishedPullRequest answers with the task PR that a receipt names, as GitHub
+// has it. A PR that has other commits by now is refused.
+func (c *Client) PublishedPullRequest(ctx context.Context, taskID string, receipt PullRequest) (PullRequest, error) {
+	pr, _, err := c.published(ctx, taskID, receipt)
+	return pr, err
+}
+
+func (c *Client) published(ctx context.Context, taskID string, receipt PullRequest) (PullRequest, pull, error) {
+	if !taskName.MatchString(taskID) {
+		return PullRequest{}, pull{}, errors.New("invalid task")
+	}
+	p := publication{branch: "substrate/" + taskID}
+	got, err := c.lookupTaskPull(ctx, p.branch)
+	if err != nil {
+		return PullRequest{}, pull{}, err
+	}
+	pr, err := c.result(p, got)
+	if err != nil {
+		return PullRequest{}, pull{}, err
+	}
+	if pr.State == "open" {
+		// For a moment after a push a PR still shows the commit before.
+		if pr.Commit, err = c.branch(ctx, p.branch); err != nil {
+			return PullRequest{}, pull{}, err
+		}
+	}
+	if pr.Number != receipt.Number || pr.Commit != receipt.Commit {
+		return PullRequest{}, pull{}, errors.New("pull request moved outside this task, inspect GitHub before updating")
+	}
+	return pr, got, nil
+}
+
+// DescribePullRequest gives an open task PR another title and body. receipt is
+// of the revision that was reviewed with them.
+func (c *Client) DescribePullRequest(ctx context.Context, taskID string, receipt PullRequest, title, body string) (PullRequest, error) {
+	if err := c.validatePublishInputs(taskID, receipt.Commit, title, body); err != nil {
+		return PullRequest{}, err
+	}
+	pr, got, err := c.published(ctx, taskID, receipt)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	// A retry finds what it asked for and writes nothing. GitHub keeps no
+	// space around a title.
+	title = strings.TrimSpace(title)
+	if got.Title == title && got.Body == body {
+		return pr, nil
+	}
+	if pr.State != "open" {
+		return PullRequest{}, errors.New("pull request is no longer open")
+	}
+	if err := c.patch(ctx, fmt.Sprintf("/pulls/%d", pr.Number), map[string]string{"title": title, "body": body}, new(pull)); err != nil {
+		return PullRequest{}, fmt.Errorf("pull request title and body unconfirmed, publish again with identical arguments: %w", err)
+	}
+	return pr, nil
 }
 
 func blobTreeSpecs(after Files, match func(string, File) (bool, string)) []treeSpec {

@@ -7,6 +7,7 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -445,8 +446,12 @@ it("names a proposed pull request beside its decision, and keeps what pins the d
 })
 
 describe("a publication of a draft that has a pull request already", () => {
-  /** One that went through an hour before. */
-  const earlier = (task = "task123", createdAt = "2026-11-09T09:00:00Z") => {
+  /** One that went through an hour before, for the revision before. */
+  const earlier = (
+    task = "task123",
+    createdAt = "2026-11-09T09:00:00Z",
+    revision = 2
+  ) => {
     const record = publication("done", {
       output: JSON.stringify({
         number: 7,
@@ -458,7 +463,10 @@ describe("a publication of a draft that has a pull request already", () => {
       ...record,
       id: "a0",
       createdAt,
-      properties: { ...record.properties, arguments: { ...args, task } },
+      properties: {
+        ...record.properties,
+        arguments: { ...args, task, revision },
+      },
     }
   }
   const lists = () =>
@@ -502,6 +510,39 @@ describe("a publication of a draft that has a pull request already", () => {
   })
 
   it.each([
+    {
+      what: "a commit and new words",
+      revision: 2,
+      retitle: true,
+      card: "Adds a commit to PR #7 and changes its title and description",
+    },
+    {
+      what: "new words alone",
+      revision: 3,
+      retitle: true,
+      card: "Changes the title and description of PR #7",
+    },
+    {
+      what: "nothing new",
+      revision: 3,
+      retitle: undefined,
+      card: "PR #7 has this change already",
+    },
+  ])("gives it $what", async ({ revision, retitle, card }) => {
+    const pending = publication("pending")
+    Object.assign(pending.properties.arguments as object, { retitle })
+    serve(pending, [
+      earlier("task123", "2026-11-09T09:30:00Z", revision),
+      earlier("task123", undefined, 1),
+    ])
+    renderCard()
+    expect(await screen.findByText(card)).toBeTruthy()
+    expect(
+      screen.getByRole("button", { name: "Update pull request" })
+    ).toBeTruthy()
+  })
+
+  it.each([
     ["another draft's", earlier("task456")],
     ["one asked for later", earlier("task123", "2026-11-09T11:00:00Z")],
     [
@@ -522,6 +563,18 @@ describe("a publication of a draft that has a pull request already", () => {
       screen.getByRole("button", { name: "Open pull request" })
     ).toBeTruthy()
     expect(screen.queryByText(/Adds a commit/)).toBeNull()
+    expect(screen.queryByText(/title and description/)).toBeNull()
+  })
+
+  it("still says that it opens one after the decision", async () => {
+    serve(publication("pending"))
+    const client = renderCard()
+    await waitFor(() => expect(lists()).toHaveLength(1))
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    serve(publication("done"))
+    await act(() => client.invalidateQueries())
+    expect(await screen.findByText("Approved and done")).toBeTruthy()
+    expect(screen.getByText(/asked to open a pull request/)).toBeTruthy()
   })
 
   it("claims neither where that cannot be read", async () => {
@@ -537,6 +590,67 @@ describe("a publication of a draft that has a pull request already", () => {
       await screen.findByRole("button", { name: "Publish the change" })
     ).toBeTruthy()
     expect(screen.getByText(/wants to publish a change/)).toBeTruthy()
+    expect(screen.queryByText(/title and description/)).toBeNull()
+  })
+
+  describe("which it gives new words", () => {
+    const rewording = (state: string) => {
+      const record = publication(state)
+      Object.assign(record.properties.arguments as object, { retitle: true })
+      return record
+    }
+    const words = "Gives the pull request this title and description"
+
+    it("says so before it is known which one it is", async () => {
+      serve(rewording("pending"), [earlier()])
+      const answer = fetchMock.getMockImplementation()!
+      let known = () => {}
+      const read = new Promise<void>((resolve) => (known = resolve))
+      fetchMock.mockImplementation(async (input, init) => {
+        if (String(input).includes("filter=")) await read
+        return answer(input, init)
+      })
+      renderCard()
+      expect(await screen.findByText(words)).toBeTruthy()
+      expect(screen.getByText(/wants to publish a change/)).toBeTruthy()
+      expect(
+        screen.getByRole("button", { name: "Publish the change" })
+      ).toBeTruthy()
+      fireEvent.click(screen.getByRole("button", { name: "Review the change" }))
+      const page = within(await screen.findByRole("dialog"))
+      expect(page.getByText(`${words}.`)).toBeTruthy()
+
+      known()
+      expect(
+        await page.findByText(
+          "Adds a commit to PR #7 and changes its title and description."
+        )
+      ).toBeTruthy()
+      expect(page.queryByText(`${words}.`)).toBeNull()
+    })
+
+    it("says so where that cannot be read", async () => {
+      serve(rewording("pending"))
+      const answer = fetchMock.getMockImplementation()!
+      fetchMock.mockImplementation(async (input, init) =>
+        String(input).includes("filter=")
+          ? Response.json({ error: { code: "internal" } }, { status: 500 })
+          : answer(input, init)
+      )
+      const client = renderCard()
+      await waitFor(() => expect(lists()).toHaveLength(1))
+      await waitFor(() => expect(client.isFetching()).toBe(0))
+      expect(screen.getByText(words)).toBeTruthy()
+      expect(screen.getByText(/wants to publish a change/)).toBeTruthy()
+    })
+
+    it("still says so once the call has ended", async () => {
+      serve(rewording("done"), [earlier()])
+      renderCard()
+      expect(await screen.findByText(/asked to publish a change/)).toBeTruthy()
+      expect(screen.getByText(words)).toBeTruthy()
+      expect(lists()).toEqual([])
+    })
   })
 
   it("is not looked for once the call has ended", async () => {

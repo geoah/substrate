@@ -257,7 +257,8 @@ func TestFinishWorkspaceDeltaLargePayloadAndBaseAdvance(t *testing.T) {
 		t.Fatal(err)
 	}
 	tool := &resolvedMCPTool{remoteName: "workspace_publish", approval: vocabulary.FunctionApprovalRequired}
-	args := map[string]any{"task": taskID, "revision": 3, "review": review, "title": "Fix app", "body": "Verified", "githubAccount": stamp}
+	// It opens with these words, so there is nothing to change about them.
+	args := map[string]any{"task": taskID, "revision": 3, "review": review, "title": "Fix app", "body": "Verified", "retitle": true, "githubAccount": stamp}
 	out, err := l.finishWorkspace(ctx, nil, server, tool, args, rpc.Result.Content[0].Text)
 	if err == nil || !strings.Contains(err.Error(), "base branch was rewritten") || branchHead != "" {
 		t.Fatalf("published onto a base branch without the tested commit: %q, %v", out, err)
@@ -265,7 +266,7 @@ func TestFinishWorkspaceDeltaLargePayloadAndBaseAdvance(t *testing.T) {
 	// A base that only moved on needs no other test and no other approval.
 	compared = map[string]any{"status": "ahead", "behind_by": 0}
 	out, err = l.finishWorkspace(ctx, nil, server, tool, args, rpc.Result.Content[0].Text)
-	if err != nil || !strings.Contains(out, `"number":88`) || blobReads.Load() != 0 {
+	if err != nil || !strings.Contains(out, `"number":88`) || strings.Contains(out, "note") || blobReads.Load() != 0 {
 		t.Fatalf("finishWorkspace delta = %q, err=%v, blobReads=%d", out, err, blobReads.Load())
 	}
 
@@ -382,23 +383,41 @@ func TestWithWorkspaceGitHubRootAndFinishUpdateDeltaConfirm(t *testing.T) {
 	}
 
 	branchHead := head1
-	var reviewFetch, commentFetch, issueFetch, statusFetch, patchRefCount atomic.Int32
+	prTitle, prBody := "Fix v1", "Opened with this"
+	unanswered, behind := false, false
+	var requests, reviewFetch, commentFetch, issueFetch, statusFetch, patchRefCount, patchPullCount atomic.Int32
 	ds.svc.githubTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requests.Add(1)
 		key := r.Method + " " + strings.TrimPrefix(r.URL.Path, "/repos/org/project")
 		reply := func(code int, v any) (*http.Response, error) {
 			b, _ := json.Marshal(v)
 			return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(b)), Request: r}, nil
 		}
+		listed := branchHead
+		if behind {
+			listed = head1
+		}
 		pull := map[string]any{
-			"number": 88, "state": "open",
+			"number": 88, "state": "open", "title": prTitle, "body": prBody,
 			"base": map[string]any{"ref": "main", "sha": baseSHA, "repo": map[string]string{"full_name": "org/project"}},
-			"head": map[string]any{"ref": "substrate/" + taskID, "sha": branchHead, "repo": map[string]string{"full_name": "org/project"}},
+			"head": map[string]any{"ref": "substrate/" + taskID, "sha": listed, "repo": map[string]string{"full_name": "org/project"}},
 		}
 		switch key {
 		case "GET /pulls":
 			return reply(200, []map[string]any{pull})
 		case "GET /pulls/88":
 			pull["comments"], pull["review_comments"] = 1, 1
+			return reply(200, pull)
+		case "PATCH /pulls/88":
+			patchPullCount.Add(1)
+			var in struct{ Title, Body string }
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				return nil, err
+			}
+			if unanswered {
+				return nil, errors.New("connection lost")
+			}
+			prTitle, prBody = in.Title, in.Body
 			return reply(200, pull)
 		case "GET /git/ref/heads/main":
 			return reply(200, map[string]any{"ref": "refs/heads/main", "object": map[string]string{"type": "commit", "sha": baseSHA}})
@@ -522,6 +541,107 @@ func TestWithWorkspaceGitHubRootAndFinishUpdateDeltaConfirm(t *testing.T) {
 	if len(confirmedCommits) != 2 || confirmedCommits[0] != taskID+":4:"+head2 || confirmedCommits[1] != taskID+":4:"+head2 {
 		t.Fatalf("workspace_confirm callbacks = %v", confirmedCommits)
 	}
+
+	// The pull request has the revision now, and the worker answers with its
+	// receipt. Publishing it again writes nothing, whatever it says, unless the
+	// pull request is to get these words for its own.
+	says := func(title, body string, edits, commits int32) {
+		t.Helper()
+		if prTitle != title || prBody != body || patchPullCount.Load() != edits || patchRefCount.Load() != commits {
+			t.Fatalf("the pull request says %q, %q after %d edits and %d commits, want %q, %q after %d and %d",
+				prTitle, prBody, patchPullCount.Load(), patchRefCount.Load(), title, body, edits, commits)
+		}
+	}
+	says("Fix v1", "Opened with this", 0, 1)
+	receipt := map[string]any{
+		"number": 88, "url": "https://example.com/", "state": "open", "branch": "substrate/" + taskID, "commit": head2,
+		"publishedBase": baseSHA, "note": "It keeps its title.",
+	}
+	for _, title := range []string{"Fix v2", "fix: app v2"} {
+		pubArgs["title"] = title
+		got, err := l.finishWorkspace(ctx, mcpClient, server, pubTool, pubArgs, toolJSON(receipt))
+		if err != nil || !strings.Contains(got, `"url":"https://github.com/org/project/pull/88"`) || !strings.Contains(got, confirmed) || !strings.Contains(got, `"note":"It keeps its title."`) {
+			t.Fatalf("published revision again = %q, %v", got, err)
+		}
+		says("Fix v1", "Opened with this", 0, 1)
+	}
+	pubArgs["body"], pubArgs["retitle"] = "Why and how", true
+	unanswered = true
+	if got, err := l.finishWorkspace(ctx, mcpClient, server, pubTool, pubArgs, toolJSON(receipt)); err == nil || !strings.Contains(err.Error(), "title and body unconfirmed, publish again") {
+		t.Fatalf("a lost answer = %q, %v", got, err)
+	}
+	says("Fix v1", "Opened with this", 1, 1)
+	unanswered = false
+	for range 2 {
+		got, err := l.finishWorkspace(ctx, mcpClient, server, pubTool, pubArgs, toolJSON(receipt))
+		if err != nil || !strings.Contains(got, `"number":88`) || !strings.Contains(got, head2) || !strings.Contains(got, confirmed) || strings.Contains(got, "note") {
+			t.Fatalf("retitled = %q, %v", got, err)
+		}
+		says("fix: app v2", "Why and how", 2, 1)
+	}
+	// GitHub knows no pull request like the ones in these receipts.
+	pubArgs["title"] = "fix: something else"
+	for _, forged := range []map[string]any{{"number": 88, "commit": head1}, {"number": 87, "commit": head2}} {
+		for _, retitle := range []bool{false, true} {
+			pubArgs["retitle"] = retitle
+			if got, err := l.finishWorkspace(ctx, mcpClient, server, pubTool, pubArgs, toolJSON(forged)); err == nil || !strings.Contains(err.Error(), "moved outside this task") {
+				t.Fatalf("retitle %t took the receipt %v: %q, %v", retitle, forged, got, err)
+			}
+		}
+	}
+	sent := requests.Load()
+	for _, answer := range []string{`{}`, `null`, `{"number":0}`, `{"number":"88"}`} {
+		if got, err := l.finishWorkspace(ctx, mcpClient, server, pubTool, pubArgs, answer); err == nil || !strings.Contains(err.Error(), "missing workspace broker response") {
+			t.Fatalf("%s was taken for a receipt: %q, %v", answer, got, err)
+		}
+	}
+	unreviewed := *pubTool
+	unreviewed.approval = ""
+	if got, err := l.finishWorkspace(ctx, mcpClient, server, &unreviewed, pubArgs, toolJSON(receipt)); err == nil {
+		t.Fatalf("retitled without an approval: %q", got)
+	}
+	// A worker that has its own GitHub token has done it by itself.
+	delete(pubArgs, "githubAccount")
+	if got, err := l.finishWorkspace(ctx, mcpClient, server, pubTool, pubArgs, toolJSON(receipt)); err != nil || got != toolJSON(receipt) {
+		t.Fatalf("a self-contained worker's receipt = %q, %v", got, err)
+	}
+	if requests.Load() != sent || len(confirmedCommits) != 2 {
+		t.Fatalf("%d more requests to GitHub, and the worker confirmed %v", requests.Load()-sent, confirmedCommits)
+	}
+	says("fix: app v2", "Why and how", 2, 1)
+
+	// A commit brings new words along where the agent asks for it. It is
+	// published all the same where GitHub does not answer about the words.
+	pubArgs["githubAccount"] = stamp
+	if delta, err = p.Delta(""); err != nil {
+		t.Fatal(err)
+	}
+	branchHead, unanswered = head1, true
+	update := toolJSON(map[string]any{"githubDelta": delta, "expectedHead": head1, "note": "not a receipt's"})
+	got, err := l.finishWorkspace(ctx, mcpClient, server, pubTool, pubArgs, update)
+	if err != nil || !strings.Contains(got, head2) || !strings.Contains(got, confirmed) ||
+		!strings.Contains(got, `"note":"The commit is published. Giving the pull request its title and body failed: pull request title and body unconfirmed, publish again`) {
+		t.Fatalf("a commit without its words = %q, %v", got, err)
+	}
+	says("fix: app v2", "Why and how", 3, 2)
+	if len(confirmedCommits) != 3 || confirmedCommits[2] != taskID+":4:"+head2 {
+		t.Fatalf("workspace_confirm callbacks = %v", confirmedCommits)
+	}
+	// GitHub lists the pull request with the commit before for a moment.
+	branchHead, unanswered, behind = head1, false, true
+	got, err = l.finishWorkspace(ctx, mcpClient, server, pubTool, pubArgs, update)
+	if err != nil || !strings.Contains(got, head2) || !strings.Contains(got, `"expiresAt":"2031-06-13T11:00:00Z"`) || !strings.Contains(got, confirmed) || strings.Contains(got, "note") {
+		t.Fatalf("a commit with new words = %q, %v", got, err)
+	}
+	says("fix: something else", "Why and how", 4, 3)
+
+	// A watch reads GitHub through a worker that did not take the
+	// confirmation, so the answer names no base.
+	branchHead, refuses = head1, true
+	if got, err := l.finishWorkspace(ctx, mcpClient, server, pubTool, pubArgs, update); err != nil || !strings.Contains(got, head2) || strings.Contains(got, confirmed) {
+		t.Fatalf("an unconfirmed publication = %q, %v", got, err)
+	}
+	says("fix: something else", "Why and how", 4, 4)
 }
 
 func TestRecordBackedMultiRepoEnvironmentPublishing(t *testing.T) {
