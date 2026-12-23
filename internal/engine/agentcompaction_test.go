@@ -229,7 +229,7 @@ func TestCompactionCutsInsideWorkThatWentOnByItself(t *testing.T) {
 	// Where the cut at the person's message summarizes as much as it keeps, no
 	// run is cut inside, unless its work is about to go on.
 	alone := slices.Concat(work, more)
-	alone[1] = assistantRow("a0", strings.Repeat(body, 8))
+	alone[1] = assistantRow("a0", strings.Repeat(body, 16))
 	p, ok := plan(t, alone, 1)
 	if !ok || p.throughIdx != 1 {
 		t.Fatalf("a run nobody split was cut: %+v, %v", p, ok)
@@ -238,7 +238,7 @@ func TestCompactionCutsInsideWorkThatWentOnByItself(t *testing.T) {
 	if p, ok = planCompaction(alone, view, origin, 1, true); !ok || alone[p.throughIdx].id != "t4" {
 		t.Fatalf("a run whose work goes on: %+v, %v", p, ok)
 	}
-	rows := slices.Concat(work, []threadRow{went}, more)
+	rows := slices.Concat(alone[:len(work)], []threadRow{went}, more)
 	idx := rowIDs(rows)
 	for keep, through := range map[int]string{1: "t4", 4 * bodyTokens: "r0"} {
 		p, ok = plan(t, rows, keep)
