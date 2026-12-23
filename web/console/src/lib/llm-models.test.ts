@@ -341,9 +341,12 @@ describe("rule A: what a row offers", () => {
       const offers = rowOffers(row(id), records, undefined)
       expect(offers.length).toBeGreaterThan(0)
       for (const offer of offers) {
-        expect(offer.source).toBe("record")
         expect(offer.window).toBeGreaterThan(0)
         expect(offer.record?.label).toBeTruthy()
+        // A live voice model billed by the second carries no token price.
+        const shipped = records.find((r) => r.id === offer.record?.id)
+        if (shipped?.properties.live && !shipped.properties.pricing) continue
+        expect(offer.source).toBe("record")
       }
     }
     const opus = rowOffers(row("anthropic"), records, undefined).find(
