@@ -44,14 +44,13 @@ import (
 // instructions, where a 27 GB history takes about an hour.
 const DefaultArchiveBytesPerSecond int64 = 8 << 20
 
-// archiveYieldPoll is how often a paused pass asks whether every invocation
-// has returned.
+// archiveYieldPoll is how often a paused pass asks whether it may go on.
 const archiveYieldPoll = 50 * time.Millisecond
 
 // archiveYieldMax is the longest a pass waits for invocations to return
-// before it copies one more line. An invocation shorter than it meets no more
-// of the pass than before the bound, and a longer one meets a line's worth of
-// encoding per bound.
+// before it copies one more line. An invocation shorter than it that a pass
+// waits for meets no more of the pass than before the bound, and a longer one
+// meets a line's worth of encoding per bound.
 const archiveYieldMax = 30 * time.Second
 
 // archiveCoresPerInvocation is how many cores the process has for each
@@ -120,8 +119,8 @@ func (s *service) newArchivePacer(repository string) *archivePacer {
 	return &archivePacer{svc: s, repository: repository}
 }
 
-// pace is called after each n bytes copied: it waits out every invocation in
-// flight, then the bucket.
+// pace is called after each n bytes copied: it waits out the invocations that
+// want its core, then the bucket.
 func (p *archivePacer) pace(ctx context.Context, n int) error {
 	p.read += int64(n)
 	if hook := p.svc.testArchivePaceHook; hook != nil {

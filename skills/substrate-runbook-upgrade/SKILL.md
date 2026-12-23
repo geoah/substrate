@@ -452,12 +452,13 @@ table is the history from then on. The server then copies every repository to
 its archive: `<data root>/archive` unless `SUBSTRATE_ARCHIVE` names another
 directory or a bucket, or is `off`. The first pass over a repository copies
 its whole history, paced by `SUBSTRATE_ARCHIVE_BYTES_PER_SECOND` (8 MiB a
-second by default, about an hour for 27 GB) and paused while functions and
-agents run; the server serves meanwhile, and `repository list` shows
-`ARCHIVED` catching up. `SUBSTRATE_DIGEST_BYTES_PER_SECOND` and
-`SUBSTRATE_CHANGELOG_SEGMENT_BYTES` are no longer read: remove them from the
-environment. That boot also applies migration 0022, so from here the way back
-is the step 5 snapshot and the old binary ("When it goes wrong").
+second by default, about an hour for 27 GB) and paused while a function or an
+agent runs for every four cores of the process; the server serves meanwhile,
+and `repository list` shows `ARCHIVED` catching up.
+`SUBSTRATE_DIGEST_BYTES_PER_SECOND` and `SUBSTRATE_CHANGELOG_SEGMENT_BYTES` are
+no longer read: remove them from the environment. That boot also applies
+migration 0022, so from here the way back is the step 5 snapshot and the old
+binary ("When it goes wrong").
 
 When the server refuses, it says what it refused. Do not work around a
 refusal by editing tables or files:

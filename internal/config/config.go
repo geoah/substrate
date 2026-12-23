@@ -97,10 +97,11 @@ type Config struct {
 	// at, over every repository together: a pass encodes and checksums each
 	// line, one core busy for as long as the bytes last, and unpaced that
 	// starved the function bodies beside it on a four-core box. The passes
-	// also pause while any function or agent runs, whatever the cap. 0
-	// removes the cap; a value above 0 and below MinArchiveBytesPerSecond is
-	// refused, since it is a unit mistake (8 for 8 MiB) that would make a
-	// history of gigabytes take years with nothing logged.
+	// also pause while a function or an agent runs for every four cores of the
+	// process, whatever the cap. 0 removes the cap; a value above 0 and below
+	// MinArchiveBytesPerSecond is refused, since it is a unit mistake (8 for
+	// 8 MiB) that would make a history of gigabytes take years with nothing
+	// logged.
 	ArchiveBytesPerSecond int64 `envconfig:"SUBSTRATE_ARCHIVE_BYTES_PER_SECOND" default:"8388608"`
 
 	// OrphanGrace turns the GC sweep's ORPHAN COLLECTION on and sets its
