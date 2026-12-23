@@ -360,7 +360,7 @@ func (d *dispatchDataset) Repository() substrate.RepositoryInfo {
 	return substrate.RepositoryInfo{ID: d.id, Authority: d.id}
 }
 
-func (d *dispatchDataset) ProcessTriggers(ctx context.Context) (int, error) {
+func (d *dispatchDataset) DispatchTriggers(ctx context.Context) (int, error) {
 	d.mu.Lock()
 	d.n++
 	d.mu.Unlock()

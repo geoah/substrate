@@ -646,7 +646,7 @@ func sweepResolutions(ctx context.Context, svc substrate.Service) {
 // slot's hold is the engine's per-trigger budget (triggerPassBudget): a pass
 // runs about the sum of its record triggers' budgets, overrunning by at most
 // one delivery per trigger, each bounded by the runner's timeout; its
-// schedule triggers run in a lane beside them.
+// schedule triggers run in a lane beside them, and those of agents behind it.
 //
 // THE LONGEST WAIT GOES FIRST. A queue filled in listing order would put the
 // oldest repositories ahead on every tick, and the newest would starve behind
@@ -768,7 +768,7 @@ func dispatchRepository(ctx context.Context, ds substrate.Dataset) {
 	} else if n > 0 {
 		slog.Info("scheduled action dispatch", "repository", ds.Repository().ID, "ran", n)
 	}
-	n, err := ds.ProcessTriggers(ctx)
+	n, err := ds.DispatchTriggers(ctx)
 	if err != nil {
 		slog.Error("trigger dispatch", "repository", ds.Repository().ID, "error", err)
 		return

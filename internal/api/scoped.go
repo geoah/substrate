@@ -1454,6 +1454,10 @@ func (s *scopedDataset) ForgetTriggerFailure(context.Context, string, int64) err
 	return errScope("triggers")
 }
 
+func (s *scopedDataset) DispatchTriggers(context.Context) (int, error) {
+	return 0, errScope("triggers")
+}
+
 func (s *scopedDataset) ProcessTriggers(context.Context) (int, error) {
 	return 0, errScope("triggers")
 }

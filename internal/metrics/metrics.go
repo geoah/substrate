@@ -54,8 +54,9 @@ var (
 		Help: "HTTP requests currently being served, streams included.",
 	})
 
-	// TriggerPassSeconds is one observation per ProcessTriggers pass per
-	// repository: the whole pass, every enabled trigger's drain or fire.
+	// TriggerPassSeconds is one observation per dispatcher pass per
+	// repository: the whole pass, every enabled trigger's drain or fire. The
+	// triggers of agents run behind a server's pass and are not in it.
 	TriggerPassSeconds = promauto.With(Registry).NewHistogram(prometheus.HistogramOpts{
 		Name:    "substrate_trigger_pass_seconds",
 		Help:    "Duration of one trigger dispatcher pass over one repository.",

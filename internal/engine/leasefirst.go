@@ -290,6 +290,7 @@ var retakePasses = map[string]string{
 	"index a person":                 "one person's index, read when it starts",
 	"usage inventory":                "a read for the metrics; it writes nothing",
 	"scheduled follow-up":            "one scheduled action's run, read when it is claimed; its writes are refused while the lease is lost",
+	"agent triggers":                 "agent triggers' turns, each from its trigger and its cursor or fire state, read when it starts; its writes are refused while the lease is lost",
 	"workspace watch poll":           "one workspace watch's poll, read from its stored watch row when it starts; its writes are refused while the lease is lost",
 	retakeRestartTask:                "the retake's own task",
 }

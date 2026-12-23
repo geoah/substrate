@@ -1476,12 +1476,13 @@ data:
   `latest`, the default, fires the newest due occurrence alone, and the fire
   state moves over the ones before it: a sync that was off for a week runs
   once, not 168 times. `all` fires every occurrence once, oldest first, at
-  most ten per dispatcher pass however long the pass lasts, and none is
-  coalesced away: the choice for a trigger whose every occurrence is work of
-  its own, such as a reminder per occurrence. A failed occurrence of an
-  `all` schedule stays parked when a later one settles, for its own retry. A
-  trigger an edit makes a schedule takes its fire state at that edit, as a
-  created one does, so its first fire is the next occurrence.
+  most ten per dispatcher pass however long the pass lasts, or per turn of an
+  agent's trigger behind the pass, and none is coalesced away: the choice for
+  a trigger whose every occurrence is work of its own, such as a reminder per
+  occurrence. A failed occurrence of an `all` schedule stays parked when a
+  later one settles, for its own retry. A trigger an edit makes a schedule
+  takes its fire state at that edit, as a created one does, so its first fire
+  is the next occurrence.
   The trigger's optional `arguments` property is a map of named arguments
   each fire, and each retry of a parked one, hands a function as
   `input["args"]`, so one function serves several schedules. The map is
@@ -1594,6 +1595,20 @@ trigger and the pass as a whole has none: a trigger can overrun its 30
 seconds by the one delivery in hand. The cursor still moves only past rows
 that were delivered or matched nothing. A `wake` runs without the budget and
 drains to head.
+
+**Agents run behind the pass.** An agent works for minutes where a function
+takes seconds, so a pass does not wait for the agents that triggers name
+([decision 0353](decisions/0353-an-agents-trigger-runs-behind-the-pass.md)).
+It puts each trigger of an agent that has something to do in a queue and goes
+on. It still waits for a function that calls an agent. From the queue a
+repository works on up to four of its record triggers and up to four of its
+schedule triggers at once, the longest wait first
+(`SUBSTRATE_TRIGGER_LANE_WORKERS`). A turn is what it would be in the pass: 30
+seconds and the delivery in hand, after which a trigger with more to do waits
+again, behind the others. A trigger has one turn at a time. Two record triggers
+of one agent have theirs one after the other as well, since they often tell of
+one thing. What an agent writes reaches the triggers that listen to it with a
+later pass.
 
 **One walk per record trigger at a time.** A pass's turn and a `wake` take
 the same per-trigger hold in the process, and neither waits for it. A wake
@@ -1783,13 +1798,14 @@ repository.
   kind, callable, cursor, head, lag, last fire, parked count, pending count
   (accepted webhook requests whose fire has not settled) and in-flight count
   (deliveries the server runs now, a record trigger's included) in a single
-  answer. `lastPassAt` is when a dispatcher pass last reached a record or
-  schedule trigger, and `lastDeliveredAt` when a delivery of it last settled
-  (ran, skipped or parked past). The server process keeps those two in
-  memory, not in the database, so a restart clears them and a webhook
-  trigger carries neither. A trigger with lag and an old `lastPassAt` is one
-  no pass reaches. `substratectl trigger status` prints them as `LASTPASS`
-  and `LASTDELIVERED`. An agent trigger whose deliveries wait at a spend cap
+  answer. `lastPassAt` is when a dispatcher pass, or an agent's turn behind
+  it, last reached a record or schedule trigger, and `lastDeliveredAt` when a
+  delivery of it last settled (ran, skipped or parked past). The server
+  process keeps those two in memory, not in the database, so a restart clears
+  them and a webhook trigger carries neither. A trigger with lag and an old
+  `lastPassAt` is one no pass reaches, or an agent's that waits for its turn.
+  `substratectl trigger status` prints them as `LASTPASS` and
+  `LASTDELIVERED`. An agent trigger whose deliveries wait at a spend cap
   carries `held` ([the daily spend cap](agents.md#the-daily-spend-cap)),
   printed as `HELD`, and so does a trigger of a function that runs on the
   operator's key while the day's allowance leaves less than its price

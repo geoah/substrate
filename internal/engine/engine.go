@@ -118,8 +118,7 @@ type options struct {
 	tokenMaxAge time.Duration
 	// enforceSchedulePermissions is WithSchedulePermissions.
 	enforceSchedulePermissions bool
-	// laneWorkers is how many schedule fires one pass runs at once
-	// (WithTriggerLaneWorkers); scheduleLaneWorkers when zero.
+	// laneWorkers is WithTriggerLaneWorkers; scheduleLaneWorkers when zero.
 	laneWorkers        int
 	requireWebhookAuth bool
 	// pushSink receives the push signals (WithPushSink); nil hands out none.
@@ -483,11 +482,13 @@ func WithSchedulePermissions(enforce bool) Option {
 }
 
 // WithTriggerLaneWorkers sets how many due schedule fires one repository's
-// dispatcher pass runs at once, each of a different trigger
-// (SUBSTRATE_TRIGGER_LANE_WORKERS, decision 0150). Zero, or not given, is
-// the default of 4. A negative value refuses the Open, as the server's
-// configuration does, and so does one above TriggerDeliverySlots, because
-// no pass could ever run more than the process does.
+// dispatcher pass runs at once, each of a different trigger, and how many
+// agents its record triggers, and its schedule triggers, keep at work at once
+// behind the pass (SUBSTRATE_TRIGGER_LANE_WORKERS, decisions 0150 and 0353).
+// Zero, or not given, is the default of 4. A negative value refuses the Open,
+// as the server's configuration does, and so does one above
+// TriggerDeliverySlots, because no pass could ever run more than the process
+// does.
 func WithTriggerLaneWorkers(n int) Option { return func(o *options) { o.laneWorkers = n } }
 
 // WithRequiredWebhookAuth requires a key or a timestamped signature for
@@ -770,8 +771,9 @@ type service struct {
 	tokenMaxAge time.Duration
 	// enforceSchedulePermissions is WithSchedulePermissions.
 	enforceSchedulePermissions bool
-	// laneWorkers is how many schedule fires one pass's schedule lane runs
-	// at once (functions.go scheduleLane).
+	// laneWorkers is how many schedule fires one pass's schedule lane runs at
+	// once (functions.go scheduleLane), and how many turns either lane behind
+	// the pass does (agentlanes.go).
 	laneWorkers int
 	// chatTurnsPerPerson is the chat turns one person runs at once.
 	chatTurnsPerPerson int
@@ -783,11 +785,13 @@ type service struct {
 	// testLiveDialer overrides live.Dial when set by WithTestLiveDialer.
 	testLiveDialer live.DialFactory
 	// deliverySlots is the process-wide semaphore every dispatcher pass
-	// takes a slot of for each delivery it runs, record trigger walks,
-	// schedule fires and scheduled follow-ups alike (functions.go
-	// takeDeliverySlot), so the dispatcher never has more than
-	// TriggerDeliverySlots in flight however many passes run.
+	// takes a slot of for each delivery it runs, record trigger walks and
+	// schedule fires alike (functions.go takeDeliverySlot), so the passes
+	// never have more than TriggerDeliverySlots in flight however many run.
 	deliverySlots chan struct{}
+	// agentSlots is the same for the agents that work behind the passes, for
+	// a trigger or as a scheduled follow-up (agentlanes.go AgentSlots).
+	agentSlots chan struct{}
 	// healthFailingAfter is the failing window (health.go), always positive.
 	healthFailingAfter time.Duration
 	// foreignPackages is options.foreignPackages.
@@ -1363,6 +1367,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		voiceHub:                   newVoiceControlHub(),
 		testLiveDialer:             o.liveDialer,
 		deliverySlots:              make(chan struct{}, TriggerDeliverySlots),
+		agentSlots:                 make(chan struct{}, AgentSlots),
 		totpDisabled:               o.insecureDisableTOTP,
 		requireWebhookAuth:         o.requireWebhookAuth,
 		requireTOTP:                o.requireTOTP,

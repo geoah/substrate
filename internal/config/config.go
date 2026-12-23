@@ -129,11 +129,13 @@ type Config struct {
 	// negative is refused.
 	TriggerInterval time.Duration `envconfig:"SUBSTRATE_TRIGGER_INTERVAL" default:"5s"`
 	// TriggerLaneWorkers is how many due schedule fires one repository's
-	// dispatcher pass runs at once, each of a different trigger. Every
-	// delivery the dispatcher runs also holds one of the process's 16
-	// delivery slots, so a higher value lets more of one repository's syncs
-	// start together without raising what the process runs at once. From 1,
-	// which fires one schedule at a time, to MaxTriggerLaneWorkers.
+	// dispatcher pass runs at once, each of a different trigger, and how many
+	// agents its record triggers, and its schedule triggers, keep at work at
+	// once behind the pass. Every delivery also holds one of the process's 16
+	// delivery slots, an agent's one of 16 others, so a higher value lets more
+	// of one repository's syncs start together without raising what the
+	// process runs at once. From 1, which fires one schedule at a time, to
+	// MaxTriggerLaneWorkers.
 	TriggerLaneWorkers int `envconfig:"SUBSTRATE_TRIGGER_LANE_WORKERS" default:"4"`
 	// RequireWebhookAuth closes open endpoints, including those already
 	// stored, and accepts webhook keys only in the Authorization header.

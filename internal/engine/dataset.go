@@ -194,6 +194,9 @@ type dataset struct {
 	// clears it and another process's passes never show in it.
 	activityMu sync.Mutex
 	activity   map[string]*triggerActivity
+	// agentLanes are the turns that agent triggers take behind the passes
+	// (agentlanes.go).
+	agentLanes agentLanes
 	// scheduleCursors, under scheduleCursorsMu, is each schedule trigger's
 	// position in its RRULE, by trigger id (schedulecursor.go). Memory
 	// only: the first walk after an open starts at the rule's anchor.
