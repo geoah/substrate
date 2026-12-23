@@ -3,6 +3,7 @@ package vocabulary
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -87,6 +88,22 @@ type Mapping struct {
 
 // Identity is "<authority>/<package>/<name>".
 func (m *Mapping) Identity() string { return m.Package + "/" + m.Name }
+
+// SameBehaviour reports whether two parsed mappings link and project alike:
+// every parsed field is equal. Definition is left out. It is the declaration's
+// data map as authored, and a registry loaded from stored rows reads it back
+// through JSON (numbers as float64, lists as []any) where one loaded from the
+// shipped YAML holds int and []string, so comparing it called every shipped
+// mapping with a number or a list changed at each upgrade. What it holds that
+// the parsed fields do not (a description) changes nothing about linking.
+func (m *Mapping) SameBehaviour(o *Mapping) bool {
+	if m == nil || o == nil {
+		return m == o
+	}
+	a, b := *m, *o
+	a.Definition, b.Definition = nil, nil
+	return reflect.DeepEqual(a, b)
+}
 
 // MatchRule is one identifier probe: values extracted from the source record
 // via From, looked up in the target's To property.
