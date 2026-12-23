@@ -1,5 +1,55 @@
 # Changelog
 
+## [0.145.0](https://github.com/geoah/substrate/compare/v0.144.0...v0.145.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **auth:** A token made in the Console on a Mac or an iPhone, or by any other app approved for full access, now ends when that app signs out, signs in again, is revoked or reaches the end of its approval. To give a script or an assistant a token that lasts, make it in a browser under Settings, or run substratectl token create. Tokens made before the upgrade keep working and are not linked to the app that made them. Review them under Settings and revoke the ones you do not recognize, or sign out everywhere to end them all. After a rollback, a token made meanwhile keeps the expiry it was given, but the older server does not promise to end it with the app, so revoke it by hand.
+
+### Added
+
+* **agents:** follow a published pull request until it is merged or closed ([#1774](https://github.com/geoah/substrate/issues/1774)) ([b2bcc14](https://github.com/geoah/substrate/commit/b2bcc14b762b024e1327f955bb715d39592d03dd))
+* **auth:** end what an app's token mints with the app's own token ([#1757](https://github.com/geoah/substrate/issues/1757)) ([078bc5e](https://github.com/geoah/substrate/commit/078bc5ee5fa3d9ef51444e315865c91c4b42f755))
+* **beeper:** edit, delete, react and mark read as the owner ([#1311](https://github.com/geoah/substrate/issues/1311)) ([73d14c6](https://github.com/geoah/substrate/commit/73d14c6d28eaf1536c05593fcac968aa43dd6061))
+* **engine:** count spend by the hour and say when a cap pauses a chat ([#1787](https://github.com/geoah/substrate/issues/1787)) ([e489483](https://github.com/geoah/substrate/commit/e489483d69f8f1558d739fce30e8b47e8f4718f2))
+* **engine:** let an agent's largest tool sources wait until it loads them ([#1793](https://github.com/geoah/substrate/issues/1793)) ([0e316af](https://github.com/geoah/substrate/commit/0e316af854c2803e0df5ed21b521cb421e9724ca))
+* **engine:** list kinds by name under their package ([#1791](https://github.com/geoah/substrate/issues/1791)) ([8aa876a](https://github.com/geoah/substrate/commit/8aa876a9571378d8ab44e052c2997ee98dc66451))
+* **engine:** make a new chat carry what most of its requests use ([#1796](https://github.com/geoah/substrate/issues/1796)) ([8339f96](https://github.com/geoah/substrate/commit/8339f96d4b811a0602fc7dc6ef75f73bbe43d3c5))
+* **kit:** keep a record's labels ([#1797](https://github.com/geoah/substrate/issues/1797)) ([fdb0eb0](https://github.com/geoah/substrate/commit/fdb0eb08e2d5630ce18f384e7bb1a4084554513e))
+* **metrics:** report the CPU, memory, processes and disk each repository's functions use ([#1750](https://github.com/geoah/substrate/issues/1750)) ([e40b90c](https://github.com/geoah/substrate/commit/e40b90c568b591552a6aae9faf3ee8ff4d81b144))
+* **providers:** sync bank accounts and transactions through Synci ([#1638](https://github.com/geoah/substrate/issues/1638)) ([32006aa](https://github.com/geoah/substrate/commit/32006aadf7895e9e25a5268869b7688241a4d379))
+* **runner:** let an operator limit the hosts function packages install from ([#1755](https://github.com/geoah/substrate/issues/1755)) ([697d7f0](https://github.com/geoah/substrate/commit/697d7f02e365d726474a91962f0d081a3164cec7))
+* **sandbox:** run a draft's commands in a prepared copy of its repository ([#1784](https://github.com/geoah/substrate/issues/1784)) ([40811cd](https://github.com/geoah/substrate/commit/40811cd2ca6488627459afd7bfa84e54f20fb06d))
+* **schedule:** report schedules that outlived their permission, and pause them when enforced ([#1756](https://github.com/geoah/substrate/issues/1756)) ([a9939f4](https://github.com/geoah/substrate/commit/a9939f41a751d01e6d352c7326d798c393c34749))
+* **tasks:** Android draws steps under tasks and lists inside lists ([#1558](https://github.com/geoah/substrate/issues/1558)) ([9bb8220](https://github.com/geoah/substrate/commit/9bb82209ddd91cf482b603808fb6d797c02b9678))
+* **tasks:** steps under tasks and lists inside lists on the web ([#1559](https://github.com/geoah/substrate/issues/1559)) ([14f25af](https://github.com/geoah/substrate/commit/14f25af3057df4d5506e67561e6e14749bb3a1be))
+
+
+### Fixed
+
+* **agents:** give sandbox work its long limits and ask for a plan early ([#1778](https://github.com/geoah/substrate/issues/1778)) ([21403fd](https://github.com/geoah/substrate/commit/21403fd61f8dbb07ed36e1ba989c595b8f5da567))
+* **agents:** keep a run's write limit when its thread goes on later ([#1777](https://github.com/geoah/substrate/issues/1777)) ([3c430d0](https://github.com/geoah/substrate/commit/3c430d0cdf8d74636b0924ac09230f1942a14515))
+* **agents:** publish a tested draft when its base only moved on ([#1782](https://github.com/geoah/substrate/issues/1782)) ([fcf0317](https://github.com/geoah/substrate/commit/fcf0317d90c966a4c0bbf768ce37065fa3653725))
+* **agents:** refuse a new scheduled follow-up that reaches further than its caller ([#1751](https://github.com/geoah/substrate/issues/1751)) ([c0dae31](https://github.com/geoah/substrate/commit/c0dae318130b4ab288b383db11479c3ae3a0c594))
+* **api:** keep a throttled caller throttled through a flood of new keys ([#1748](https://github.com/geoah/substrate/issues/1748)) ([70bf59d](https://github.com/geoah/substrate/commit/70bf59d0bbccb77b847e7297d28a204b70d0e414))
+* **console:** open Settings in the sidebar like Sandboxes and highlight one row ([#1783](https://github.com/geoah/substrate/issues/1783)) ([1ea4372](https://github.com/geoah/substrate/commit/1ea4372834d536b42039e7013b1967c5855a9005))
+* **engine:** ask for the plan once more when a run ends its work ([#1800](https://github.com/geoah/substrate/issues/1800)) ([1c379b9](https://github.com/geoah/substrate/commit/1c379b9cd2fcebadbaff92cf06e139bbfdab2c42))
+* **engine:** compact a chat once a run had to leave results out ([#1804](https://github.com/geoah/substrate/issues/1804)) ([64a2b76](https://github.com/geoah/substrate/commit/64a2b765febc88cf62c4e262dfbf0e14db0e88b8))
+* **engine:** count a plan saved again as it stands as saved ([#1801](https://github.com/geoah/substrate/issues/1801)) ([8dd2924](https://github.com/geoah/substrate/commit/8dd2924eecf5da72cc698cc375497312c01017e8))
+* **engine:** find what names a file without holding up every write ([#1788](https://github.com/geoah/substrate/issues/1788)) ([d7b2cc8](https://github.com/geoah/substrate/commit/d7b2cc897587c4d4e723ba3168034b24f648e19e))
+* **engine:** move pending index entries apart from the writes ([#1790](https://github.com/geoah/substrate/issues/1790)) ([a1471c2](https://github.com/geoah/substrate/commit/a1471c26617dfd903b35c3f07d691b750b19aa70))
+* **engine:** read a chat back from the cache across its runs ([#1798](https://github.com/geoah/substrate/issues/1798)) ([47c925c](https://github.com/geoah/substrate/commit/47c925c7413906a4c21778bc1dde3d091257dfbe))
+* **engine:** relink only mappings that changed at a boot upgrade ([#1806](https://github.com/geoah/substrate/issues/1806)) ([8be7851](https://github.com/geoah/substrate/commit/8be78517f7a1edcd2f56788cc5830f5abc8bf980))
+* **engine:** send an agent to a repository's skill before it starts ([#1802](https://github.com/geoah/substrate/issues/1802)) ([d84caac](https://github.com/geoah/substrate/commit/d84caac19835d56f7228d2403af52e318a802d7e))
+* **engine:** work out a mapped record once in a transaction until something moves ([#1789](https://github.com/geoah/substrate/issues/1789)) ([93b4639](https://github.com/geoah/substrate/commit/93b4639e618089466039db21c92473f430ef1085))
+* **kit:** end live voice with the last view of its conversation ([#1792](https://github.com/geoah/substrate/issues/1792)) ([f438b0a](https://github.com/geoah/substrate/commit/f438b0a9a170ca707567b39f1f35f6134d91d813))
+* **kit:** offer no answer to a call the server would refuse ([#1803](https://github.com/geoah/substrate/issues/1803)) ([fb39e18](https://github.com/geoah/substrate/commit/fb39e189fa3993d20ceb7fc991295891e6dd551a))
+* **mcp:** keep saved credentials on same-host edits and connect to allowed servers over plain HTTP names ([#1753](https://github.com/geoah/substrate/issues/1753)) ([77be259](https://github.com/geoah/substrate/commit/77be2592112d9d51460bf0c9ff840da5973558b5))
+* **mcp:** take an answer that arrived just before an SSE stream ended ([#1794](https://github.com/geoah/substrate/issues/1794)) ([588de2a](https://github.com/geoah/substrate/commit/588de2a95904e34862edb3a840fc8c15de765ccf))
+* **runner:** remove a function's working directory whatever the function left in it ([#1754](https://github.com/geoah/substrate/issues/1754)) ([4bee050](https://github.com/geoah/substrate/commit/4bee050ace0480eefa450b9b244169a26f4107ed))
+* **sandbox:** clear up after a fetch that was stopped ([#1786](https://github.com/geoah/substrate/issues/1786)) ([ac231f6](https://github.com/geoah/substrate/commit/ac231f681ba10b16e579004aa7dbb6821d4d2a75))
+
 ## [0.144.0](https://github.com/geoah/substrate/compare/v0.143.1...v0.144.0) (2026-12-22)
 
 
