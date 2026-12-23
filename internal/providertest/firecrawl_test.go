@@ -224,8 +224,9 @@ func TestFirecrawlProviderInstallsSettings(t *testing.T) {
 }
 
 // newFirecrawlFake is a bearer-checked Firecrawl: /v2/search answers two hits,
-// and /v2/scrape answers markdown past the 24000-character cap the first time
-// and a short page after, so a re-scrape provably rewrites the document.
+// and /v2/scrape answers markdown past the 24000-character cap, except the
+// second time, when it answers a short page, so a re-scrape provably rewrites
+// the document. Every scrape after the first carries the page's HTTP status.
 func newFirecrawlFake(t *testing.T) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	var scrapes atomic.Int32
@@ -259,14 +260,19 @@ func newFirecrawlFake(t *testing.T) (*httptest.Server, *atomic.Int32) {
 			})
 		case "/v2/scrape":
 			markdown := longBody
-			if scrapes.Add(1) > 1 {
+			metadata := map[string]any{"title": "How Substrates Compose", "sourceURL": firecrawlPageURL}
+			n := scrapes.Add(1)
+			if n == 2 {
 				markdown = "# updated\n\nthe second read"
+			}
+			if n > 1 {
+				metadata["statusCode"] = http.StatusOK
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"success": true,
 				"data": map[string]any{
 					"markdown": markdown,
-					"metadata": map[string]any{"title": "How Substrates Compose", "sourceURL": firecrawlPageURL},
+					"metadata": metadata,
 				},
 			})
 		default:
@@ -416,6 +422,9 @@ func TestFirecrawlProviderCallsTools(t *testing.T) {
 	if doc.Properties["url"] != firecrawlPageURL || doc.Properties["truncated"] != true || doc.Properties["raw"] == nil {
 		t.Fatalf("webdocument properties: %v", doc.Properties)
 	}
+	if status, held := om["status"]; held {
+		t.Fatalf("webscrape status = %v for a page Firecrawl gave none for", status)
+	}
 	if s, _ := doc.Properties["fetchedAt"].(string); s == "" {
 		t.Fatalf("webdocument carries no fetchedAt")
 	}
@@ -434,6 +443,26 @@ func TestFirecrawlProviderCallsTools(t *testing.T) {
 	}
 	if n := countLive(t, ds, firecrawlDocKind); n != 1 {
 		t.Fatalf("re-scrape left %d webdocuments, want the one", n)
+	}
+
+	// maxChars moves the cap: the page whole when it fits, else cut there.
+	for _, tc := range []struct {
+		maxChars, want int
+		truncated      bool
+	}{{100000, 32399, false}, {30000, 30000, true}, {10, 10, true}} {
+		out, _, err := ds.CallFunction(ctx, substrate.ActorPerson, firecrawlScrapeFn,
+			map[string]any{"url": firecrawlPageURL, "maxChars": tc.maxChars})
+		if err != nil {
+			t.Fatalf("webscrape with maxChars %d: %v", tc.maxChars, err)
+		}
+		om, _ := out.(map[string]any)
+		content, _ := om["content"].(string)
+		if truncated, _ := om["truncated"].(bool); len(content) != tc.want || truncated != tc.truncated {
+			t.Fatalf("webscrape with maxChars %d: len=%d truncated=%v, want %d and %v", tc.maxChars, len(content), om["truncated"], tc.want, tc.truncated)
+		}
+		if fmt.Sprint(om["status"]) != "200" {
+			t.Fatalf("webscrape status = %v, want the page's 200", om["status"])
+		}
 	}
 }
 

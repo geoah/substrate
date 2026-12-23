@@ -2475,9 +2475,12 @@ fixed path, through an opener that refuses redirects. The bodies refuse a
 setting can never redirect the key; loopback is the one exception, as the test
 seam, and only a key the person wrote can be sent there. Keys come from
 [firecrawl.dev](https://www.firecrawl.dev) and look like `fc-…`; a scraped
-page's markdown is capped at 24,000 characters, and `truncated: true` marks a
-cut. An agent that takes `webscrape` must name `webdocument` in its own
-`permissions.writes` as well, because a tool's effective writes are its own
+page's markdown is capped at 24,000 characters, or at the call's `maxChars`, at
+most 300,000, and `truncated: true` marks a cut. `status` is the HTTP status the
+page itself answered with, so a caller can tell an article from an error page.
+An agent sees at most its `maxToolResultBytes` of a page, 48 KiB unless its
+budgets say more. An agent that takes `webscrape` must name `webdocument` in its
+own `permissions.writes` as well, because a tool's effective writes are its own
 intersected with its caller's
 ([agents](agents.md#sub-agents-budgets-and-the-emit-ceiling)).
 
