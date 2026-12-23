@@ -1887,20 +1887,22 @@ minus the agent's `compaction.reserveTokens`, the loop asks the thread's own
 model, with no tools, to summarize the older turns, and writes the answer as
 one `summary` message row. The loop checks at open, at settle and when the
 provider refuses a completion as too long. At settle it counts the final
-request plus the reply, adding back the read results a continuation would
-replay at what the provider counted for them, so a run that left some out
-compacts. For prose-only replay it uses the first request plus the reply.
-The newest `keepRecentTokens` of history stay verbatim. The cut falls only
-before a user turn, or, in work that
-[went on by itself](#work-longer-than-one-run) and so has none, before one of
-the agent's own. A summary repeats the last message of the person that it
-covers word for word, and those before it too, newest first while each fits.
-They take 16,000 characters at most, and never more than a quarter of what
-the window leaves. A run with an unanswered tool call, a pending interaction,
-an approval awaiting a decision or an undecided proposal stays intact. The
-row's `covers` names the first and last message rows it replaces. Those rows
-stay as the audit, and replay sends the summary in their place. The
-summarizer's tokens and cost land
+request plus the reply. It adds back the read results that the run left out,
+because a continuation replays them, by the provider's count where there is
+one. For prose-only replay it uses the first request plus the reply.
+The newest `keepRecentTokens` of history stay verbatim. The cut falls before a
+user turn, so that an answer stays with its question. It may fall before one
+of the agent's own later turns in work that
+[went on by itself](#work-longer-than-one-run), after a run that left read
+results out, which is too long to keep whole, and where no other cut is
+possible, as in one request whose runs only follow approvals. A summary
+repeats the last message of the person that it covers word for word, and those
+before it too, newest first while each fits. They take 16,000 characters at
+most, and never more than a quarter of what the window leaves. A run with an
+unanswered tool call, a pending interaction, an approval awaiting a decision
+or an undecided proposal stays intact. The row's `covers` names the first and
+last message rows it replaces. Those rows stay as the audit, and replay sends
+the summary in their place. The summarizer's tokens and cost land
 on the thread's tallies, and the chat stream reports each compaction as one
 `compacted` event carrying `tokensBefore` and `covered`, the number of rows
 covered. A replayed tool exchange counts toward the estimate and goes to
@@ -1916,8 +1918,9 @@ same threshold it replaces older successful read results in the request with
 a short JSON notice. The latest tool batch, the recent token window, errors,
 approvals and writes stay intact. Every result keeps its call id. This costs
 no model call and changes no stored message. If a provider refuses the
-context when there is no history to summarize, this can still free space
-on the first user turn. A run gets one overflow retry in total.
+context, the one retry a run gets leaves older reads out as well. Where there
+is no history to summarize, as on the first user turn, that alone can free
+the space.
 
 An agent delivery is **at-least-once** where a function delivery is
 effectively-once: the loop's writes are incremental and the cursor advances

@@ -410,7 +410,7 @@ type toolPressure struct {
 	cardTokens   int
 	omitted      []int
 	saved        int // tokens the next continuation will replay again
-	whole        int // size of the request being sent with what it is the first to omit, or 0
+	whole        int // size with what was omitted since the provider last counted, or 0
 	replay       int // size before the final reply for the settle-time check
 }
 
@@ -419,16 +419,14 @@ func (l *agentLoop) measureContext(request []llm.Message, usage *llm.Usage) {
 	// A retried request can report the sum of several prompts.
 	if usage != nil && usage.Attempts <= 1 && usage.PromptTokens > 0 {
 		p.prompt = usage.PromptTokens
-	} else {
-		p.prompt = l.estimateTokens(request) + p.cardTokens
-	}
-	if p.whole > 0 {
 		// The estimate of omitted code or JSON is far too low. By it the chat
 		// would fit again, and each later run would omit the same once more.
 		p.saved, p.whole = max(p.saved, p.whole-p.prompt), 0
+	} else {
+		p.prompt = l.estimateTokens(request) + p.cardTokens
 	}
 	if p.sent == 0 || l.replaysTools() {
-		p.replay = p.prompt + p.saved
+		p.replay = max(p.prompt+p.saved, p.whole)
 	}
 	p.sent = len(request)
 }
@@ -463,8 +461,12 @@ func (l *agentLoop) fitToolResults(messages []llm.Message) []llm.Message {
 		size += (len(l.system()) + 3) / 4
 	}
 	if size > window-reserve {
-		if saved := p.saved; l.omitOlderReads(messages, keep) {
-			p.whole = size + saved
+		whole := size
+		if p.sent > 0 {
+			whole += p.saved
+		}
+		if l.omitOlderReads(messages, keep) {
+			p.whole = max(p.whole, whole)
 		}
 	}
 	if len(p.omitted) == 0 {
@@ -659,10 +661,13 @@ type compactionPlan struct {
 // question from its answer. The cut must also leave no obligation open: the
 // range is a prefix of the history that is complete on its own.
 //
-// Work that went on by itself (agentnextrun.go), or does after this run
-// (goesOn), has no user row between its runs, so its tail may also begin at
-// one of the agent's own turns. The summary then carries the person's words
-// as they wrote them (requestCovered).
+// Work that went on by itself (agentnextrun.go) has no user row between its
+// runs, so its tail may also begin at one of the agent's own turns, though
+// not at the first, which would leave the person's message alone in the
+// summary. So may the tail of a run the caller calls too long to keep whole
+// (inside), and any where no user row will do: a request whose runs only
+// follow approvals has one. The summary then carries the person's words as
+// they wrote them (requestCovered).
 //
 // When an obligation opened early never closes (a pending ask in the oldest
 // run), no prefix is complete, so the head stays raw instead: the range
@@ -671,7 +676,20 @@ type compactionPlan struct {
 // rule over the rows from there, and may not reach a row that closes an
 // obligation the skipped head opened. Nothing satisfying all of it means no
 // compaction this time.
-func planCompaction(rows []threadRow, view []llm.Message, origin []int, keepTokens int, goesOn bool) (*compactionPlan, bool) {
+func planCompaction(rows []threadRow, view []llm.Message, origin []int, keepTokens int, inside bool) (*compactionPlan, bool) {
+	inside = inside || slices.ContainsFunc(rows[lastUserRow(rows)+1:], func(r threadRow) bool {
+		_, ok := workContinuedRow(r.role(), r.content())
+		return ok
+	})
+	plan, ok := planTail(rows, view, origin, keepTokens, inside)
+	if !ok && !inside {
+		plan, ok = planTail(rows, view, origin, keepTokens, true)
+	}
+	return plan, ok
+}
+
+// planTail is planCompaction with one answer to where a tail may begin.
+func planTail(rows []threadRow, view []llm.Message, origin []int, keepTokens int, inside bool) (*compactionPlan, bool) {
 	n := len(view)
 	if n == 0 || len(origin) != n {
 		return nil, false
@@ -693,15 +711,12 @@ func planCompaction(rows []threadRow, view []llm.Message, origin []int, keepToke
 		spanAt[s.at] = s
 	}
 	asked := lastUserRow(rows)
-	goesOn = goesOn || slices.ContainsFunc(rows[asked+1:], func(r threadRow) bool {
-		_, ok := workContinuedRow(r.role(), r.content())
-		return ok
-	})
+	first := slices.IndexFunc(origin, func(at int) bool { return at > asked && rows[at].role() == "assistant" })
 	starts := func(k int) bool {
 		if view[k].Role == llm.RoleUser && rows[origin[k]].role() == "user" {
 			return true
 		}
-		return goesOn && origin[k] > asked && view[k].Role == llm.RoleAssistant
+		return inside && first >= 0 && k > first && view[k].Role == llm.RoleAssistant
 	}
 
 	full := walkObligations(rows, 0)
@@ -1094,23 +1109,23 @@ func (l *agentLoop) compactAtOpen(ctx context.Context, messages []llm.Message) [
 // compactOnOverflow is the provider-overflow path: the completion refused
 // the context, so the history is compacted and the loop retries once.
 func (l *agentLoop) compactOnOverflow(ctx context.Context, messages []llm.Message) ([]llm.Message, error) {
-	_, _, keep, ok := l.compactionWindow()
+	window, _, keep, ok := l.compactionWindow()
 	if !ok {
 		return nil, errors.New("compaction is off for this agent or model")
 	}
 	next, err := l.compactHistory(ctx, messages, keep, l.estimateTokens(messages))
 	if errors.Is(err, errNothingToCompact) && l.omitOlderReads(messages, keep) {
-		// Even the first user turn can fill a context with tool results.
+		// Even the first user turn can fill a context with tool results. The
+		// refusal is the only count of them there is.
+		l.pressure.whole = max(l.pressure.whole, window)
 		return messages, nil
 	}
 	if err == nil {
-		// The new prefix invalidates the old message positions. Reapply
-		// any pressure relief so this retry does not restore large reads.
-		trimmed := len(l.pressure.omitted) > 0
+		// The new prefix invalidates the old message positions. There is no
+		// second retry, so this one leaves out what it can: the run itself may
+		// be what fills the window.
 		l.pressure = toolPressure{}
-		if trimmed {
-			l.omitOlderReads(next, keep)
-		}
+		l.omitOlderReads(next, keep)
 	}
 	return next, err
 }
@@ -1144,7 +1159,9 @@ func (l *agentLoop) compactAtSettle(ctx context.Context, reply string) {
 		}
 		l.rows = rows
 		view, origin, _ := replayView(rows, l.replaysTools(), l.ds.svc.log)
-		plan, ok := planCompaction(rows, view, origin, keep, l.next != nil)
+		// A run that had to leave results out is too long to keep whole.
+		inside := l.next != nil || len(l.pressure.omitted) > 0
+		plan, ok := planCompaction(rows, view, origin, keep, inside)
 		if !ok {
 			return errNothingToCompact
 		}

@@ -150,14 +150,55 @@ func TestCompactionCutsAtAUserRowAndKeepsTheTail(t *testing.T) {
 	if _, ok := plan(t, rows, 7*bodyTokens); ok {
 		t.Fatal("a history under the keep budget was compacted")
 	}
-	// A system row replayed as user content is not a run boundary.
+	// A system row replayed as user content is not a run boundary, so the
+	// budget that ends there moves on to the agent's turn after it.
 	sys := []threadRow{
 		userRow("u0", body), assistantRow("a0", body),
 		systemRow("r0", map[string]any{"event": "recordResolved", "record": "x.test.dev/p/k/1"}),
 		assistantRow("a1", body),
 	}
-	if _, ok := plan(t, sys, 1); ok {
-		t.Fatal("the planner cut at a system row")
+	if p, ok := plan(t, sys, bodyTokens+1); !ok || sys[p.throughIdx].id != "r0" {
+		t.Fatalf("the planner cut at a system row: %+v, %v", p, ok)
+	}
+	// One answer has nothing before it but its question, whatever its size.
+	view, origin, _ := replayView(rows[:2], true, nil)
+	if p, ok := planCompaction(rows[:2], view, origin, 1, true); ok {
+		t.Fatalf("a question went into a summary without its answer: %+v", p)
+	}
+}
+
+// One request whose runs only follow approvals has no later user row to cut
+// at, and would grow until the provider refuses it.
+func TestCompactionCutsInsideARequestThatApprovalsCarriedOn(t *testing.T) {
+	approval := vocabulary.RecordPath(vocabulary.KindLLMApproval, "check")
+	rows := []threadRow{
+		userRow("u0", "Fix the recap"),
+		callsRow("c0", "call_a"), toolRow("t0", "call_a", body),
+		callsRow("c1", "call_b"), toolRow("t1", "call_b", "waiting", approval), assistantRow("a0", body),
+		systemRow("r0", map[string]any{"event": eventApprovalDecided, "approval": approval}),
+		callsRow("c2", "call_c"), toolRow("t2", "call_c", body), assistantRow("a1", body),
+	}
+	since := append(slices.Clone(rows), userRow("u1", "and?"))
+	for name, tc := range map[string]struct {
+		rows    []threadRow
+		keep    int
+		inside  bool
+		through string
+	}{
+		"the newest turn alone":               {rows, 1, false, "t2"},
+		"a budget that ends before the run":   {rows, 3 * bodyTokens, false, "r0"},
+		"an approval that still waits":        {rows[:6], 1, false, "t0"},
+		"a message since":                     {since, 2 * bodyTokens, true, "a1"},
+		"a message since, with a long answer": {append(slices.Clone(since), callsRow("c3", "call_d"), toolRow("t3", "call_d", body), assistantRow("a2", body)), 3 * bodyTokens, true, "a1"},
+	} {
+		view, origin, _ := replayView(tc.rows, true, nil)
+		p, ok := planCompaction(tc.rows, view, origin, tc.keep, tc.inside)
+		if !ok || p.fromIdx != 0 || tc.rows[p.throughIdx].id != tc.through {
+			t.Fatalf("%s: plan %+v, %v, want one through %s", name, p, ok, tc.through)
+		}
+		if got := requestCovered(tc.rows, p, requestCap); got != requestHeading+"[User]: Fix the recap" {
+			t.Fatalf("%s: the request kept = %q", name, got)
+		}
 	}
 }
 
@@ -531,7 +572,8 @@ func TestCompactionFitsOldReadsAndKeepsToolPairs(t *testing.T) {
 }
 
 // A result left out costs the next run what the provider counted for it, not
-// what its length suggests, and a later omission adds to that.
+// what its length suggests, and a later omission adds to that. An answer
+// without a count leaves it to the next one that has it.
 func TestCompactionCountsOmittedReadsAsTheProviderDid(t *testing.T) {
 	t.Parallel()
 	l := &agentLoop{
@@ -573,6 +615,27 @@ func TestCompactionCountsOmittedReadsAsTheProviderDid(t *testing.T) {
 	whole += 280 + batch()
 	sends(400)
 	replays(whole, "the second omission")
+
+	reads("e")
+	sends(780)
+	reads("f")
+	whole += 380 + batch()
+	sends(0)
+	replays(whole, "an omission in a request nobody counted")
+	sends(450)
+	replays(whole, "the count after it")
+
+	left := (400+3)/4 - (len(omittedReadResult)+3)/4
+	reads("g")
+	sends(780)
+	reads("h")
+	sends(900)
+	replays(900+whole-450+2*left, "a count that leaves less than the estimate")
+
+	// A retry on a new history measures all of it, with what it left out.
+	l.pressure = toolPressure{omitted: []int{2}, saved: left}
+	sends(300)
+	replays(l.estimateTokens(messages)+l.pressure.cardTokens, "a retry")
 }
 
 func TestCompactionPressureRespectsWindowAndKeep(t *testing.T) {

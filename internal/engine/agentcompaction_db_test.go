@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -625,38 +626,87 @@ func TestCompactionDuringToolRun(t *testing.T) {
 	}
 }
 
+// researches sends the researcher a message, and returns its thread and the
+// requests that made.
+func researches(t *testing.T, ds *dataset, fake *fakeLLM, thread, text string, script ...fakeTurn) (string, []map[string]any) {
+	t.Helper()
+	before := len(fake.requestsOf("pressure"))
+	fake.script("pressure", script...)
+	res, err := ds.ChatAgent(context.Background(), substrate.ActorPerson, researcher, substrate.ChatInput{Thread: thread, Message: text}, nil)
+	if err != nil || res.Status != threadOK {
+		t.Fatalf("chat %q: %+v, %v", text, res, err)
+	}
+	return res.Thread, fake.requestsOf("pressure")[before:]
+}
+
+// The history a refusal compacts can be the small part of the request, and a
+// run gets no second retry.
+func TestCompactionOnOverflowLeavesReadsOutToo(t *testing.T) {
+	t.Parallel()
+	ds, fake := openPressureDataset(t)
+	thread, _ := researches(t, ds, fake, "", "hi", fakeTurn{content: "hello", promptTokens: 3000})
+	researches(t, ds, fake, thread, "again "+hundred, fakeTurn{content: "hello " + hundred, promptTokens: 3000})
+	query := []fakeCall{{"query", `{"first":1}`}}
+	_, reqs := researches(t, ds, fake, thread, "research", fakeTurn{calls: query, promptTokens: 4000}, fakeTurn{calls: query, promptTokens: 5000},
+		fakeTurn{status: 400, errBody: overflowBody}, fakeTurn{content: "SUMMARY"}, fakeTurn{content: "done", promptTokens: 4000})
+	if len(reqs) != 5 || !isSummarizerRequest(reqs[3]) {
+		t.Fatalf("%d requests, want a summary after the third", len(reqs))
+	}
+	var reads []string
+	for _, m := range requestMessages(reqs[4]) {
+		if m["role"] == "tool" {
+			reads = append(reads, msgText(m))
+		}
+	}
+	if !requestCarries(reqs[4], "SUMMARY") || len(reads) != 2 || reads[0] != omittedReadResult || !strings.Contains(reads[1], "Lea") {
+		t.Fatalf("the retry sent the reads %q", reads)
+	}
+}
+
 // The next run replays what this one left out of its requests, so the settle
 // counts it as the provider did. Four characters to a token is far too few for
 // code and JSON: by that estimate the chat fits, and every run after it sends
-// the whole conversation once and then leaves the same results out again.
+// the whole conversation once and then leaves the same results out again. The
+// chat has one message of the person, so the cut falls inside the run.
 func TestAChatThatLeftReadsOutCompactsAtSettle(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 	ds, fake := openPressureDataset(t)
-	say := func(thread, text string) *substrate.AgentResult {
-		t.Helper()
-		res, err := ds.ChatAgent(ctx, substrate.ActorPerson, researcher, substrate.ChatInput{Thread: thread, Message: text}, nil)
-		if err != nil || res.Status != threadOK {
-			t.Fatalf("chat %q: %+v, %v", text, res, err)
-		}
-		return res
-	}
-	fake.script("pressure", fakeTurn{content: "hello", promptTokens: 3000})
-	thread := say("", "hi").Thread
-
 	query := []fakeCall{{"query", `{"first":1}`}}
-	fake.script("pressure", fakeTurn{calls: query, promptTokens: 4000}, fakeTurn{calls: query, promptTokens: 7999},
-		fakeTurn{content: "done", promptTokens: 5000}, fakeTurn{content: "SUMMARY"})
-	say(thread, "research")
-	reqs := fake.requestsOf("pressure")
-	if len(reqs) != 5 || !isSummarizerRequest(reqs[4]) {
-		t.Fatalf("the chat made %d requests, want its four and a summary at the settle", len(reqs))
-	}
-	if last := requestMessages(reqs[3]); last[5]["content"] != omittedReadResult {
-		t.Fatalf("the last request kept the first read, so this proves nothing: %v", last[5])
-	}
-	summaries := summaryRows(compactionRows(t, ds, thread))
-	if len(summaries) != 1 || intProp(summaries[0].props, "tokensBefore") < 8000 {
-		t.Fatalf("summaries: %+v", summaries)
+	over := []fakeTurn{{calls: query, promptTokens: 7999}}
+	for name, tc := range map[string]struct {
+		earlier string // a question answered before, which is a cut that keeps the whole run
+		second  []fakeTurn
+	}{
+		"over the limit": {second: over},
+		"refused":        {second: []fakeTurn{{calls: query, promptTokens: 5000}, {status: 400, errBody: overflowBody}}},
+		"asked before":   {earlier: "who is Lea", second: over},
+	} {
+		thread, asked, words := "", 0, requestHeading+"[User]: research"
+		if tc.earlier != "" {
+			thread, _ = researches(t, ds, fake, "", tc.earlier, fakeTurn{content: "a contact", promptTokens: 1000})
+			asked, words = 2, requestHeading+"[User]: "+tc.earlier+"\n[User]: research"
+		}
+		thread, reqs := researches(t, ds, fake, thread, "research", slices.Concat([]fakeTurn{{calls: query, promptTokens: 4000}}, tc.second,
+			[]fakeTurn{{content: "done", promptTokens: 5000}, {content: "SUMMARY"}})...)
+		at := len(reqs) - 1
+		if at != len(tc.second)+2 || !isSummarizerRequest(reqs[at]) {
+			t.Fatalf("%s: %d requests, want one for a summary at the settle", name, len(reqs))
+		}
+		if last := requestMessages(reqs[at-1]); last[asked+3]["content"] != omittedReadResult {
+			t.Fatalf("%s: the last request kept the first read, so this proves nothing: %v", name, last[asked+3])
+		}
+		rows := compactionRows(t, ds, thread)
+		summaries := summaryRows(rows)
+		if len(summaries) != 1 || intProp(summaries[0].props, "tokensBefore") < 8000 ||
+			!reflect.DeepEqual(summaries[0].props["covers"], map[string]any{"from": rows[0].id, "through": rows[asked+4].id}) {
+			t.Fatalf("%s: summaries %+v of %v", name, summaries, rowIDs(rows))
+		}
+
+		_, reqs = researches(t, ds, fake, thread, "go on", fakeTurn{content: "more", promptTokens: 1500})
+		next := requestMessages(reqs[0])
+		if len(reqs) != 1 || len(next) != 4 || !strings.Contains(msgText(next[1]), "SUMMARY"+words) ||
+			next[2]["content"] != "done" || next[3]["role"] != "user" {
+			t.Fatalf("%s: the next run sent %d requests, the first with %v", name, len(reqs), next)
+		}
 	}
 }
