@@ -256,6 +256,9 @@ func (t *txn) activateMCPOAuth(f *pendingOAuth, row *erow) (*erow, error) {
 	if tok.RefreshToken != "" {
 		props["oauthRefreshToken"] = tok.RefreshToken
 	}
+	// discoveredAt, which says that the connection has worked, goes with the
+	// old sign-in. The server's answer to the new one takes this away again.
+	markFailing(row, props, t.now)
 	if _, err := t.patch(f.Account, substrate.PatchInput{Properties: props}); err != nil {
 		return nil, err
 	}
@@ -378,30 +381,30 @@ func (ds *dataset) refreshOneMCPOAuth(ctx context.Context, row *erow, accessTok,
 	return tok.AccessToken, nil
 }
 
+// mcpTokenDue reports whether the token pass renews the connection's access
+// token: there is a refresh token for it, and it runs out within the window.
+func mcpTokenDue(row *erow, now time.Time) bool {
+	if !mcpServerEnabled(row) || mcpAuthType(row) != "oauth2" || propString(row, "oauthRefreshToken") == "" {
+		return false
+	}
+	sess, _ := row.Props["oauthSession"].(map[string]any)
+	expStr, _ := sess["expiresAt"].(string)
+	exp, err := time.Parse(time.RFC3339Nano, expStr)
+	return err == nil && exp.Before(now.Add(oauthRefreshWindow))
+}
+
 func (ds *dataset) refreshMCPOAuthTokens(ctx context.Context) (int, error) {
 	rows, err := ds.liveRowsOf(ctx, vocabulary.KindLLMMCPServer)
 	if err != nil {
 		return 0, err
 	}
-	horizon := nowUTC().Add(oauthRefreshWindow)
+	now := nowUTC()
 	n := 0
 	for _, row := range rows {
 		if ctx.Err() != nil {
 			return n, ctx.Err()
 		}
-		if !mcpServerEnabled(row) || mcpAuthType(row) != "oauth2" {
-			continue
-		}
-		if propString(row, "oauthRefreshToken") == "" {
-			continue
-		}
-		sess, _ := row.Props["oauthSession"].(map[string]any)
-		expStr, _ := sess["expiresAt"].(string)
-		if expStr == "" {
-			continue
-		}
-		exp, err := time.Parse(time.RFC3339Nano, expStr)
-		if err != nil || !exp.Before(horizon) {
+		if !mcpTokenDue(row, now) {
 			continue
 		}
 		mu := ds.mcpOAuthLock(row.ID)

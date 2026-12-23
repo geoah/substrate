@@ -16,14 +16,19 @@ import (
 // of its llm/mcpserver record follows it.
 const alertKeyConnection = "connection.failing/"
 
-// markFailing adds to the write of a failed refresh when the connection
-// stopped working: now, unless an earlier failure already said so. One that
+// markFailing adds to a write when the connection stopped working, unless its
+// row says so already: now, or when an older server lost its sign-in. One that
 // has never worked is still being set up. Only a server that answers, or an
 // edit that leads elsewhere, takes the time away again.
 func markFailing(row *erow, props map[string]any, now time.Time) {
-	if propString(row, "failingSince") == "" && propString(row, "discoveredAt") != "" {
-		props["failingSince"] = now.Format(time.RFC3339Nano)
+	if propString(row, "failingSince") != "" || propString(row, "discoveredAt") == "" {
+		return
 	}
+	since := connectionFailingSince(row)
+	if since.IsZero() {
+		since = now
+	}
+	props["failingSince"] = since.UTC().Format(time.RFC3339Nano)
 }
 
 // connectionFailingSince is when a connection that is in use stopped working,
@@ -62,8 +67,10 @@ func (ds *dataset) connectionAlertDue(row, alert *erow, now time.Time) (raise *a
 	case mcpStatusAuthorizing:
 		problem, remedy = "needs its sign-in again", "Connect it again"
 	case mcpStatusError:
-		if now.Sub(since) < ds.svc.healthFailingAfter {
-			return nil, known
+		// One that the owner knows of as a lost sign-in is not over because a
+		// new sign-in met a server that is down.
+		if !known && now.Sub(since) < ds.svc.healthFailingAfter {
+			return nil, false
 		}
 		problem, remedy = "has stopped working", "Check it"
 	default:

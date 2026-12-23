@@ -107,6 +107,35 @@ func (c *testConnection) signIn(t *testing.T) {
 	})
 }
 
+// consents gives the connection a new sign-in, as the owner does. It needs a
+// repository of openOAuthServer.
+func (c *testConnection) consents(t *testing.T) {
+	t.Helper()
+	session, err := enginetest.OAuthSession(c.ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := c.ds.StartMCPOAuth(session, substrate.ActorPerson, c.ref.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := url.Parse(start.AuthorizeURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := enginetest.ConfirmOAuth(session, c.ds.svc, c.ds, link.Query().Get("state"), "a-code"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// expires leaves the connection with a token that has run out.
+func (c *testConnection) expires(t *testing.T) {
+	t.Helper()
+	c.set(t, map[string]any{"oauthSession": map[string]any{
+		"authorizeURL": authorizeURL, "tokenURL": tokenURL, "expiresAt": ago(time.Minute),
+	}})
+}
+
 func (c *testConnection) row(t *testing.T) *erow {
 	t.Helper()
 	row, err := c.ds.loadRowDB(t.Context(), c.ref)
@@ -350,48 +379,59 @@ func TestANewTokenDoesNotSettleAConnectionsAlert(t *testing.T) {
 func TestASignInAloneDoesNotSettleAConnectionsAlert(t *testing.T) {
 	t.Parallel()
 	c := openConnection(t, openOAuthServer(t), signsIn)
-	session, err := enginetest.OAuthSession(c.ds)
-	if err != nil {
-		t.Fatal(err)
-	}
 	c.signIn(t)
 	c.pass(t, "none", "a connection that works")
 	c.provider = answersNo
-	c.set(t, map[string]any{"oauthSession": map[string]any{"authorizeURL": authorizeURL, "tokenURL": tokenURL, "expiresAt": ago(time.Minute)}})
+	c.expires(t)
 	alert := c.pass(t, "open, known", "a sign-in that the provider ended")
 	since := propString(c.row(t), "failingSince")
 
 	c.provider = ""
-	again := func() {
-		t.Helper()
-		start, err := c.ds.StartMCPOAuth(session, substrate.ActorPerson, c.ref.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		link, err := url.Parse(start.AuthorizeURL)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := enginetest.ConfirmOAuth(session, c.ds.svc, c.ds, link.Query().Get("state"), "a-code"); err != nil {
-			t.Fatal(err)
-		}
-	}
 	c.server = answersNo
-	again()
+	c.consents(t)
 	c.quiet(t, alert, "open, known", "a new sign-in that the server refuses")
 	if row := c.row(t); since == "" || propString(row, "failingSince") != since || propString(row, "status") != mcpStatusAuthorizing {
 		t.Fatalf("after that it is %s, failing since %q, want since %q", propString(row, "status"), propString(row, "failingSince"), since)
 	}
+	// It is broken still, in another way. The alert says so once
+	// alertRepeatInterval has passed.
 	c.server = answersNot
-	again()
-	c.pass(t, "resolved", "a new sign-in while the server is down")
-	c.set(t, map[string]any{"failingSince": ago(DefaultHealthFailingAfter + time.Minute)})
-	if alert := c.pass(t, "open, known", "a server that stays down"); alert.Props["summary"] != `Connection "Mail" has stopped working` {
-		t.Fatalf("the alert reads %v", alert.Props)
+	c.consents(t)
+	c.quiet(t, alert, "open, known", "a new sign-in while the server is down")
+	if raise, _ := c.ds.connectionAlertDue(c.row(t), alert, nowUTC()); raise == nil || raise.summary != `Connection "Mail" has stopped working` {
+		t.Fatalf("the alert is to be raised as %+v", raise)
 	}
 	c.server = ""
-	again()
+	c.consents(t)
 	c.pass(t, "resolved", "a new sign-in that the server takes")
+	if since := c.row(t).Props["failingSince"]; since != nil {
+		t.Fatalf("a connection that works is failing since %v", since)
+	}
+}
+
+// A new sign-in clears when the connection last worked, and with it what tells
+// a connection that stopped from one still being set up.
+func TestAConnectionSignedInAgainCanStopWorking(t *testing.T) {
+	t.Parallel()
+	c := openConnection(t, openOAuthServer(t), signsIn)
+	c.server = answersNot
+	c.consents(t)
+	c.pass(t, "none", "a first sign-in while the server is down")
+	if since := c.row(t).Props["failingSince"]; since != nil {
+		t.Fatalf("a connection that has never worked is failing since %v", since)
+	}
+	c.server = ""
+	c.consents(t)
+	c.pass(t, "none", "a connection that works")
+
+	c.server = answersNot
+	c.consents(t)
+	c.pass(t, "none", "a new sign-in while the server is down")
+	if since := propString(c.row(t), "failingSince"); since == "" {
+		t.Fatal("a connection that worked before its new sign-in does not say since when it fails")
+	}
+	c.set(t, map[string]any{"failingSince": ago(DefaultHealthFailingAfter + time.Minute)})
+	c.pass(t, "open, known", "a server that stays down")
 }
 
 func TestARefusedSignInIsNotAskedForAgain(t *testing.T) {
@@ -399,11 +439,7 @@ func TestARefusedSignInIsNotAskedForAgain(t *testing.T) {
 	c := openConnection(t, openInternalDataset(t), signsIn)
 	c.signIn(t)
 	c.pass(t, "none", "a connection that works")
-	expire := func() {
-		t.Helper()
-		c.set(t, map[string]any{"oauthSession": map[string]any{"authorizeURL": authorizeURL, "tokenURL": tokenURL, "expiresAt": ago(time.Minute)}})
-	}
-	expire()
+	c.expires(t)
 	refresh := func(wantAsked int, wantStatus string, kept bool) {
 		t.Helper()
 		before := c.askedToken
@@ -419,11 +455,22 @@ func TestARefusedSignInIsNotAskedForAgain(t *testing.T) {
 	c.provider = answersNot
 	refresh(1, mcpStatusError, true)
 	refresh(1, mcpStatusError, true)
-	// A provider that is down has not ended the sign-in.
+	// A provider that is down has not ended the sign-in. It is asked once in
+	// each pass, not by both halves of it.
+	asked := c.askedToken
 	c.pass(t, "none", "a provider that is down")
+	if n := c.askedToken - asked; n != 1 {
+		t.Fatalf("a pass asked the provider %d times", n)
+	}
 	if row := c.row(t); propString(row, "status") != mcpStatusError || propString(row, "failingSince") == "" {
 		t.Fatalf("a refresh while the provider is down left it %s, failing since %q", propString(row, "status"), propString(row, "failingSince"))
 	}
+	c.provider = ""
+	c.pass(t, "none", "a provider that answers again")
+	if row := c.row(t); propString(row, "status") != mcpStatusConnected || propString(row, "failingSince") != "" {
+		t.Fatalf("a refresh with the provider back left it %s, failing since %q", propString(row, "status"), propString(row, "failingSince"))
+	}
+	c.expires(t)
 	c.provider = answersNo
 	refresh(1, mcpStatusAuthorizing, false)
 	refresh(0, mcpStatusAuthorizing, false)
@@ -434,7 +481,7 @@ func TestARefusedSignInIsNotAskedForAgain(t *testing.T) {
 
 	// A refresh by hand learns the same.
 	c.signIn(t)
-	expire()
+	c.expires(t)
 	res, err := c.ds.RefreshMCPServer(t.Context(), substrate.ActorPerson, c.ref.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -446,10 +493,17 @@ func TestARefusedSignInIsNotAskedForAgain(t *testing.T) {
 
 func TestASignInThatAnOlderServerLostHasAnAlert(t *testing.T) {
 	t.Parallel()
-	c := openConnection(t, openInternalDataset(t), signsIn)
+	c := openConnection(t, openOAuthServer(t), signsIn)
 	c.set(t, map[string]any{"status": mcpStatusAuthorizing, "discoveredAt": ago(48 * time.Hour), "lastError": "the provider ended the sign-in"})
+	since := c.row(t).UpdatedAt.UTC().Format(time.RFC3339Nano)
 	alert := c.pass(t, "open, known", "a sign-in lost before this was kept")
-	if alert.Props["firstSeenAt"] != c.row(t).UpdatedAt.UTC().Format(time.RFC3339Nano) {
-		t.Fatalf("the alert was first seen at %v", alert.Props["firstSeenAt"])
+	if alert.Props["firstSeenAt"] != since {
+		t.Fatalf("the alert was first seen at %v, want %v", alert.Props["firstSeenAt"], since)
+	}
+	c.server = answersNot
+	c.consents(t)
+	c.pass(t, "open, known", "a new sign-in while the server is down")
+	if kept := propString(c.row(t), "failingSince"); kept != since {
+		t.Fatalf("failing since %q, want %q", kept, since)
 	}
 }

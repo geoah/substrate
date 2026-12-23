@@ -501,6 +501,25 @@ describe("MCPServerDetailPage", () => {
     expect(section.textContent).not.toContain("no route to host")
   })
 
+  it("says in the alert what fails where a sandbox's page leaves it out", async () => {
+    const error = "discovery: connection refused"
+    Object.assign(serverRecord.properties, {
+      label: "Mail",
+      preset: "sandbox",
+      status: "error",
+      lastError: error,
+    })
+    alerts = [openAlert('Connection "Mail" has stopped working', error)]
+    renderPage(<MCPServerDetailPage />)
+    const section = await screen.findByRole("region", {
+      name: "Needs attention",
+    })
+    expect(within(section).getByText(error)).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Developer details" }))
+    expect(screen.getAllByText(error)).toHaveLength(1)
+    expect(section.textContent).not.toContain(error)
+  })
+
   it("says in the alert why a connection needs its sign-in again", async () => {
     Object.assign(serverRecord.properties, {
       label: "Mail",

@@ -131,6 +131,11 @@ func (ds *dataset) refreshDueMCPServers(ctx context.Context) (int, error) {
 		if propString(row, "status") == mcpStatusAuthorizing {
 			continue
 		}
+		// Nor ask a provider twice a minute that the token pass has just asked
+		// in vain.
+		if propString(row, "status") == mcpStatusError && mcpTokenDue(row, now) {
+			continue
+		}
 		refreshMin := mcpRefreshMinutes(row)
 		if last := propString(row, "discoveredAt"); last != "" && propString(row, "failingSince") == "" {
 			if t, err := time.Parse(time.RFC3339Nano, last); err == nil {

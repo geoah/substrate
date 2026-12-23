@@ -1405,7 +1405,7 @@ function ConfiguredMCPServerView({
       )}
       <AlertsPanel
         refs={[recordPath(MCP_SERVER_KIND, record.id)]}
-        error={standing.tone !== "attention"}
+        error={simple || standing.tone !== "attention"}
       />
 
       {sandbox && (
