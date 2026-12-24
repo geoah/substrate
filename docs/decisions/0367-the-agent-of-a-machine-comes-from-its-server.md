@@ -47,10 +47,18 @@ user with lingering, and needs no right that the user lacks. As root it makes a
 user for the agent. The agent never runs as root, and there it cannot change
 its own program or service.
 
-**An agent stays with its machine in the Console.** A server removes
-environments that it does not know. So the script refuses the token of another
-machine and the address of another server, and offers a second agent beside the
-first.
+**An agent stays with its machine in the Console.** A server leaves
+environments that it does not know where they are, but nobody can reach their
+drafts any more, and a copy of a server changes those that both know. So once an
+agent holds environments, the script refuses the token of another machine and the address of another server,
+and offers a second agent beside the first. Before that a wrong token does not
+block the right one. A token for the same machine at another address is either
+this server after a move or a copy of it. Only the owner can tell, so the script
+asks, or takes `--moved`.
+
+**An update that fails takes nothing away.** The older program stays until the
+new one is up, and comes back if it does not stay up. A file notes that the
+agent has to start anew, so a run that was cut off is finished by the next one.
 
 ### Consequences
 
@@ -66,7 +74,8 @@ first.
 ### Confirmation
 
 `TestTheInstallScriptNamesOnlyTheConfiguredAddress`,
-`TestTheScriptInstallsUpdatesAndRemovesTheAgent` and
+`TestTheScriptInstallsUpdatesAndRemovesTheAgent`,
+`TestTheScriptAsRootGivesTheAgentAUser` and
 `TestTheScriptSaysWhyItInstallsNothing` in `internal/api`, and
 `TestReleaseImageHasTheAgentForEveryMachine` in `internal/build`. The smoke test
 of the image downloads both programs and compares their hashes.

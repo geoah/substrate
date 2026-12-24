@@ -62,11 +62,18 @@ takes over: an agent whose network changed comes back before its old connection
 is known to be dead. If the newer one always won, the two would end each other's
 connection by turns, and with it the calls that run.
 
-**One agent for each provider.** The server deletes environments on a machine
-that it has no record of. So an agent that it installs belongs to one provider,
-and its name is a hash of the server's address, the repository and the provider.
-A copy of the repository on another server then leaves the first one's drafts
-alone. A server that gets another address starts anew on its machines.
+**One agent for each provider.** An agent that the server installs belongs to one
+provider, and its name is a hash of the repository and the provider. The server's
+address is not in it: a server that moves to another domain would install a second
+agent and leave every draft behind. So a copy of the repository on another server
+reaches the same agent, and its owner pauses the machines in one of the two.
+
+**What the server removes.** Only environments that were removed from the machine
+on this server. The write that does so notes them in the provider's `removing`,
+which outlives their records, and the server empties it as the machine deletes
+them. It leaves every other environment that it has no record of and names it in
+the machine's state. To delete those would take from a copy, or let a copy take,
+drafts that only the other one knows.
 
 **Pins.** A conversation, an approval, a checkout token and the secrets among the
 variables are for one machine. Their pin holds the provider, the user, and the
@@ -77,10 +84,23 @@ An approval leaves out the engine's notes of how an environment stands, which
 change while a card waits.
 
 **What another machine or repository does to the secrets.** The owner can always
-change the machine and the repository's record. The engine then takes back what
-binds the secrets, prepares the environment without them and says in its state
-what to save again. To refuse the change instead would name records that the
-owner is not looking at.
+change the machine and the repository's record. For another machine or another
+`repository` the engine then takes back what binds the secrets, prepares the
+environment without them and says in its state what to save again. `needs` names
+the same for a program: `variables`, `token` or both. Another branch or directory
+of the same repository keeps the secrets if a person's own hand wrote it. In an
+accepted request it was chosen by whoever proposed it, whose code would run with
+them, so there it takes them back.
+
+**What another checkout does to the drafts.** A draft is of one repository, base
+branch and directory. While one that the server knows is open on a machine, it
+refuses another checkout there and names the environment. Its agent refuses it as
+well, for a draft that the server has forgotten, and the environment then says
+what to put back. Removing the environment ends its drafts without the machine's
+answer, so a machine that is gone for good holds nobody up.
+
+**No callback from a machine.** It may have no way to the server's address. The
+server asks for the end of a background run over the link, every 5 to 15 seconds.
 
 **Whose hand.** Only a person's own hand says which machine a provider is,
 confirms its key, makes its token or enables it. An accepted request does not: it
@@ -104,8 +124,13 @@ Who chose a container never finds their commands on the machine itself.
 
 `TestMachineFromProviderToRemoval`, `TestMachineRecordsAreTheOwnersToWrite`,
 `TestAMachineSaysWhatIsWrong`, `TestAMachinesSecretsStayWithIt`,
-`TestOnlyAPersonSaysWhichMachineItIs` and `TestACardOutlivesTheMachinesAbsence` in
-`internal/engine`, and `TestAMachineConnectsWithItsOwnToken` in `internal/api`.
+`TestAnAgentSaysWhatItsMachineNeeds`, `TestAMachineIsGivenNoAddressToCallBack`,
+`TestOnlyAPersonSaysWhichMachineItIs`, `TestAnOpenDraftKeepsItsCheckout`,
+`TestAMachineKeepsNothingOfWhatWasRemoved`,
+`TestACopyLeavesTheOthersEnvironmentsAlone` and
+`TestACardOutlivesTheMachinesAbsence` in
+`internal/engine`, and `TestAMachineConnectsWithItsOwnToken` and
+`TestWhatWasSavedForAnotherRepositoryIsSavedAgain` in `internal/api`.
 `TestAnAgentWorksOnAMachine` there runs the program that a machine runs.
 
 ## More Information

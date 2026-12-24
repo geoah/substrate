@@ -14,23 +14,15 @@ card to keep operations together, even when two workers have the same tools.
 The [environment plan](plans/agent-environments.md) covers longer builds,
 live service access and warm workers.
 
+This page is about a worker that you set up by hand. If you have a machine and
+want your assistant to work on a repository there, read [Let your assistant work
+on a machine of yours](machines.md) instead: Substrate then sets the machine up
+by itself.
+
 ## Configure a sandbox in the console
 
-On a server that keeps [machines](machines.md), three steps under
-**Manage → Sandboxes** are enough, and the machine needs no other setup:
-
-1. **Machines → Add machine**. Run the shown command on the machine, or let
-   the server connect over SSH. For SSH, compare the fingerprint that the
-   console shows with the one the machine prints before you confirm it.
-2. **Repositories → Add repository**. Give the address, the branch and the
-   commands that set the project up and check it.
-3. **Environments → Add environment**. Choose the repository, the machine and
-   where commands run there. One save prepares the environment and, unless
-   you turn it off, lets the assistant work in it: in drafts, with commands,
-   and with your approval before anything is published.
-
-The environment's page follows the preparation, says why one failed and
-prepares it again.
+A worker that runs already is added to the console under **Sandboxes**, beside
+the machines that Substrate sets up.
 
 ### Use a worker that runs already
 
@@ -198,8 +190,12 @@ Each `llm/environment` record can bind its own GitHub project
 `agentsubstrate`) and connected account (`githubAccount`). These settings
 on an enabled `ondemand` environment govern `workspace_publish` and
 `workspace_ci`. Linking the environment to a provider disables the
-`SUBSTRATE_WORKSPACE_GITHUB` fallback even if no account is selected. Disabling the environment or
-changing its binding invalidates active broker stamps.
+`SUBSTRATE_WORKSPACE_GITHUB` fallback even if no account is selected. Disabling
+the environment or changing its binding invalidates active broker stamps.
+
+An agent whose environment runs on a machine and has no account is told so, and
+its request to publish is refused before it reaches you. Choose the account at
+**Pull requests** of the environment and start a new conversation.
 
 ### Use the function runner for scripts
 
@@ -814,6 +810,12 @@ network, and on a cloud machine the metadata address, which may hand out that
 machine's own credentials. Fence the machine, or name a Docker network with
 filtered egress in `network`.
 
+**What the command leaves untracked stays**, such as a Python environment that
+the repository's `.gitignore` does not name. Git ignores it from then on, by its
+topmost folder or file, so it is no part of a draft. A file that Git tracks is
+put back to what the base branch has, and `prepared.note` names it. The note
+also names what was removed because the `.gitignore` asks Git to see it.
+
 **Each draft has a container of its own**, without network and with nothing of
 the host mounted. The draft goes in as a Git pack. `HEAD` is the base commit,
 the draft's edits are staged, and the history is there as far as the mirror has
@@ -862,11 +864,12 @@ that this user owns. `docker commit` leaves out what lies in a declared
 `VOLUME`, so keep a prepared database elsewhere.
 
 A preparation needs 12 GiB of free disk space, and a command is stopped when
-less than 1 GiB is left. The worker keeps the newest image, one older image
-while a draft needs it, and the containers of the four drafts that ran a
-command last, each for a day at most and only while 12 GiB are free. It looks
-at the disk with its drafts and at Docker's. Inside a container of its own, or
-with Docker in a virtual machine, it may see the first alone.
+less than 1 GiB is left. The containers of all drafts are removed then. The
+worker keeps the newest image, one older image while a draft needs it, and the
+containers of the four drafts that ran a command last, each for a day at most
+and only while 12 GiB are free. It looks at the disk with its drafts and at
+Docker's. Inside a container of its own, or with Docker in a virtual machine,
+it may see the first alone.
 
 Its images and containers carry the label `dev.reamde.substrate.worker` with a
 name made from the workspace directory. Give each worker that shares a Docker
@@ -1097,7 +1100,8 @@ command encodes first. Use secrets with the least access that does the job.
 
 The approval card of a command, a check or a publication names the variables that
 go with it, the secret ones apart. If the environment changes before you approve,
-the call does not run and the agent has to ask again.
+the call does not run and the agent has to ask again. If it moved to another
+machine or its checkout changed, start a new conversation.
 
 After a secret gets a new value, a file that a command wrote earlier may still
 hold the old one, and an open sandbox then shows it. Revoke the old value where
@@ -1375,7 +1379,8 @@ an engine-minted sealed `callbackSecretRef` and passes `callbackUrl` and
 `callbackToken` to the broker (`POST /webhooks/sandbox/{repository}/{watch}`).
 The broker posts an HMAC-SHA256-signed completion callback (`X-Substrate-Watch-Timestamp`
 and `X-Substrate-Watch-Signature`), while the background dispatcher also polls on
-exponential backoff if callbacks are unreachable. Settlement writes the final task
+exponential backoff if callbacks are unreachable. A [machine](machines.md) gets
+no callback URL: the dispatcher asks it over its link. Settlement writes the final task
 history and delivers a `workspaceWatchCompleted` system message so the thread
 resumes automatically without polling `workspace_status`. The message holds the
 first 2 KiB and the last 4 KiB of the output, and `workspace_status` holds more

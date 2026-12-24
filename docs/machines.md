@@ -1,460 +1,579 @@
-# Machines
+# Let your assistant work on a machine of yours
 
-A machine of yours can run the commands of your agents: a virtual machine, a
-server or a Mac. Substrate's agent runs on it as an ordinary user and keeps a
-checkout of each repository ready. You name the machine once and add as many
-repositories to it as it can hold. This part is [experimental](stability.md).
+A machine of yours can run the commands of your assistant: a server, a virtual
+machine or a small computer at home. You add it once in the Console. Substrate
+then puts a program of its own there, gets the code of your repositories, runs
+their setup and keeps everything ready. Your assistant works in drafts, runs
+commands in them and asks you before it publishes anything. This part is
+[experimental](stability.md).
 
-## How the server reaches it
+This page is about a machine that Substrate sets up for you. If you want a
+worker that you set up by hand, for example for scripts without a repository or
+for a desktop, read [Run an approved script in a disposable
+workspace](agent-sandbox.md) instead.
 
-A machine is an `llm/environmentprovider` record. Its `connect` is `agent` for the
-install command, or `ssh`.
+Everything here is in the Console under **Sandboxes**:
 
-| Way | The server needs | The machine needs |
-| --- | --- | --- |
-| [Install command](#connect-with-an-install-command) | an address with HTTPS that the machine reaches | a way out to the server |
-| [SSH](#connect-over-ssh) | a way to the machine's SSH port, and a key | an SSH server |
+- A **machine** is where commands run.
+- A **repository** is the code on GitHub, with the commands that set it up and
+  check it.
+- An **environment** is one repository on one machine, ready for work. A machine
+  can have many.
 
-Take the install command for a machine at home or behind a firewall: nothing
-has to be opened there. Take SSH when the server reaches the machine anyway:
-then it installs and updates the agent by itself.
+## Choose where commands run
 
-## Connect with an install command
+You choose this for each environment, from what its machine offers.
 
-The Console shows a command with a token. Run it on the machine as the user
-that agents shall work as:
+| | Docker container | Directly on the machine | Agent Substrate |
+| --- | --- | --- | --- |
+| Take it if | you are not sure | the machine has no Docker, or the project needs the machine itself | you run such a cluster already |
+| A command can reach | its checkout, and the network if you turn that on | everything that the user of Substrate's program can | its checkout, and public websites if you turn that on |
+| What a command installs | is gone with the draft, or sooner | stays on the machine | is gone with the draft, or sooner |
+| Free disk space it needs | 12 GiB | 3 GiB | 8 GiB |
 
-```sh
-curl -fsSL https://substrate.example.com/agent/install.sh | sh -s -- --token <token>
-```
-
-It needs Linux, Git and `curl` or `wget`. If something is missing, it says what
-and how to install it, and changes nothing. Otherwise it downloads the agent
-from your server, compares its hash, starts it and says what it did. The agent
-then opens a connection to the server and keeps it open. After a break it comes
-back by itself, first after a second, later after up to a minute.
-
-The token belongs to this one machine and does nothing else. The agent sends it
-only over HTTPS. When you make a new command in the Console, the old token
-ends, and an agent that still has it stops and says so. A second agent with the
-same token is refused for as long as the first one answers. Over the API,
-`POST /api/v1/machines/{provider}/token` makes the command.
-
-A command with a token stays in the history of your shell, and `sudo` writes it
-to the system's log. Leave out `--token` and the script asks for the token
-instead. It also takes one from the variable `SUBSTRATE_AGENT_TOKEN`.
-
-### What the command changes
-
-| | As an ordinary user | As root |
-| --- | --- | --- |
-| Program | in `~/.local/share/substrate-agent/bin/` | `/usr/local/bin/substrate-agent` |
-| Token and environments | `~/.local/share/substrate-agent/` | `/var/lib/substrate-agent/` |
-| Service | `~/.config/systemd/user/substrate-agent.service` | `/etc/systemd/system/substrate-agent.service` |
-| The agent runs as | you | a new user, `substrate-agent`, in the group `docker` if there is one |
-
-It also turns on lingering for the agent's user. Then the service of an ordinary
-user starts with the machine and does not end when you sign out, and commands
-that run directly on the machine have [their limits](#limits). Where the machine
-does not allow an ordinary user to do that, the script prints the command for it.
-
-**Take an ordinary user**, best one that you made for this. Take root on a
-machine that you use yourself and where you make no other user: the agent is
-then another user than you. If that user may use Docker, this is no protection,
-as the right to use Docker is worth as much as root.
-
-For environments that [run directly on the
-machine](#work-directly-on-the-machine), the user of a root installation has two
-gaps. It has no `sudo`, so you install system packages yourself. And it sees
-nothing that you installed in your own home folder, such as `mise` or `rustup`.
-
-Only the user of the agent can read the token.
-
-Without systemd nothing can start the agent, so the script prints the command
-that does. After a restart of the machine you have to run it again.
-
-`--name <name>` installs another agent beside the first, for a second server or
-a second machine in the Console. The names above then have `@<name>` after
-`substrate-agent`. One agent cannot change to another server or another
-machine: a server removes environments that it does not know, and their drafts
-would go with them.
-
-### Update it
-
-Run the command again, without a token:
-
-```sh
-curl -fsSL https://substrate.example.com/agent/install.sh | sh
-```
-
-If the server has another program, the agent restarts with it. Commands that
-run at that moment end, and drafts stay. A new token goes in the same way, with
-`--token`.
-
-### Remove the agent
-
-[Remove its environments](#remove-it) in the Console first. Then run this as
-the user that installed it:
-
-```sh
-curl -fsSL https://substrate.example.com/agent/install.sh | sh -s -- --uninstall
-```
-
-It ends the service and removes everything in the table. If environments with
-drafts are left, it asks before it removes them, and keeps them when nobody can
-answer. Lingering stays on, as other services may need it.
-
-### A proxy, or no way to the server
-
-If the machine reaches the internet through a proxy, set `https_proxy` before
-you run the command. The script uses it and notes it for the service in the file
-`environment` beside the token. To change it, run the command again with another
-value, or edit the file and restart the service.
-
-A proxy in front of the server has to pass WebSockets on. The connection is
-never silent for longer than 20 seconds, so an ordinary limit for silent
-connections does not end it.
-
-A machine that cannot reach the server at all can be [reached over
-SSH](#connect-over-ssh). The server then brings the program along.
-
-### For the server's operator
-
-The server's image has the program for Linux on x86-64 and ARM64. The script
-names the address in [`SUBSTRATE_PUBLIC_URL`](operations.md), and installs
-nothing while that is not set. A server that you build from source hands out
-the programs in the folder `SUBSTRATE_AGENT_DIR`. `mise run machine:agent`
-makes them, and `mise run dev` finds them there.
-
-## Connect over SSH
-
-1. Make a key for this machine alone, without a passphrase:
-   `ssh-keygen -t ed25519 -N '' -f machine-key`.
-2. Add the line from `machine-key.pub` to `~/.ssh/authorized_keys` of the user
-   on the machine. The user must not be root.
-3. Save the content of `machine-key` as a secret, and choose it for the machine
-   with its address and user.
-4. The server shows the key that the machine identifies itself with. Compare it
-   with what this prints on the machine, then confirm it:
-   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Over the API, you confirm
-   by writing the record's `offeredHostKey` as its `ssh.hostKey`.
-
-From then on the server accepts that one key. If the machine shows another, the
-server does not sign in until you confirm the new one. A machine that you set up
-anew has a new key. If you did not, somebody may stand in between. When you
-change the host or the port, the server asks again.
-
-The server refuses to dial private addresses unless its operator allows them
-with [`SUBSTRATE_EGRESS_ALLOW`](operations.md). A machine in your own network
-needs that.
-
-The server puts the agent in `~/.substrate-agent/` and needs no root for it. Its
-image has the program for Linux on x86-64 and ARM64.
-The folder holds one folder for each provider: the program in `bin`, the
-environments in `state`, and the socket that only this user can open.
-
-- With systemd the agent is a service of the user, `substrate-agent-….service`,
-  and starts with the machine. That takes lingering, which the server turns on.
-  Where the machine does not allow it, run
-  `sudo loginctl enable-linger <user>` once.
-- Without systemd it is an ordinary process that outlives the connection. After
-  a restart of the machine it starts when the server signs in again. Its output
-  is in `agent.log`.
-
-A newer server brings a newer agent. It starts once no command is running on
-the machine, and drafts stay.
-
-The server uses the forwarding of Unix sockets in OpenSSH. If
-`AllowStreamLocalForwarding` is off, it starts a small helper over the same
-connection instead, and nothing has to be changed.
-
-To remove the agent, remove its environments in the Console first.
-Then run this on the machine:
-
-```sh
-systemctl --user stop 'substrate-agent-*'
-pkill -f "$HOME/.substrate-agent/"
-rm -rf ~/.substrate-agent
-rm -f ~/.config/systemd/user/substrate-agent-* ~/.config/systemd/user/default.target.wants/substrate-agent-*
-```
-
-## Add an environment
-
-Write one `llm/environment` with the machine as its `environmentProvider`, your
-`codeRepository` and, if the machine offers more than one, the `runtime` to run
-commands in. The server fills in the rest, makes the connection that carries the
-tools and prepares the environment. An agent can use it once you
-[grant it the tools](agent-sandbox.md#register-an-environment).
-
-A change to the repository's record reaches all its environments.
-`POST /api/v1/environments/{id}/prepare` prepares one anew.
-
-### Which machine gets your secrets
-
-The token that reads a private repository and the
-[variables](agent-sandbox.md#environment-variables) that are secrets go to the
-machine that was there when you saved them. Save them again after you
-
-- confirm another host key, or change the user of the machine,
-- make a new install command for it,
-- move the environment to another machine, or
-- change the repository, branch or directory in the repository's record.
-
-Until then the environment's `statusDetail` says so. It is prepared without them,
-drafts can be read and edited, and commands fail with the same words if a
-variable is a secret. A private repository opens no draft without its token.
-Conversations stay on the machine where they began, so start a new one there.
-
-## See how it stands
-
-| `status` of a machine | What it means |
-| --- | --- |
-| `waiting` | The agent has not connected, or the server has not tried yet. |
-| `confirm` | Look at `offeredHostKey` and confirm it. |
-| `connected` | It works. `machine` says what the machine has. |
-| `error` | `statusDetail` says why. The server tries again by itself, at least every five minutes. |
-
-`POST /api/v1/machines/{provider}/connect` tries now and answers with the status.
-
-While a machine is away, its environments are `unreachable` and calls to them
-fail with the time since when. A machine that worked before and has been away for
-ten minutes raises an alert, which goes when it is back.
-
-## Pause or remove it
-
-Set `enabled` to false on the machine to end its connection. Its environments
-are `unreachable` and their drafts stay there until you turn it on again.
-
-Remove the environments first. This ends their drafts, and the server deletes
-their folders on the machine as soon as it is connected. Then remove the machine
-and take its agent off it. A machine with environments cannot be removed.
-
-## What the agent does
-
-The server says which **environments** a machine has: each is a repository with
-its tools, ready for commands. The agent makes them. Nothing is set up by hand
-on the machine but the agent itself.
-
-A worker that you start with a catalog of its own works as before:
-[Run approved scripts in a disposable workspace](agent-sandbox.md).
+[Work directly on the machine](#work-directly-on-the-machine) says what to know
+before you choose the second one, and [Work in Agent
+Substrate](#work-in-agent-substrate) what the third one needs.
 
 ## What a machine needs
 
-- Linux or macOS on an x86-64 or ARM64 processor.
-- An ordinary user for the agent. It refuses to run as root.
-- Git 2.34 or newer.
-- Docker, and the right to use it, if commands are to run in containers:
-  `docker ps` works for that user without `sudo`. On Linux this right is worth
-  as much as root, so give the agent a machine that holds nothing else of value.
-  Without Docker commands can
-  [run directly on the machine](#work-directly-on-the-machine).
-- 12 GiB of free disk space for each preparation with Docker, which keeps two
-  images for an environment. Agent Substrate needs 8 GiB, and work directly on
-  the machine 3 GiB.
-- A way out to GitHub, to the registry of your images and to whatever a setup
-  command downloads. Nothing has to come in but what the server uses.
+- **Linux** on an x86-64 or ARM64 processor. For a Mac, see [Builds for other
+  systems](#builds-for-other-systems).
+- **An ordinary user** for Substrate's program, best one that you made for it.
+  The program refuses to run as root.
+- **Git** 2.34 or newer.
+- **Docker**, if commands are to run in containers. `docker ps` has to work for
+  that user without `sudo`. This right is worth as much as root on the machine,
+  so take a machine that holds nothing else of value.
+- **Free disk space** as in the table above.
+- **A way out** to GitHub and to whatever your setup downloads. Docker also
+  needs Ubuntu's package servers, or the registry of an image that you choose.
 
-The server shows for each machine what the agent found: its processors, memory
-and free space, which runtimes it has, and why not where one is missing.
+## Choose how Substrate reaches it
 
-### Networks with smaller packets
+| | Run a command on it | SSH |
+| --- | --- | --- |
+| Take it for | a machine at home or behind a firewall | a machine that the server reaches anyway |
+| What has to be open | nothing | the SSH port, for the server |
+| The machine also needs | `curl` or `wget`, and an address with HTTPS where it reaches the server | an SSH server |
+| Updates | you run the command again | come by themselves |
 
-In many clouds, and behind a tunnel, packets are smaller than the 1500 bytes
-that Docker's own network has. Downloads in containers then hang. The agent
-looks for that and leaves Docker's settings alone: it makes a network of its
-own with the right size, `substrate-<agent>-mtu<size>`, and starts every
-container there that has network. It removes that network with the last
-environment that needs it.
+The third choice in the Console, **A worker that already runs**, is for [a
+worker that you set up by
+hand](agent-sandbox.md#use-a-worker-that-runs-already).
 
-## Start the agent
+## Add a machine over SSH
 
-The agent takes a folder for its state and serves a socket that only its own
-user can open:
+1. Open **Machines → Add machine**, give the machine a name and choose **SSH**.
+2. Enter its address, port and user.
+3. Under **SSH key**, choose **Make an SSH key**, or a saved one. The Console
+   shows a command that adds the public half to `~/.ssh/authorized_keys`. Run it
+   on the machine as that user. A key of your own must have no passphrase, and
+   an RSA key at least 2048 bits.
+4. Choose **Connect**.
+5. The Console asks **Is this your machine?** and shows a fingerprint and a
+   command that prints the machine's own, such as
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Run it on the machine. If
+   the two are equal, choose **It's the same, connect**.
 
-```sh
-substrate-sandbox agent --state ~/.substrate-agent/state --socket ~/.substrate-agent/agent.sock
-```
+The first connection can take some minutes, as the server copies its program to
+the machine. Then the machine is **Connected** and its page shows what it has
+and where commands can run.
 
-The channel to that socket is what identifies the server, so do not put the
-socket on a network. [The routes](../internal/machine/protocol.go) take no
-credential. One agent uses a state folder at a time.
+From then on the server accepts only that key. If the machine shows another one,
+the Console says so and the server does not sign in. A machine that you set up
+anew has a new key: compare it, then choose **Trust the new key**. If you did
+not set it up anew, find out why first, as somebody may stand in between.
 
-A restart loses nothing. The environments and their drafts are there again. A
-command that ran at that moment ends, and its draft says that it was
+The server refuses private addresses, such as those of your home network, until
+its operator allows them with [`SUBSTRATE_EGRESS_ALLOW`](operations.md).
+
+The program starts with the machine if the machine has systemd and lets the user
+have lingering, which means that the user's services run while nobody is signed
+in. The server turns it on where it may. Elsewhere, run
+`sudo loginctl enable-linger <user>` once. Without it, the program starts when
+the server signs in the next time.
+
+## Add a machine with the install command
+
+1. Open **Machines → Add machine**, give the machine a name and choose **Run a
+   command on it**.
+2. Choose **Show the command** and copy it. It looks like this:
+
+   ```sh
+   curl -fsSL https://substrate.example.com/agent/install.sh | sh -s -- --token <token>
+   ```
+
+3. Run it on the machine, as the user that commands shall run as.
+
+The script calls Substrate's program *the agent*. If the machine lacks
+something, the script says what, and changes nothing. Otherwise it downloads the
+program from your server, compares its hash, starts it and says what it did. The
+Console shows the machine as **Connected** as soon as the program answers.
+
+**Run it as an ordinary user.** As root it makes a new user for the program,
+named `substrate-agent`. That is useful on a machine that you use yourself:
+commands then run as another user than you. But if that user may use Docker, it
+is no protection. And for work directly on the machine that user has no `sudo`
+and does not see what you installed in your own home folder.
+
+The script also turns on lingering, so that the program starts with the machine
+and goes on when you sign out. Where the user may not do that, the script prints
+the command for it. Without systemd nothing can start the program, so the script
+prints the command that does. Run that again after each restart of the machine.
+
+**The token belongs to this one machine** and does nothing else. The command
+stays in the history of your shell, and `sudo` writes it to the system's log. If
+you do not want that, leave out `--token` and the script asks for the token. It
+also takes one from the variable `SUBSTRATE_AGENT_TOKEN`.
+
+**To connect a machine again**, for example after you lost its disk, open its
+page and choose **Connect it again → Make a new command**. The old token ends.
+Chats that worked on the machine cannot go on, and you cannot get to their
+drafts any more, so publish first what you want to keep.
+
+**Behind a proxy**, set `https_proxy` before you run the command. The script
+notes it for the program. To change it, run the command again with another
+value. A proxy in front of the server has to pass WebSockets on.
+
+The program itself uses this proxy to reach the server and to read code from
+GitHub. Nothing else gets it. Docker loads images through the proxy in its own
+settings. The setup and the commands in a container have none, so set it in the
+setup if that needs one. Directly on the machine they have the one that your
+login shell sets, for example in `~/.profile`.
+
+**A second Substrate on the same machine** needs a program of its own. Add
+`--name <name>` to its command, and the same to every later command for it. The
+programs that root installs share one user, so what runs in one can read the
+drafts of the others.
+
+## Add a repository
+
+Open **Repositories → Add repository**.
+
+| Setting | What it is |
+| --- | --- |
+| **GitHub repository** and **Branch** | The code, and the branch that drafts begin from and pull requests go to. |
+| **Set up** | Runs once after the code is there, with internet access. Its result is what every command starts from. For example `npm ci`. |
+| **Check** | Has to pass before a draft counts as checked, for example `npm test`. Without one, the check always fails and says so. |
+| **Start** (optional) | Runs before every command, for example to start a database. |
+| **Notes for agents** (optional) | What your assistant should know. Keep passwords out. |
+
+Under **More settings** you can limit the files that agents can change to one
+folder. The folder `.github` at the top is always protected. You can also name
+**Files that call for a new setup** and change how long setting up may take,
+which is 30 minutes unless you say otherwise.
+
+If the repository says in a `mise.toml` or `.tool-versions` which tools it
+needs, use `mise install` as the setup, or as its first line. Later commands
+then find those tools. This works in Substrate's own image. [Directly on the
+machine](#work-directly-on-the-machine) you install `mise` first.
+
+What the setup makes stays for every draft:
+
+- **New files** stay, such as a Python environment or a build cache, also where
+  `.gitignore` does not name them. They are no part of a draft. Only what
+  `.gitignore` asks Git to see (a line with `!`) is removed.
+- **Files of the repository** that the setup changes are put back to what the
+  branch has. The environment's page then names them. If you need the change,
+  put it on the branch.
+- **The value of a variable** stays too, if the setup writes it into a file.
+
+## Add an environment
+
+Open **Environments → Add environment**. Choose the repository, the machine and
+where commands run. Then save. The page of the environment shows how far it is.
+The first time takes longest.
+
+**More settings** has:
+
+- **Image**: the container image to start from. [Substrate's
+  own](#the-default-image) has the common tools.
+- **System packages**: names for the package manager of the image, or of the
+  machine if commands run there. Put spaces between them.
+- **Commands can reach the internet**: off unless you turn it on. The setup
+  always can.
+- **Processors** and **Memory in GB**: the most that one command gets. Empty
+  means half of the machine. It is never more than there is.
+
+**Moss may use it** lets your assistant work there. With **It opens drafts and
+runs commands without asking** it does so in new chats without a card for each
+step. This is off at first for commands that run directly on the machine, and
+goes off when you approve a proposal that moves commands there from a container.
+A pull request always needs your approval. You can change both later on the
+environment's page under **Who may use it**.
+
+Then ask your assistant for the work. It opens a draft, and the chat keeps it.
+[Follow work in the console](agent-sandbox.md#follow-work-in-the-console) says
+what you see meanwhile.
+
+### Variables
+
+Commands get the variables of their environment. Each has a name and either a
+text or one of your [secrets](secrets.md). Add them under **Variables**, on the
+form or later on the environment's page. Only a person can change them.
+[Environment variables](agent-sandbox.md#environment-variables) lists the names
+and sizes that are not allowed.
+
+The setup, the start command, the check and every other command get them, so all
+of them can use a value and can also give it away. [What a secret variable
+protects against](#what-a-secret-variable-protects-against) says more.
+
+### A private repository
+
+Tick **The repository is private** and choose a **read-only GitHub token** that
+can read this one repository and nothing else. Later you find it under **Private
+repository access**. Substrate's program uses it to fetch the code. Commands and
+your assistant do not get it.
+
+The server sends the token when you save it, when you choose **Prepare again**
+and when a chat opens a draft. In between, the machine does not see new commits.
+
+**GitHub account for pull requests** is something else: the account that opens
+them. It does not give the machine access to the code.
+
+### When you have to save secrets again
+
+Secrets and the token go only to the machine and the repository for which you
+saved them. An environment says **Needs you** after you
+
+- trusted another key of the machine, or changed its user,
+- made a new command for it, or
+- entered another address in the repository.
+
+Choose **Save variables again** or **Save token again** on its page. The values
+stay the same. A token that you typed in there has to be entered once more. The
+page of the machine lists all its environments that need this.
+
+Until then the secrets are not sent. If one of the variables is a secret, no
+command runs. A private repository opens no draft. What is in the open drafts can
+still be read and edited.
+
+Another branch or folder of the same repository keeps the secrets if you enter
+it yourself. If your assistant proposed it and you approved, save them again.
+
+## Change something later
+
+You can change most settings while drafts are open. The environment prepares
+itself again, and the drafts go on with the new settings. Build output in them
+is made anew. After a change of the setup, the check, the start command, the
+image or the packages, a draft has to pass its check again.
+
+These changes end the work that is open. Publish or close the drafts first, and
+start a new chat afterwards:
+
+- the address, branch or folder of a repository. While a draft is open in one of
+  its environments, the server refuses the change and names the environment.
+  Publish what you want to keep and close the drafts first. If only the machine
+  knows of a draft, the environment fails and says what to put back,
+- the machine of an environment, which deletes the drafts on the old one,
+- where commands run, and
+- the account for pull requests.
+
+If you choose another repository, another machine or another place for the
+commands of an environment, its variables go there too, secrets among them. The
+form says so before you save. It asks for the token again if you typed it in.
+
+A new value of a secret on the **Secrets** page reaches the next command by
+itself.
+
+## What the states mean
+
+### Machines
+
+| State | What it means | What to do |
+| --- | --- | --- |
+| **Waiting** | The machine has not connected yet. | Run the command on it. Over SSH, wait a moment. |
+| **Confirm its key** | The server needs your word that this is your machine. | Compare the fingerprint on its page. |
+| **Connected** | It works. | Nothing. |
+| **Not connected** | The server cannot reach it, or it has gone away. | Read why on its page. **Try now** does not wait for the next try. That one comes within half a minute, and after ten minutes away within five. |
+| **Paused** | You paused it. | **Resume** it. |
+
+A machine that worked before and has been away for ten minutes raises an alert.
+The alert goes when the machine is back.
+
+While a machine is away, a request of your assistant that needs it cannot be
+approved. It keeps waiting, and nothing runs until you approve it again when the
+machine is back. You can deny it at any time.
+
+### Environments
+
+| State | What it means | What to do |
+| --- | --- | --- |
+| **Waiting** | Its machine is not connected yet, or the preparation has not begun. | Look at the machine. |
+| **Preparing** | It gets the code and its tools ready. | Wait. The page says what it does. |
+| **Ready** | Agents can work there. | Nothing. If a later preparation failed, the page says so, and work goes on in the one before it. |
+| **Needs you** | Its secrets were saved for another machine or repository. | [Save them again](#when-you-have-to-save-secrets-again). |
+| **Failed** | It could not be prepared. | Read the reason and the end of what the setup printed. Fix that, then choose **Prepare again**. |
+| **Not reachable** | Its machine does not answer. | It comes back with the machine. Drafts stay. |
+| **Paused** | You paused it. | **Resume** it. |
+
+A machine prepares one environment at a time, and the others wait. An
+environment prepares itself again when a setting changes, when one of its files
+that call for a new setup changes on the branch, and once a day while the branch
+moves. Changes to `mise.toml`, `.mise.toml`, `mise.lock` and `.tool-versions`
+count by themselves. After a failure it tries again after 15 minutes, then less
+and less often, up to every six hours.
+
+## What runs on your machine
+
+Substrate's program does what the server says. It keeps a copy of each
+repository, prepares the environments and runs commands in drafts. After a
+restart of the program or the machine, environments and drafts are there again.
+A command that ran at that moment ends, and its draft says that it was
 interrupted.
 
-## What an environment is
+- **A draft** has a checkout of its own. It is deleted 14 days after the last
+  work on it.
+- **A command** has a time limit. One in the background may take an hour.
+- **Space**: a command is stopped when less than 1 GiB is free on the disk. What
+  commands left beside the drafts is then removed, build output too. The drafts
+  stay. Directly on the machine the files outside the checkout stay as well,
+  and you have to remove those by hand.
 
-| Setting | What the agent does with it |
-| --- | --- |
-| Repository, base branch, directory | Keeps a mirror of the repository. Drafts begin from the base branch and change files in the directory. |
-| Runtime | Runs commands in containers with `docker`, in [Agent Substrate](#work-in-agent-substrate) with `agentsubstrate`, or directly on the machine with `host`. |
-| Image | Containers start from this image, or from [the default one](#the-default-image) if there is none. |
-| System packages | Installs them with the package manager of the image or of the machine. An image also gets Git if it has none. |
-| Setup command | Runs once in a checkout of the base branch, with network access. Its result is what every command starts from. |
-| Files to watch | Runs the setup again when one of them changes on the base branch. It also runs again once a day while the branch moves. |
-| Start command | Runs before every command, for example to start a database. |
-| Check command | Has to pass before a draft counts as checked. |
-| Network | Lets commands in containers reach the network. Off unless you turn it on. |
-| Processors and memory | The most that one command gets. Half of the machine unless you say otherwise, and never more than there is. In Agent Substrate a worker counts in place of the machine. |
+### What a command can reach
 
-In a container, commands run as a user without rights. They see the checkout
-and nothing of the machine. Drafts live for 14 days after the last work on them,
-and a command in the background may take an hour.
+**In a Docker container** a command runs as a user without rights. It sees its
+checkout and no other file of the machine. There is no `sudo`. Without internet
+access it reaches no network at all. With it, and always during the setup, it
+reaches whatever the machine reaches. That includes your local network, and in a
+cloud the address that hands out the machine's own credentials.
 
-You can change everything but the first row under open drafts. They go on with
-the new settings when the environment is ready again, also in another runtime.
-Build output in their checkouts is made anew, and after another check, setup
-command, start command, image or package a draft has to pass its check again.
-The agent refuses another repository, base branch or directory while drafts are
-open, since they would be lost.
+**Directly on the machine** a command can do whatever the user can. See
+[below](#work-directly-on-the-machine).
 
-## The default image
+**In Agent Substrate** a command sees its checkout, and [public
+websites](#network) if you turn that on.
 
-An environment that names no image gets one that the agent builds on the machine
-the first time it is needed. That takes some minutes and 1 GB of disk space, and
-all environments of the machine share the result.
+### What a secret variable protects against
 
-It is Ubuntu 24.04 with Git, a C and C++ compiler, `make`, `pkg-config`, Python 3
-with `venv` and `pip`, `curl`, `jq`, `ripgrep`, `zip`, `zstd`, and
-[mise](https://mise.jdx.dev). Commands run as the user `sandbox` with a home
-folder of its own.
+A secret variable keeps the value out of what people and assistants see. Your
+assistant learns its name only. Where a command prints the value, the answer has
+the name instead, such as `[REGISTRY_TOKEN]`. No file of Substrate's program
+holds it, and a change that contains it is not published.
 
-- **Languages and tools** such as Go, Node or another Python come from mise. If
-  the repository says in a `mise.toml` or `.tool-versions` what it needs, use
-  `mise install` as the setup command. Every later command finds those tools.
-  When `mise.toml`, `.mise.toml`, `mise.lock` or `.tool-versions` changes on the
-  base branch, at the top or in the environment's directory, the setup runs
-  again without a word from you. If your setup reads a tool's version from
-  another file, add that file to the ones to watch.
-  The repository's mise files are trusted without a question, as its setup
-  command and its code run in the same container anyway.
-- **A draft that changes a version itself** has the new one only if the
-  environment's network is on. Then its commands can run `mise install`. With
-  the network off they have what the setup installed, and the new version comes
-  once the change is on the base branch.
-- **System packages** go into the setting of that name, with their Ubuntu names.
-  There is no `sudo`, since no command in a container can become root.
+It does not protect the value from the commands themselves:
 
-Containers have to reach Ubuntu's package servers and GitHub while the image is
-built. A new version of the agent can bring another default image. It builds that
-one when it starts, prepares the environments from it, and removes the old one
-when none uses it any more.
+- A command can read it, and send it away if it reaches a network.
+- A value that a command encodes first is not found in what it prints.
+- What a command or the setup writes into a file stays in that file.
+- Directly on the machine, other programs of the same user can read it.
 
-## Read what an environment says
+So use secrets with the least access that does the job.
 
-An environment is **preparing**, **ready** or **failed**. While it prepares,
-the agent says what it does. When it is ready, it names the commit and the
-time of its preparation. One preparation runs at a time on a machine, and the
-others say that they wait for it. When it failed, it says why, and shows the end
-of what the setup command printed. It tries again by itself after a while, and
-at once when you change a setting or a variable, or ask for it.
+### Where its files are
 
-| It says | What to do |
-| --- | --- |
-| The image could not be built | Do what it says about the network or the disk. The agent tries again by itself. |
-| The system package … cannot be installed | Look up the name for the distribution of the image. The same tool has different names in Debian, Alpine and Fedora. |
-| The repository cannot be read | Read what follows: a wrong branch or directory, no way to GitHub, or no access. For a private repository choose the GitHub account or token that may read it. |
-| The machine's disk is nearly full | Free some space. `docker system df` shows what Docker holds. |
-| This user may not install packages without a password | Run the command that it names on the machine, and prepare again. |
-| Docker is installed, but it is not running | Start Docker. The agent looks again every minute. |
+| | Install command, ordinary user | Install command, root | SSH |
+| --- | --- | --- | --- |
+| Program | `~/.local/share/substrate-agent/bin/` | `/usr/local/bin/substrate-agent` | `~/.substrate-agent/<machine>/bin/` |
+| Everything else | `~/.local/share/substrate-agent/` | `/var/lib/substrate-agent/` | `~/.substrate-agent/<machine>/` |
+| Service | `~/.config/systemd/user/substrate-agent.service` | `/etc/systemd/system/substrate-agent.service` | `~/.config/systemd/user/substrate-agent-<machine>.service` |
 
-When a later preparation fails, commands go on in the one before it, and the
-environment says so.
-
-## Where it keeps things
-
-Everything of an environment is below the state folder:
+`<machine>` is a name that the server makes, `sb-` with 16 letters and digits.
+With `--name <name>`, `substrate-agent` becomes `substrate-agent@<name>`. The
+folder `state` beside the rest holds the environments:
 
 ```text
 environments/<id>/environment.json   its settings and the names of its variables
 environments/<id>/tasks/             drafts, with the output of their commands
 environments/<id>/tasks/host/        checkouts, if commands run on the machine
 environments/<id>/mirror.git         the repository
-lock                                 held while the agent runs
 ```
 
-No file holds the value of a variable or a token. The agent keeps those in
-memory and gets them from the server again after a restart.
+Docker holds the rest: images named `substrate-default`, `substrate-base` and
+`substrate-prepared`, and containers and a network that begin with `substrate-`.
 
-Docker holds the rest, if it is used. The default image is named
-`substrate-default`, images with your packages `substrate-base`, prepared ones
-`substrate-prepared`, and containers and the agent's network begin with `substrate-`.
+## Update it
 
-## Remove it
+**Over SSH** a newer server brings its newer program along. The machine changes
+to it once no command is running there.
 
-1. Remove the environments in the Console. That ends their drafts and removes
-   their files, containers and images from the machine. What commands
-   installed directly on the machine stays.
-2. Stop the agent.
-3. Delete its state folder.
+**With the install command**, run it again as the same user, without a token:
 
-If you deleted the folder first, the images stay. List them with
-`docker image ls` and remove those named `substrate-default`, `substrate-base`
-and `substrate-prepared`. `docker network ls` shows a network of the agent if
-there is one. Images that the agent downloaded, such as `ubuntu`,
-stay in any case, as others may use them.
+```sh
+curl -fsSL https://substrate.example.com/agent/install.sh | sh
+```
+
+Commands that run at that moment end, and drafts stay. If the new program does
+not stay up, the script puts the older one back.
+
+Run it again also when you installed Docker after the program. If root installed
+it, the script then gives its user the right to use Docker.
+
+### When the server gets a new address
+
+**Over SSH** there is nothing to do.
+
+**With the install command** the program goes on to connect to the old address.
+Once the server has the new one in
+[`SUBSTRATE_PUBLIC_URL`](operations.md), run the command from there. It asks
+whether this is the same server. Where nobody can answer, say so with `--moved`:
+
+```sh
+curl -fsSL https://new.example.com/agent/install.sh | sh -s -- --moved
+```
+
+Environments and drafts stay. Do not do this for a copy of the server.
+
+### When you start a copy of the server
+
+A copy, for example from a backup, has the same SSH key and reaches the same
+machines. A server removes from a machine only what was removed on that server
+itself. An environment that it has no record of stays there with its drafts, and
+the machine's page names it. But what both servers know belongs to both: a
+setting that you change on the copy prepares the environment anew, and an
+environment that you remove there takes its drafts with it. So pause the
+machines in one of the two.
+
+A program from the install command stops for good when it meets a server that
+does not know its token, such as a copy from before you added the machine. Once
+the right server is back at the address, start the program again with
+`systemctl --user start substrate-agent`.
+
+If the page names an environment that no other server uses, delete its folder
+below [`environments`](#where-its-files-are) while the program is stopped.
+
+## Pause or remove it
+
+**Pause** a machine or an environment to stop all work there for a while.
+Nothing is deleted.
+
+To remove a machine and everything that Substrate put on it:
+
+1. Publish the drafts that you want to keep. Removing an environment deletes
+   them.
+2. Remove the machine's environments while it is **Connected**. The server then
+   deletes their files, containers and images there. Give it a minute. The
+   machine's page says how many still wait for that.
+3. Open the machine's page and unfold **Take the program off the machine**. If
+   the server reaches the machine over SSH, pause the machine first, or the
+   server installs the program again.
+4. Run the command from that page on the machine, as the same user. For the
+   install command it is:
+
+   ```sh
+   curl -fsSL https://substrate.example.com/agent/install.sh | sh -s -- --uninstall
+   ```
+
+   For SSH, these remove the programs of **every** Substrate that this user has
+   there, with all their drafts:
+
+   ```sh
+   systemctl --user stop 'substrate-agent-*'
+   pkill -f "$HOME/[.]substrate-agent/"
+   rm -rf ~/.substrate-agent
+   rm -f ~/.config/systemd/user/substrate-agent-* ~/.config/systemd/user/default.target.wants/substrate-agent-*
+   ```
+
+5. Remove the machine in the Console.
+
+If the machine never comes back, remove its environments and then the machine.
+That needs no answer from it. Files that still wait to be deleted stay on it.
+Erasing the record of an environment does not change what waits.
+
+The `--uninstall` command asks before it deletes drafts, and keeps them if
+nobody answers. The token then stays beside them. To go on with these drafts,
+run the install command again as the same user and without a token. A new
+command from the Console brings the environments back, but not the drafts. What commands installed directly on the machine stays. So does
+lingering of your own user, as other services may need it:
+`sudo loginctl disable-linger <user>` turns it off.
+
+If you took the program off first, Docker still has the images. List them with
+`docker image ls 'substrate-*'` and remove them with `docker image rm`. A
+network of the program shows up in `docker network ls`. Images that Docker
+downloaded for it, such as `ubuntu`, stay in any case, as others may use them.
+
+## When something goes wrong
+
+### A machine does not connect
+
+| It says | What to do |
+| --- | --- |
+| The machine does not accept the key for the user | Add the public half of the key to `~/.ssh/authorized_keys` of that user, and check the user's name. |
+| Nothing listens on the port, or it does not answer | Check the address and the port, and whether a firewall lets the server in. |
+| The name was not found | The server cannot look up the machine's name. Enter its IP address. |
+| The server's dial gate blocked the address | The operator has to allow it with [`SUBSTRATE_EGRESS_ALLOW`](operations.md). |
+| It shows another key than the one you confirmed | See [Add a machine over SSH](#add-a-machine-over-ssh). |
+
+If you used the install command, look at the program on the machine:
+
+```sh
+systemctl --user status substrate-agent
+journalctl --user -u substrate-agent -n 50
+```
+
+If `systemctl` cannot connect to the bus, as after `sudo -iu <user>`, run
+`export XDG_RUNTIME_DIR=/run/user/$(id -u)` first. Leave out `--user` if you
+installed the program as root. For SSH the service is
+`substrate-agent-<machine>`, and without systemd the output is in `agent.log` in
+the machine's folder.
+
+### Commands cannot run in Docker
+
+| It says | What to do |
+| --- | --- |
+| This user may not use Docker | `sudo usermod -aG docker <user>`, then restart the machine. |
+| Docker is not installed, not running, or does not answer | Install or start Docker. The program looks again every minute. |
+
+### An environment fails
+
+| It says | What to do |
+| --- | --- |
+| The repository cannot be read | Read what follows: a wrong branch or folder, no way to GitHub, or no access. A private repository needs a token under **Private repository access**. |
+| The image could not be built | Do what it says about the network or the disk. |
+| A system package cannot be installed | Look up its name for the distribution of the image. The same tool has different names in Debian, Alpine and Fedora. |
+| This user may not install packages without a password | Run the command that it names on the machine, then choose **Prepare again**. |
+| The machine's disk is nearly full, or the agent cannot write to its folder | Free some space. `docker system df` shows what Docker holds. The program looks again every minute. |
+| The setup did not end in time | Give it more time under **More settings** in the repository, or look at what it waits for. |
+| The setup was killed | It most likely used too much memory. Give the environment more under **Memory in GB**, or let the setup do less at once. |
+| Secrets, or the token, were not sent | [Save them again](#when-you-have-to-save-secrets-again). |
+| No check command is set | Add one under **Check** in the repository. |
+| Drafts are open | Change the repository back, publish the drafts or close them with **End sandbox** in their chats, then change it again. Or remove the environment and add it again, which deletes the drafts. |
+| A command is too long | Put it into a script in the repository and run that. The setup may have 8 KiB, the start command and the check 4 KiB each. |
+
+If a chat says that the sandbox destination changed, it also says what changed
+and what you can do. Mostly you start a new one. **End sandbox** still closes its
+draft.
 
 ## Work directly on the machine
 
-An environment with the runtime `host` has no container. Its commands run on
-the machine itself, as the user that the agent runs as.
+**The machine is the boundary.** A command can do whatever the user of
+Substrate's program can: read and change every file of the user, use the
+network, reach what the machine can reach, and use `sudo` where the user may.
+That includes the program's own files and the other environments on the machine.
+Use a machine that you would hand to somebody who works for you, with nothing
+else on it that matters.
 
-**The machine is the boundary.** A command can do whatever that user can: read
-and change every file of the user, use the network, reach what the machine can
-reach, and use `sudo` where the user may. That includes the agent's own files
-and what other environments on the machine keep. Use a machine that you would
-hand to somebody who works for you, with nothing else on it that matters.
-
-- **Each draft has a checkout of its own**, a copy of the prepared one. The
-  draft's edits are staged on its base commit, as in a container, and build
-  output that Git ignores stays from one command to the next. A check gets a
-  fresh copy.
-- **What gets installed stays.** Commands have the user's real home folder, so
-  a tool or a cache that one command puts there serves all later ones, in every
-  draft and every environment of the machine. A check is therefore less strict
-  than in a container: it can pass because of a tool that another draft
-  installed.
+- **What gets installed stays.** Commands have the user's real home folder. A
+  tool or a cache that one command puts there serves all later ones, in every
+  draft and every environment of the machine. So a check can pass because of a
+  tool that another draft installed.
 - **Commands find what you would find.** They get the environment of the user's
-  login shell, read again after each preparation. Nothing of the agent's own
-  environment is in it. The checkout of the command that runs is always at the
-  same path, so a Python environment or a build cache made by the setup keeps
-  working.
-- **One command at a time** runs in an environment. A preparation waits for the
-  command that runs, and commands wait for a preparation.
-- **Nothing runs on after a call.** A command, and everything that it started,
-  ends with the call or at its time limit. A server for a test belongs into the
-  start command or into the command that needs it.
+  login shell, read again after each preparation. The checkout of the command
+  that runs is always at the same path, so a Python environment or a build cache
+  from the setup keeps working.
+- **One command at a time** runs in an environment. Preparations and commands
+  wait for each other. A check gets a fresh copy of the checkout.
+- **Nothing runs on after a command.** Everything that it started ends with it.
+  A server for a test belongs into **Start** or into the command that needs it.
 
 ### Limits
 
-On Linux with systemd each command runs in a scope of the user's own systemd,
-which holds it to the environment's memory and processors and finds every
-process that it left. The user needs lingering for that, or somebody has to be
-signed in as that user. The install command turns lingering on where it may. By
-hand it is:
-
-```sh
-sudo loginctl enable-linger "$USER"
-```
-
-Without it, and elsewhere, on a Mac for example, a command has its time limit
-alone. The agent ends the processes of its session and those that still carry
-its mark. A process that hides from both, or one that a command started as root,
-can stay.
+On Linux with systemd and lingering, a command is held to the environment's
+memory and processors, and everything that it started is found and ended.
+Elsewhere it has its time limit alone. A process that hides, or one that a
+command started as root, can then stay.
 
 ### Packages
 
-System packages in `packages` are installed before the setup command, with the
-machine's own package manager: `apt-get`, `dnf`, `yum`, `zypper`, `pacman`,
-`apk` or Homebrew. What is there already is left alone. All but Homebrew need
-`sudo` without a password. Where the user has none, the preparation stops and
-names the command for you to run. Run it once and prepare again.
+System packages come from the machine's own package manager: `apt-get`, `dnf`,
+`yum`, `zypper`, `pacman`, `apk` or Homebrew. What is there already is left
+alone. All but Homebrew need `sudo` without a password. Where the user has none,
+the preparation stops and names the command for you to run.
 
-A new machine has less than [the default image](#the-default-image), and `mise`
-is not on it either. Node from `mise`, for example, needs `libatomic1` on Ubuntu
-and Debian, and many builds need `build-essential`. Add those to the packages,
-and install `mise` in the setup command:
+A new machine has few tools, and `mise` is not one of them. On Ubuntu and Debian
+many builds need the package `build-essential`, and Node from `mise` needs
+`libatomic1`. Install `mise` in the setup:
 
 ```sh
 command -v mise || curl -fsSL https://mise.run | sh
@@ -464,105 +583,114 @@ mise trust && mise install
 
 ### Space
 
-A preparation needs 3 GiB of free disk space, and a command is stopped when
-less than 1 GiB is left. On a file system that can share data between copies,
-such as Btrfs, XFS or a Mac's own, a checkout for a draft takes next to no
-space. Elsewhere it takes its full size, up to six or seven times: for the
-prepared one, for a copy that lies ready so that no command waits for it, for
-four drafts and for a check.
+On a file system that can share data between copies, such as Btrfs, XFS or a
+Mac's own, a draft takes next to no space. Elsewhere it takes the full size of
+the checkout with its build output. An environment can then need that size six
+or seven times: for the prepared one, one that lies ready, four drafts and a
+check.
 
-### Run the test on a machine
+## The default image
 
-`go test ./cmd/substrate-sandbox/ -run TestHost` tries all of this with a
-small repository and a home folder of its own. Two variables make it stricter:
+An environment without an **Image** gets Substrate's own. The machine builds it
+the first time, which takes some minutes and 1 GB of disk space, and all its
+environments share it.
 
-| Variable | Does |
-| --- | --- |
-| `SUBSTRATE_TEST_HOST_SCOPE=1` | Fails where systemd cannot hold a command to its limits. |
-| `SUBSTRATE_TEST_HOST_PACKAGE=ripgrep:rg` | Installs this package for real and looks for its program. It changes the machine and the user's `~/.bashrc`. |
+It is Ubuntu 24.04 with Git, a C and C++ compiler, `make`, `pkg-config`, Python
+3 with `venv` and `pip`, `curl`, `jq`, `ripgrep`, `unzip`, `zip`, `xz`, `zstd`
+and [mise](https://mise.jdx.dev). Commands run as the user `sandbox` with a home
+folder of its own.
+
+- **Languages and tools** such as Go, Node or another Python come from `mise`.
+  The repository's own mise files are trusted without a question, as its code
+  runs in the same container anyway.
+- **System packages** have their Ubuntu names.
+- **A draft that changes a tool's version** has the new one only if commands can
+  reach the internet and run `mise install`. Otherwise the new version comes
+  once the change is on the branch.
+
+A newer version of Substrate's program can bring another default image. It
+builds that one, prepares the environments from it, and removes the old one when
+none uses it any more.
+
+An image of your own can be based on Debian, Ubuntu, Alpine, Fedora, openSUSE or
+Arch Linux. Git and the packages that you name are added to it with its package
+manager.
 
 ## Work in Agent Substrate
 
-An environment with the runtime `agentsubstrate` runs its commands in actors
-of an [Agent Substrate](https://github.com/agent-substrate/substrate) cluster,
-version 1.0. The machine prepares the environment in Docker as for the runtime
-`docker`, puts the result into a registry and registers it as an actor template.
-Each draft gets an actor of that template, which rests between two commands and
-takes no memory then.
-
-An actor starts with the whole checkout, its tools and its build caches. It
-keeps its files when it rests, and nothing that ran. A check gets a new actor.
+This part is for somebody who runs an [Agent
+Substrate](https://github.com/agent-substrate/substrate) cluster, version 1.0.
+The machine prepares the environment in Docker, puts the result into a registry
+and registers it as an actor template. Each draft gets an actor of that
+template, which rests between two commands and takes no memory then. It keeps
+its files when it rests, and nothing that ran. A check gets a new actor.
 
 ### What it needs
 
 - A machine with Linux and Docker, and the processor architecture of the
   cluster's workers.
-- `kubectl-ate` in the agent's `PATH`, with a kubeconfig that reaches the
-  cluster.
+- `kubectl-ate` in the `PATH` of Substrate's program, with a kubeconfig that
+  reaches the cluster.
 - A registry that the machine can push to with `docker push` and that the
   cluster reads under the same name.
-- A worker pool with room for one command at a time in every environment that
-  is busy at once. An actor takes 256 MiB more than the environment's memory.
+- A worker pool with room for one command at a time in every environment that is
+  busy at once. An actor takes 256 MiB more than the environment's memory.
 - 8 GiB of free disk space on the machine for each preparation. If the registry
   and the cluster are on the same machine, an image is there three times.
 
-Where Agent Substrate is set up on the machine itself, choose the runtime and
-leave the rest empty. The agent finds it:
+If the cluster is on the machine itself, leave the settings empty and the
+program finds it. Otherwise open the machine's **Edit → More settings → Agent
+Substrate**:
 
 | Setting | If it is empty |
 | --- | --- |
-| Context | The current context of the kubeconfig. |
-| Space | An atespace of the agent's own. It makes one with a random name and removes it with the last environment. |
-| Registry | The one that the cluster names in its ConfigMap `kube-public/local-registry-hosting`, as `kind` clusters do. Reading it takes `kubectl`. Otherwise name one: `<host>[:<port>][/<path>]`, for example `registry.example.com/sandboxes`. Docker Hub does not work. |
-| Workers | Any worker pool. Name labels, for example `workload=sandbox`, if other work has a pool in the same cluster. |
+| **Kubernetes context** | The current context of the kubeconfig. |
+| **Atespace** | One of the program's own. It makes one with a random name and removes it with the last environment. |
+| **Image registry** | The one that the cluster names in its ConfigMap `kube-public/local-registry-hosting`, as `kind` clusters do. Reading it takes `kubectl`. Otherwise name one: `<host>[:<port>][/<path>]`, for example `registry.example.com/sandboxes`. Docker Hub does not work. |
+| **Worker pools, by label** | Any worker pool. Name labels, for example `workload=sandbox`, if other work has a pool in the same cluster. |
 
-If you name an atespace, it has to be for this machine alone. The agent removes
-templates and actors there that it does not need any more, and knows its own by
-the path of its state folder. It makes the atespace if there is none, and leaves
-it when it goes.
+An atespace that you name has to be for this machine alone, as the program
+removes templates and actors there that it does not need any more. It makes the
+atespace if there is none, and leaves it when it goes.
 
 An environment that says nothing of its size gets half of the largest worker.
 One that asks for more than a worker has gets the whole worker.
 
-The machine's page says what is missing, and an environment says what it lacks.
-
 ### Network
 
-**Without network**, an actor reaches nothing. Agent Substrate denies all of it.
+**Without internet access**, an actor reaches nothing.
 
-**With network**, commands reach public sites over HTTP and HTTPS, and nothing
-else. They find a proxy in `HTTP_PROXY`, `HTTPS_PROXY` and
-`NODE_USE_ENV_PROXY`. The machine makes each connection for it, and refuses
-its own addresses and every one that is not public: the cluster, the local
-network and the metadata address of a cloud. Public addresses of other nodes of
-the cluster can be reached. curl, Git over HTTPS, Go, npm, pip and most package
-managers use the proxy by themselves. A program that ignores these variables is
-offline. So are SSH, UDP and name lookups.
-
-An egress policy of Agent Substrate cannot do this. Its policies go by host
-name, and one that allows every name also opens the services of the cluster.
+**With it**, commands reach public sites over HTTP and HTTPS, and nothing else.
+They find a proxy in `HTTP_PROXY`, `HTTPS_PROXY` and `NODE_USE_ENV_PROXY`. The
+machine makes each connection for it, and refuses its own addresses and every
+one that is not public: the cluster, the local network and the metadata address
+of a cloud. Public addresses of other nodes of the cluster can be reached. curl,
+Git over HTTPS, Go, npm, pip and most package managers use the proxy by
+themselves. A program that ignores these variables is offline. So are SSH, UDP
+and name lookups.
 
 The setup runs in Docker with Docker's network, whatever this setting says.
 
 ### What is different from Docker
 
-- **Memory.** When less than 128 MiB is left, the guest ends the command, and
-  the draft goes on with its files. If a command takes the rest faster than
-  that, Agent Substrate ends the actor. The next command then starts in a new
-  one, without build output and without what earlier commands installed. The
-  draft itself is safe in both cases.
+- **Memory.** When less than 128 MiB is left, the command ends, and the draft
+  goes on with its files. If a command takes the rest faster than that, Agent
+  Substrate ends the actor. The next command then starts in a new one, without
+  build output and without what earlier commands installed. The draft itself is
+  safe in both cases.
 - **`/tmp` is on disk** and is kept like all other files.
-- **There is no limit to the number of processes** but the memory.
+- **There is no limit to the number of processes** but the memory. In Docker it
+  is 2048.
 - **System calls take longer**, as the workers run gVisor. Git needs a few
   seconds for each command in a checkout of many thousand files.
 - **A full cluster makes commands wait** up to two minutes, and then says so.
   The draft and what it built stay.
-- **A pause writes what changed.** After a command that wrote gigabytes, the next
-  one waits some seconds for that.
+- **A pause writes what changed.** After a command that wrote gigabytes, the
+  next one waits some seconds for that.
 
 ### Space in the registry and the cluster
 
-The agent asks the registry to delete an image that nothing uses any more. The
+The program asks the registry to delete an image that nothing uses any more. The
 image `registry:3` allows that as it comes. The layers go when the registry
 collects its garbage, which you have to schedule. A registry that wants a
 sign-in for a deletion keeps the images, so give it a rule of its own that
@@ -575,7 +703,7 @@ removes the oldest when a node's disk is 85% full, unless its
 ### Remove it from the cluster
 
 Remove the environments first. If the machine is gone already, delete what it
-left. The file `atespace` in the agent's state folder has the name:
+left. The file `atespace` in the folder `state` has the name:
 
 ```sh
 kubectl ate get actors --atespace <name>
@@ -584,31 +712,99 @@ kubectl ate delete actor-template <template> --atespace <name>
 kubectl ate delete atespace <name>
 ```
 
-If it is the cluster that is gone, an environment cannot be removed, as the
-agent has nobody to ask. Give it another runtime first.
+If it is the cluster that is gone, the program cannot delete an environment's
+files, as it has nobody to ask. Choose another place for its commands before you
+remove it.
 
-### Run the test against a cluster
+## For the server's operator
 
-`TestActorSandboxCluster` prepares a small repository, works on a draft of it
-and removes everything again:
+The server hands out the program and the script, so a machine needs no other
+download. The install command names the address in
+[`SUBSTRATE_PUBLIC_URL`](operations.md) and installs nothing while that is not
+set.
+
+### Builds for other systems
+
+The server's image has the program for Linux on x86-64 and ARM64. A server that
+you build from source hands out the programs in the folder
+`SUBSTRATE_AGENT_DIR`. `mise run machine:agent` makes them, and `mise run dev`
+finds them there.
+
+The install command needs Linux. A Mac can be reached over SSH if that folder
+also has a build for it, in `darwin-arm64/substrate-sandbox` or
+`darwin-amd64/substrate-sandbox`.
+
+### How the server and the machine talk
+
+Over SSH the server opens the program's socket, which only its user can open. If
+`AllowStreamLocalForwarding` is off, it starts a small helper over the same
+connection instead. With the install command the program opens a WebSocket to
+the server. It is never silent for longer than 20 seconds, so an ordinary limit
+for silent connections does not end it. After a break it comes back by itself
+within a minute. A second program with the same token is refused for as long as
+the first one answers.
+
+You can also start the program yourself. The channel to its socket is what
+identifies the server, and [its routes](../internal/machine/protocol.go) take no
+credential, so do not put the socket on a network:
 
 ```sh
+substrate-sandbox agent --state ~/.substrate-agent/state --socket ~/.substrate-agent/agent.sock
+```
+
+### Networks with smaller packets
+
+In many clouds, and behind a tunnel, packets are smaller than the 1500 bytes
+that Docker's own network has. Downloads in containers then hang. The program
+looks for that and leaves Docker's settings alone: it makes a network of its own
+with the right size, `substrate-<agent>-mtu<size>`, and starts every container
+there that has network. It removes that network with the last environment that
+needs it.
+
+### The records and the API
+
+| In the Console | Record | Values |
+| --- | --- | --- |
+| Machine | `llm/environmentprovider` | `connect` is `agent`, `ssh` or `worker`. `status` is `waiting`, `confirm`, `connected` or `error`, and `statusDetail` says why. On a connected machine it names the environments there that this server has no record of. `removing` names those that were removed here and are still on the machine. |
+| Repository | `llm/coderepository` | |
+| Environment | `llm/environment` | `runtime` is `docker`, `host` or `agentsubstrate`. `status` is `preparing`, `ready`, `failed` or `unreachable`, and `statusDetail` says more. `needs` names what a person has to save again: `variables`, `token` or both. |
+
+- `POST /api/v1/machines/{provider}/token` makes a new install command.
+- `POST /api/v1/machines/{provider}/connect` tries a machine now and answers
+  with its status.
+- `POST /api/v1/environments/{id}/prepare` prepares an environment anew.
+- To confirm a machine's key, write its `offeredHostKey` as its `ssh.hostKey`.
+- To pause a machine or an environment, set `enabled` to false.
+- A machine with environments cannot be removed over the API, and the connection
+  of an environment goes with it and cannot be removed alone.
+- If the record of a repository is removed, its environments can still be
+  renamed, paused and removed. No agent works in them until they name another.
+
+An agent can use an environment once you [grant it the
+tools](agent-sandbox.md#register-an-environment).
+
+### Run the tests
+
+The tests of the program run without Docker. These do the same on something
+real:
+
+```sh
+SUBSTRATE_TEST_AGENT_DOCKER=1 go test -count=1 -v -run '^TestAgentDocker$' ./cmd/substrate-sandbox
+go test -count=1 -v -run TestHost ./cmd/substrate-sandbox
 SUBSTRATE_TEST_PREPARED_IMAGE=sha256:… SUBSTRATE_TEST_ACTOR_SPACE=sandbox-test \
 SUBSTRATE_TEST_ACTOR_REGISTRY=registry.example.com/sandbox-test \
   go test -count=1 -v -run '^TestActorSandboxCluster$' ./cmd/substrate-sandbox
 ```
 
-The image is the ID of a local one with Git and a user 65532 that owns an empty
-`/workspace`. `SUBSTRATE_TEST_ACTOR_WORKERS` picks worker pools by their labels.
-With `SUBSTRATE_TEST_ACTOR_NETWORK=1` it also tries public sites, for which the
-image needs curl.
+The first walks through the life of an environment on a Docker daemon, builds
+the default image and installs a package and a tool. The second works directly
+on the machine with a home folder of its own. The third needs a cluster and
+removes everything again. Its image is the ID of a local one with Git and a user
+65532 that owns an empty `/workspace`.
 
-## Run the agent's test
-
-The tests of the agent run without Docker. One walks through the whole life of
-an environment, and does the same on a real Docker daemon if you ask for it. It
-builds the default image and installs a package and a tool:
-
-```sh
-SUBSTRATE_TEST_AGENT_DOCKER=1 go test -count=1 -v -run '^TestAgentDocker$' ./cmd/substrate-sandbox
-```
+| Variable | Does |
+| --- | --- |
+| `SUBSTRATE_TEST_HOST_SCOPE=1` | Fails where systemd cannot hold a command to its limits. |
+| `SUBSTRATE_TEST_HOST_PACKAGE=ripgrep:rg` | Installs this package for real and looks for its program. It changes the machine and the user's `~/.bashrc`. |
+| `SUBSTRATE_TEST_ACTOR_WORKERS` | Picks worker pools by their labels. |
+| `SUBSTRATE_TEST_ACTOR_NETWORK=1` | Also tries public sites. The image needs curl for that. |

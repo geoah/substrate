@@ -1539,6 +1539,12 @@ a name or value the server refuses says why beside its row. The page says so
 where the environment's worker is too old for variables. An agent's commands
 can read every variable, so give an environment only what its work needs.
 
+Secret variables and the repository's token count for the machine, the
+connection and the repository they were saved for. After one of these changed,
+the environment says **Needs you**, and so does the page of its machine. **Save
+variables again** and **Save token again** give the same secrets to what is
+there now. A token that was typed on that page has to be entered once more.
+
 ## Observations
 
 **Observations** (`/observations`) lists what your devices, apps and providers

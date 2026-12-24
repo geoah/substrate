@@ -149,7 +149,8 @@ part an open chat from its work, as replacing the value there does, so finish or
 publish it first:
 
 - **A checkout token.** Start a new chat afterwards. The open one answers every
-  message with `403`, "sandbox destination changed, start a new conversation".
+  message with `403`, "sandbox destination changed", and says to start a new
+  conversation.
 - **The token of a connection to a sandbox.** The open chat goes on, and does
   not find its draft again.
 

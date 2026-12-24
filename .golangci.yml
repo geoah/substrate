@@ -225,6 +225,12 @@ linters:
         text: "G702"
         linters:
           - gosec
+      # A file with a fixed name in the agent's own folder. G703 fires
+      # non-deterministically too.
+      - path: ^cmd/substrate-sandbox/agentactor\.go$
+        text: "G703"
+        linters:
+          - gosec
       # The addresses are those of the worker's own tunnels, on this machine.
       - path: ^cmd/substrate-sandbox/rooms_actor\.go$
         text: "G704"

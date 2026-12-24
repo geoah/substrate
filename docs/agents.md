@@ -2991,7 +2991,10 @@ to the agent. It holds the tools of granted sandboxes that need no
 selection, except those for a draft whose cards [wait](#tools-that-wait), and
 a `choose_sandbox` tool that lists each environment it may open, up to 16: the
 repository, base, editable directory and whether it can open pull requests
-there. One call binds the thread as naming the
+there. Behind the list it names, up to five and without their ids, the ones
+the agent may use that cannot be opened yet: being prepared, not prepared and
+why, paused, or on a machine that is away. So a new environment is not taken
+for a missing one. One call binds the thread as naming the
 `environment` would, for its lifetime and under the same model, destination
 and grant checks
 ([0345](decisions/0345-an-agent-opens-the-sandbox-a-request-needs.md)). The
