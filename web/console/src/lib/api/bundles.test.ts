@@ -21,6 +21,7 @@ import {
   type BundleStatus,
 } from "./bundles"
 import { catalogQueryOptions } from "./catalog"
+import { kindsQueryOptions } from "./kinds"
 import type { CatalogItem } from "./types"
 
 function status(over: Partial<BundleStatus> = {}): BundleStatus {
@@ -273,6 +274,33 @@ describe("the account-config trait read", () => {
     fetchMock.mockReset()
   })
 
+  /** A client that has read the kinds: one, which has these traits. */
+  function clientWith(traits: string[]): QueryClient {
+    const client = new QueryClient()
+    client.setQueryData(kindsQueryOptions.queryKey, [
+      {
+        identity: "providers.substrate.reamde.dev/google/account",
+        name: "account",
+        authority: "providers.substrate.reamde.dev",
+        package: "google",
+        version: 1,
+        source: "installed",
+        description: "",
+        definition: { traits },
+      },
+    ])
+    return client
+  }
+
+  it("asks for no accounts where no kind has the trait, which the server would refuse", async () => {
+    expect(
+      await clientWith(["substrate.reamde.dev/core/sync"]).fetchQuery(
+        traitRecordsQueryOptions(ACCOUNT_CONFIG_TRAIT)
+      )
+    ).toEqual({ records: [], capped: false })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   // The trait is a KIND REFERENCE, and the Accounts section reads its
   // implementors off the records route: no kind named, `filter.implements`
   // alone. A spelling the server does not recognize is a refusal nobody sees
@@ -283,9 +311,9 @@ describe("the account-config trait read", () => {
     fetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify({ records: [] }), { status: 200 })
     )
-    await traitRecordsQueryOptions(ACCOUNT_CONFIG_TRAIT).queryFn?.({
-      signal: undefined,
-    } as never)
+    await clientWith([ACCOUNT_CONFIG_TRAIT]).fetchQuery(
+      traitRecordsQueryOptions(ACCOUNT_CONFIG_TRAIT)
+    )
     const url = new URL(String(fetchMock.mock.calls[0][0]), "http://x")
     expect(url.pathname).toBe("/api/v1/records")
     expect(url.searchParams.get("first")).toBe("200")

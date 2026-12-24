@@ -21,7 +21,10 @@ import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { useSavedSecrets } from "@/hooks/use-saved-secrets"
 import { useSecretMutation } from "@/hooks/use-secret-mutation"
+import { secretsQueryOptions } from "@/lib/api/secrets"
 import { saveSetting } from "@/lib/api/settings"
+import { deleteRecord } from "@/lib/api/sync"
+import type { SubstrateRecord } from "@/lib/api/types"
 import type { FormValue } from "@/lib/record-form"
 import { storedChoice, writes, type SecretChoice } from "@/lib/secret-choice"
 import { heldValue } from "@/lib/secrets"
@@ -121,6 +124,24 @@ export function BundleSettingsForm({ fields }: { fields: SettingField[] }) {
     )
     wrote.current.set(field.key, saved.version)
   }
+  /** Deletes a secret made for a setting that then refused it, and puts what
+   * was typed back into the field. The server keeps one that is in use, which
+   * is how a write whose answer got lost stays whole. */
+  const takeBack = async (
+    made: SubstrateRecord,
+    field: SettingField,
+    typed: SecretChoice
+  ) => {
+    try {
+      await deleteRecord(made)
+    } catch {
+      return
+    }
+    choose(field.key, typed)
+    await queryClient.invalidateQueries({
+      queryKey: secretsQueryOptions.queryKey,
+    })
+  }
   const save = useSecretMutation({
     mutationKey: ["bundle-settings"],
     mutationFn: async (
@@ -134,11 +155,17 @@ export function BundleSettingsForm({ fields }: { fields: SettingField[] }) {
         const settled = await saved.settle(choice, field.field.label, (next) =>
           choose(field.key, next)
         )
-        if (settled)
-          await write(
-            field,
-            "ref" in settled ? { valueFrom: settled.ref } : settled
-          )
+        if (!settled) continue
+        if (!("ref" in settled)) {
+          await write(field, settled)
+          continue
+        }
+        try {
+          await write(field, { valueFrom: settled.ref })
+        } catch (error) {
+          if (settled.made) await takeBack(settled.made, field, choice)
+          throw error
+        }
       }
       return changes.length
     },

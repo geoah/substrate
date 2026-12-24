@@ -174,6 +174,27 @@ describe("request", () => {
 })
 
 describe("envelopeError", () => {
+  it.each([
+    ["substrate: validation failed: name is empty", [], "name is empty"],
+    ["substrate: operation not allowed here: ask first", [], "ask first"],
+    ["substrate: forbidden: not yours", [], "not yours"],
+    [
+      "substrate: validation failed: [name is empty url is not https]",
+      ["name is empty", "url is not https"],
+      "name is empty; url is not https",
+    ],
+    // Only the server's own start of a sentence goes.
+    ["he said substrate: validation failed: no", [], ""],
+    ["substrate: something else: no", [], ""],
+    ["substrate: validation failed: ", [], ""],
+  ])("shows the sentence of %j", (message, problems, sentence) => {
+    const error = envelopeError(422, {
+      error: { code: "validation", message, problems },
+    })
+    expect(error.message).toBe(sentence || message)
+    expect(error.problems ?? []).toEqual(problems)
+  })
+
   it("reads only structured allowance fields and leaves an owner's cap alone", () => {
     const error = {
       code: "guard",

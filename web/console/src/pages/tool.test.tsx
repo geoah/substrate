@@ -346,12 +346,13 @@ describe("ToolPage", () => {
   })
 
   it("says why the server refused to resume a webhook it would open", async () => {
-    refusal =
-      "substrate: validation failed: trigger applehealth-webhook: providers.substrate.reamde.dev/applehealth ships this webhook trigger, so it is enabled only with a key, or anyone who reaches this server could run it: set source.webhook.key (16 to 128 characters of [A-Za-z0-9_-]) in the same write, or approve the app that sets it up"
+    const sentence =
+      "trigger applehealth-webhook: providers.substrate.reamde.dev/applehealth ships this webhook trigger, so it is enabled only with a key, or anyone who reaches this server could run it: set source.webhook.key (16 to 128 characters of [A-Za-z0-9_-]) in the same write, or approve the app that sets it up"
+    refusal = "substrate: validation failed: " + sentence
     renderAt(INGEST)
     fireEvent.click(await screen.findByRole("button", { name: "Resume" }))
     expect(await screen.findByText("Couldn’t change it.")).toBeTruthy()
-    expect(screen.getByText(refusal)).toBeTruthy()
+    expect(screen.getByText(sentence)).toBeTruthy()
   })
 
   it("lists the runs a trigger recorded, newest first, in words", async () => {

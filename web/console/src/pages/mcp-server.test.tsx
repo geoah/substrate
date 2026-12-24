@@ -993,6 +993,7 @@ describe("MCPServerDetailPage", () => {
                     authority: "providers.substrate.reamde.dev",
                     package: "github",
                     names: { singular: "account" },
+                    traits: ["substrate.reamde.dev/core/accountconfig"],
                   },
                   labels: {},
                 },

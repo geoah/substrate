@@ -40,7 +40,15 @@ beforeEach(() => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
+      const preference = {
+        id: "navigation",
+        kind: "substrate.reamde.dev/core/consolepreference",
+        version,
+        properties: stored,
+      }
       if (String(url).includes("/api/v1/records")) {
+        if (String(url).includes("consolepreference"))
+          return Response.json({ records: [preference] })
         // the kind registry: this repository's preference kind is version 1
         return new Response(JSON.stringify({ records: [], kinds: registry }), {
           status: 200,
@@ -52,15 +60,7 @@ beforeEach(() => {
         stored = { ...stored, ...body.properties }
         version++
       }
-      return new Response(
-        JSON.stringify({
-          id: "navigation",
-          kind: "substrate.reamde.dev/core/consolepreference",
-          version,
-          properties: stored,
-        }),
-        { status: 200 }
-      )
+      return Response.json({ ...preference, version, properties: stored })
     })
   )
 })

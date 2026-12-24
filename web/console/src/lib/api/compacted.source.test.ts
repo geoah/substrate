@@ -238,6 +238,11 @@ const READERS: Record<string, Partial<Record<Used, Use[]>>> = {
       { by: "firstPage", why: "a trigger's newest runs" },
     ],
   },
+  "src/lib/console-preferences.ts": {
+    fetchRecordsPage: [
+      { by: "firstPage", why: "the one preference record, by its id" },
+    ],
+  },
   "src/lib/identities.ts": {
     fetchRecordsPage: [
       { by: "firstPage", why: "a picker's page, typed FirstPageParams" },

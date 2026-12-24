@@ -21,7 +21,15 @@ import {
 
 /** What a write puts into the record: a value of its own, a reference to a
  * saved secret, or nothing. */
-export type SettledSecret = { value: string } | { ref: string } | undefined
+export type SettledSecret =
+  | { value: string }
+  | {
+      ref: string
+      /** The secret that this save made, for a form that takes it back when
+       * the record refuses it. */
+      made?: SubstrateRecord
+    }
+  | undefined
 
 export interface SavedSecrets {
   /** The server saves secrets. */
@@ -81,7 +89,7 @@ export function useSavedSecrets(): SavedSecrets {
       )
       chosen({ from: "saved", id: saved.id })
       await client.invalidateQueries({ queryKey: secretsQueryOptions.queryKey })
-      return { ref: secretRef(saved.id) }
+      return { ref: secretRef(saved.id), made: saved }
     },
   }
 }

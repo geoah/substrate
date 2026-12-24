@@ -1,9 +1,11 @@
+import { QueryClient } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { ApiError } from "@/lib/api/types"
 import type { KindInfo } from "@/lib/api/types"
 import {
   DEFAULT_SETTINGS,
   applyConsoleAction,
+  consolePreferencesOptions,
   declaredSettings,
   preferencesOf,
   readLocalSettings,
@@ -58,7 +60,7 @@ describe("console preferences", () => {
 
   it("creates the first preference record with a version precondition", async () => {
     wire
-      .mockRejectedValueOnce(new ApiError("not_found", "absent", 404))
+      .mockResolvedValueOnce({ records: [] })
       .mockResolvedValueOnce({ version: 1 })
     await saveConsoleAction({
       type: "collapse",
@@ -80,7 +82,7 @@ describe("console preferences", () => {
 
   it("retries a conflict against fresh state without losing another browser's edit", async () => {
     wire
-      .mockResolvedValueOnce({ version: 1, properties: {} })
+      .mockResolvedValueOnce({ records: [{ version: 1, properties: {} }] })
       .mockRejectedValueOnce(new ApiError("conflict", "changed", 409))
       .mockResolvedValueOnce({
         version: 2,
@@ -99,6 +101,27 @@ describe("console preferences", () => {
       },
       ifVersion: 2,
     })
+  })
+
+  it("asks for a list, so that no saved preference is not an error", async () => {
+    wire.mockResolvedValueOnce({ records: [] })
+    const read = () =>
+      new QueryClient().fetchQuery({
+        ...consolePreferencesOptions(),
+        retry: false,
+      })
+    expect(await read()).toBeNull()
+    const [method, path] = wire.mock.calls[0]
+    const url = new URL(path, "https://example.test")
+    expect(method).toBe("GET")
+    expect(url.pathname).toBe("/api/v1/records")
+    expect(JSON.parse(url.searchParams.get("filter")!)).toEqual({
+      kinds: ["substrate.reamde.dev/core/consolepreference"],
+      ids: ["navigation"],
+    })
+    // A repository without the kind has no preferences either.
+    wire.mockRejectedValueOnce(new ApiError("validation", "no such kind", 422))
+    expect(await read()).toBeNull()
   })
 
   it("does not overwrite preferences when the read fails", async () => {
@@ -183,7 +206,9 @@ describe("display settings", () => {
   it("writes a declared setting to the record, and only declared ones", async () => {
     store.set("substrate.console.density", '"compact"')
     wire
-      .mockResolvedValueOnce({ version: 4, properties: { favorites: ["a"] } })
+      .mockResolvedValueOnce({
+        records: [{ version: 4, properties: { favorites: ["a"] } }],
+      })
       .mockResolvedValueOnce({ version: 5 })
     await saveConsoleAction(
       { type: "set", key: "recordWidth", value: "narrow" },
@@ -280,7 +305,9 @@ describe("saved views", () => {
 
   it("writes the views to the record once the stored kind declares them", async () => {
     wire
-      .mockResolvedValueOnce({ version: 7, properties: { favorites: ["a"] } })
+      .mockResolvedValueOnce({
+        records: [{ version: 7, properties: { favorites: ["a"] } }],
+      })
       .mockResolvedValueOnce({ version: 8 })
     await saveConsoleAction(
       { type: "view", view: open },
@@ -346,7 +373,9 @@ describe("the Providers welcome", () => {
 
   it("is written to the record once the stored kind declares it", async () => {
     wire
-      .mockResolvedValueOnce({ version: 4, properties: { favorites: ["a"] } })
+      .mockResolvedValueOnce({
+        records: [{ version: 4, properties: { favorites: ["a"] } }],
+      })
       .mockResolvedValueOnce({ version: 5 })
     await saveConsoleAction(
       { type: "welcome", dismissed: true },

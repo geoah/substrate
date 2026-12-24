@@ -115,20 +115,21 @@ beforeEach(() => {
       }
       if (url.endsWith("server.json"))
         return Response.json({ features: [{ name: "agents", revision: 17 }] })
-      if (url.startsWith("/api/v1/records")) {
-        return Response.json({ records: [], count: 0 })
-      }
       if (init?.method === "PUT")
         storedPreferences = JSON.parse(String(init.body)).properties
-      return new Response(
-        JSON.stringify({
-          id: "navigation",
-          kind: "substrate.reamde.dev/core/consolepreference",
-          version: 1,
-          properties: storedPreferences,
-        }),
-        { status: 200 }
-      )
+      const preference = {
+        id: "navigation",
+        kind: "substrate.reamde.dev/core/consolepreference",
+        version: 1,
+        properties: storedPreferences,
+      }
+      if (url.startsWith("/api/v1/records"))
+        return Response.json(
+          url.includes("consolepreference")
+            ? { records: [preference] }
+            : { records: [], count: 0 }
+        )
+      return Response.json(preference)
     })
   )
 })

@@ -83,6 +83,23 @@ export function olderServerMessage(
   return `This substrate runs an older version that can’t ${what} yet. Update it, then try again.`
 }
 
+/** The kinds of refusal the server names before its sentence. The error's
+ * code says the same. */
+const KIND_OF_REFUSAL =
+  /^substrate: (?:validation failed|operation not allowed here|forbidden): (?=\S)/
+
+/** The sentence of a refusal, without the server's own word for its kind. One
+ * that is only the list of `problems` is those, each as it is. */
+export function serverSentence(
+  message: string,
+  problems: readonly string[] = []
+): string {
+  const said = message.replace(KIND_OF_REFUSAL, "")
+  return problems.length && said === `[${problems.join(" ")}]`
+    ? problems.join("; ")
+    : said
+}
+
 export function envelopeError(
   status: number,
   body: unknown,
@@ -90,7 +107,9 @@ export function envelopeError(
 ): ApiError {
   const err = (body as Partial<ErrorEnvelope> | undefined)?.error
   const code = err?.code ?? fallbackCode(status)
-  const message = err?.message ?? `request failed (${status})`
+  const message = err?.message
+    ? serverSentence(err.message, err.problems)
+    : `request failed (${status})`
   return new ApiError(
     code,
     message,

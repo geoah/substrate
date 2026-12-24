@@ -67,6 +67,19 @@ const environment = row("taken", {
   githubAccount: "acct",
 })
 const rows = {
+  kind: [
+    {
+      id: "providers.substrate.reamde.dev/github/account",
+      kind: "substrate.reamde.dev/core/kind",
+      version: 1,
+      properties: {
+        authority: "providers.substrate.reamde.dev",
+        package: "github",
+        names: { singular: "account" },
+        traits: ["substrate.reamde.dev/core/accountconfig"],
+      },
+    },
+  ],
   mcpserver: [
     worker("free"),
     worker("taken"),
@@ -660,6 +673,71 @@ it("binds a saved secret to the worker they looked at", async () => {
       checkoutBinding: "reviewed-worker",
     },
   })
+})
+
+/** The environment as it is after somebody else saved it. */
+function saved(
+  data: Record<string, unknown[]>,
+  changes: Record<string, unknown>
+) {
+  const [before] = data.environment as ReturnType<typeof row>[]
+  data.environment = [
+    {
+      ...before,
+      version: before.version + 1,
+      properties: { ...before.properties, ...changes },
+    },
+  ]
+}
+
+it("keeps a typed token while something else on the environment is saved", async () => {
+  const data = credentials()
+  const { client, writes } = page(data)
+  await press("Choose token")
+  set("Read-only GitHub token", "credentials-are-private")
+  saved(data, { variables: [{ name: "MODE", value: "test" }] })
+  await client.invalidateQueries({ queryKey: ["records"] })
+  expect(
+    screen.getByLabelText<HTMLInputElement>("Read-only GitHub token").value
+  ).toBe("credentials-are-private")
+  await press("Save token")
+  await waitFor(() => expect(writes).toHaveLength(1))
+  expect(writes[0].body).toEqual({
+    ifVersion: 8,
+    properties: {
+      checkoutToken: "credentials-are-private",
+      checkoutBinding: "reviewed-worker",
+    },
+  })
+})
+
+it("does not replace a token that somebody else set under an open form", async () => {
+  const data = credentials()
+  const { client, writes } = page(data)
+  await press("Choose token")
+  set("Read-only GitHub token", "credentials-are-private")
+  saved(data, { checkoutToken: "••••", checkoutBinding: "reviewed-worker" })
+  await client.invalidateQueries({ queryKey: ["records"] })
+  await screen.findByText(/The token or the repository changed meanwhile/)
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "Save token" })
+      .disabled
+  ).toBe(true)
+  expect(writes).toHaveLength(0)
+})
+
+it("keeps a typed token when the environment moved before the save", async () => {
+  const { writes } = page(credentials(), "conflict")
+  await press("Choose token")
+  set("Read-only GitHub token", "credentials-are-private")
+  await press("Save token")
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "This environment changed meanwhile"
+  )
+  expect(writes).toHaveLength(1)
+  expect(
+    screen.getByLabelText<HTMLInputElement>("Read-only GitHub token").value
+  ).toBe("credentials-are-private")
 })
 
 it("clears a submitted password and never echoes credential errors", async () => {

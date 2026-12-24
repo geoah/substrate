@@ -12,6 +12,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react"
+import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { BundleSettingsForm } from "@/components/bundle-settings"
@@ -19,6 +20,11 @@ import { Toaster } from "@/components/ui/toast"
 import type { SubstrateRecord } from "@/lib/api/types"
 import { groupSettings } from "@/lib/settings"
 import { expectNoTrace } from "@/hooks/use-secret-mutation.test-fixtures"
+
+vi.mock("@tanstack/react-router", async (original) => ({
+  ...(await original<typeof import("@tanstack/react-router")>()),
+  Link: ({ children }: { children?: ReactNode }) => <a>{children}</a>,
+}))
 
 const SETTINGS_PATH = "/api/v1/substrate.reamde.dev/core/setting"
 const SECRETS_PATH = "/api/v1/substrate.reamde.dev/core/secret"
@@ -153,6 +159,73 @@ describe("BundleSettingsForm", () => {
     unmount()
     expect(patches()).toHaveLength(2)
     expectNoTrace(client, "fc-left-secret")
+  })
+
+  /** A server that saves secrets, refuses the setting, and answers a delete
+   * of the secret with `deletes`. */
+  async function refusedSecret(deletes: number) {
+    fetchMock.mockImplementation(async (url, init) => {
+      const path = new URL(String(url), "https://example.test").pathname
+      if (path.endsWith("/server.json"))
+        return Response.json({
+          features: [
+            { name: "secrets", stability: "experimental", revision: 1 },
+          ],
+        })
+      if (init?.method === "PATCH")
+        return Response.json(
+          { error: { code: "validation", message: "the key is too short" } },
+          { status: 422 }
+        )
+      if (init?.method === "DELETE")
+        return deletes === 204
+          ? new Response(null, { status: 204 })
+          : Response.json(
+              { error: { code: "validation", message: "in use" } },
+              { status: deletes }
+            )
+      if (path === "/api/v1/records" && init?.method !== "POST")
+        return Response.json({ records: [], head: 1 })
+      return Response.json(
+        record("new-key", SECRET_KIND, { displayName: "API key" })
+      )
+    })
+    const view = renderForm([BASE_URL, API_KEY])
+    fireEvent.change(await screen.findByLabelText(/API key/), {
+      target: { value: "fc-typed-secret" },
+    })
+    await screen.findByLabelText(/Save it in Secrets/)
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    expect(await screen.findByText("the key is too short")).toBeTruthy()
+    const sent = (method: string) =>
+      fetchMock.mock.calls
+        .filter(([, init]) => init?.method === method)
+        .map(([url]) => String(url))
+    return { ...view, sent }
+  }
+
+  it("takes back the secret it made when the setting is refused, and keeps what was typed", async () => {
+    const { sent } = await refusedSecret(204)
+    expect(sent("DELETE")).toEqual([`${SECRETS_PATH}/new-key`])
+    expect(screen.getByLabelText<HTMLInputElement>(/API key/).value).toBe(
+      "fc-typed-secret"
+    )
+  })
+
+  it("uses the secret it made on the next try when it cannot be taken back", async () => {
+    const { sent } = await refusedSecret(422)
+    expect(sent("DELETE")).toHaveLength(1)
+    const made = () =>
+      fetchMock.mock.calls.filter(([, init]) =>
+        String(init?.body).includes("fc-typed-secret")
+      ).length
+    const before = made()
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    await waitFor(() => expect(sent("PATCH")).toHaveLength(2))
+    expect(made()).toBe(before)
+    expect(patches()[1][1]).toMatchObject({
+      properties: { valueFrom: "substrate.reamde.dev/core/secret/new-key" },
+    })
   })
 
   it("saves the rest after a refusal, under the versions it knows", async () => {

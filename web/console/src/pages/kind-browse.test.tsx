@@ -464,7 +464,10 @@ describe("through the preference record", () => {
                 { status: 200 }
               )
         }
-        if (!String(url).endsWith("/consolepreference/navigation"))
+        const listed =
+          String(url).startsWith("/api/v1/records?") &&
+          String(url).includes("consolepreference")
+        if (!listed && !String(url).endsWith("/consolepreference/navigation"))
           return new Response("{}", { status: 404 })
         if (init?.method === "PUT") {
           const body = JSON.parse(String(init.body))
@@ -472,15 +475,13 @@ describe("through the preference record", () => {
           stored = body.properties
           version++
         }
-        return new Response(
-          JSON.stringify({
-            id: "navigation",
-            kind: PREFERENCE.identity,
-            version,
-            properties: stored,
-          }),
-          { status: 200 }
-        )
+        const preference = {
+          id: "navigation",
+          kind: PREFERENCE.identity,
+          version,
+          properties: stored,
+        }
+        return Response.json(listed ? { records: [preference] } : preference)
       })
     )
   })

@@ -215,6 +215,14 @@ describe("streamChat post-200 failures", () => {
     expect(r.done).toBe(false)
   })
 
+  it("says a refusal during the run without the server's word for its kind", async () => {
+    const r = await runStream([
+      '{"kind":"thread","thread":"t-1"}',
+      '{"kind":"error","error":"substrate: validation failed: the model is not set"}',
+    ])
+    expect(r.error).toBe("the model is not set")
+  })
+
   it("forwards a compacted event mid-run as an ordinary event", async () => {
     const r = await runStream([
       '{"kind":"thread","thread":"t-1"}',
@@ -234,8 +242,9 @@ describe("streamChat post-200 failures", () => {
   })
 
   it("says a refusal before the run started in the server's words", async () => {
-    const message =
-      "substrate: operation not allowed here: spend cap reached: agent a spent 512 of its 500 cents in the last 24 hours (budgets.spendCentsPerDay)"
+    const sentence =
+      "spend cap reached: agent a spent 512 of its 500 cents in the last 24 hours (budgets.spendCentsPerDay)"
+    const message = "substrate: operation not allowed here: " + sentence
     vi.stubGlobal(
       "fetch",
       vi.fn(
@@ -256,7 +265,7 @@ describe("streamChat post-200 failures", () => {
         onDone: () => resolve("settled"),
       })
     })
-    expect(error).toBe(message)
+    expect(error).toBe(sentence)
   })
 
   it("says delivery is unknown when the connection fails before an answer", async () => {

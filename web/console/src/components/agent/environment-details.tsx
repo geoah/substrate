@@ -93,7 +93,7 @@ export function EnvironmentDetails({
         env.properties.checkoutBinding
       ) && (
         <>
-          <RepositoryAccess key={env.version} env={env} catalog={catalog} />
+          <RepositoryAccess key={env.id} env={env} catalog={catalog} />
           <PullRequests env={env} />
         </>
       )}
@@ -127,6 +127,18 @@ export function PullRequests({ env }: { env: SubstrateRecord }) {
   )
 }
 
+/** What a new token depends on. Anything else about an environment can change
+ * under an open form. */
+function tokenBasis(env: SubstrateRecord): string {
+  const { checkoutBinding, checkoutToken, checkoutTokenFrom } = env.properties
+  return JSON.stringify([
+    catalogText(env, "repository"),
+    checkoutBinding ?? null,
+    !!checkoutToken,
+    refId(checkoutTokenFrom) ?? null,
+  ])
+}
+
 /** The token that fetches a private repository. Saving it is the owner's
  * word that the worker shown may have it, so the binding they saw goes with
  * the write. */
@@ -142,7 +154,8 @@ export function RepositoryAccess({
   const current = checkoutTarget(env, catalog)
   // What the page said when it opened. A worker that changes under an open
   // form must be read again before it gets a token.
-  const [target] = useState(current)
+  const [target, setTarget] = useState(current)
+  const [seen, setSeen] = useState(env)
   const binding = catalogText(env, "checkoutBinding")
   // The server itself keeps the token with an environment on a machine.
   const onMachine = !!machineOf(env, catalog)
@@ -154,7 +167,7 @@ export function RepositoryAccess({
     !onMachine &&
     !!binding &&
     binding !== catalog.workers.find((w) => w.id === env.id)?.grantBinding
-  const changed =
+  const workerChanged =
     typeof target !== "string" &&
     (typeof current === "string" ||
       current.binding !== target.binding ||
@@ -213,16 +226,29 @@ export function RepositoryAccess({
         setError(cause.message)
         return
       }
+      if (cause instanceof ApiError && cause.code === "conflict") {
+        // The next try is made against what the environment is by then.
+        void client.invalidateQueries({ queryKey: ["records"] })
+        setError(
+          "This environment changed meanwhile. Look at it again, then try once more."
+        )
+        return
+      }
       setChoice((held) =>
         held.from === "typed" ? { ...held, value: "" } : held
       )
-      setError(
-        cause instanceof ApiError && cause.code === "conflict"
-          ? "This environment changed. Reload the page to see the latest settings."
-          : "Couldn’t save the token. Check the worker and try again."
-      )
+      setError("Couldn’t save the token. Check the worker and try again.")
     },
   })
+
+  const tokenChanged = !write.isPending && tokenBasis(env) !== tokenBasis(seen)
+  const changed = workerChanged || tokenChanged
+  if (!open && !removing && env.version !== seen.version) {
+    setSeen(env)
+    setTarget(current)
+    setChoice(opening())
+    setError("")
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -325,7 +351,9 @@ export function RepositoryAccess({
           {interrupts && !changed && <Interrupts />}
           {changed ? (
             <Callout tone="warn">
-              The worker changed. Reload this page to look at it again.
+              {workerChanged
+                ? "The worker changed. Reload this page to look at it again."
+                : "The token or the repository changed meanwhile. Reload this page to look at it again."}
             </Callout>
           ) : (
             error && <Callout tone="bad">{error}</Callout>

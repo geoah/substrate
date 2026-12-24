@@ -30,6 +30,7 @@ import {
   LLM_PACKAGE,
   LLM_PACKAGE_NAME,
   envelopeError,
+  serverSentence,
   request,
 } from "./http"
 import { refId } from "@/lib/tools"
@@ -823,7 +824,9 @@ export async function readAgentStream(
         handlers.onError?.(new ApiError("auth", "session expired", 401))
         return
       }
-      const words = event.error || event.text || "the agent run failed"
+      const words =
+        serverSentence(event.error || event.text || "") ||
+        "the agent run failed"
       handlers.onError?.(
         event.kind === "error" && event.cause
           ? new TurnFailedError(

@@ -153,7 +153,7 @@ Prebuilt worker and static actor-guest images are also published from the
    the operator must allow the proxy's IP in the Substrate server's
    [`SUBSTRATE_EGRESS_ALLOW`](operations.md). This setting affects every
    repository on that server. Limit it to a dedicated proxy address.
-5. Under **Manage → Sandboxes**, choose **Connect sandbox**. Enter the
+5. Under **Manage → Sandboxes → Machines**, choose **Connect worker**. Enter the
    worker's HTTPS URL ending in `/mcp` and its bearer token. Refresh tools.
    Read-only mode offers `sandbox_info` alone. Change to **Read and write**
    to offer `run_script` to agents with external tool access. The sandbox

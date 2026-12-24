@@ -19,7 +19,7 @@
 import { queryOptions } from "@tanstack/react-query"
 import { CORE_AUTHORITY, CORE_PACKAGE_NAME } from "@/lib/api/http"
 import { getRepository, sessionViewKey } from "@/lib/api/session"
-import { fetchRecord, putRecord } from "@/lib/api/records"
+import { fetchRecord, fetchRecordsPage, putRecord } from "@/lib/api/records"
 import { ApiError, type KindInfo, type SubstrateRecord } from "@/lib/api/types"
 import { viewsFrom, type SavedView } from "@/lib/saved-views"
 
@@ -363,17 +363,38 @@ export function declaredSettings(kinds: readonly KindInfo[]): Set<StoredKey> {
   return out
 }
 
+/** The record, or null where nobody has saved a preference yet. A list that
+ * is empty is an answer; a missing record would be an error in the browser's
+ * log on every page. */
 async function readPreferences(
   signal?: AbortSignal
 ): Promise<SubstrateRecord | null> {
   try {
-    return await fetchRecord(
-      CORE_AUTHORITY,
-      CORE_PACKAGE_NAME,
-      NAME,
-      ID,
+    const page = await fetchRecordsPage(
+      {
+        kinds: [CONSOLE_PREFERENCE_KIND],
+        first: 1,
+        filter: { ids: [ID] },
+      },
       signal
     )
+    return page.records?.[0] ?? null
+  } catch (error) {
+    // A repository without the kind refuses the list, and has no preferences.
+    if (
+      error instanceof ApiError &&
+      (error.code === "not_found" || error.code === "validation")
+    )
+      return null
+    throw error
+  }
+}
+
+/** The record by its own address, which also finds one that a list leaves
+ * out. */
+async function readStoredPreferences(): Promise<SubstrateRecord | null> {
+  try {
+    return await fetchRecord(CORE_AUTHORITY, CORE_PACKAGE_NAME, NAME, ID)
   } catch (error) {
     if (error instanceof ApiError && error.code === "not_found") return null
     throw error
@@ -430,7 +451,7 @@ export async function saveConsoleAction(
     ...(declared.has("welcomeDismissed") ? ["welcomeDismissed"] : []),
   ]
   for (let attempt = 0; attempt < 3; attempt++) {
-    const record = await readPreferences()
+    const record = await (attempt ? readStoredPreferences() : readPreferences())
     const next = applyConsoleAction(
       preferencesOf(record, readLocalSettings()),
       action

@@ -9,6 +9,7 @@ import { queryOptions, type QueryClient } from "@tanstack/react-query"
 
 import { catalogQueryOptions, heldCopyOf, type CatalogItem } from "./catalog"
 import { CORE_PACKAGE, corePath, request, rootPath, seg } from "./http"
+import { kindsQueryOptions } from "./kinds"
 import { oauthStart } from "./oauth"
 import { listPath } from "./records"
 import type {
@@ -20,6 +21,7 @@ import type {
   SubstrateRecord,
   Page,
 } from "./types"
+import { kindHasTrait } from "@/lib/traits"
 
 /** Re-exported so the pages keep their `@/lib/api/bundles` import for the
  * computed status shape (the wire types live in types.ts). */
@@ -184,11 +186,15 @@ export interface TraitRecords {
 /** The account-config records: a bounded page of live records of every kind
  * implementing the `accountconfig` trait (`filter.implements`, no kind named),
  * across all bundles — the page scopes to one bundle by the record's
- * authority. */
+ * authority. The server refuses the read where no kind implements the trait,
+ * so then there are none and it is not asked. */
 export function traitRecordsQueryOptions(trait: string) {
   return queryOptions({
     queryKey: ["trait", "records", trait],
-    queryFn: async ({ signal }): Promise<TraitRecords> => {
+    queryFn: async ({ client, signal }): Promise<TraitRecords> => {
+      const kinds = await client.fetchQuery(kindsQueryOptions)
+      if (!kinds.some((kind) => kindHasTrait(kind, trait)))
+        return { records: [], capped: false }
       const page = await request<Page>(
         "GET",
         listPath({

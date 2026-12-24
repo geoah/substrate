@@ -101,11 +101,7 @@ export function MachineEnvironment({
       <OpenDrafts names={new Map()} environment={env.id} />
       <WhoMayUse env={env} assistant={assistant} />
       <EnvironmentVariables env={env} />
-      <RepositoryAccess
-        key={catalogText(env, "checkoutBinding")}
-        env={env}
-        catalog={catalog}
-      />
+      <RepositoryAccess key={env.id} env={env} catalog={catalog} />
       <PullRequests env={env} />
       <ManageEnvironment env={env} />
     </div>
