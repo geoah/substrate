@@ -259,6 +259,11 @@ func (l *agentLoop) dispatchMCPApproval(ctx context.Context, c *toolRun, tool *r
 	}), true
 }
 
+// approvedCallTimeout is the longest any tool may be allowed, with time for
+// the reads and writes around it, so that an approved call ends at its own
+// limit and never at this one.
+const approvedCallTimeout = agentSettleTimeout + vocabulary.MaxAgentToolTimeoutSec*time.Second
+
 // settleApproval runs a decided approval's consequence on the background
 // context: an approved call runs, and either outcome is reported.
 func (ds *dataset) settleApproval(id string) {
@@ -267,8 +272,12 @@ func (ds *dataset) settleApproval(id string) {
 
 // runApproval is settleApproval's work. An approval another settle already
 // claimed, or one already reported, is left alone.
+//
+// The claim, the call and the report each have a budget of their own: a call
+// that uses up its time must still be reported, or the approval stands
+// `running` and its conversation hears nothing until the next open.
 func (ds *dataset) runApproval(bg context.Context, id string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(bg), agentSettleTimeout+vocabulary.MaxRunTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(bg), agentChatWriteTimeout)
 	defer cancel()
 	ref := eref{Kind: vocabulary.KindLLMApproval, ID: id}
 	row, err := ds.loadApproval(ctx, ref)
@@ -298,9 +307,14 @@ func (ds *dataset) runApproval(bg context.Context, id string) {
 		ctx = held
 	}
 	actor := substrate.Actor(agentActorOf(ds, propRefID(row.Props["agent"])))
+	report := func(state string, out *string, changes []changeEntry) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentChatWriteTimeout)
+		defer cancel()
+		ds.reportApproval(ctx, row, actor, state, out, changes)
+	}
 	switch row.States[propApprovalState] {
 	case approvalDenied:
-		ds.reportApproval(ctx, row, actor, approvalDenied, nil, nil)
+		report(approvalDenied, nil, nil)
 	case approvalApproved:
 		// The claim: approved -> running under the version read, so two
 		// settles of one approval run its call once.
@@ -319,15 +333,21 @@ func (ds *dataset) runApproval(bg context.Context, id string) {
 		}
 		if askAgain {
 			out := toolError(errAskAgain.Error())
-			ds.reportApproval(ctx, row, actor, approvalFailed, &out, nil)
+			report(approvalFailed, &out, nil)
 			return
 		}
-		out, ok, changes := ds.runApprovedCall(ctx, row)
+		limit := approvedCallTimeout
+		if ds.approvedCallTimeout > 0 {
+			limit = ds.approvedCallTimeout
+		}
+		call, done := context.WithTimeout(context.WithoutCancel(ctx), limit)
+		defer done()
+		out, ok, changes := ds.runApprovedCall(call, row)
 		state := approvalDone
 		if !ok {
 			state = approvalFailed
 		}
-		ds.reportApproval(ctx, row, actor, state, &out, changes)
+		report(state, &out, changes)
 	}
 }
 
