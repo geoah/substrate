@@ -263,6 +263,13 @@ func (ds *dataset) followChild(raw, held context.Context, j *agentJob, jl *agent
 			return toolError("the conversation was deleted"), false
 		case propString(s.row, "status") != threadRunning && !s.goesOnByItself(propString(s.row, "status")):
 			return ds.childResult(held, j, p, s)
+		case ds.lostRun(s.row):
+			// Settled as interrupted, as the sweep settles it, and read again.
+			if err := ds.settleLostThreads(raw); err == nil {
+				continue
+			} else if raw.Err() == nil {
+				ds.svc.log.Warn("substrate: a sub-agent's lost run was not settled", "thread", f.thread, "error", err)
+			}
 		case s.open > 0 || propString(s.row, "status") == threadRunning:
 			// A person may write to the sub-agent: that run tells the call as it
 			// ends (agentLoop.run).
@@ -285,6 +292,16 @@ func (ds *dataset) followChild(raw, held context.Context, j *agentJob, jl *agent
 		case <-time.After(followRecheck):
 		}
 	}
+}
+
+// lostRun reports whether the thread says `running` past its lease, and no run
+// of this process holds it.
+func (ds *dataset) lostRun(row *erow) bool {
+	if propString(row, "status") != threadRunning || !leaseExpired(propString(row, "leaseUntil"), nowUTC()) {
+		return false
+	}
+	_, live := ds.runningThreads.Load(row.ID)
+	return !live
 }
 
 // endFollowed settles a sub-agent's thread that cannot go on, so that no sweep

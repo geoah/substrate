@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -357,6 +358,95 @@ func TestAPersonWritesToAHelperThatWaits(t *testing.T) {
 			}
 			c.idle(t)
 		})
+	}
+}
+
+// A helper that spent its hour's runs waits, and its call with it.
+func TestAWaitingHelperKeepsToItsHourlyRuns(t *testing.T) {
+	t.Parallel()
+	c := newWaitingCrew(t)
+	c.starts(t, "chief", "achief", "one")
+	child := c.child(t, "call_0")
+	tried := make(chan struct{})
+	c.ds.beforeGoingOn = func(ctx context.Context) {
+		// After the decision, which starts the count anew.
+		for range resumeBudgetPerHour + 1 {
+			if err := c.ds.inTx(ctx, substrate.ActorSystem, true, func(tx *txn) error {
+				return tx.putThreadSystemRow(child, map[string]any{"event": "recordResolved"}, nil, map[string]any{})
+			}); err != nil {
+				t.Error(err)
+			}
+		}
+		close(tried)
+	}
+	c.decides(t, "one", approvalApproved)
+	<-tried
+	time.Sleep(500 * time.Millisecond)
+	if n := len(c.fake.requestsOf("amail")); n != 2 || !c.ds.jobs.follows(child) || len(toolCompletedRows(t, c.ds, c.thread)) != 0 {
+		t.Fatalf("the helper ran %d turns, want 2 and a call that waits", n)
+	}
+}
+
+// A run of the helper's thread that died without settling ends the call, with no
+// sweep and no restart.
+func TestALostRunEndsAWaitingHelpersCall(t *testing.T) {
+	t.Parallel()
+	c := newWaitingCrew(t)
+	c.starts(t, "chief", "achief", "one")
+	child := c.child(t, "call_0")
+	c.fake.script("achief", fakeTurn{content: "It was cut off."})
+	if err := c.ds.inTx(context.Background(), substrate.ActorSystem, true, func(tx *txn) error {
+		_, err := tx.patch(eref{Kind: typeThread, ID: child}, substrate.PatchInput{Properties: map[string]any{
+			"status": threadRunning, "leaseUntil": nowUTC().Add(-time.Minute).Format(time.RFC3339Nano),
+		}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.ds.jobs.tell(child) // what the look every two minutes does
+	c.replied(t, c.thread, "It was cut off.")
+	envs := toolCompletedRows(t, c.ds, c.thread)
+	if len(envs) != 1 || envs[0]["ok"] != false || outputOf(t, envs[0]["output"])["cause"] != substrate.CauseInterrupted {
+		t.Fatalf("the conversation was told %v", envs)
+	}
+	c.idle(t)
+}
+
+// A job that cannot read whom it is held to follows nothing: the decision goes
+// to the conversation, which goes on.
+func TestAHelperWhoseJobDidNotStartIsNotFollowed(t *testing.T) {
+	t.Parallel()
+	var fails atomic.Bool
+	ds, fake, _ := restartableAgentDataset(t, WithTestRulesFault(func(what string) error {
+		if what == "holders" && fails.CompareAndSwap(true, false) {
+			return errRulesFault
+		}
+		return nil
+	}))
+	installApprovalAgents(t, ds, fake)
+	settled := make(chan struct{})
+	ds.beforeJob = func() {
+		<-settled
+		fails.Store(true)
+	}
+	c := &waitingCrew{ds: ds, fake: fake}
+	c.asks("one")
+	fake.script("aboss", fakeTurn{calls: []fakeCall{{name: "mailer", args: `{"input":"send it"}`}}}, fakeTurn{content: "It works on it."})
+	res, err := ds.CallAgent(context.Background(), apprPackage+"/boss", "go")
+	close(settled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.thread = res.Thread
+	waitFor(t, "the job to end", func() bool { return ds.jobs.get(c.thread, "call_0") == nil })
+	if fails.Load() || ds.jobs.follows(c.child(t, "call_0")) {
+		t.Fatal("the helper's thread is followed, and no job does")
+	}
+	fake.script("aboss", fakeTurn{content: "It is sent."})
+	c.decides(t, "one", approvalApproved)
+	c.replied(t, c.thread, "It is sent.")
+	if envs := decidedRows(t, ds, c.thread); len(envs) != 1 || envs[0]["ok"] != true {
+		t.Fatalf("the conversation was told %v", envs)
 	}
 }
 
