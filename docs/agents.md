@@ -3040,7 +3040,7 @@ two of them fail:
   "pending": 0,
   "total": 40,
   "failedChecks": ["lint: 3 issues", "unit tests"],
-  "next": "Every check has finished. Find out why some failed. …"
+  "next": "Every check has finished. Find out why some failed: …"
 }
 ```
 
@@ -3072,6 +3072,15 @@ those that failed or have not finished, `passedChecks` the names of the
 others, and each list of reviews and comments its newest. `omitted` counts
 what each of them leaves out. The watch still tells of a review or comment
 that the answer had no room for.
+
+A failed job of GitHub Actions comes with `log`: of each step that failed, the
+lines that name an error with what follows them, and the step's last lines. Of
+all the jobs that failed the first four are read, and `logsUnread` counts the
+others. A job over its time limit ends like one that somebody stopped, so those
+are read where nothing else failed. Logs take the room that the rest of the
+answer leaves, and `omitted.log` counts the lines that found none. `logError`
+says why a log could not be read. A watch names the checks that failed and shows
+no logs.
 
 A watch whose time runs out reads once more. With nothing new to tell, it
 writes `workspaceWatchExpired` with the same `kind`, `prNumber` and `prUrl`.

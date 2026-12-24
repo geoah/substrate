@@ -207,7 +207,7 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, mcpClient *mcp.Client, 
 		if e != nil {
 			return "", e
 		}
-		result, err = client.ChecksDetailed(ctx, response.Task, response.SHA, response.IncludeReviews)
+		result, err = client.ChecksDetailed(ctx, response.Task, response.SHA, agentgithub.Detail{Reviews: response.IncludeReviews, Logs: true})
 		if err == nil {
 			if m, ok := result.(map[string]any); ok {
 				if pr, ok := m["pullRequest"].(agentgithub.PullRequest); ok {

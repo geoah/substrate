@@ -55,6 +55,8 @@ type fakePull struct {
 	statuses []map[string]any
 	reviews  []map[string]any
 	comments []map[string]any
+	log      string // what each job printed
+	logs     int    // how often one was read
 	requests int
 	// hold keeps every answer back until it is closed.
 	hold chan struct{}
@@ -99,6 +101,10 @@ func (p *fakePull) RoundTrip(r *http.Request) (*http.Response, error) {
 	if p.down {
 		return reply(502, map[string]any{"message": "Bad gateway"})
 	}
+	if r.URL.Host == "logs1.blob.core.windows.net" {
+		p.logs++
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(p.log)), Request: r}, nil
+	}
 	project := map[string]string{"full_name": "org/project"}
 	pull := map[string]any{
 		"number": 88, "state": p.state,
@@ -133,6 +139,10 @@ func (p *fakePull) RoundTrip(r *http.Request) (*http.Response, error) {
 		return reply(200, map[string]any{"total_count": len(runs), "check_runs": runs})
 	case "GET /commits/" + p.head + "/status":
 		return reply(200, map[string]any{"state": "pending", "statuses": append([]map[string]any{}, p.statuses...)})
+	case "GET /actions/jobs/7/logs":
+		res, err := reply(302, nil)
+		res.Header.Set("Location", "https://logs1.blob.core.windows.net/7?sig=1")
+		return res, err
 	case "GET /pulls/88/reviews":
 		return reply(200, append([]map[string]any{}, p.reviews...))
 	case "GET /issues/88/comments":
@@ -364,6 +374,35 @@ func TestPublishedPullRequestIsFollowedToItsMergeWithoutTheWorker(t *testing.T) 
 		t.Fatal("a poll asked the worker")
 	}
 	pollWatches(t, p.dataset, 0)
+}
+
+// A poll says which jobs failed. Their logs are read once the agent asks.
+func TestAnAgentReadsWhyAJobFailed(t *testing.T) {
+	t.Parallel()
+	var p *pullWatchTest
+	p = openPullWatchTest(t, workerCI(&p))
+	const verdict = "--- FAIL: TestTotal (0.02s)\n    cart_test.go:41: total = 12, want 10\n"
+	job := ranCheck("test", "failure")
+	job["id"], job["app"] = 7, map[string]string{"slug": "github-actions"}
+	p.pull.set(func(f *fakePull) {
+		f.checks = []map[string]any{ranCheck("build", "success"), job}
+		f.log = "##[group]Run make test\nshell: /usr/bin/bash -e {0}\n##[endgroup]\n" + verdict + "##[error]Process completed with exit code 1.\n"
+	})
+	id, _ := p.publish(t, 88, 1, true)["watch"].(string)
+	pollWatch(t, p.dataset, id)
+	pollWatch(t, p.dataset, id)
+	events := watchEventsOf(t, p.dataset, p.thread)
+	if len(events) != 1 || events[0]["reason"] != pullChecksFailed || !strings.Contains(events[0]["next"].(string), "workspace_ci shows what their jobs printed") || p.pull.logs != 0 {
+		t.Fatalf("told %v after %d logs", events, p.pull.logs)
+	}
+	answer := p.ask(t, map[string]any{})
+	checks, _ := answer["checks"].([]any)
+	if len(checks) != 1 || p.pull.logs != 1 || answer["omitted"] != nil {
+		t.Fatalf("read %d logs: %v", p.pull.logs, answer)
+	}
+	if check, _ := checks[0].(map[string]any); check["name"] != "test" || check["log"] != "Run make test\n"+verdict+"##[error]Process completed with exit code 1." {
+		t.Fatalf("the check says %v", check)
+	}
 }
 
 func TestPullWatchAsksTheWorkerUntilItHasConfirmed(t *testing.T) {

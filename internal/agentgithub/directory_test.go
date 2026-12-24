@@ -772,7 +772,7 @@ func written(id int, who, association, body string) map[string]any {
 
 func readCI(t *testing.T, c *Client, includeReviews bool) map[string]any {
 	t.Helper()
-	raw, err := c.ChecksDetailed(t.Context(), taskID, baseSHA, includeReviews)
+	raw, err := c.ChecksDetailed(t.Context(), taskID, baseSHA, Detail{Reviews: includeReviews})
 	if err != nil {
 		t.Fatalf("ChecksDetailed: %v", err)
 	}
@@ -848,7 +848,7 @@ func TestChecksReportCommitStatuses(t *testing.T) {
 			}
 			return answers(r, key)
 		}
-		if got, err := c.ChecksDetailed(t.Context(), taskID, baseSHA, false); (err == nil) != reads {
+		if got, err := c.ChecksDetailed(t.Context(), taskID, baseSHA, Detail{}); (err == nil) != reads {
 			t.Errorf("GitHub answered the statuses with %d: %v, %v", code, got, err)
 		}
 	}
@@ -941,7 +941,7 @@ func TestChecksReportAPullRequestWhoseBranchIsGone(t *testing.T) {
 		}
 		// Without its branch an open pull request is not one to report.
 		p.State = "open"
-		if _, err := c.ChecksDetailed(t.Context(), taskID, baseSHA, true); !errors.Is(err, errMissing) {
+		if _, err := c.ChecksDetailed(t.Context(), taskID, baseSHA, Detail{Reviews: true}); !errors.Is(err, errMissing) {
 			t.Fatalf("an open pull request without its branch: %v", err)
 		}
 	}

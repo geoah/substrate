@@ -56,7 +56,7 @@ type source interface {
 	Preflight(context.Context, string) (agentgithub.SourceInfo, error)
 	Fetch(context.Context, string, string) (agentgithub.Files, error)
 	Checks(context.Context, string, string) (any, error)
-	ChecksDetailed(context.Context, string, string, bool) (any, error)
+	ChecksDetailed(context.Context, string, string, agentgithub.Detail) (any, error)
 	Publish(context.Context, string, string, agentgithub.Files, agentgithub.Files, string, string) (agentgithub.PullRequest, error)
 	PublishDirectory(context.Context, string, agentgithub.Patch, string, string, string) (agentgithub.PullRequest, error)
 	PublishDirectoryDelta(context.Context, string, agentgithub.Delta, string, string, string) (agentgithub.PullRequest, error)
