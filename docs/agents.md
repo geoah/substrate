@@ -728,7 +728,11 @@ a trip planner can start with these steps.
 ```
 
 Reuse the name and send the full ordered list on every update. The goal
-can be omitted after the first call. Each of the 1 to 20 steps can include
+can be omitted after the first call. One request keeps one plan: what a
+review, a failed check or a later message adds becomes steps of it, and
+finished steps fold into one when it outgrows 20. A save that starts,
+reopens or closes a plan names the agent's other plans in the conversation
+that are still open. Each of the 1 to 20 steps can include
 an owner, a short detail and evidence. The plan can also say what is
 `completed`, what comes `next` and its `evidence`, and drops what an update
 leaves out. The console shows the goal and

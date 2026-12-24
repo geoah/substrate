@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -276,6 +277,78 @@ func TestAPlanCarriesItsNextStep(t *testing.T) {
 	}
 	if got := plan(); got["next"] != nil || got["completed"] != nil || got["evidence"] != nil {
 		t.Fatalf("the plan keeps what its last save left out: %v", got)
+	}
+}
+
+// An agent that goes on under another name learns which plans it leaves open
+// before its person: when it starts one, takes one up again or closes one, not
+// at every save in between.
+func TestASaveNamesThePlansLeftOpen(t *testing.T) {
+	t.Parallel()
+	ds, fake := openThreadTaskDataset(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	threads := map[string]string{}
+	save := func(chat, args string) map[string]any {
+		t.Helper()
+		fake.script("cbuyer", fakeTurn{calls: []fakeCall{{"threadtask", args}}}, fakeTurn{content: "Noted."})
+		res, err := ds.ChatAgent(ctx, substrate.ActorPerson, planner, substrate.ChatInput{Thread: threads[chat], Message: "Go on"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		threads[chat] = res.Thread
+		var answer map[string]any
+		for _, m := range lastRequestMessages(t, fake, "cbuyer") {
+			if m["role"] != "tool" {
+				continue
+			}
+			answer = nil
+			if err := json.Unmarshal([]byte(m["content"].(string)), &answer); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return answer
+	}
+	plan := func(name, status, more string) string {
+		return `{"op":"plan","name":"` + name + `","steps":[{"label":"Shop","status":"` + status + `"}]` + more + `}`
+	}
+	const goal = `,"goal":"Plan dinner"`
+	for i, step := range []struct {
+		chat, args string
+		open       []any
+	}{
+		{"dinner", plan("menu", "working", goal), nil},
+		{"dinner", plan("shopping", "working", goal), []any{"menu"}},
+		{"dinner", plan("shopping", "waiting", ""), nil},
+		{"dinner", `{"op":"save","name":"notes","goal":"Keep the prices"}`, nil},
+		{"another", plan("wine", "working", goal), nil},
+		{"dinner", plan("shopping", "done", ""), []any{"menu"}},
+		{"dinner", plan("shopping", "blocked", ""), []any{"menu"}},
+		{"dinner", plan("shopping", "working", ""), nil},
+		{"dinner", plan("shopping", "done", ""), []any{"menu"}},
+		{"dinner", plan("wine", "working", goal), []any{"menu"}},
+		{"dinner", plan("wine", "pending", `,"phase":"`+threadTaskCanceled+`"`), []any{"menu"}},
+		{"dinner", plan("menu", "skipped", ""), nil},
+	} {
+		answer := save(step.chat, step.args)
+		open, _ := answer["unfinished"].([]any)
+		if answer["saved"] == nil || !slices.Equal(open, step.open) || (answer["note"] != nil) != (step.open != nil) {
+			t.Fatalf("save %d answers %v, want %v unfinished", i, answer, step.open)
+		}
+	}
+	// What one plan cannot take is refused with the way to go on in it.
+	many := func(steps, detail int) string {
+		step := `{"label":"Taste","status":"done","detail":"` + strings.Repeat("a", detail) + `"}`
+		return `{"op":"plan","name":"wine","steps":[` + strings.Join(slices.Repeat([]string{step}, steps), ",") + `]}`
+	}
+	for _, refusal := range [][2]string{
+		{plan("wine", "working", `,"goal":"Choose the wine"`), "Leave goal out to go on with the same request"},
+		{many(21, 9), "send all 1 to 20 plan steps. When a plan outgrows them, fold finished steps into one"},
+		{many(20, 500), "within 8192 bytes. Shorten them or fold finished steps into one"},
+	} {
+		refused := save("another", refusal[0])
+		if text, _ := refused["error"].(string); !strings.Contains(text, refusal[1]) {
+			t.Fatalf("the refusal says %v, want %q", refused, refusal[1])
+		}
 	}
 }
 

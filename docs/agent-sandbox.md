@@ -1044,7 +1044,8 @@ Removing a grant takes effect on the next tool call.
 **Plan only** allows record queries, owner skill lookups and conversation
 plans. Send a new message with an execution setting to act on the plan.
 Keep the plan's name and goal when updating its steps. Record waiting
-steps and evidence on the existing plan. A new goal needs a new name.
+steps and evidence on the existing plan. A different request needs a new
+name.
 Stopping a run preserves prior changes and approval decisions.
 
 To add a procedure, create an active `llm/instruction` for the desired
