@@ -160,16 +160,16 @@ func TestFourFollowupsRunAtOnce(t *testing.T) {
 	}
 }
 
-// A follow-up holds one of the process's delivery slots. While it waits for
+// A follow-up holds one of the process's slots for agents. While it waits for
 // one it is only due, so a pause still keeps it from running.
-func TestAFollowupWaitsForADeliverySlot(t *testing.T) {
+func TestAFollowupWaitsForAnAgentSlot(t *testing.T) {
 	t.Parallel()
 	ds, fake := openThreadTaskDataset(t)
 	askLater(t, ds, "waits", nil)
 	arrived, let := held(t, fake, 1)
 	var free []func()
-	for range TriggerDeliverySlots {
-		release, err := ds.svc.takeDeliverySlot(context.Background(), nil)
+	for range AgentSlots {
+		release, err := takeSlot(context.Background(), ds.svc.agentSlots, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -188,8 +188,8 @@ func TestAFollowupWaitsForADeliverySlot(t *testing.T) {
 	startSchedules(t, ds, 0)
 	free[0]()
 	waitArrived(t, arrived[0], "the follow-up")
-	if taken := len(ds.svc.deliverySlots); taken != TriggerDeliverySlots {
-		t.Errorf("%d slots are taken while it runs, want all %d", taken, TriggerDeliverySlots)
+	if taken := len(ds.svc.agentSlots); taken != AgentSlots {
+		t.Errorf("%d slots are taken while it runs, want all %d", taken, AgentSlots)
 	}
 
 	askLater(t, ds, "paused", nil)
@@ -202,7 +202,7 @@ func TestAFollowupWaitsForADeliverySlot(t *testing.T) {
 	if got, want := howItWent(t, ds, "paused"), "scheduled, enabled false, 0 runs, , next past"; got != want {
 		t.Errorf("paused while it waited: %s, want %s", got, want)
 	}
-	waitFor(t, "its slot to be free", func() bool { return len(ds.svc.deliverySlots) == TriggerDeliverySlots-1 })
+	waitFor(t, "its slot to be free", func() bool { return len(ds.svc.agentSlots) == AgentSlots-1 })
 	for _, release := range free[1:] {
 		release()
 	}

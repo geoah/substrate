@@ -228,6 +228,18 @@ func declinedDelivery(err error) bool {
 // effects. Only infrastructure errors and a record trigger's contained
 // panic (passRecordTrigger) surface; eval and effect errors park.
 func (ds *dataset) ProcessTriggers(ctx context.Context) (int, error) {
+	return ds.processTriggers(ctx, false)
+}
+
+// DispatchTriggers is ProcessTriggers for a server, whose pass does not wait
+// for agents: their triggers run behind it (agentlanes.go), and neither lane
+// nor the count it answers holds them. They work until ctx ends, so it is the
+// dispatcher's and not the pass's.
+func (ds *dataset) DispatchTriggers(ctx context.Context) (int, error) {
+	return ds.processTriggers(ctx, true)
+}
+
+func (ds *dataset) processTriggers(ctx context.Context, agentsBehind bool) (int, error) {
 	// The whole pass is one observation, whatever it drained or fired.
 	start := time.Now()
 	defer func() { metrics.TriggerPassSeconds.Observe(time.Since(start).Seconds()) }()
@@ -266,6 +278,11 @@ func (ds *dataset) ProcessTriggers(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	run := func(triggers []loadedTrigger) []loadedTrigger { return triggers }
+	if agentsBehind {
+		run = func(triggers []loadedTrigger) []loadedTrigger { return ds.queueAgents(ctx, triggers, pass) }
+	}
+	schedules, records = run(schedules), run(records)
 
 	recordsDone := make(chan struct{})
 	type laneResult struct {
@@ -285,7 +302,7 @@ func (ds *dataset) ProcessTriggers(ctx context.Context) (int, error) {
 			}
 			scheduled <- res
 		}()
-		res.ran, res.errs = ds.scheduleLane(ctx, pass, schedules, recordLaneIDs(records), recordsDone)
+		res.ran, res.errs = ds.scheduleLane(ctx, pass, schedules, run, recordLaneIDs(records), recordsDone)
 	}()
 	// The pass ends only once the lane has stopped and its fire in hand has
 	// settled, a panic in the record lane included: the dispatcher starts
@@ -461,22 +478,26 @@ var scheduleLanePoll = 5 * time.Second
 // slow sync does not delay the next one due in the same repository.
 var scheduleLaneWorkers = 4
 
-// TriggerDeliverySlots is how many deliveries the dispatcher runs at once
-// over every repository of the process: each record trigger's walk, each
-// schedule fire and each scheduled follow-up holds one for as long as it runs
-// (takeDeliverySlot). It is the ceiling the dispatcher's eight passes of two
-// lanes held before a lane ran fires in parallel, so a host with many busy
-// repositories runs no more runner processes and transactions than it did
-// (decision 0150).
+// TriggerDeliverySlots is how many deliveries the dispatcher's passes run at
+// once over every repository of the process: each record trigger's walk and
+// each schedule fire holds one for as long as it runs (takeDeliverySlot). It
+// is the ceiling the dispatcher's eight passes of two lanes held before a lane
+// ran fires in parallel, so a host with many busy repositories runs no more
+// runner processes and transactions in its passes than it did (decision
+// 0150). The agents behind the passes hold AgentSlots.
 const TriggerDeliverySlots = 16
 
 // takeDeliverySlot waits for one of the process's TriggerDeliverySlots and
 // returns the func that gives it back. It gives up when ctx ends or stop
 // closes, whichever is first; a nil stop never closes.
 func (s *service) takeDeliverySlot(ctx context.Context, stop <-chan struct{}) (release func(), err error) {
+	return takeSlot(ctx, s.deliverySlots, stop)
+}
+
+func takeSlot(ctx context.Context, slots chan struct{}, stop <-chan struct{}) (release func(), err error) {
 	select {
-	case s.deliverySlots <- struct{}{}:
-		return func() { <-s.deliverySlots }, nil
+	case slots <- struct{}{}:
+		return func() { <-slots }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-stop:
@@ -493,7 +514,8 @@ var errLaneStopped = errors.New("schedule lane stopped")
 // schedule trigger in first, then of every enabled schedule trigger the
 // rows hold at each poll, until recordsDone closes or ctx ends. The first
 // round runs whole even when recordsDone is already closed, which is how a
-// repository with no record triggers fires its schedules at all.
+// repository with no record triggers fires its schedules at all. Of what a
+// poll finds it runs the triggers that run answers.
 //
 // Each trigger's fires run in a worker goroutine, at most laneWorkers at
 // once and each holding a delivery slot, and a trigger with a worker
@@ -505,7 +527,7 @@ var errLaneStopped = errors.New("schedule lane stopped")
 // mid-pass never runs in both lanes. A trigger whose delivery fails on
 // every look reports its latest error once. The lane returns only after
 // every worker it started has ended.
-func (ds *dataset) scheduleLane(ctx context.Context, pass *passStart, first []loadedTrigger, records map[string]bool, recordsDone <-chan struct{}) (int, []error) {
+func (ds *dataset) scheduleLane(ctx context.Context, pass *passStart, first []loadedTrigger, run func([]loadedTrigger) []loadedTrigger, records map[string]bool, recordsDone <-chan struct{}) (int, []error) {
 	var (
 		wg sync.WaitGroup
 		// mu guards everything below it: the workers write it as they end,
@@ -627,6 +649,7 @@ func (ds *dataset) scheduleLane(ctx context.Context, pass *passStart, first []lo
 			break
 		}
 		schedules, _ = ds.dispatchable(triggers, false)
+		schedules = run(schedules)
 	}
 	// Joined here as well as deferred: the errors below are read only once
 	// every worker has written its own.

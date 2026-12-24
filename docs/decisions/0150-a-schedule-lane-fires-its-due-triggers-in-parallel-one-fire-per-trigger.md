@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-11-13
 decision-makers: George Antoniadis
+amended-by: 0353
 ---
 
 # 0150. A schedule lane fires its due triggers in parallel, one fire per trigger

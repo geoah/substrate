@@ -390,6 +390,10 @@ func (a *assistantDataset) Reembed(context.Context, bool) (substrate.ReembedRepo
 	return substrate.ReembedReport{}, errAssistant("re-embedding")
 }
 
+func (a *assistantDataset) DispatchTriggers(context.Context) (int, error) {
+	return 0, errAssistant("the trigger pass")
+}
+
 func (a *assistantDataset) ProcessTriggers(context.Context) (int, error) {
 	return 0, errAssistant("the trigger pass")
 }

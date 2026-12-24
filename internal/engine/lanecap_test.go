@@ -15,11 +15,15 @@ import (
 // too. Open refuses both before it dials the database; zero is the default
 // and passes, as does every width from 1 to the ceiling, and those Opens
 // fail only at the unreachable database. The configuration holds the same
-// ceiling.
+// ceiling. A lane of agents has the same width and could not fill either with
+// fewer AgentSlots.
 func TestALaneWiderThanTheProcessDeliverySlotsIsRefused(t *testing.T) {
 	t.Parallel()
 	if config.MaxTriggerLaneWorkers != engine.TriggerDeliverySlots {
 		t.Fatalf("config ceiling %d, engine ceiling %d", config.MaxTriggerLaneWorkers, engine.TriggerDeliverySlots)
+	}
+	if config.MaxTriggerLaneWorkers > engine.AgentSlots {
+		t.Fatalf("config ceiling %d, but the process runs %d agents at once", config.MaxTriggerLaneWorkers, engine.AgentSlots)
 	}
 	open := func(n int) error {
 		_, err := engine.OpenForTest(t, context.Background(), "postgres://127.0.0.1:1/unreachable",

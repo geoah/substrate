@@ -231,6 +231,9 @@ data:
     callable: substrate.reamde.dev/core/agent/samples.substrate.reamde.dev/readinglist/pageclassifier
 ```
 
+The server's trigger pass doesn't wait for agents: their triggers
+[run behind it](functions.md#triggers), a few at once.
+
 Because vocabulary is records, a parsed agent projects to a row the console
 lists and creates like any other, and **the properties are the declaration.**
 The row holds the manifest's own keys, one property per key: `params`, `tools`,

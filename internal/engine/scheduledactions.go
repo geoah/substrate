@@ -113,11 +113,11 @@ func (ds *dataset) ProcessScheduledActions(ctx context.Context) (int, error) {
 }
 
 // runScheduledFollowup runs a due follow-up behind the pass. It holds one of
-// the process's delivery slots, as a schedule trigger's fire does. While it
-// waits for one the action is only due: a pause or a stop still keeps it from
-// running, and a restart finds it as it was.
+// the process's AgentSlots. While it waits for one the action is only due: a
+// pause or a stop still keeps it from running, and a restart finds it as it
+// was.
 func (ds *dataset) runScheduledFollowup(ctx context.Context, id string) {
-	release, err := ds.svc.takeDeliverySlot(ctx, nil)
+	release, err := takeSlot(ctx, ds.svc.agentSlots, nil)
 	if err != nil {
 		ds.runningScheduled.Delete(id)
 		return

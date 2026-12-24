@@ -198,11 +198,16 @@ type Dataset interface {
 	// CallFunction takes the caller's actor for the call run a networked
 	// function writes; the function's effects carry the function's own.
 	CallFunction(ctx context.Context, caller Actor, name string, args any) (any, int, error)
-	// ProcessTriggers is the dispatcher pass the service loop drives: each
+	// DispatchTriggers is the dispatcher pass the service loop drives: each
 	// enabled record trigger drains its changelog backlog, and beside them
 	// each enabled schedule trigger fires its due occurrences, looking again
 	// until the record triggers are done; every trigger runs for at most a
-	// bounded share of the pass. Nothing reachable from the network calls it.
+	// bounded share of the pass. The triggers of agents run behind the pass,
+	// which does not wait for them, and work until ctx ends. Nothing reachable
+	// from the network calls it.
+	DispatchTriggers(ctx context.Context) (int, error)
+	// ProcessTriggers is the same pass with the agents in it, for a caller
+	// that waits for their work.
 	ProcessTriggers(ctx context.Context) (int, error)
 
 	// --- agents ---
