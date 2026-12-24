@@ -356,7 +356,10 @@ four-key [envelope](data-model.md#the-envelope) is the YAML document form;
 REST never wraps. `title` and the temporal properties appear inside
 `properties` and nowhere else, so `PutInput` and `PatchInput` accept them only
 there. `PutInput` carries an optional top-level `kind`, `id` and `ifVersion`;
-the CLI is what maps `metadata.id` and `metadata.ifVersion` onto them. On a
+the CLI is what maps `metadata.id` and `metadata.ifVersion` onto them. With
+`"rehomed": true` it says that somebody else wrote the record, and one that
+names or writes a [saved secret](secrets.md) of the owner's is then `403`;
+`substratectl apply --as` sends it. On a
 `PUT` the path names both the kind and the id, so the path is what the write
 addresses; on `POST /api/v1/records` the body's `kind` names the kind and an
 `id` is refused ([above](#creating-a-record-post-apiv1records)).

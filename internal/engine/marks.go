@@ -490,10 +490,11 @@ func markOnTheWire(m mark) substrate.PropertyMark {
 	if m.OnBehalfOf != "" {
 		w.OnBehalfOf = substrate.LinkTo(vocabulary.RecordPath(kindActor, m.OnBehalfOf))
 	}
+	chosen := chosenSecrets(m)
 	for _, path := range m.DerivedFrom {
 		// The secret a person chose is no source that offers a value, and the
 		// value names it already.
-		if ref, _, ok := splitReferenceValue(path); ok && m.SetBy != "" && ref.Kind == kindSecret && isOwnersSecret(ref.ID) {
+		if slices.Contains(chosen, path) {
 			continue
 		}
 		w.DerivedFrom = append(w.DerivedFrom, substrate.RecordLink{Ref: path})

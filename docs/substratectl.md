@@ -367,7 +367,10 @@ each kind's `EFFECTIVE` retention.
   in `~` is `403`, the repository's full name being folded into `~` first
   ([decision 0210](decisions/0210-a-token-declares-new-packages-only-under-its-repositorys-authority.md),
   [decision 0259](decisions/0259-a-repositorys-own-kinds-live-in-the-local-namespace.md)): copy a sample with `--as-mine`, and take
-  a provider or a catalogue with `add`. `--hold-waiting-mappings` holds back each suggested
+  a provider or a catalogue with `add`. A record in a rehomed input names and
+  writes none of your saved secrets ([secrets](secrets.md)), and `apply` sends
+  each with `"rehomed": true` so that the server checks it. A server that does
+  not know the key refuses the record, and `apply` says that it is older. `--hold-waiting-mappings` holds back each suggested
   mapping whose source kind this repository does not have, applies the rest,
   and prints one line per mapping held; apply the same files again once the
   provider is installed ([vocabulary](vocabulary.md#how-the-vocabulary-reaches-a-repository)).

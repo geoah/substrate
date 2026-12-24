@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -100,7 +101,8 @@ confirmed, exactly like a re-import. One package per run: an input carrying
 several package documents is refused, because one request names one origin.
 What is rehomed was written by somebody else, so it chooses none of your saved
 secrets: a record document that refers to one, or that writes one, is refused
-before anything is sent.
+before anything is sent. The server refuses one that names a secret by its
+bare name, as it writes the record.
 
 A vocabulary change that removes values from stored records (a dropped property
 records still carry, an enum value renamed onto one the declaration keeps) is
@@ -149,6 +151,9 @@ whose source kind is present but does not fit it still refuses the batch.`,
 				}
 				if err := refuseSavedSecrets(docs); err != nil {
 					return err
+				}
+				for _, d := range docs {
+					d.rehomed = true
 				}
 			}
 			if len(docs) == 0 && len(vocabularyDocs) == 0 {
@@ -266,6 +271,10 @@ const savedSecretKind = corePackage + "/secret"
 // saved secrets. Apply writes with the owner's own hand, which is the one hand
 // the server lets choose what uses a secret, and the file is somebody else's:
 // one that points a connection of its own at a secret would receive it.
+//
+// The server refuses the same (PutInput.Rehomed), and it alone knows which
+// property takes a bare id for a secret. This check comes before anything is
+// sent, so what it does see leaves nothing half applied.
 func refuseSavedSecrets(docs []*document) error {
 	for _, d := range docs {
 		if d.Kind == savedSecretKind && !strings.Contains(d.Metadata.ID, "/") {
@@ -700,6 +709,10 @@ func (a *app) applyDocument(ctx context.Context, cl *client, d *document) error 
 	}
 	e, err := cl.put(ctx, col.pkg(), col.Name, id, in)
 	if err != nil {
+		var ae *apiError
+		if d.rehomed && errors.As(err, &ae) && ae.Status == http.StatusBadRequest && strings.Contains(ae.Error(), `unknown field "rehomed"`) {
+			return fmt.Errorf("%s: this server is older than substratectl and cannot tell a file of somebody else's from your own choice of a secret. Update the server, then apply the file again: %w", d.where, err)
+		}
 		return err
 	}
 	fmt.Fprintf(a.out, "%s %s\n", col.ref(e.ID), applyVerb(prior, e))

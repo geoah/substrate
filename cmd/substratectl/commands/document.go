@@ -29,6 +29,9 @@ type document struct {
 
 	// where names the document in the input it was read from (documentRef).
 	where string
+	// rehomed says that --as rewrote it, so the server is told that somebody
+	// else wrote what it holds.
+	rehomed bool
 }
 
 // documentMeta is the identity block: the record id, the authored namespaced
@@ -109,6 +112,7 @@ func (d *document) putInput() (substrate.PutInput, error) {
 		Labels:      d.Metadata.Labels,
 		Annotations: d.Metadata.Annotations,
 		IfVersion:   d.Metadata.IfVersion,
+		Rehomed:     d.rehomed,
 	}
 	return in, nil
 }

@@ -821,7 +821,7 @@ func (t *txn) recomputeValues(target eref) error {
 		if marked && m.Pinned {
 			// Yield: the offer above is the whole record of it, and the mark
 			// keeps the sources whose offers still back the pinned value.
-			if kept := backersOf(in.unionProp[name], cands, currentValue(in.row, name)); !slices.Equal(kept, m.DerivedFrom) {
+			if kept := withChosenSecrets(m, backersOf(in.unionProp[name], cands, currentValue(in.row, name))); !slices.Equal(kept, m.DerivedFrom) {
 				m.DerivedFrom = kept
 				remarks[name] = m
 			}
@@ -840,7 +840,7 @@ func (t *txn) recomputeValues(target eref) error {
 			required = true
 		}
 		if (value != nil && current != nil && jsonEqual(current, value)) || (value == nil && required) {
-			if marked && !slices.Equal(m.DerivedFrom, backing) {
+			if backing = withChosenSecrets(m, backing); marked && !slices.Equal(m.DerivedFrom, backing) {
 				m.DerivedFrom = backing
 				remarks[name] = m
 			}
@@ -1550,8 +1550,8 @@ func (t *txn) releaseUnpinned(target eref, props []string) error {
 			continue
 		}
 		if p, ok := ty.Props[name]; m.Pinned || (ok && p.Required) {
-			if len(m.DerivedFrom) > 0 {
-				m.DerivedFrom = nil
+			if kept := withChosenSecrets(m, nil); !slices.Equal(kept, m.DerivedFrom) {
+				m.DerivedFrom = kept
 				remarks[name] = m
 			}
 			continue

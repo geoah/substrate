@@ -104,8 +104,7 @@ func (ds *dataset) valueRefOf(ctx context.Context, q dbx, row *erow, name string
 }
 
 // checkSecretChosen holds a stored reference to a person having chosen that
-// secret there. SetBy is empty on what a mapping wrote, whose DerivedFrom
-// names a source record and no choice.
+// secret there.
 func checkSecretChosen(ctx context.Context, q dbx, row *erow, name string) error {
 	path := referencePathOf(row.Props[name])
 	var m mark
@@ -115,7 +114,7 @@ func checkSecretChosen(ctx context.Context, q dbx, row *erow, name string) error
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if m.SetBy != "" && slices.Contains(m.DerivedFrom, path) {
+	if slices.Contains(chosenSecrets(m), path) {
 		return nil
 	}
 	return fmt.Errorf("%w: %w: nobody chose %s for %s: clear the property and choose the secret again",
@@ -188,9 +187,18 @@ func (ds *dataset) openSavedSecret(ctx context.Context, q dbx, from any) (string
 // change one, or say what uses one: a person's own hand alone. An accepted
 // change request is written by the person who accepts it and chosen by
 // whoever proposed it. What a mapping carries is written by the engine, which
-// is no person, and carriesSecrets leaves it out too.
+// is no person, and carriesSecrets leaves it out too. A rehomed record is
+// written by the person who applies somebody else's file.
 func (t *txn) choosesSecrets() bool {
-	return !t.materializing && t.personalAgentDecision()
+	return !t.materializing && !t.rehomed && t.personalAgentDecision()
+}
+
+// refuseChoice is the refusal of a write that may not choose a secret.
+func (t *txn) refuseChoice(where string) error {
+	if t.rehomed {
+		return fmt.Errorf("%w: %s: a rehomed record names or writes no saved secret: take it out of the file and choose the secret afterwards", substrate.ErrForbidden, where)
+	}
+	return fmt.Errorf("%w: %s: only a person chooses what uses a saved secret", substrate.ErrForbidden, where)
 }
 
 // refuseOwnersSecret holds a write or a delete of one of the owner's secrets
@@ -198,6 +206,9 @@ func (t *txn) choosesSecrets() bool {
 func (t *txn) refuseOwnersSecret(ref eref) error {
 	if ref.Kind != kindSecret || !isOwnersSecret(ref.ID) || t.choosesSecrets() || t.systemDecides() {
 		return nil
+	}
+	if t.rehomed {
+		return t.refuseChoice(vocabulary.RecordPath(kindSecret, ref.ID))
 	}
 	return fmt.Errorf("%w: secret %q is the owner's own: only a person writes or deletes it", substrate.ErrForbidden, ref.ID)
 }
@@ -249,7 +260,9 @@ func (t *txn) settleSavedSecrets(sp *applySpec) error {
 	}
 	for _, name := range sortedKeys(sp.props) {
 		p, ok := sp.ty.Prop(name)
-		if !ok || !holdsReference(p) || jsonEqual(stored(name), sp.props[name]) {
+		// Saying the stored reference again is no choice, except in a rehomed
+		// record: the rest of such a write may say where the secret goes.
+		if !ok || !holdsReference(p) || !t.rehomed && jsonEqual(stored(name), sp.props[name]) {
 			continue
 		}
 		uses := ownersSecretsIn(sp.ty, p, sp.props[name], nil)
@@ -262,9 +275,9 @@ func (t *txn) settleSavedSecrets(sp *applySpec) error {
 			continue
 		}
 		if !t.choosesSecrets() && !t.carriesSecrets() {
-			return fmt.Errorf("%w: %s.%s: only a person chooses what uses a saved secret", substrate.ErrForbidden, sp.ty.Identity, name)
+			return t.refuseChoice(sp.ty.Identity + "." + name)
 		}
-		if err := t.keepChoice(sp, name, uses); err != nil {
+		if err := t.keepChoice(sp, name, stored(name), uses); err != nil {
 			return err
 		}
 	}
@@ -278,22 +291,21 @@ func (t *txn) carriesSecrets() bool {
 }
 
 // keepChoice puts the secrets a person chose in the mark of the property that
-// refers to them. Another hand's write keeps those that were chosen before. A
-// reference that no kind reads a value through is no choice of a secret.
-func (t *txn) keepChoice(sp *applySpec, name string, uses []secretUse) error {
-	person := t.choosesSecrets()
-	var before mark
-	if !person {
-		marks, err := t.marksOf(sp.ref())
-		if err != nil {
-			return err
-		}
-		before = marks[name]
+// refers to them. A secret that the property held before, as a reference or as
+// a text, is chosen only where the mark says so already: a person who writes a
+// whole record back repeats what a package may have put there, and so does the
+// engine. A reference that no kind reads a value through is no choice of a
+// secret.
+func (t *txn) keepChoice(sp *applySpec, name string, held any, uses []secretUse) error {
+	marks, err := t.marksOf(sp.ref())
+	if err != nil {
+		return err
 	}
+	before := chosenSecrets(marks[name])
 	var chosen []string
 	for _, use := range uses {
 		path := vocabulary.RecordPath(kindSecret, use.id)
-		if use.pinned && (person || before.SetBy != "" && slices.Contains(before.DerivedFrom, path)) {
+		if use.pinned && (slices.Contains(before, path) || t.choosesSecrets() && !saysSecret(held, use.id)) {
 			chosen = append(chosen, path)
 		}
 	}
@@ -308,6 +320,53 @@ func (t *txn) keepChoice(sp *applySpec, name string, uses []secretUse) error {
 	return nil
 }
 
+// chosenSecrets are the owner's secrets that a mark names as chosen. A mark
+// without a hand is a mapping's, and names the records its value came from.
+func chosenSecrets(m mark) []string {
+	if m.SetBy == "" {
+		return nil
+	}
+	var out []string
+	for _, path := range m.DerivedFrom {
+		if ref, _, ok := splitReferenceValue(path); ok && ref.Kind == kindSecret && isOwnersSecret(ref.ID) {
+			out = append(out, path)
+		}
+	}
+	return out
+}
+
+// withChosenSecrets is the sources a recompute gives a mark it leaves
+// standing, and beside them the secrets chosen there, which no source offers.
+func withChosenSecrets(m mark, sources []string) []string {
+	chosen := chosenSecrets(m)
+	if len(chosen) == 0 {
+		return sources
+	}
+	out := append(slices.Clone(sources), chosen...)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// saysSecret reports whether a stored value holds the secret's path or its
+// bare id anywhere. A write completes a bare id to the path, so a text of
+// either spelling, stored before the property was a reference, comes back as
+// that reference when somebody repeats it.
+func saysSecret(v any, id string) bool {
+	switch v := v.(type) {
+	case string:
+		return v == id || v == vocabulary.RecordPath(kindSecret, id)
+	case []any:
+		return slices.ContainsFunc(v, func(item any) bool { return saysSecret(item, id) })
+	case map[string]any:
+		for _, item := range v {
+			if saysSecret(item, id) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // admitSigningSecret is the rule for a trigger, which names its signing
 // secret in its source, as text: a new or another secret of the owner's is a
 // person's to choose.
@@ -315,13 +374,13 @@ func (t *txn) admitSigningSecret(sp *applySpec, before *erow, tr *trigger) error
 	if tr.WebhookSignature == nil || !isOwnersSecret(tr.WebhookSignature.SecretRecord) || t.choosesSecrets() || t.carriesSecrets() {
 		return nil
 	}
-	if before != nil && !sp.resurrect {
+	if before != nil && !sp.resurrect && !t.rehomed {
 		if was, err := parseTrigger(before.ID, before.Props); err == nil && was.WebhookSignature != nil &&
 			was.WebhookSignature.SecretRecord == tr.WebhookSignature.SecretRecord {
 			return nil
 		}
 	}
-	return fmt.Errorf("%w: trigger: source.webhook.signature.secret: only a person chooses what uses a saved secret", substrate.ErrForbidden)
+	return t.refuseChoice("trigger: source.webhook.signature.secret")
 }
 
 // secretUse is one reference to a core/secret, and whether its site is

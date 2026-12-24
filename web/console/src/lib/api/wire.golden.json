@@ -1006,7 +1006,8 @@
     "ifVersion": false,
     "kind": false,
     "labels": false,
-    "properties": false
+    "properties": false,
+    "rehomed": false
   },
   "RankedPage": {
     "capped": false,

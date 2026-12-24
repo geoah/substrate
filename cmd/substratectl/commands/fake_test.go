@@ -55,6 +55,10 @@ type fakeSubstrate struct {
 	// resolver can route triggers.yaml.
 	extraTypes []map[string]any
 
+	// beforeRehomed makes the core collections answer as a server that does not
+	// know the `rehomed` key of a write.
+	beforeRehomed bool
+
 	// heldMappings is what the vocabulary apply reports held back when the
 	// request carries `holdWaitingMappings`.
 	heldMappings []substrate.SuggestedMapping
@@ -1552,6 +1556,10 @@ func (f *fakeSubstrate) handleTriggerPut(w http.ResponseWriter, r *http.Request)
 	_ = json.Unmarshal(mustRaw(f.lastBody), &in)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if _, sent := f.lastBody["rehomed"]; sent && f.beforeRehomed {
+		writeError(w, http.StatusBadRequest, "bad_request", `invalid JSON body: unknown field "rehomed"`, nil)
+		return
+	}
 	id := r.PathValue("id")
 	if e, ok := f.records[id]; ok {
 		e.Properties = in.Properties

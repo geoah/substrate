@@ -20,6 +20,12 @@ type PutInput struct {
 	Annotations map[string]any `json:"annotations,omitempty"`
 
 	IfVersion *int64 `json:"ifVersion,omitempty"`
+
+	// Rehomed says that the record comes from a file somebody else wrote, which
+	// the caller applies under a name of their own (`substratectl apply --as`).
+	// The write is the caller's, and it chooses none of their saved secrets
+	// (decision 0360).
+	Rehomed bool `json:"rehomed,omitempty"`
 }
 
 // PatchInput mutates in place. Maps merge key-wise (a null value deletes

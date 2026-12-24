@@ -361,7 +361,8 @@ export interface MarkInput {
 /** The create/upsert write body (`substrate.PutInput`). `kind` is the full
  * kind reference, and it is what `POST /api/v1/records` reads to place the
  * record; on a PUT at a record path the URL has already said it. `id` is the
- * writer's own choice, refused on the POST (a chosen id is a PUT). */
+ * writer's own choice, refused on the POST (a chosen id is a PUT). `rehomed`
+ * says that somebody else wrote the record: it names no saved secret. */
 export interface PutInput {
   kind?: string
   id?: string
@@ -369,6 +370,7 @@ export interface PutInput {
   labels?: Record<string, unknown>
   annotations?: Record<string, unknown>
   ifVersion?: number
+  rehomed?: boolean
 }
 
 /** One keyset page of a records list (`substrate.Page`). `cursor` is the

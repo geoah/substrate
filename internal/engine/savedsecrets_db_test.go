@@ -107,6 +107,13 @@ func TestAWebhookSignsWithASavedSecret(t *testing.T) {
 	for _, id := range []string{"hook-own", "hook-from", "hook-theirs"} {
 		wantRefusal(t, trigger(id, "example-other"), substrate.ErrForbidden, "only a person")
 	}
+	// Neither does a rehomed one, which its reader applies. It may not repeat
+	// the owner's secret either.
+	for _, id := range []string{"hook-own", "hook-applied"} {
+		tr := hookTrigger(id, signedSource("", vocabulary.RecordPath(secretKind, "example-signing")), "hookecho", true)
+		_, err := ds.Put(ctx, owner, substrate.PutInput{Kind: "substrate.reamde.dev/core/trigger", ID: id, Properties: tr.Properties, Rehomed: true})
+		wantRefusal(t, err, substrate.ErrForbidden, "a rehomed record")
+	}
 	if err := trigger("hook-theirs", "hooks/signing"); err != nil {
 		t.Fatalf("a package's own secret: %v", err)
 	}

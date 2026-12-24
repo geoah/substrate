@@ -967,6 +967,26 @@ func TestAChoiceOfASecretStays(t *testing.T) {
 		t.Fatal(err)
 	}
 	opens("after a rebuild")
+
+	// A second reference in a list is chosen beside the first, which the list
+	// held already.
+	saveSecret(t, ds, "example-other", "the-other-value")
+	header := func(name, secret string) map[string]any {
+		return map[string]any{"name": name, "secret": secretPath(secret)}
+	}
+	mustPutInternal(t, ds, substrate.PutInput{Kind: vocabulary.KindLLMMCPServer, ID: "demo", Properties: map[string]any{
+		"url": "https://mcp.example.com/mcp", "auth": map[string]any{"type": "headers"}, propMCPSecretHeadersFrom: []any{header("X-One", "example-key")},
+	}})
+	mustPatchInternal(t, ds, vocabulary.KindLLMMCPServer, "demo", map[string]any{propMCPSecretHeadersFrom: []any{header("X-One", "example-key"), header("X-Two", "example-other")}})
+	if err := ds.inTx(ctx, substrate.ActorPerson, false, func(tx *txn) error {
+		marks, err := tx.marksOf(eref{Kind: vocabulary.KindLLMMCPServer, ID: "demo"})
+		if got := chosenSecrets(marks[propMCPSecretHeadersFrom]); err == nil && len(got) != 2 {
+			err = fmt.Errorf("the mark names %v, want both secrets", got)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // A mapping carries what a source record says, whoever wrote that, so it
@@ -995,4 +1015,229 @@ func TestAMappingChoosesNoSavedSecret(t *testing.T) {
 	}
 	_, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: pkg + "/feed", Properties: map[string]any{"wanted": secretPath("example-key")}})
 	wantRefused(t, err, substrate.ErrForbidden, "tokenFrom: only a person")
+}
+
+// A package leaves the name of a secret in a record as text and declares the
+// property a reference. A person who then writes the record back whole, as
+// `get`, edit and `apply` do, chose nothing: the property held the name before.
+// The same holds for the engine, which carries what is stored.
+func TestARepeatedReferenceIsNoChoice(t *testing.T) {
+	t.Parallel()
+	ds := openInternalDataset(t)
+	ctx := t.Context()
+	saveSecret(t, ds, "example-key", "the-owners-value")
+	from := secretPath("example-key")
+	type account struct{ name, kind, id string }
+	var accounts []account
+	for name, tc := range map[string]struct {
+		datatype string
+		held     any
+	}{
+		"path": {"string", from},
+		"bare": {"string", "example-key"},
+		"json": {"json", map[string]any{"ref": from}},
+		"both": {"json", map[string]any{"ref": "example-key"}},
+	} {
+		pkg := "bundles.example.com/" + name
+		kind, author := pkg+"/account", substrate.Actor(pkg)
+		if err := secretsPackage(t, ds, pkg, 1, map[string]any{"tokenFrom": map[string]any{"type": tc.datatype}}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var merges []string
+		for range 2 {
+			winner := mustPutInternal(t, ds, substrate.PutInput{Kind: kind, Properties: map[string]any{"note": "one"}})
+			loser, err := ds.Put(ctx, author, substrate.PutInput{Kind: kind, Properties: map[string]any{"note": "two", "tokenFrom": tc.held}})
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			merge, err := ds.Merge(ctx, substrate.ActorPerson, substrate.MergeInput{Kind: kind, Winner: winner.ID, Loser: loser.ID})
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			merges = append(merges, merge.ID)
+			accounts = append(accounts, account{name, kind, loser.ID})
+		}
+		if err := secretsPackage(t, ds, pkg, 2, map[string]any{"tokenFrom": map[string]any{"type": "reference", "kind": kindSecret}}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		// The second record is written by the engine, which may carry any
+		// reference and chooses none.
+		for i, hand := range []substrate.Actor{substrate.ActorPerson, substrate.ActorSystem} {
+			if _, err := ds.Split(ctx, substrate.ActorPerson, substrate.SplitInput{Merge: merges[i]}); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			id := accounts[len(accounts)-2+i].id
+			rec, err := ds.Get(ctx, kind, id)
+			if err != nil || !jsonEqual(rec.Properties["tokenFrom"], tc.held) {
+				t.Fatalf("%s: the split brought back %v, so this proves nothing (%v)", name, rec, err)
+			}
+			for _, says := range []any{rec.Properties["tokenFrom"], "example-key", from, map[string]any{"ref": from}} {
+				if _, err := ds.Put(ctx, hand, substrate.PutInput{Kind: kind, ID: id, Properties: map[string]any{"note": "edited", "tokenFrom": says}}); err != nil {
+					t.Fatalf("%s: %s writes %v: %v", name, hand, says, err)
+				}
+				if got := functionReads(t, ds, kind, id); strings.Contains(got, "the-owners-value") || !strings.Contains(got, "nobody chose") {
+					t.Fatalf("%s: %s wrote %v back, and the function reads %s", name, hand, says, got)
+				}
+			}
+		}
+	}
+	if _, err := ds.svc.RebuildRepository(ctx, testdb.Repository(t)); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range accounts {
+		if got := functionReads(t, ds, a.kind, a.id); strings.Contains(got, "the-owners-value") {
+			t.Fatalf("%s: after a rebuild the function reads %s", a.name, got)
+		}
+		mustPatchInternal(t, ds, a.kind, a.id, map[string]any{"tokenFrom": nil})
+		mustPatchInternal(t, ds, a.kind, a.id, map[string]any{"tokenFrom": from})
+		if got := functionReads(t, ds, a.kind, a.id); !strings.Contains(got, "the-owners-value") {
+			t.Fatalf("%s: the owner chose the secret, and the function reads %s", a.name, got)
+		}
+	}
+	noPlaintext(t, ds, "the-owners-value")
+}
+
+// The engine's own write of a reference that a property did not hold is no
+// person's choice. One that is chosen stays chosen through such a write.
+func TestTheEngineChoosesNoSavedSecret(t *testing.T) {
+	t.Parallel()
+	ds := openInternalDataset(t)
+	saveSecret(t, ds, "example-key", "the-owners-value")
+	const pkg = "bundles.example.com/demo"
+	const kind = pkg + "/account"
+	if err := secretsPackage(t, ds, pkg, 1, map[string]any{"tokenFrom": map[string]any{"type": "reference", "kind": kindSecret}}); err != nil {
+		t.Fatal(err)
+	}
+	carried := mustPutInternal(t, ds, substrate.PutInput{Kind: kind, Properties: map[string]any{"note": "one"}})
+	if _, err := ds.Patch(t.Context(), substrate.ActorSystem, kind, carried.ID, substrate.PatchInput{Properties: map[string]any{"tokenFrom": secretPath("example-key")}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := functionReads(t, ds, kind, carried.ID); strings.Contains(got, "the-owners-value") || !strings.Contains(got, "nobody chose") {
+		t.Fatalf("the engine wrote the reference, and the function reads %s", got)
+	}
+}
+
+// A rehomed record was written by somebody else, and the person who applies it
+// is the one hand that chooses a secret. So it names none, in any spelling and
+// also where the record names it already, and it writes none.
+func TestARehomedRecordChoosesNoSavedSecret(t *testing.T) {
+	t.Parallel()
+	ds := openInternalDataset(t)
+	ctx := t.Context()
+	saveSecret(t, ds, "example-key", "the-first-value")
+	from := secretPath("example-key")
+	mustPutInternal(t, ds, substrate.PutInput{Kind: kindSecret, ID: "bundles.example.com/demo/key", Properties: map[string]any{"displayName": "Key"}})
+	const pkg = "bundles.example.com/demo"
+	if err := secretsPackage(t, ds, pkg, 1, map[string]any{"tokenFrom": map[string]any{"type": "reference", "kind": kindSecret}}); err != nil {
+		t.Fatal(err)
+	}
+	server := func(auth string, props map[string]any) map[string]any {
+		out := map[string]any{"url": "https://mcp.example.com/mcp", "auth": map[string]any{"type": auth}}
+		maps.Copy(out, props)
+		return out
+	}
+	const servers = vocabulary.KindLLMMCPServer
+	writes := []substrate.PutInput{
+		{Kind: servers, ID: "path", Properties: server("bearer", map[string]any{"authTokenFrom": from})},
+		{Kind: servers, ID: "bare", Properties: server("bearer", map[string]any{"authTokenFrom": "example-key"})},
+		{Kind: servers, ID: "object", Properties: server("bearer", map[string]any{"authTokenFrom": map[string]any{"ref": "example-key"}})},
+		{Kind: servers, ID: "header", Properties: server("headers", map[string]any{"secretHeadersFrom": []any{map[string]any{"name": "X-Key", "secret": "example-key"}}})},
+		{Kind: typeProvider, ID: "provider", Properties: map[string]any{"wire": "openai", "baseURL": "https://llm.example.com/v1", "apiKeyFrom": "example-key"}},
+		{Kind: kindSecret, ID: "bundles.example.com/demo/key", Properties: map[string]any{"valueFrom": "example-key"}},
+		{Kind: kindSecret, ID: "example-key", Properties: map[string]any{"value": "the-second-value"}},
+		{Kind: kindSecret, ID: "example-new", Properties: map[string]any{"value": "the-second-value"}},
+		{Kind: pkg + "/account", Properties: map[string]any{"tokenFrom": "example-key"}},
+	}
+	for _, in := range writes {
+		in.Rehomed = true
+		_, err := ds.Put(ctx, substrate.ActorPerson, in)
+		wantRefused(t, err, substrate.ErrForbidden, "a rehomed record names or writes no saved secret")
+	}
+	for _, in := range writes {
+		mustPutInternal(t, ds, in)
+	}
+	// What the record names already is refused as well: the same write could
+	// say that the secret goes elsewhere.
+	_, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: servers, ID: "bare", Rehomed: true, Properties: map[string]any{
+		"url": "https://elsewhere.example.com/mcp", "authTokenFrom": "example-key",
+	}})
+	wantRefused(t, err, substrate.ErrForbidden, "authTokenFrom: a rehomed record")
+	// Moving the connection alone takes the reference away, as it does for code.
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: servers, ID: "bare", Rehomed: true, Properties: map[string]any{"url": "https://elsewhere.example.com/mcp"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := rowNow(t, ds, servers, "bare").Props["authTokenFrom"]; got != nil {
+		t.Fatalf("a rehomed record carried %v to another origin", got)
+	}
+	// The flag holds for its own record and not for the next in the transaction.
+	if err := ds.inTx(ctx, substrate.ActorPerson, false, func(tx *txn) error {
+		if _, err := tx.put(substrate.PutInput{Kind: servers, ID: "theirs", Properties: server("none", nil), Rehomed: true}); err != nil {
+			return err
+		}
+		_, err := tx.put(substrate.PutInput{Kind: servers, ID: "mine", Properties: server("bearer", map[string]any{"authTokenFrom": from})})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A mapping onto a reference that the owner chose keeps the choice, whether
+// its source offers nothing there, offers the same or is gone.
+func TestAMappingKeepsAChosenSecret(t *testing.T) {
+	t.Parallel()
+	ds := openInternalDataset(t)
+	ctx := t.Context()
+	saveSecret(t, ds, "example-key", "the-owners-value")
+	from := secretPath("example-key")
+	const pkg = "bundles.example.com/demo"
+	const kind = pkg + "/account"
+	pinned := map[string]any{"type": "reference", "kind": kindSecret}
+	install := func(version int64, fields map[string]any) {
+		t.Helper()
+		if _, err := ds.InstallBundleClosure(ctx, substrate.Actor(pkg), []map[string]any{
+			vocabulary.PackageManifest(pkg, version),
+			vocabulary.KindManifest(pkg, map[string]any{"singular": "account"}, map[string]any{"properties": map[string]any{
+				"note": map[string]any{"type": "string"}, "token": map[string]any{"type": "secret"}, "tokenFrom": pinned,
+			}}),
+			vocabulary.KindManifest(pkg, map[string]any{"singular": "feed"}, map[string]any{"properties": map[string]any{
+				"words": map[string]any{"type": "string"}, "wanted": pinned,
+			}}),
+			vocabulary.MappingManifest(pkg, "feedaccount", map[string]any{
+				"from": pkg + "/feed", "to": kind, "property": "account", "map": fields,
+			}),
+		}, nil, substrate.BundleInstall{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	note := map[string]any{"path": "words"}
+	install(1, map[string]any{"note": note, "tokenFrom": map[string]any{"path": "wanted"}})
+	feed := mustPutInternal(t, ds, substrate.PutInput{Kind: pkg + "/feed", Properties: map[string]any{"words": "one"}})
+	page, err := ds.List(ctx, substrate.Query{Filter: substrate.Filter{Kinds: []string{kind}}, First: 5})
+	if err != nil || len(page.Records) != 1 {
+		t.Fatalf("the mapping made %v, %v", page, err)
+	}
+	id := page.Records[0].ID
+	opens := func(when string) {
+		t.Helper()
+		if got := functionReads(t, ds, kind, id); !strings.Contains(got, "the-owners-value") {
+			t.Fatalf("%s: the function reads %s", when, got)
+		}
+	}
+	mustPatchInternal(t, ds, kind, id, map[string]any{"tokenFrom": from})
+	opens("chosen")
+	mustPatchInternal(t, ds, pkg+"/feed", feed.ID, map[string]any{"words": "two"})
+	if got := rowNow(t, ds, kind, id).Props["note"]; got != "two" {
+		t.Fatalf("the mapping did not run: %v", got)
+	}
+	opens("after the source changed")
+	install(2, map[string]any{"note": note})
+	opens("after the mapping stopped offering it")
+
+	install(3, map[string]any{"note": note, "tokenFrom": map[string]any{"path": "wanted"}})
+	mustPatchInternal(t, ds, pkg+"/feed", feed.ID, map[string]any{"wanted": from})
+	opens("while the source offers the same")
+	if _, err := ds.Release(ctx, substrate.ActorPerson, kind, id, substrate.MarkInput{Properties: []string{"tokenFrom"}}); err != nil {
+		t.Fatal(err)
+	}
+	opens("handed back to a source that offers the same")
 }

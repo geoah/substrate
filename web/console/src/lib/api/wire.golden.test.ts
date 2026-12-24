@@ -344,6 +344,7 @@ const putInput: Shape<PutInput> = {
   labels: false,
   annotations: false,
   ifVersion: false,
+  rehomed: false,
 }
 
 /** The patch body (`substrate.PatchInput`). */

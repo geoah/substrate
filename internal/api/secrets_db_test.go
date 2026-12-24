@@ -47,6 +47,16 @@ func TestSecretsRoutes(t *testing.T) {
 	call(http.MethodPost, "/api/v1/secrets/move", map[string]any{"kind": serverKind, "id": "demo", "property": "authToken", "secret": "x", "value": "y"}, http.StatusBadRequest)
 	call(http.MethodDelete, "/api/v1/"+secretKind+"/example-key", nil, http.StatusConflict)
 
+	// A record that says it is somebody else's names no secret, by both doors.
+	theirs := map[string]any{"rehomed": true, "properties": map[string]any{
+		"url": "https://mcp.example.com/mcp", "auth": map[string]any{"type": "bearer"}, "authTokenFrom": "example-key",
+	}}
+	call(http.MethodPut, "/api/v1/"+serverKind+"/theirs", theirs, http.StatusForbidden)
+	theirs["kind"] = serverKind
+	call(http.MethodPost, "/api/v1/records", theirs, http.StatusForbidden)
+	theirs["rehomed"] = false
+	call(http.MethodPost, "/api/v1/records", theirs, http.StatusCreated)
+
 	key := call(http.MethodPost, "/api/v1/secrets/ssh-key", map[string]any{"secret": "example-machine"}, http.StatusCreated)
 	if line, _ := key.Properties["publicKey"].(string); !strings.HasPrefix(line, "ssh-ed25519 ") {
 		t.Fatalf("publicKey = %q", line)

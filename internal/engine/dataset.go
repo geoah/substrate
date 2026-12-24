@@ -779,6 +779,9 @@ type txn struct {
 	// materializing marks the write an accepted change request asks for: the
 	// person who accepts it writes, and whoever proposed it chose the values.
 	materializing bool
+	// rehomed marks the write of a record from somebody else's file
+	// (PutInput.Rehomed): the person who applies it chose no secret in it.
+	rehomed bool
 	// movingSecret marks the change that puts a reference in place of the
 	// value it was made from (savedsecrets.go MoveSecret): the credential and
 	// its destination stay the same, so consent given to them stands.

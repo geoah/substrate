@@ -90,8 +90,11 @@ data:
 - A record that was deleted comes back without its secret. Choose it again, in
   the same write if you like.
 - A file that you apply with `--as` or `--as-mine` was written by somebody else,
-  so `substratectl` refuses a record in it that refers to one of your secrets.
-  Choose the secret afterwards, on the record's page.
+  so a record in it that refers to one of your secrets is refused, also by the
+  secret's bare name. Choose the secret afterwards, on the record's page.
+- A value that a package stored as text before it declared the property a
+  reference is no choice of yours, and saving the record again with it is none
+  either. Clear the property and choose the secret.
 - Choosing another secret for a connection or an environment is a new
   decision: grants given to the connection end, and conversations open in its
   sandbox do not follow. Replacing the value of the same secret changes

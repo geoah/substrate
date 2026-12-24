@@ -284,6 +284,51 @@ func TestApplyAsRefusesASavedSecret(t *testing.T) {
 	}
 }
 
+// The server alone knows which property takes a bare name for a secret, so it is
+// told of each record that somebody else wrote it. One that cannot be told is
+// not sent the record without the word.
+func TestApplyAsSaysThatARecordIsRehomed(t *testing.T) {
+	sample, err := os.ReadFile(writeSampleFile(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "theirs.yaml")
+	doc := string(sample) + "---\nkind: substrate.reamde.dev/core/trigger\nmetadata: {id: demo}\ndata: {properties: {source: {webhook: {signature: {secret: example-key}}}}}\n"
+	if err := os.WriteFile(file, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, flags := range [][]string{{"--as", "ada.example.com"}, {"--as-mine"}, nil} {
+		trigger := []map[string]any{builtin("trigger", "substrate.reamde.dev/core")}
+		h := newHarness(t)
+		h.fake.extraTypes = trigger
+		h.writeConfigAuthority("ada.example.com")
+		args := append([]string{"apply", "-f", file}, flags...)
+		if _, stderr, err := h.run(args...); err != nil {
+			t.Fatalf("%v: %v %s", flags, err, stderr)
+		}
+		if got := string(h.fake.lastBody["rehomed"]); (got == "true") != (flags != nil) {
+			t.Errorf("%v: the record was sent with rehomed = %q", flags, got)
+		}
+
+		old := newHarness(t)
+		old.fake.extraTypes, old.fake.beforeRehomed = trigger, true
+		old.writeConfigAuthority("ada.example.com")
+		_, _, err := old.run(args...)
+		if flags == nil {
+			if err != nil {
+				t.Errorf("a file of the owner's own on an older server: %v", err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "older than substratectl") || !strings.Contains(err.Error(), "theirs.yaml document 2") {
+			t.Errorf("%v on an older server: %v", flags, err)
+		}
+		if old.fake.record("demo") != nil {
+			t.Errorf("%v on an older server: the record was written all the same", flags)
+		}
+	}
+}
+
 // `--as` names where a closure lands, so it is held to what a REPOSITORY may
 // own: the publisher's own name is where the shipped vocabulary lives, and the
 // server refuses a repository claiming it. Saying so here names the flag that

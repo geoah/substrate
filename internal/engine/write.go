@@ -213,6 +213,11 @@ func (t *txn) put(in substrate.PutInput) (*substrate.Record, error) {
 	if err != nil {
 		return nil, err
 	}
+	if in.Rehomed {
+		was := t.rehomed
+		t.rehomed = true
+		defer func() { t.rehomed = was }()
+	}
 	return t.putKind(ty, in)
 }
 
