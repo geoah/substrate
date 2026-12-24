@@ -610,7 +610,10 @@ believing it.
 The checksum catches corruption, not tampering: whoever holds the disk can
 rewrite a line and its checksum together.
 
-Exits nonzero when anything does not verify.`,
+Exits nonzero when anything does not verify, and also when the archive is
+reported NOT VERIFIED with no finding: no pass has published a copy yet, or a
+compaction rewrote lines that the next pass has still to write again. Run it
+again once a pass has published.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			svc, err := a.openEngineReadOnly(cmd.Context())
@@ -669,19 +672,29 @@ Exits nonzero when anything does not verify.`,
 				if report.Truncated {
 					fmt.Fprintln(a.out, "  ... more findings truncated")
 				}
-				if report.OK {
+				if verifyFailure(report) == nil {
 					fmt.Fprintf(a.out, "  verified in %s\n", report.Took.Round(time.Millisecond))
 				}
 			}
-			if !report.OK {
-				return fmt.Errorf("repository %s does not verify: %d finding(s)", report.Repository, len(report.Findings))
-			}
-			return nil
+			return verifyFailure(report)
 		},
 	}
 	cmd.Flags().StringVarP(&output, "output", "o", "", "output format: text|json")
 	cmd.Flags().BoolVar(&recanonicalize, "recanonicalize", false, "also recompute every table row's checksum from its stored columns (reads every payload; hours on a long history)")
 	return cmd
+}
+
+// verifyFailure is what `repository verify` exits nonzero with, nil for a
+// good check. A script reads the exit code alone, and report.OK speaks for the
+// findings alone: an archive not held to the table is no good check either.
+func verifyFailure(report engine.VerifyReport) error {
+	if !report.OK {
+		return fmt.Errorf("repository %s does not verify: %d finding(s)", report.Repository, len(report.Findings))
+	}
+	if report.ArchiveUnverified != "" {
+		return fmt.Errorf("repository %s: the archive is not verified: %s", report.Repository, report.ArchiveUnverified)
+	}
+	return nil
 }
 
 // changelogHead reads the repository's chronology: the head seq and how many entries
