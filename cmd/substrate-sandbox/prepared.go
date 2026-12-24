@@ -74,8 +74,9 @@ var (
 
 	packagePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9@/._:+=~-]{0,127}$`)
 
-	// preparationTurn admits one preparation at a time over all repositories.
-	preparationTurn sync.Mutex
+	// preparationTurn holds one token while a preparation runs, of whichever
+	// repository.
+	preparationTurn = make(chan struct{}, 1)
 )
 
 func (p *preparation) validate(scope string) error {
@@ -155,6 +156,7 @@ type preparedGuests struct {
 	look  time.Duration // between two looks at the free disk space
 	floor uint64        // the free disk space that a preparation needs
 	id    string        // names this worker's images and rooms
+	turns chan struct{} // preparationTurn, or the agent's own
 	soon  chan struct{}
 
 	// run holds one token while a command uses a container, and while
@@ -164,19 +166,25 @@ type preparedGuests struct {
 	mu     sync.Mutex      // guards the rest
 	images []preparedImage // newest first
 	making time.Time
+	waits  bool // for the preparation of another repository
 	failed preparationFailure
+	said   string               // the end of what the last preparation printed
+	renew  bool                 // the next look makes an image also if there is one that fits
 	used   map[string]time.Time // when each draft last ran a command
 }
 
+// guestsID names what Docker keeps for a folder with drafts.
+func guestsID(dir string) string { return digest([]byte(filepath.Clean(dir)))[:12] }
+
 func newPreparedGuests(s *workspaceStore) *preparedGuests {
-	id := digest([]byte(filepath.Clean(s.config.Directory)))[:12]
+	id := guestsID(s.config.Directory)
 	floor := uint64(prepareFloor)
 	if s.config.Worktree.Runtime == runtimeHost {
 		floor = hostFloor
 	}
 	return &preparedGuests{
 		store: s, rooms: newRooms(id, s.config.Directory, s.config.Worktree), free: freeBytes, look: 5 * time.Second, floor: floor,
-		id:   id,
+		id: id, turns: preparationTurn,
 		soon: make(chan struct{}, 1),
 		run:  make(chan struct{}, 1),
 		used: map[string]time.Time{},
@@ -334,22 +342,17 @@ func (g *preparedGuests) update(ctx context.Context, fetch bool) error {
 	}
 	now := s.now()
 	g.mu.Lock()
-	ready := slices.ContainsFunc(g.images, func(i preparedImage) bool {
+	ready := !g.renew && slices.ContainsFunc(g.images, func(i preparedImage) bool {
 		return i.key == key && (i.commit == base || now.Sub(i.at) < prepareEvery)
 	})
-	waits := g.failed.key == key && now.Before(g.failed.retryAt())
+	waits := !g.renew && g.failed.key == key && now.Before(g.failed.retryAt())
 	g.mu.Unlock()
 	if ready || waits {
 		return nil
 	}
-	free := func() {}
-	if g.rooms.exclusive() {
-		select {
-		case g.run <- struct{}{}:
-			free = func() { <-g.run }
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+	free, err := g.turn(ctx)
+	if err != nil {
+		return err
 	}
 	g.mu.Lock()
 	g.making = s.now()
@@ -379,9 +382,48 @@ func (g *preparedGuests) update(ctx context.Context, fetch bool) error {
 	return nil
 }
 
+// turn waits until a preparation may start and holds what it needs for itself.
+// It never waits for one thing while it holds another: a command can take an
+// hour, and the preparations of others must not wait for that.
+func (g *preparedGuests) turn(ctx context.Context) (free func(), err error) {
+	defer g.waiting(false)
+	for {
+		select {
+		case g.turns <- struct{}{}:
+		default:
+			g.waiting(true)
+			select {
+			case g.turns <- struct{}{}:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			g.waiting(false)
+		}
+		if !g.rooms.exclusive() {
+			return func() { <-g.turns }, nil
+		}
+		select {
+		case g.run <- struct{}{}:
+			return func() { <-g.run; <-g.turns }, nil
+		default:
+		}
+		<-g.turns
+		select {
+		case g.run <- struct{}{}:
+			<-g.run
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func (g *preparedGuests) waiting(yes bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.waits = yes
+}
+
 func (g *preparedGuests) prepare(ctx context.Context, base, key string) (err error) {
-	preparationTurn.Lock()
-	defer preparationTurn.Unlock()
 	if g.short(g.floor) {
 		return errDisk
 	}
@@ -415,6 +457,9 @@ func (g *preparedGuests) prepare(ctx context.Context, base, key string) (err err
 	}
 	var said excerpt
 	code, err := g.shell(ctx, name, p.limit(), p.Command, &said)
+	g.mu.Lock()
+	g.said = said.last(maxPreparationLog)
+	g.mu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -480,6 +525,8 @@ func (g *preparedGuests) unreadyLocked() string {
 	switch {
 	case !g.making.IsZero():
 		return fmt.Sprintf("The sandbox has been in preparation since %s. Allow it %d minutes.", g.making.Format("15:04 MST"), int(g.profile().limit().Minutes()))
+	case g.waits:
+		return "The sandbox is prepared as soon as the preparation of another repository on this worker ends."
 	case g.failed.reason != "":
 		return fmt.Sprintf("The sandbox could not be prepared at %s, and the worker tries again after %s. Tell the owner. The error was: %s.",
 			g.failed.at.Format("15:04 MST"), g.failed.retryAt().Format("15:04 MST"), strings.TrimRight(g.failed.reason, ".\n"))

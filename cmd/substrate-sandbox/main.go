@@ -93,6 +93,13 @@ func legacyWorker() http.Handler {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "agent" {
+		if err := runAgent(os.Args[2:]); err != nil {
+			slog.Error("the agent stopped", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	var handler http.Handler
 	if path := os.Getenv("SUBSTRATE_SANDBOX_CATALOG"); path != "" {
 		var err error

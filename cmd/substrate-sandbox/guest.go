@@ -271,7 +271,8 @@ func (g *preparedGuests) place(ctx context.Context, name string, image preparedI
 	g.rooms.remove(ctx, name)
 	// The container ends by itself if the worker does not end it.
 	life := time.Duration(g.store.config.Worktree.backgroundTimeout())*time.Second + 10*time.Minute
-	if err := g.rooms.create(ctx, roomRequest{name: name, scope: scope, image: image.id, life: life}); err != nil {
+	request := roomRequest{name: name, scope: scope, image: image.id, network: g.store.config.Worktree.CommandNetwork, life: life}
+	if err := g.rooms.create(ctx, request); err != nil {
 		return "", false, err
 	}
 	return draft, false, g.sync(ctx, name, pack, draft, c.draft.SHA)

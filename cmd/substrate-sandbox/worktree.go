@@ -24,6 +24,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/geoah/substrate/internal/agentgithub"
 	"github.com/geoah/substrate/internal/agentguest"
@@ -59,6 +60,8 @@ type worktreeConfig struct {
 	PIDsLimit         int          `json:"pidsLimit,omitempty"`
 	TimeoutSeconds    int          `json:"timeoutSeconds,omitempty"`
 	BackgroundSeconds int          `json:"backgroundSeconds,omitempty"`
+	// CommandNetwork lets the commands of a draft reach the network.
+	CommandNetwork bool `json:"-"`
 }
 
 func (c *worktreeConfig) cpus() string {
@@ -140,8 +143,8 @@ func (c *worktreeConfig) validate(p project, image string) error {
 	}
 	if c.CPUs != "" {
 		v, err := strconv.ParseFloat(c.CPUs, 64)
-		if err != nil || !(v > 0 && v <= 16) {
-			return errors.New("worktree cpus must be between 0 and 16")
+		if err != nil || !(v > 0 && v <= 256) {
+			return errors.New("worktree cpus must be between 0 and 256")
 		}
 	}
 	if c.Memory != "" && !dockerMemoryPattern.MatchString(c.Memory) {
@@ -296,6 +299,31 @@ func (s *workspaceStore) worktreeFetchEnv(ctx context.Context) ([]string, error)
 	}, nil
 }
 
+// fetchError is a fetch that failed, with what Git said about it.
+type fetchError struct{ said string }
+
+func (fetchError) Error() string { return "cannot fetch base branch from remote" }
+
+// short is the line of what Git said that has the reason.
+func (e fetchError) short() string {
+	line := ""
+	for l := range strings.Lines(e.said) {
+		l = strings.TrimSpace(l)
+		if _, reason, ok := strings.Cut(l, "fatal: "); ok {
+			line = reason
+			break
+		}
+		line = cmp.Or(l, line)
+	}
+	line = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, line)
+	return strings.TrimRight(strings.ToValidUTF8(line[:min(len(line), 300)], ""), ".: ")
+}
+
 func (s *workspaceStore) fetchMirrorLocked(ctx context.Context) error {
 	cfg := s.config.Worktree
 	remote := cfg.RemoteURL
@@ -306,7 +334,11 @@ func (s *workspaceStore) fetchMirrorLocked(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	fctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	limit := time.Minute
+	if _, err := s.resolveMirrorBaseSHA(ctx); err != nil && s.config.identity != "" {
+		limit = 30 * time.Minute // Nobody filled this mirror before.
+	}
+	fctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	refspec := "+refs/heads/" + s.config.Base + ":refs/remotes/origin/" + s.config.Base
 	cmd := gitCmd(fctx, env, "--git-dir="+cfg.Mirror, "fetch", "--prune", "--no-tags", "--no-auto-maintenance", "--", remote, refspec)
@@ -319,7 +351,7 @@ func (s *workspaceStore) fetchMirrorLocked(ctx context.Context) error {
 	if err := cmd.Run(); err != nil {
 		slog.Warn("cannot fetch the base branch", "repository", s.config.Repository, "error", err, "stderr", strings.ToValidUTF8(string(stderr.bytes), "?"))
 		cfg.dropPartialPacks()
-		return errors.New("cannot fetch base branch from remote")
+		return fetchError{said: strings.ToValidUTF8(string(stderr.bytes), "?")}
 	}
 	s.guests.wake()
 	// Apart from the fetch, whose end would stop it: the lock that Git's own

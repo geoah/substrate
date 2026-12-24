@@ -184,11 +184,14 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	}
 	add("workspace_edit", editDesc, editRequired, editOptional, false)
 	add("workspace_checkpoint", "Save the complete progress summary, next action and evidence references for a later run. Use the returned revision.", current+" completed next evidence", "", false)
-	options := ""
-	description := "Run the configured check offline. Copy command and image from status. Read status after interruption. Each attempt invalidates earlier verification."
+	options, network := "", "offline"
+	if s.config.Worktree != nil && s.config.Worktree.CommandNetwork {
+		network = "with network access"
+	}
+	description := "Run the configured check " + network + ". Copy command and image from status. Read status after interruption. Each attempt invalidates earlier verification."
 	onHost := s.config.Worktree != nil && s.config.Worktree.Runtime == runtimeHost
 	if onHost {
-		description = strings.Replace(description, "check offline", "check directly on the owner's machine, with network", 1)
+		description = strings.Replace(description, "check "+network, "check directly on the owner's machine, with network", 1)
 	}
 	if s.supportsBackground() {
 		options = "background"
@@ -206,7 +209,7 @@ func (s *workspaceStore) tools() []mcp.Tool {
 		execDesc := "Run a command against the current edits inside the sandbox without changing check verification."
 		if s.guests != nil {
 			execOpts += " keep"
-			execDesc = "Run a shell command over the draft in the prepared sandbox: a full, writable checkout with the repository's tools and dependencies, offline. "
+			execDesc = "Run a shell command over the draft in the prepared sandbox: a full, writable checkout with the repository's tools and dependencies, " + network + ". "
 			if onHost {
 				execDesc = "Run a shell command over the draft directly on the owner's machine, in a full, writable checkout of the draft's own with the repository's tools and dependencies. " +
 					"Nothing contains the command: it has the network, the home folder and all rights of the user that it runs as. Change nothing outside the checkout unless the task needs it, such as a tool to install. "

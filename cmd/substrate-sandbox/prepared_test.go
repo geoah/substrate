@@ -830,17 +830,17 @@ func TestPreparationsTakeTurnsAndStop(t *testing.T) {
 	f := newGuestFixture(t, ".", preparation{Command: preparedTools + "; touch cache/started; sleep 60"})
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	preparationTurn.Lock()
+	preparationTurn <- struct{}{}
 	g := f.store.guests
 	go func() { done <- g.update(ctx, true) }()
 	waitFor(t, func() bool {
 		g.mu.Lock()
 		defer g.mu.Unlock()
-		return !g.making.IsZero()
+		return g.waits && g.making.IsZero()
 	})
 	time.Sleep(200 * time.Millisecond)
 	runs := f.docker.count("run")
-	preparationTurn.Unlock()
+	<-preparationTurn
 	if runs != 0 {
 		t.Error("a preparation did not wait for another one")
 	}

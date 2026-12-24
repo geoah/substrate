@@ -272,3 +272,13 @@ small repository and a home folder of its own. Two variables make it stricter:
 | --- | --- |
 | `SUBSTRATE_TEST_HOST_SCOPE=1` | Fails where systemd cannot hold a command to its limits. |
 | `SUBSTRATE_TEST_HOST_PACKAGE=ripgrep:rg` | Installs this package for real and looks for its program. It changes the machine and the user's `~/.bashrc`. |
+
+### Run the agent's test
+
+The tests of the agent run without Docker. One walks through the whole life of
+an environment, and does the same on a real Docker daemon if you ask for it. It
+downloads the default image and a package:
+
+```sh
+SUBSTRATE_TEST_AGENT_DOCKER=1 go test -count=1 -v -run '^TestAgentDocker$' ./cmd/substrate-sandbox
+```

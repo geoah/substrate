@@ -23,7 +23,13 @@ import (
 const Protocol = 1
 
 // The agent's routes. An environment's id goes below PathEnvironments, and
-// PathMCP and PathPrepare below that.
+// PathMCP and PathPrepare below that. An answer that is no success holds one
+// line of plain text for the owner.
+//
+// PUT and PathPrepare take VariablesHeader for the setup command. PUT without
+// it says that there are none, and PathPrepare without it keeps the last ones.
+// Both take the two headers of a checkout credential, with which the agent
+// reads a private repository once.
 const (
 	// PathInfo answers GET with an Info.
 	PathInfo = "/v1/info"

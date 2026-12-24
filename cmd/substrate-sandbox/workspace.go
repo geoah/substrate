@@ -35,11 +35,16 @@ import (
 // Each workspace store serves one configured repository. Only the broker has
 // network access, Git metadata and credentials.
 type project struct {
-	Profile             *repositoryProfile `json:"-"`
-	binding             string
-	threadIdle          bool
-	draftLifetime       time.Duration
-	allowCheckoutToken  bool
+	Profile *repositoryProfile `json:"-"`
+	binding string
+	// identity, where it is set, is all that ties a draft to its project.
+	identity           string
+	threadIdle         bool
+	draftLifetime      time.Duration
+	allowCheckoutToken bool
+	// checkedWith, where it is set, names what a check stands for. A draft that
+	// passed another one is not verified.
+	checkedWith         string
 	Actor               *actorConfig    `json:"agentSubstrate,omitempty"`
 	Worktree            *worktreeConfig `json:"worktree,omitempty"`
 	Directory           string          `json:"directory"`
@@ -242,6 +247,7 @@ type workspace struct {
 	Project           string
 	ThreadIdle        bool                    `json:"threadIdle,omitempty"`
 	CheckedDelta      string                  `json:"checkedDelta,omitempty"`
+	CheckedWith       string                  `json:"checkedWith,omitempty"`
 	EditedPaths       map[string]bool         `json:"editedPaths,omitempty"`
 	Alternate         bool                    `json:"alternate,omitempty"`
 	PreviousReview    string                  `json:"previousReview,omitempty"`
@@ -309,6 +315,9 @@ func (s *workspaceStore) projectID() string {
 }
 
 func projectDigest(p project, image string) string {
+	if p.identity != "" {
+		return digest([]byte(p.identity))
+	}
 	if p.Actor != nil {
 		cfg := *p.Actor
 		cfg.Retired = nil
@@ -392,6 +401,12 @@ func (s *workspaceStore) loadUnlockedCheck(scope string) (*workspace, bool, erro
 			}
 		}
 		return nil, false, errors.New("workspace settings changed. Restore the original project configuration or expire its snapshot")
+	}
+	if w.Verified && w.CheckedWith != s.config.checkedWith {
+		w.invalidate()
+		if w.Phase == "verified" {
+			w.Phase = "edited"
+		}
 	}
 	return &w, false, nil
 }
@@ -815,6 +830,7 @@ func (w *workspace) invalidate() {
 	w.Artifact = ""
 	w.OutputDigest = ""
 	w.CheckedDelta = ""
+	w.CheckedWith = ""
 }
 
 func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *workspace, locked *bool) (any, error) {
@@ -1261,7 +1277,7 @@ func (s *workspaceStore) finishCheck(scope string, w *workspace, out result, bui
 		if s.config.ArtifactPath != "" && len(build) == 0 {
 			return nil, errors.New("configured build artifact is empty")
 		}
-		w.Verified = true
+		w.Verified, w.CheckedWith = true, s.config.checkedWith
 		w.Phase = "verified"
 		if len(build) > 0 {
 			w.Artifact = digest(build)

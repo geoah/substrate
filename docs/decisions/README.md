@@ -502,5 +502,6 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0359](0359-the-reviewer-reads-the-draft-of-the-agent-that-calls-it.md) | The reviewer reads the draft of the agent that calls it | accepted |
 | [0360](0360-a-secret-of-the-owners-is-kept-once-and-used-by-reference.md) | A secret of the owner's is kept once and used by reference | accepted |
 | [0361](0361-an-environments-variables-travel-with-the-calls-that-run-commands.md) | An environment's variables travel with the calls that run commands | accepted |
+| [0362](0362-a-server-describes-an-environment-and-the-agent-on-a-machine-makes-it.md) | A server describes an environment, and the agent on a machine makes it | accepted |
 | [0363](0363-on-a-machine-of-the-owners-commands-run-as-its-user-and-the-machine-is-the-boundary.md) | On a machine of the owner's, commands run as its user and the machine is the boundary | accepted |
 | [0364](0364-a-machine-is-reached-over-one-http-2-connection-on-a-websocket-or-ssh.md) | A machine is reached over one HTTP/2 connection, on a WebSocket or SSH | accepted |
