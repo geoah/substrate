@@ -723,10 +723,15 @@ The contract, per key:
   its key lasts its own deadline plus a minute of slack (a function call adds
   two minutes for provisioning a PEP 723 body before its timeout starts); a
   claim a dead server left behind is cleared when the repository next opens.
-- A failed attempt stores no outcome. A `422`, a `500 function_failed` or a
-  connection lost before the commit leaves no key behind, and the retry runs
-  the operation again. The exceptions are an agent call and a function call
-  whose body ran an agent, in the next item.
+- A function call under a key does not end with its request. Once the body
+  runs, it runs to its end or to its own timeout, also when the client has hung
+  up, so a client that gave up waiting asks again under the key and gets the
+  outcome, and what the body had already sent out is not sent twice. A function
+  call without a key ends with its request.
+- A failed attempt stores no outcome. A `422`, a `500 function_failed` or, on a
+  write of a record, a connection lost before the commit leaves no key behind,
+  and the retry runs the operation again. The exceptions are an agent call and a
+  function call whose body ran an agent, in the next item.
 - An agent call binds its key to the thread the moment the thread opens,
   because the loop's tool effects commit one by one before the run settles.
   A repeat after the first attempt failed mid-run, or after the server died

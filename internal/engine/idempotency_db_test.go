@@ -264,6 +264,70 @@ func TestIdempotencyKeyFunctionCallRunsTheBodyOnce(t *testing.T) {
 	wantErr(t, err, substrate.ErrConflict, "same call key, different input")
 }
 
+// A client that gives up on a keyed call asks again under the key, so the call
+// runs on without it: the body runs once, a repeat that comes too early is told
+// so, and a later one answers what the body did. A call without a key ends with
+// its caller, and what the body had not returned by then is not applied.
+func TestIdempotencyKeyFunctionCallOutlivesItsCaller(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, key string }{{"with a key", "left-1"}, {"without a key", ""}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			running := make(chan struct{}, 2)
+			_, ds := newDataset(t, engine.WithTestInvokeHook(func(function string) {
+				if function == fnPackage+"/gated" {
+					running <- struct{}{}
+				}
+			}))
+			if err := enginetest.Install(context.Background(), ds, owner, fnConnector(nil, gatedFn())); err != nil {
+				t.Fatalf("register connector: %v", err)
+			}
+			args := map[string]any{"flag": fid("open-the-gate")}
+			openTheGate := func() {
+				mustPut(t, ds, fnActor, substrate.PutInput{Kind: widgetType, ID: fid("open-the-gate"), Properties: map[string]any{"name": "gate"}})
+			}
+			ctx, leave := context.WithCancel(keyed(tc.key))
+			defer leave()
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := ds.CallFunction(ctx, substrate.ActorPerson, fnPackage+"/gated", args)
+				done <- err
+			}()
+			<-running
+			leave()
+
+			if tc.key == "" {
+				if err := <-done; err == nil {
+					t.Fatal("a call without a key outlived its caller")
+				}
+				openTheGate()
+				if rows := actorChanges(t, ds, fnPackage+"/gated"); len(rows) != 0 {
+					t.Fatalf("a call that ended with its caller applied %d effects", len(rows))
+				}
+				return
+			}
+			_, _, err := ds.CallFunction(keyed(tc.key), substrate.ActorPerson, fnPackage+"/gated", args)
+			if !errors.Is(err, substrate.ErrConflict) || !strings.Contains(err.Error(), "still running") {
+				t.Fatalf("a repeat after its client left: %v, want ErrConflict naming the running request", err)
+			}
+			openTheGate()
+			if err := <-done; err != nil {
+				t.Fatalf("the call whose client left: %v", err)
+			}
+			out, effects, err := ds.CallFunction(keyed(tc.key), substrate.ActorPerson, fnPackage+"/gated", args)
+			if err != nil {
+				t.Fatalf("repeat once it was done: %v", err)
+			}
+			if effects != 1 || out.(map[string]any)["flag"] != args["flag"] {
+				t.Fatalf("the repeat answered %v with %d effects, want the first attempt's outcome", out, effects)
+			}
+			if rows := actorChanges(t, ds, fnPackage+"/gated"); len(rows) != 1 {
+				t.Fatalf("the body ran %d times under one key", len(rows))
+			}
+		})
+	}
+}
+
 // The stored outcome is the marshaled bytes, not jsonb: an output carrying a
 // NUL escape, which jsonb refuses, settles and replays like any other, and the
 // replay is the stored row's, not a second run of a body that happens to
