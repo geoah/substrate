@@ -1,9 +1,16 @@
 /** The three lists behind Sandboxes on a server that keeps machines. */
 
+import { useQuery } from "@tanstack/react-query"
 import { FolderGit2Icon, LaptopMinimalIcon, ServerIcon } from "lucide-react"
 
 import { CatalogRows, EmptyCatalog } from "@/components/machines/catalog-list"
-import { isMachine, machineHardware, preparationReport } from "@/lib/machines"
+import { discoveryQueryOptions } from "@/lib/api/discovery"
+import {
+  isMachine,
+  machineHardware,
+  otherVersion,
+  preparationReport,
+} from "@/lib/machines"
 import {
   catalogLabel,
   catalogText,
@@ -22,6 +29,7 @@ function count(n: number): string {
 }
 
 export function MachineList({ catalog }: { catalog: Catalog }) {
+  const server = useQuery(discoveryQueryOptions).data?.server?.version
   if (!catalog.providers.length)
     return (
       <EmptyCatalog
@@ -50,6 +58,10 @@ export function MachineList({ catalog }: { catalog: Catalog }) {
               ? machineHardware(machine)
               : "A worker set up by hand",
             used > 0 && count(used),
+            // The server brings its program over SSH by itself.
+            machine.properties.connect === "agent" &&
+              otherVersion(machine, server) &&
+              "Its program has another version than this server",
           ],
         }
       })}

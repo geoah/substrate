@@ -767,6 +767,9 @@ export function Composer({
       (reasoningEffort || effort || (autonomy && autonomy !== "default")))
   )
   const chosenModel = models?.find((m) => m.id === model)
+  // The choice itself is folded away under Advanced settings.
+  const chosenEnvironment =
+    onPickEnvironment && environments?.find((e) => e.id === environment)
   const settledModel = call ? voice?.model?.label : runsOn
   const canPickAgent = Boolean(
     agents &&
@@ -936,6 +939,14 @@ export function Composer({
                 <span className="[overflow-wrap:anywhere]">{settledModel}</span>
               </span>
             )
+          )}
+          {chosenEnvironment && (
+            <span className={SETTLED}>
+              <TerminalIcon />
+              <span className="[overflow-wrap:anywhere]">
+                {chosenEnvironment.label}
+              </span>
+            </span>
           )}
           {advanced && (
             <Popover>

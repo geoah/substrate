@@ -736,6 +736,7 @@ export function Conversation({
   context,
   onContextDone,
   handoffFrom,
+  startEnvironment,
   onHandoffDone,
   onHandoffToAgent,
   onSpoke,
@@ -776,6 +777,8 @@ export function Conversation({
   onContextDone?: () => void
   /** Source thread id when continuing with another agent. */
   handoffFrom?: string
+  /** The environment a new chat begins with. The person can choose another. */
+  startEnvironment?: string
   /** Clears the pending handoff banner once sent or removed. */
   onHandoffDone?: () => void
   /** Opens a new chat handing off the current thread to another agent. */
@@ -875,7 +878,7 @@ export function Conversation({
       ? threadRecord.properties.reasoningEffort
       : undefined
   const sessionReasoning = sessionReasoningChange ?? savedReasoning
-  const [sessionEnvironment, setSessionEnvironment] = useState<string>()
+  const [sessionEnvironment, setSessionEnvironment] = useState(startEnvironment)
   const [handoffOpen, setHandoffOpen] = useState(false)
   // The question the next message answers in the person's own words, and
   // what it asked; `composerFocus` moves the cursor to the composer.
@@ -1062,6 +1065,11 @@ export function Conversation({
   )
   const missingEnvironment =
     !current &&
+    !(
+      environmentsQuery.isPending ||
+      grantsQuery.isPending ||
+      mcpServersQuery.isPending
+    ) &&
     sessionEnvironment &&
     sessionEnvironment !== "@none" &&
     !environmentOptions.some((e) => e.id === sessionEnvironment)
@@ -1265,7 +1273,13 @@ export function Conversation({
       ["records", [APPROVAL_KIND]],
       ["record", CORE_AUTHORITY, LLM_PACKAGE_NAME, APPROVAL_NAME],
       ["records", [TASK_KIND]],
-      ...(watchesEnabled ? [["records", [WATCH_KIND]]] : []),
+      ...(watchesEnabled
+        ? [
+            ["records", [WATCH_KIND]],
+            // The line of a call in the background reads its own watch.
+            ["record", CORE_AUTHORITY, LLM_PACKAGE_NAME, "watch"],
+          ]
+        : []),
       [...THREAD_LISTS_KEY],
       ["record", CORE_AUTHORITY, LLM_PACKAGE_NAME, "thread", current],
       threadMessagesQueryOptions(current).queryKey,

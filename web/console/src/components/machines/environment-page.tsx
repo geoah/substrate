@@ -23,10 +23,16 @@ import { Spinner } from "@/components/ui/spinner"
 import { agentName } from "@/lib/agent-chat"
 import { grantsQueryOptions } from "@/lib/api/agents"
 import { splitKind } from "@/lib/api/http"
+import { mcpServersQueryOptions } from "@/lib/api/mcp"
 import { patchRecord } from "@/lib/api/records"
 import { deleteRecord } from "@/lib/api/sync"
 import type { SubstrateRecord } from "@/lib/api/types"
-import { ASSISTANT_AGENT, ENVIRONMENT_KIND } from "@/lib/core-kinds"
+import {
+  ASSISTANT_AGENT,
+  CODE_REPOSITORY_KIND,
+  ENVIRONMENT_KIND,
+  ENVIRONMENT_PROVIDER_KIND,
+} from "@/lib/core-kinds"
 import { letAgentWork } from "@/lib/machine-writes"
 import { environmentNeeds } from "@/lib/machines"
 import {
@@ -34,6 +40,7 @@ import {
   catalogText,
   githubCloneUrl,
   runtimeName,
+  sandboxChoice,
   type Catalog,
 } from "@/lib/sandbox-catalog"
 import { listWords, refId } from "@/lib/tools"
@@ -53,6 +60,18 @@ function limits(env: SubstrateRecord): string {
     .join(", ")
 }
 
+/** The agents that hold a grant, each once. */
+function agentsOf(grants: readonly SubstrateRecord[] = []): string[] {
+  return [
+    ...new Set(
+      grants
+        .filter((g) => !g.deletedAt)
+        .map((g) => refId(g.properties.agent) ?? "")
+        .filter(Boolean)
+    ),
+  ]
+}
+
 export function MachineEnvironment({
   env,
   machine,
@@ -65,6 +84,26 @@ export function MachineEnvironment({
   assistant: boolean
 }) {
   const [tokenOpen, setTokenOpen] = useState(false)
+  const grants = useQuery(grantsQueryOptions(env.id)).data?.records ?? []
+  const servers = useQuery(mcpServersQueryOptions()).data?.records
+  // The agents whose new chats offer this environment.
+  const agents = agentsOf(grants).filter((agent) =>
+    sandboxChoice(
+      env,
+      Object.fromEntries([
+        [`${ENVIRONMENT_PROVIDER_KIND}/${machine.id}`, machine],
+        ...catalog.repositories.map((r) => [
+          `${CODE_REPOSITORY_KIND}/${r.id}`,
+          r,
+        ]),
+      ]) as Record<string, SubstrateRecord>,
+      servers?.find((s) => s.id === env.id),
+      grants,
+      agent
+    )
+  )
+  const talksTo =
+    assistant && agents.includes(ASSISTANT_AGENT) ? ASSISTANT_AGENT : agents[0]
   const packages = env.properties.packages
   const facts: Array<[string, ReactNode]> = [
     [
@@ -105,7 +144,21 @@ export function MachineEnvironment({
       <div className="mt-6">
         <Facts rows={facts} />
       </div>
-      <OpenDrafts names={new Map()} environment={env.id} />
+      <OpenDrafts
+        names={new Map()}
+        environment={env.id}
+        start={
+          talksTo && (
+            <Link
+              className={"text-[13px] " + link}
+              to="/agents"
+              search={{ agent: talksTo, environment: env.id }}
+            >
+              Start a chat here
+            </Link>
+          )
+        }
+      />
       <WhoMayUse env={env} assistant={assistant} />
       <EnvironmentVariables
         env={env}
@@ -168,11 +221,7 @@ function WhoMayUse({
   const client = useQueryClient()
   const grants = useQuery(grantsQueryOptions(env.id))
   const held = (grants.data?.records ?? []).filter((g) => !g.deletedAt)
-  const agents = [
-    ...new Set(
-      held.map((g) => refId(g.properties.agent) ?? "").filter(Boolean)
-    ),
-  ]
+  const agents = agentsOf(held)
   const mossGrant = held.find(
     (g) => refId(g.properties.agent) === ASSISTANT_AGENT
   )

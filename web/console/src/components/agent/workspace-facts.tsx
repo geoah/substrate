@@ -12,7 +12,13 @@ import { useNow } from "@/hooks/use-now"
 import type { ThreadWorkspace } from "@/hooks/use-thread-workspace"
 import { cancelWorkspaceWatch } from "@/lib/api/agents"
 import type { SubstrateRecord } from "@/lib/api/types"
-import { followsPull, watchKindLabel, watchTrouble } from "@/lib/sandbox"
+import {
+  followsPull,
+  watchDoing,
+  watchKindLabel,
+  watchSummary,
+} from "@/lib/sandbox"
+import { lowerFirst } from "@/lib/kind-names"
 
 /** The sandbox a chat works in: where it stands, and how to end it or what
  * still runs in it. */
@@ -69,8 +75,8 @@ export function WorkspaceFacts({ workspace }: { workspace: ThreadWorkspace }) {
           </span>
         )}
         {phase && (
-          <Pill tone={phase[1]} live={workspace.checking}>
-            {phase[0]}
+          <Pill tone={phase.tone} live={phase.live}>
+            {phase.words}
           </Pill>
         )}
         {revision !== undefined && (
@@ -91,9 +97,7 @@ export function WorkspaceFacts({ workspace }: { workspace: ThreadWorkspace }) {
         const p = w.properties
         const cancelRequested = p.cancelRequested === true
         const follows = followsPull(w)
-        const summary =
-          watchTrouble(w, now) ??
-          (typeof p.lastSummary === "string" ? p.lastSummary : "")
+        const summary = watchSummary(w, now)
         const busy = cancelingId === w.id || cancelRequested
         const stop = follows ? "Stop following" : "Cancel"
         return (
@@ -107,7 +111,7 @@ export function WorkspaceFacts({ workspace }: { workspace: ThreadWorkspace }) {
             >
               {follows
                 ? "Following the pull request"
-                : `${watchKindLabel(p.kind)} running`}
+                : `${watchKindLabel(p.kind)} ${lowerFirst(watchDoing(w))}`}
             </Pill>
             {summary && (
               <span className="min-w-0 [overflow-wrap:anywhere] text-muted-foreground">

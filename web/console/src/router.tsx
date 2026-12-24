@@ -388,6 +388,7 @@ export const agentsRoute = createRoute({
     prompt?: string
     send?: string
     about?: string
+    environment?: string
   } => ({
     thread: searchText(search.thread),
     agent: searchText(search.agent),
@@ -395,6 +396,8 @@ export const agentsRoute = createRoute({
     send: searchText(search.send),
     // A record path the next message is about ("Ask about this").
     about: searchText(search.about),
+    // The environment a new chat works in.
+    environment: searchText(search.environment),
   }),
   component: AgentsPage,
 })

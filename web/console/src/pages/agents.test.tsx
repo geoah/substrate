@@ -16,6 +16,7 @@ vi.mock("@/components/agent/conversation", () => ({
   Conversation: (props: {
     thread: string
     agentId?: string
+    startEnvironment?: string
     onThread: (thread: string) => void
     leading?: ReactNode
     actions?: ReactNode
@@ -26,6 +27,7 @@ vi.mock("@/components/agent/conversation", () => ({
         {props.leading}
         <span data-testid="thread">{props.thread}</span>
         <span data-testid="agent">{props.agentId}</span>
+        <span data-testid="environment">{props.startEnvironment}</span>
         <button type="button" onClick={() => props.onThread("t-1")}>
           Mint
         </button>
@@ -252,6 +254,17 @@ describe("AgentsPage", () => {
     )
     expect(screen.getByTestId("thread").textContent).toBe("")
     expect(screen.getByTestId("conversation").dataset.mount).not.toBe(first)
+  })
+
+  it("hands the addressed environment to the new chat, and to no later one", async () => {
+    renderPage("?agent=helper&environment=shop")
+    expect(screen.getByTestId("environment").textContent).toBe("shop")
+    await act(async () => fireEvent.click(screen.getByText("Mint")))
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: /New chat/ }))
+    )
+    expect(screen.getByTestId("agent").textContent).toBe("helper")
+    expect(screen.getByTestId("environment").textContent).toBe("")
   })
 
   it("skips openingMessages reads for threads that already have a subject", async () => {

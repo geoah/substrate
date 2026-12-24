@@ -5,14 +5,17 @@
  * page where it was, and back returns to where the reader left. */
 
 import {
+  createBrowserHistory,
   createMemoryHistory,
   createRootRoute,
   createRoute,
   createRouter,
   Outlet,
   RouterProvider,
+  type AnyRouter,
+  type RouterHistory,
 } from "@tanstack/react-router"
-import { act, cleanup, render, screen } from "@testing-library/react"
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
 import { useEffect, useRef } from "react"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -43,7 +46,11 @@ function Highlighted() {
   return <h1 ref={ref}>/providers</h1>
 }
 
-async function open(href: string) {
+async function open(
+  href: string,
+  history: RouterHistory = createMemoryHistory({ initialEntries: [href] }),
+  before: (router: AnyRouter) => void = () => {}
+) {
   const root = createRootRoute({ component: Shell })
   const router = createRouter({
     routeTree: root.addChildren([
@@ -60,8 +67,9 @@ async function open(href: string) {
         component: Highlighted,
       }),
     ]),
-    history: createMemoryHistory({ initialEntries: [href] }),
+    history,
   })
+  before(router)
   render(
     <RouterProvider
       router={
@@ -133,6 +141,32 @@ describe("usePageScroll", () => {
 
     await go("/history")
     expect(page.scrollTop).toBe(0)
+  })
+
+  it("opens the next page at the top and returns on back where an entry is stamped as it renders", async () => {
+    window.history.replaceState(null, "", "/home")
+    const history = createBrowserHistory()
+    try {
+      const { page, go, back } = await open("/home", history, (router) =>
+        // As main.tsx does, before the shell hears of the render.
+        router.subscribe("onRendered", () => {
+          const state = window.history.state as Record<string, unknown>
+          if (state.stamp !== "1")
+            window.history.replaceState({ ...state, stamp: "1" }, "")
+        })
+      )
+      page.scrollTop = 900
+      await go("/history")
+      expect(page.scrollTop).toBe(0)
+      page.scrollTop = 300
+      await go("/settings")
+      expect(page.scrollTop).toBe(0)
+      await back()
+      await waitFor(() => expect(page.scrollTop).toBe(300))
+    } finally {
+      history.destroy()
+      window.history.replaceState(null, "", "/")
+    }
   })
 
   it("leaves an address with a hash to whoever scrolls to its element", async () => {

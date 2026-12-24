@@ -42,6 +42,7 @@ import { IdText } from "@/components/identity/id-text"
 import { KindGlyph } from "@/components/identity/kind-glyph"
 import { PageHeader } from "@/components/identity/page-header"
 import { SectionHead } from "@/components/identity/section-head"
+import { SecretsTaken } from "@/components/machines/taken-secrets"
 import { DocPage } from "@/components/identity/page-layout"
 import { RecordRef } from "@/components/identity/record-ref"
 import { StateBadge } from "@/components/identity/state-badge"
@@ -581,6 +582,12 @@ export function ChangeRequestDetailPage() {
       <AlsoChanges diff={diff} />
       <UnreadableFields fields={diff.malformed} />
 
+      <SecretsTaken
+        className="mt-6"
+        request={request}
+        record={targetRecord}
+        properties={pending ? edited : applied}
+      />
       {pending && op && (
         <div className="mt-6">
           <DecisionButtons

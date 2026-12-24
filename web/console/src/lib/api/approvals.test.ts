@@ -137,4 +137,21 @@ describe("approvalNoticeOf", () => {
     expect(approvalNoticeOf(turn('{"event":"toolCompleted"}'))).toBeUndefined()
     expect(approvalNoticeOf(turn("plain text"))).toBeUndefined()
   })
+
+  it("tells a call that ran from one whose work went on", () => {
+    const notice = (running: boolean) =>
+      approvalNoticeOf(
+        turn(
+          JSON.stringify({
+            event: "approvalDecided",
+            approval: "substrate.reamde.dev/llm/approval/a1",
+            decision: "approved",
+            ok: true,
+            output: `<mcp-tool-result server="Shop" tool="workspace_exec">\n${JSON.stringify({ running })}\n</mcp-tool-result>`,
+          })
+        )
+      )?.background
+    expect(notice(true)).toBe(true)
+    expect(notice(false)).toBeUndefined()
+  })
 })

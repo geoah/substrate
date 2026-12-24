@@ -45,10 +45,13 @@ export function usePageScroll(ref: RefObject<HTMLElement | null>) {
     // Before the next page draws, while the container still holds the one
     // the reader is leaving: after, its offset may be clamped to the new one.
     const offBefore = router.subscribe("onBeforeNavigate", (event) => {
+      const key = event.fromLocation && entryKey(event.fromLocation)
+      // A new state on the entry that just opened (main.tsx stamps each one)
+      // leaves no page, and the container still holds the last page's offset.
+      if (key === entryKey(event.toLocation)) return
       placed = false
       const el = ref.current
-      if (!el || !event.fromLocation) return
-      const key = entryKey(event.fromLocation)
+      if (!el || !key) return
       left.delete(key)
       left.set(key, el.scrollTop)
       if (left.size > KEPT) left.delete(left.keys().next().value!)

@@ -20,6 +20,7 @@ import {
   INTERACTION_KIND_PRE_MOVE,
 } from "@/lib/core-kinds"
 
+import { backgroundRun } from "@/lib/sandbox"
 import type { AgentMention } from "./agents"
 import { readReference, type SubstrateRecord } from "./types"
 
@@ -639,6 +640,8 @@ export interface ApprovalNotice {
   error?: string
   /** What the person who declined it says to the agent. */
   said?: string
+  /** It answered while its work went on in the sandbox. */
+  background?: boolean
 }
 
 export function approvalNoticeOf(turn: TurnView): ApprovalNotice | undefined {
@@ -667,6 +670,9 @@ export function approvalNoticeOf(turn: TurnView): ApprovalNotice | undefined {
       ...(typeof env.ok === "boolean" ? { ok: env.ok } : {}),
       ...(error ? { error } : {}),
       ...(said ? { said } : {}),
+      ...(typeof env.output === "string" && backgroundRun(env.output)
+        ? { background: true }
+        : {}),
     }
   } catch {
     return undefined

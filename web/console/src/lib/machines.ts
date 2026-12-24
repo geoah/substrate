@@ -238,6 +238,20 @@ export function agentVersion(machine: Row): string {
   return text(object(machine.properties.machine).agentVersion)
 }
 
+/** Whether a machine runs the program of another version than the server that
+ * it is connected to. */
+export function otherVersion(machine: Row, server: string | undefined) {
+  const { enabled, status } = machine.properties
+  const version = agentVersion(machine)
+  return (
+    enabled === true &&
+    status === "connected" &&
+    !!version &&
+    !!server &&
+    version !== server
+  )
+}
+
 export interface SSHSettings {
   host: string
   port: number
@@ -312,6 +326,12 @@ export function fingerprintCommand(key: string): string {
 export function authorizeKeyCommand(publicKey: string): string {
   const key = publicKey.trim().replaceAll("'", "")
   return `mkdir -p -m 700 ~/.ssh && echo '${key}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys`
+}
+
+/** The command that brings the program of this server to a machine that has
+ * one already. It keeps the machine's token. */
+export function updateCommand(server: string): string {
+  return `curl -fsSL ${server}/agent/install.sh | sh`
 }
 
 /** The command that takes Substrate's program off a machine again. */

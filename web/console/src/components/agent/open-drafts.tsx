@@ -1,6 +1,7 @@
 /** The drafts that agents have open, each with its chat and what is left of
  * its time. */
 
+import type { ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 
@@ -9,13 +10,19 @@ import { Pill } from "@/components/identity/pill"
 import { SectionHead } from "@/components/identity/section-head"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useLiveReads } from "@/hooks/use-live-reads"
 import { useNow } from "@/hooks/use-now"
 import { threadSubject } from "@/lib/agent-chat"
-import { openDraftsQueryOptions } from "@/lib/api/agents"
+import {
+  activeWatchesQueryOptions,
+  openDraftsQueryOptions,
+} from "@/lib/api/agents"
 import { readReference } from "@/lib/api/types"
-import { liveWorkspace, taskStatus } from "@/lib/sandbox"
+import { TASK_KIND, WATCH_KIND } from "@/lib/core-kinds"
+import { liveWorkspace, workStatus } from "@/lib/sandbox"
 import { refId } from "@/lib/tools"
 
+const LIVE = [TASK_KIND, WATCH_KIND]
 const link = "text-[13px] font-medium text-primary-text hover:underline"
 const quiet = "text-[13px] text-muted-foreground"
 const list = "divide-y border-y text-sm [overflow-wrap:anywhere]"
@@ -51,13 +58,24 @@ export function ChatLink({
 export function OpenDrafts({
   names,
   environment,
+  start,
 }: {
   /** What each environment is called. */
   names: Map<string, string>
   environment?: string
+  /** Begins a chat in that environment, where one can. */
+  start?: ReactNode
 }) {
   const now = useNow(30000)
   const query = useQuery(openDraftsQueryOptions())
+  const active = useQuery(activeWatchesQueryOptions())
+  const watches = active.data?.records ?? []
+  // The page of all activity hears both kinds itself.
+  useLiveReads(
+    environment ? LIVE : [],
+    LIVE.map((kind) => ["records", [kind]]),
+    [query, active]
+  )
   const drafts =
     query.data?.records.filter((task) => {
       if (!liveWorkspace(task, now)) return false
@@ -71,6 +89,7 @@ export function OpenDrafts({
       <SectionHead
         id="thread-workspaces"
         title={environment ? "Open drafts" : "Thread workspaces"}
+        actions={start}
       />
       {query.isError ? (
         <Retry what="workspaces" retry={query.refetch} />
@@ -79,7 +98,7 @@ export function OpenDrafts({
       ) : !drafts.length ? (
         <p className={quiet}>
           {environment
-            ? "None. Choose this environment in a chat to start work."
+            ? "None. An agent opens one in a chat with this environment."
             : "No active workspaces. Choose an environment in a chat to start work."}
         </p>
       ) : (
@@ -90,7 +109,7 @@ export function OpenDrafts({
               records?.[readReference(task.properties.workspace)?.path ?? ""]
             const thread =
               records?.[readReference(task.properties.thread)?.path ?? ""]
-            const [label, tone] = taskStatus(task.properties.phase)
+            const standing = workStatus(task, watches)
             return (
               <li
                 key={task.id}
@@ -104,7 +123,9 @@ export function OpenDrafts({
                         : "Working copy")}
                   </h3>
                   <div className="mt-1 flex flex-wrap items-center gap-2">
-                    <Pill tone={tone}>{label}</Pill>
+                    <Pill tone={standing.tone} live={standing.live}>
+                      {standing.words}
+                    </Pill>
                     {!environment && (
                       <span className={quiet}>
                         {names.get(

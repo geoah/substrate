@@ -1,5 +1,7 @@
 import { durationWords } from "@/lib/agent-runs"
 import type { SubstrateRecord } from "@/lib/api/types"
+import { lowerFirst } from "@/lib/kind-names"
+import { refId } from "@/lib/tools"
 
 /** What a tool of a sandbox does, as a button or a request names it, as a
  * running call says it and as an ended one does. */
@@ -155,14 +157,13 @@ export function environmentMoved(refusal: string): boolean {
 
 export type WatchStatusTone = "ok" | "warn" | "bad" | "neutral" | "accent"
 
-export function watchStatus(
-  state: unknown,
-  cancelRequested?: boolean
-): [string, WatchStatusTone] {
-  if (state === "active" && cancelRequested) return ["Canceling", "warn"]
+export function watchStatus(watch: SubstrateRecord): [string, WatchStatusTone] {
+  const { state, cancelRequested } = watch.properties
+  if (state === "active" && cancelRequested === true)
+    return ["Canceling", "warn"]
   switch (state) {
     case "active":
-      return ["Watching", "accent"]
+      return [followsPull(watch) ? "Watching" : watchDoing(watch), "accent"]
     case "completed":
       return ["Completed", "ok"]
     case "failed":
@@ -210,6 +211,113 @@ export function watchTrouble(
   return `No answer from ${who} for ${durationWords(Math.max(now - since, 0))}. It tries again by itself.`
 }
 
+/** Whether what a watch is for has not begun, because the environment has no
+ * room for it. The engine says so only in the summary. */
+export function watchWaits(watch: SubstrateRecord): boolean {
+  const { lastSummary } = watch.properties
+  return (
+    !followsPull(watch) &&
+    typeof lastSummary === "string" &&
+    lastSummary.startsWith("Waiting in line")
+  )
+}
+
+/** What runs in a sandbox now, in the same words everywhere. */
+export function watchDoing(watch: SubstrateRecord): string {
+  if (watchWaits(watch)) return "Waiting in line"
+  return watch.properties.kind === "sandboxcheck" ? "Checking" : "Running"
+}
+
+/** What a watch adds to the word beside it, if anything. The summary of work
+ * in a sandbox is that same word and a count of the polls. */
+export function watchSummary(
+  watch: SubstrateRecord,
+  now: number
+): string | null {
+  const { lastSummary } = watch.properties
+  return (
+    watchTrouble(watch, now) ??
+    (followsPull(watch) && typeof lastSummary === "string" ? lastSummary : null)
+  )
+}
+
+/** Where saved work stands: what runs of it now, else what it came to. A
+ * draft runs what its chat runs, and a command has a task of its own. */
+export function workStatus(
+  task: SubstrateRecord,
+  watches: SubstrateRecord[]
+): { words: string; tone: WatchStatusTone; live: boolean } {
+  const p = task.properties
+  const thread = refId(p.thread)
+  const runs = watches.find(
+    (w) =>
+      w.properties.state === "active" &&
+      !followsPull(w) &&
+      (refId(w.properties.task) === task.id ||
+        (p.operation === "workspace_open" &&
+          !!thread &&
+          refId(w.properties.thread) === thread))
+  )
+  if (runs) return { words: watchDoing(runs), tone: "accent", live: true }
+  const [words, tone] = taskStatus(p.phase)
+  return {
+    words:
+      p.phase === "checking" && p.operation === "workspace_exec"
+        ? "Running"
+        : words,
+    tone,
+    live: false,
+  }
+}
+
+export interface BackgroundRun {
+  /** The watch that hears its end. Without one nobody tells the chat. */
+  watch?: string
+  waits: boolean
+}
+
+const WRAPPED = /^<mcp-tool-result .*>\n([^]*)\n<\/mcp-tool-result>$/
+
+/** What a check or a command answered that goes on in the background, from a
+ * call's row or from its approval. */
+export function backgroundRun(
+  output: string | undefined
+): BackgroundRun | undefined {
+  if (!output?.includes("running")) return undefined
+  try {
+    let inner = WRAPPED.exec(output)?.[1]
+    let root = JSON.parse(inner ?? output) as Record<string, unknown> | null
+    // Below the wrapper, `output` is what the command printed.
+    if (!inner && typeof root?.output === "string") {
+      inner = WRAPPED.exec(root.output)?.[1]
+      if (inner) root = JSON.parse(inner) as Record<string, unknown> | null
+    }
+    const answer = (root?.answer ?? root) as Record<string, unknown> | null
+    if (answer?.running !== true) return undefined
+    return {
+      watch: typeof answer.watch === "string" ? answer.watch : undefined,
+      waits: !!answer.waiting,
+    }
+  } catch {
+    return undefined
+  }
+}
+
+/** The words of a call that goes on in the background. */
+export function inBackground(
+  call: SandboxAction,
+  waits: boolean
+): SandboxAction {
+  const action = lowerFirst(call.action)
+  return {
+    ...call,
+    doing: waits
+      ? `Waiting in line to ${action}`
+      : `${call.doing} in the background`,
+    done: `Asked to ${action} in the background`,
+  }
+}
+
 export function taskStatus(phase: unknown): [string, WatchStatusTone] {
   switch (phase) {
     case "completed":
@@ -249,9 +357,9 @@ export interface SandboxStanding {
 }
 
 /** What a chat's sandbox is at, in a word or two: trouble first, then what
- * runs in it now, then where its draft stands. */
+ * runs in it now, then where its latest work stands. */
 export function sandboxStanding(
-  phase: unknown,
+  latest: SubstrateRecord | undefined,
   watches: SubstrateRecord[],
   now: number
 ): SandboxStanding | undefined {
@@ -262,17 +370,20 @@ export function sandboxStanding(
       live: false,
       pressing: true,
     }
-  const checking = phase === "checking"
-  if (checking || !watches.every(followsPull))
+  // One that waits behind one that runs is not what the sandbox is at.
+  const runs = watches.filter((w) => !followsPull(w))
+  const doing = runs.find((w) => !watchWaits(w)) ?? runs[0]
+  if (doing)
     return {
-      words: checking ? "Checking" : "Running",
+      words: watchDoing(doing),
       tone: "accent",
       live: true,
       pressing: true,
     }
-  if (phase !== undefined) {
-    const [words, tone] = taskStatus(phase)
-    return { words, tone, live: false, pressing: false }
+  if (latest) {
+    const { words, tone } = workStatus(latest, [])
+    const checking = latest.properties.phase === "checking"
+    return { words, tone, live: checking, pressing: checking }
   }
   return watches.length > 0
     ? {

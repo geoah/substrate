@@ -25,6 +25,10 @@ import { StateBadge } from "@/components/identity/state-badge"
 import { StageTag } from "@/components/nav/stage-tag"
 import { Spinner } from "@/components/ui/spinner"
 import {
+  useBackgroundRun,
+  type BackgroundState,
+} from "@/hooks/use-background-run"
+import {
   useProposedChange,
   useReviewAddress,
 } from "@/hooks/use-proposed-change"
@@ -43,7 +47,7 @@ import {
   LLM_PACKAGE_NAME,
 } from "@/lib/api/http"
 import { recordQueryOptions } from "@/lib/api/records"
-import { sandboxAction } from "@/lib/sandbox"
+import { backgroundRun, sandboxAction } from "@/lib/sandbox"
 import { refId } from "@/lib/tools"
 import { parsePublishedPullRequest, publishWords } from "@/lib/workspace-diff"
 
@@ -57,6 +61,15 @@ const HEADINGS: Record<ApprovalState, string> = {
   done: "Approved and done",
   failed: "Approved, but it didn’t work",
   denied: "Declined",
+}
+
+/** A call that is done, while its work went on in the background. */
+const BACKGROUND_HEADINGS: Partial<Record<BackgroundState, string>> = {
+  waits: "Approved, waiting in line",
+  runs: "Approved, running in the background",
+  unwatched: "Approved, went on in the background",
+  failed: HEADINGS.failed,
+  canceled: "Approved, then canceled",
 }
 
 /** The sandbox calls that are approved for their exact input. */
@@ -92,6 +105,11 @@ export const ApprovalCard = memo(function ApprovalCard({
   const view = record.data && approvalViewOf(record.data)
   const change = useProposedChange(view)
   const [, openReview] = useReviewAddress()
+  const background = useBackgroundRun(
+    view?.state === "done" && view.mcp?.sandbox
+      ? backgroundRun(view.output)
+      : undefined
+  )
   const place = useSandboxPlace(
     view?.state === "pending" && view.mcp?.sandbox
       ? refId(view.mcp.server)
@@ -208,7 +226,10 @@ export const ApprovalCard = memo(function ApprovalCard({
     <div className={CARD} data-slot="approval-card" data-state={view.state}>
       <div className="flex flex-wrap items-center gap-2 font-medium">
         <ShieldQuestionIcon className="size-4 shrink-0 text-faint" />
-        <span>{HEADINGS[view.state]}</span>
+        <span>
+          {(background && BACKGROUND_HEADINGS[background]) ??
+            HEADINGS[view.state]}
+        </span>
         {isBackgroundSandboxCall && (
           <Pill tone="neutral" dot={false}>
             Background
@@ -222,7 +243,8 @@ export const ApprovalCard = memo(function ApprovalCard({
             PR #{publishedPR.number}
           </ExternalLink>
         )}
-        {!pending && (
+        {/* Done is the call. The heading says where its work stands. */}
+        {!pending && (!background || background === "ended") && (
           <StateBadge value={view.state} className="ml-auto text-[12.5px]" />
         )}
       </div>

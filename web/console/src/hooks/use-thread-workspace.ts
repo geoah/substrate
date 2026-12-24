@@ -13,9 +13,8 @@ import { readReference, type SubstrateRecord } from "@/lib/api/types"
 import {
   liveWorkspace,
   sandboxStanding,
-  taskStatus,
+  workStatus,
   type SandboxStanding,
-  type WatchStatusTone,
 } from "@/lib/sandbox"
 import { githubCloneUrl, sandboxPlace } from "@/lib/sandbox-catalog"
 import { refId } from "@/lib/tools"
@@ -35,8 +34,7 @@ export interface ThreadWorkspace {
   repository?: { url: string; base: string }
   /** The workspace's own name, where no repository is known. */
   name?: string
-  phase?: [string, WatchStatusTone]
-  checking: boolean
+  phase?: ReturnType<typeof workStatus>
   /** All of it in a word or two, for one line. */
   standing?: SandboxStanding
   revision?: number
@@ -106,9 +104,8 @@ export function useThreadWorkspace({
     },
     repository: repositoryOf([environment, watches[0] ?? watchRecords[0]]),
     name: latest && (refId(latest.properties.workspace) ?? latest.id),
-    phase: latest && taskStatus(latest.properties.phase),
-    checking: latest?.properties.phase === "checking",
-    standing: sandboxStanding(latest?.properties.phase, watches, now),
+    phase: latest && workStatus(latest, watches),
+    standing: sandboxStanding(latest, watches, now),
     revision: typeof revision === "number" ? revision : undefined,
     pullRequest: watchRecords.map(pullRequestOf).find(Boolean),
     draft: manageWorkspace

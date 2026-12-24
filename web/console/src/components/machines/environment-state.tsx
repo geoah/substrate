@@ -32,6 +32,10 @@ import { refId } from "@/lib/tools"
 const quiet = "text-[13px] text-muted-foreground"
 const link = "font-medium text-primary-text hover:underline"
 
+/** The server puts what the owner has to save before what the preparation
+ * does. */
+const ASKS = /\b(save|enter) \S.* again\./i
+
 export function EnvironmentState({
   env,
   machine,
@@ -73,12 +77,18 @@ export function EnvironmentState({
   )
 
   let words
-  if (paused) words = <p>Agents can’t start work here until you resume it.</p>
+  if (paused)
+    words = (
+      <p>
+        Agents can’t start work here until you resume it. What already runs goes
+        on to its end.
+      </p>
+    )
   else if (machine.properties.enabled !== true)
     words = (
       <p>
         {machineLink} is paused. Agents can’t start work here until you resume
-        the machine.
+        the machine. What already runs goes on to its end.
       </p>
     )
   else if (status === "preparing")
@@ -185,7 +195,10 @@ export function EnvironmentState({
       <EnvironmentNeeds
         env={env}
         machine={machine}
-        said={needy && standing.word !== "Paused" && !!reason}
+        said={
+          standing.word !== "Paused" &&
+          (needy ? !!reason : ASKS.test(reason) && status !== "unreachable")
+        }
         onEnterToken={onEnterToken}
       />
       {prepare.error && (

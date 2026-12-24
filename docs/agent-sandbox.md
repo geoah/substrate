@@ -1137,10 +1137,11 @@ plain value or one of your saved secrets. Only a person can set them:
 The next command has a changed value. A command that waits in line keeps the
 values that it was accepted with, and `workspace_cancel` takes it out of the
 line. On a machine it does not run with a secret value after a change of what
-commands run or run in. An environment takes up to 64 variables, 32 KiB in all. `PATH` can be set. These cannot, because the sandbox or its shell
-sets them: `HOME`, `PWD`, `OLDPWD`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `_`,
-`IFS`, `OPTIND`, `PPID`, `UID`, `EUID`, `SHELLOPTS`, `BASHOPTS`, `BASH_VERSINFO`
-and names that begin with `SUBSTRATE_`.
+commands run or run in. An environment takes up to 64 variables, 32 KiB in all.
+`PATH` can be set. These cannot, because the sandbox or its shell sets them:
+`HOME`, `PWD`, `OLDPWD`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `_`, `IFS`,
+`OPTIND`, `PPID`, `UID`, `EUID`, `SHELLOPTS`, `BASHOPTS`, `BASH_VERSINFO` and
+names that begin with `SUBSTRATE_`.
 
 A secret has to differ from ordinary words, or every text with that word would
 be hidden and refused. It needs 8 characters, or 16 if it has only letters. Enter

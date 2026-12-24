@@ -55,10 +55,10 @@ import { mcpServerDetails, type MCPServerDetails } from "@/lib/mcp-providers"
 import {
   followsPull,
   sandboxAction,
-  taskStatus,
   watchKindLabel,
   watchStatus,
-  watchTrouble,
+  watchSummary,
+  workStatus,
 } from "@/lib/sandbox"
 import { refId } from "@/lib/tools"
 import { extractPullRequestLink, safeHttpsUrl } from "@/lib/workspace-diff"
@@ -329,7 +329,7 @@ function SandboxOverview({
           )}
         </section>
       )}
-      <RecentWork names={names} />
+      <RecentWork names={names} watchesEnabled={watchesEnabled} />
     </>
   )
 }
@@ -454,7 +454,7 @@ function ActiveWatches({
         {watches.map((watch) => {
           const p = watch.properties
           const cancelRequested = p.cancelRequested === true
-          const [label, tone] = watchStatus(p.state, cancelRequested)
+          const [label, tone] = watchStatus(watch)
           const serverLabel = names.get(refId(p.server) ?? "")
           const repo =
             typeof p.repository === "string" ? githubCloneUrl(p.repository) : ""
@@ -465,9 +465,7 @@ function ActiveWatches({
             p.prNumber > 0
               ? p.prNumber
               : null
-          const summary =
-            watchTrouble(watch, now) ??
-            (typeof p.lastSummary === "string" ? p.lastSummary : "")
+          const summary = watchSummary(watch, now)
           const stop = followsPull(watch) ? "Stop following" : "Cancel"
           const thread = refId(p.rootThread) ?? refId(p.thread)
           const busy = cancelingId === watch.id || cancelRequested
@@ -520,8 +518,15 @@ function ActiveWatches({
   )
 }
 
-function RecentWork({ names }: { names: Map<string, string> }) {
+function RecentWork({
+  names,
+  watchesEnabled,
+}: {
+  names: Map<string, string>
+  watchesEnabled: boolean
+}) {
   const [first, setFirst] = useState(WORK_SHOWN)
+  const active = useQuery(activeWatchesQueryOptions(watchesEnabled))
   const query = useQuery(recentWorkQueryOptions(first))
   return (
     <section aria-labelledby="sandbox-work">
@@ -547,6 +552,7 @@ function RecentWork({ names }: { names: Map<string, string> }) {
               task={task}
               names={names}
               included={query.data.included}
+              watches={active.data?.records ?? []}
             />
           ))}
         </ul>
@@ -573,10 +579,12 @@ function WorkItem({
   task,
   names,
   included,
+  watches,
 }: {
   task: SubstrateRecord
   names: Map<string, string>
   included: Page["included"]
+  watches: SubstrateRecord[]
 }) {
   const p = task.properties
   const workspace = included?.[readReference(p.workspace)?.path ?? ""]
@@ -603,7 +611,7 @@ function WorkItem({
       : exec
         ? "Workspace command"
         : "Working copy"
-  const [label, tone] = taskStatus(p.phase)
+  const standing = workStatus(task, watches)
   const agent = refId(p.agent)
   const prLink =
     p.phase === "published"
@@ -616,7 +624,9 @@ function WorkItem({
         <h3 className="line-clamp-2 min-w-0 flex-1 basis-48 font-medium">
           {title}
         </h3>
-        <Pill tone={tone}>{label}</Pill>
+        <Pill tone={standing.tone} live={standing.live}>
+          {standing.words}
+        </Pill>
       </div>
       <p className={quiet}>
         {[

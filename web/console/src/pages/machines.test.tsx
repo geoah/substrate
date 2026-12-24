@@ -29,6 +29,7 @@ import {
   ENVIRONMENT_PROVIDER_KIND,
   GRANT_KIND,
   MCP_SERVER_KIND,
+  WATCH_KIND,
 } from "@/lib/core-kinds"
 import { router } from "@/router"
 
@@ -212,6 +213,7 @@ function show(
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   client.setQueryData(discoveryQueryOptions.queryKey, {
+    server: { version: "0.9.0" },
     features: [
       { name: "agents", stability: "experimental", revision: 17 },
       ...Object.entries(revisions).map(([name, revision]) => ({
@@ -346,6 +348,111 @@ it("says that a machine that is switched off comes back by itself", async () => 
     screen.queryByRole("button", { name: "Make a new command" })
   ).toBeNull()
   expect(screen.getByRole("button", { name: "Connect it again" })).toBeTruthy()
+})
+
+it("says that a pause lets go on what runs", async () => {
+  show("/sandboxes/machines/build", [machine()])
+  await press("Pause")
+  const dialog = within(await screen.findByRole("dialog"))
+  expect(dialog.getByText(/What already runs goes on to its end/)).toBeTruthy()
+  cleanup()
+  show("/sandboxes/environments/shop", [
+    machine(),
+    shop,
+    environment({ enabled: false }),
+  ])
+  await screen.findByText(/What already runs goes on to its end/)
+})
+
+it("says that a machine runs the program of another version, and how it gets this one", async () => {
+  const at = (agentVersion: string, properties = {}) => ({
+    status: "connected",
+    machine: { cpus: 8, agentVersion },
+    ...properties,
+  })
+  show("/sandboxes/machines/build", [machine(at("0.8.0"))])
+  await screen.findByText(/^Version 0.8.0. This server has version 0.9.0. Run/)
+  expect(screen.getByText(/install\.sh \| sh$/)).toBeTruthy()
+  cleanup()
+  show("/sandboxes/machines/build", [overSSH(at("0.8.0"))])
+  await screen.findByText(/brings it by itself once no command runs there/)
+  expect(screen.queryByText(/install\.sh \| sh$/)).toBeNull()
+  cleanup()
+  show("/sandboxes/machines/build", [machine(at("0.9.0"))])
+  await screen.findByText("Version 0.9.0")
+  cleanup()
+
+  const listed = async (row: Row) => {
+    show("/sandboxes/machines", [row])
+    const link = await screen.findByRole("link", { name: /Build machine/ })
+    const said = within(link).queryByText(/another version than this server/)
+    cleanup()
+    return !!said
+  }
+  expect(await listed(machine(at("0.8.0")))).toBe(true)
+  expect(await listed(machine(at("0.9.0")))).toBe(false)
+  expect(await listed(overSSH(at("0.8.0")))).toBe(false)
+})
+
+it("mentions a running command before a machine is removed", async () => {
+  const watch = (kind: string) =>
+    row(WATCH_KIND, "w1", {
+      kind,
+      state: "active",
+      server: { ref: `${MCP_SERVER_KIND}/shop` },
+    })
+  const rows = [machine(), shop, environment()]
+  show("/sandboxes/machines/build", [...rows, watch("sandboxexec")])
+  await press("Remove")
+  await screen.findByText(/^A command still runs or waits in Shop\./)
+  cleanup()
+  show("/sandboxes/machines/build", [...rows, watch("githubci")])
+  await press("Remove")
+  await screen.findByRole("dialog")
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+  expect(screen.queryByText(/^A command still runs/)).toBeNull()
+})
+
+it("starts a chat with the environment chosen, where an agent may use it", async () => {
+  const connection = (status: string) =>
+    row(MCP_SERVER_KIND, "shop", {
+      label: "Shop",
+      preset: "sandbox",
+      enabled: true,
+      status,
+      grantBinding: "b1",
+      policy: { mode: "readwrite" },
+      discoveredTools: [{ name: "workspace_open" }, { name: "workspace_read" }],
+    })
+  const granted = (binding: string) =>
+    row(GRANT_KIND, "g1", {
+      agent: `${AGENT_KIND}/${ASSISTANT_AGENT}`,
+      provider: `${MCP_SERVER_KIND}/shop`,
+      binding,
+      tools: ["workspace_open", "workspace_read"],
+    })
+  const grant = granted("b1")
+  const rows = [machine(), shop, moss, environment({ status: "ready" })]
+  show("/sandboxes/environments/shop", [
+    ...rows,
+    connection("connected"),
+    grant,
+  ])
+  const link = await screen.findByRole("link", { name: "Start a chat here" })
+  const to = new URL(link.getAttribute("href")!, "https://example.test")
+  expect(to.pathname).toBe("/agents")
+  expect(to.searchParams.get("environment")).toBe("shop")
+  expect(to.searchParams.get("agent")).toBe(ASSISTANT_AGENT)
+  for (const without of [
+    [...rows, connection("connected")],
+    [...rows, connection("connected"), granted("b0")],
+    [...rows, connection("pending"), grant],
+  ]) {
+    cleanup()
+    show("/sandboxes/environments/shop", without)
+    await screen.findByText(/^None\. An agent opens one/)
+    expect(screen.queryByRole("link", { name: "Start a chat here" })).toBeNull()
+  }
 })
 
 it("takes the program off a machine as it got there", async () => {
@@ -1015,6 +1122,29 @@ it("does not call an environment ready that needs its owner, and saves the same 
   const link = await screen.findByRole("link", { name: /Shop/ })
   expect(within(link).getByText("Needs you")).toBeTruthy()
   expect(within(link).queryByText(NOT_SENT)).toBeNull()
+})
+
+it("says once what has to be saved while the environment prepares", async () => {
+  const preparing = (statusDetail: string) => [
+    machine(),
+    shop,
+    environment({
+      status: "preparing",
+      statusDetail,
+      needs: ["variables"],
+      variables: VARIABLES,
+    }),
+  ]
+  show(
+    "/sandboxes/environments/shop",
+    preparing(`${NOT_SENT} Getting the code.`)
+  )
+  await screen.findByRole("button", { name: "Save variables again" })
+  expect(screen.getAllByText(/Save its variables again/)).toHaveLength(1)
+  cleanup()
+  show("/sandboxes/environments/shop", preparing("Getting the code."))
+  await screen.findByRole("button", { name: "Save variables again" })
+  expect(screen.getAllByText(/Save its variables again/)).toHaveLength(1)
 })
 
 it("says why the same variables could not be saved again", async () => {

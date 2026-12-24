@@ -1211,7 +1211,8 @@ The address names what is open: `?thread=<id>` opens one conversation,
 `?agent=<id>` opens a new chat with that agent, and `?prompt=<text>` fills a
 new chat's message box, which is how other pages hand over a question;
 `?send=1` beside it sends that question as soon as the agent can take it,
-once. `?review=<approval id>` beside a thread opens the change that approval
+once. `?environment=<id>` begins a new chat with that environment chosen.
+`?review=<approval id>` beside a thread opens the change that approval
 proposes. A bare `/agents` opens a new chat with the primary agent, never the last
 conversation. A conversation loads its newest 80 messages; **Load earlier
 messages** at the top reads the next hundred.

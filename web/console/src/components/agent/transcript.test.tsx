@@ -504,6 +504,39 @@ describe("the transcript", () => {
     expect(said.childElementCount).toBe(0)
   })
 
+  it("keeps a command that went on in the background out of the finished steps", () => {
+    const step = (id: string, running: boolean) =>
+      turn({
+        key: id,
+        role: "assistant",
+        tools: [
+          {
+            id,
+            name: "shop_workspace_exec",
+            callable: "mcp:shop/workspace_exec",
+            arguments: "{}",
+            output: JSON.stringify({
+              output: `<mcp-tool-result server="Shop" tool="workspace_exec">\n${JSON.stringify({ running, exitCode: 0 })}\n</mcp-tool-result>`,
+            }),
+            ok: true,
+          },
+        ],
+      })
+    render(
+      <SandboxIdsContext.Provider value={new Set(["shop"])}>
+        <Transcript turns={[step("a1", false), step("a2", false)]} />
+      </SandboxIdsContext.Provider>
+    )
+    expect(screen.getByText("Checked 2 steps")).toBeTruthy()
+    cleanup()
+    render(
+      <SandboxIdsContext.Provider value={new Set(["shop"])}>
+        <Transcript turns={[step("a1", false), step("a2", true)]} />
+      </SandboxIdsContext.Provider>
+    )
+    expect(screen.queryByText("Checked 2 steps")).toBeNull()
+  })
+
   it("names the tools of an environment, and only of one", () => {
     const decided = (server: string, over = {}) =>
       turn({
@@ -532,6 +565,10 @@ describe("the transcript", () => {
           turns={[
             decided("site"),
             decided("site", { ok: false, error: "no answer" }),
+            decided("site", {
+              output:
+                '<mcp-tool-result server="Site" tool="workspace_exec">\n{"running":true}\n</mcp-tool-result>',
+            }),
             decided("other"),
             turn({
               key: "a1",
@@ -562,6 +599,11 @@ describe("the transcript", () => {
     expect(
       screen.getByText(
         "You approved “Run a command”, but it didn’t work: no answer"
+      )
+    ).toBeTruthy()
+    expect(
+      screen.getByText(
+        "You approved “Run a command”, and it went on in the background"
       )
     ).toBeTruthy()
     expect(

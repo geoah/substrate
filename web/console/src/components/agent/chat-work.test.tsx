@@ -353,12 +353,18 @@ describe("ChatWork", () => {
   it.each([
     ["githubci", "Checks passed", "Following the pull request", true],
     ["sandboxexec", "Running", "Workspace command running", false],
+    [
+      "sandboxexec",
+      "Waiting in line",
+      "Workspace command waiting in line",
+      false,
+    ],
   ])(
-    "a %s watch on the line and at the end of the sandbox",
+    "a %s watch on the line and at the end of the sandbox: %s",
     async (kind, short, said, offered) => {
       rows.plans = [plan()]
       rows.tasks = [draft()]
-      rows.watches = [watch(kind)]
+      rows.watches = [watch(kind, { lastSummary: `${short} (poll 2)` })]
       show({ watchesEnabled: true, manageWorkspace: true })
       // One line for both, the sandbox's standing at its end.
       const button = await screen.findByRole("button", {

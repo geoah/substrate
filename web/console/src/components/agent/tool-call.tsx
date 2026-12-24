@@ -43,6 +43,7 @@ import { KindPath } from "@/components/identity/kind-ref"
 import { RecordRef } from "@/components/identity/record-ref"
 import { Spinner } from "@/components/ui/spinner"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
+import { useBackgroundRun } from "@/hooks/use-background-run"
 import { useHasQueryClient } from "@/hooks/use-has-query-client"
 import {
   agentName,
@@ -77,7 +78,12 @@ import {
 import type { SubstrateRecord } from "@/lib/api/types"
 import { prettyJSON } from "@/lib/code"
 import { HOST_FUNCTIONS } from "@/lib/agent-grants"
-import { sandboxAction } from "@/lib/sandbox"
+import {
+  backgroundRun,
+  inBackground,
+  sandboxAction,
+  type BackgroundRun,
+} from "@/lib/sandbox"
 import { toolResult } from "@/lib/tool-views"
 import { toolName } from "@/lib/tools"
 import { cn } from "@/lib/utils"
@@ -267,8 +273,56 @@ export function ToolCallCard({
       />
     )
   }
+  const run = sandbox && backgroundRun(call.output)
+  if (run && client) {
+    return (
+      <BackgroundCommand
+        call={call}
+        resolved={resolved}
+        run={run}
+        open={open}
+        onOpen={setOpen}
+      />
+    )
+  }
   return (
     <ToolCall call={call} resolved={resolved} open={open} onOpen={setOpen} />
+  )
+}
+
+/** A check or a command that its sandbox goes on with after it answered the
+ * call. The line says so until the watch hears its end. */
+function BackgroundCommand({
+  run,
+  ...rest
+}: {
+  call: ToolCallView
+  resolved: ResolvedTool
+  run: BackgroundRun
+  open: boolean
+  onOpen: (open: boolean) => void
+}) {
+  const { call, resolved } = rest
+  const state = useBackgroundRun(run)
+  const goesOn = state === "waits" || state === "runs"
+  return (
+    <ToolCall
+      {...rest}
+      goesOn={goesOn}
+      call={
+        state === "failed" || state === "canceled"
+          ? { ...call, job: state }
+          : call
+      }
+      resolved={
+        resolved.sandbox && (goesOn || state === "unwatched")
+          ? {
+              ...resolved,
+              sandbox: inBackground(resolved.sandbox, state === "waits"),
+            }
+          : resolved
+      }
+    />
   )
 }
 
@@ -357,6 +411,7 @@ function ToolCall({
   title,
   waits,
   decided,
+  goesOn = false,
   open,
   onOpen,
 }: {
@@ -368,6 +423,8 @@ function ToolCall({
   waits?: boolean
   /** What its sub-agent asked for and the owner decided. */
   decided?: ApprovalView[]
+  /** It answered, and its work still runs or waits. */
+  goesOn?: boolean
   open: boolean
   onOpen: (open: boolean) => void
 }) {
@@ -376,7 +433,7 @@ function ToolCall({
   // A background job still working reads as a running call: its handle is
   // not its result.
   const working = call.job === "working"
-  const running = call.ok === undefined || working
+  const running = call.ok === undefined || working || goesOn
   const failed =
     call.ok === false || call.job === "failed" || call.job === "canceled"
   const summary = running

@@ -8,6 +8,7 @@
  * prefills the composer of a new chat (other pages link here with a question),
  * and `?send=1` beside it sends that question as soon as the agent can take
  * it, once (Add a collection's Ask an agent hands its request over this way).
+ * `?environment=<id>` starts a new chat with that environment chosen.
  * A bare `/agents` opens a new chat, rather than auto-selecting an existing
  * thread. The chats column filters to primary agents by default and can be
  * narrowed to one agent; `?agent=` narrows it too, and New chat starts with
@@ -119,6 +120,7 @@ const SEARCH = {
   send: parseAsString.withDefault(""),
   about: parseAsString.withDefault(""),
   handoffFrom: parseAsString.withDefault(""),
+  environment: parseAsString.withDefault(""),
 }
 
 export function AgentsPage() {
@@ -384,6 +386,7 @@ export function AgentsPage() {
       prompt: null,
       send: null,
       handoffFrom: null,
+      environment: null,
     })
   }
 
@@ -398,6 +401,7 @@ export function AgentsPage() {
         null,
       prompt: null,
       handoffFrom: null,
+      environment: null,
     })
   }
 
@@ -589,6 +593,7 @@ export function AgentsPage() {
                     send: null,
                     about: null,
                     handoffFrom: null,
+                    environment: null,
                   },
                   { history: "replace" }
                 )
@@ -599,10 +604,15 @@ export function AgentsPage() {
               secondaryPickable={secondaryPickable.map((a) => a.id)}
               allAgents={talkable}
               onPickAgent={(next) =>
-                void setSearch({ agent: next, prompt: null })
+                void setSearch({
+                  agent: next,
+                  prompt: null,
+                  environment: null,
+                })
               }
               onCreateAgent={() => setCreatingAgent(true)}
               handoffFrom={search.handoffFrom || undefined}
+              startEnvironment={search.environment || undefined}
               onHandoffDone={() =>
                 void setSearch({ handoffFrom: null }, { history: "replace" })
               }
@@ -614,6 +624,7 @@ export function AgentsPage() {
                   handoffFrom: fromThread,
                   prompt: null,
                   send: null,
+                  environment: null,
                 })
               }}
               keylessProvider={

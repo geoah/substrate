@@ -612,3 +612,51 @@ it("separates catalog management from activity and confirms the exact private wo
   )
   expect(await workspaces.findByText(/No active workspaces/)).toBeTruthy()
 })
+
+it("says of recent work, of its draft and of what is active that it waits in line", async () => {
+  const work = (id: string, operation: string, phase: string) =>
+    row(id, {
+      agent,
+      thread,
+      workspace,
+      operation,
+      phase,
+      expiresAt: "2999-01-01T00:00:00Z",
+    })
+  show(
+    {
+      mcpserver: [
+        row("worker", {
+          label: "Home",
+          preset: "sandbox",
+          status: "connected",
+        }),
+      ],
+      environment: [row("worker", { enabled: true })],
+      task: [
+        work("command", "workspace_exec", "checking"),
+        work("draft", "workspace_open", "opened"),
+      ],
+      watch: [
+        row("w1", {
+          kind: "sandboxexec",
+          state: "active",
+          server,
+          thread,
+          rootThread: thread,
+          task: ref("task", "command"),
+          lastSummary: "Waiting in line (poll 2)",
+        }),
+      ],
+    },
+    17
+  )
+  const recent = within(
+    await screen.findByRole("region", { name: "Recent work" })
+  )
+  expect(await recent.findAllByText("Waiting in line")).toHaveLength(2)
+  expect(recent.queryByText("Checking")).toBeNull()
+  // Once for the draft, once for the command, and no count of the asking.
+  expect(screen.getAllByText("Waiting in line").length).toBeGreaterThan(3)
+  expect(screen.queryByText(/poll 2/)).toBeNull()
+})

@@ -2,7 +2,7 @@
  * what can run there, its environments, and how to be rid of it. */
 
 import { useState, type ReactNode } from "react"
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
 import { CheckIcon, MinusIcon, PlusIcon } from "lucide-react"
 
@@ -25,6 +25,8 @@ import {
 } from "@/hooks/use-install-command"
 import { useNow } from "@/hooks/use-now"
 import { useTryMachine } from "@/hooks/use-try-machine"
+import { activeWatchesQueryOptions } from "@/lib/api/agents"
+import { discoveryQueryOptions } from "@/lib/api/discovery"
 import { splitKind } from "@/lib/api/http"
 import { patchRecord } from "@/lib/api/records"
 import type { SubstrateRecord } from "@/lib/api/types"
@@ -38,10 +40,13 @@ import {
   machineHardware,
   machineRuntimes,
   machineSystem,
+  otherVersion,
   REMOVE_OVER_SSH,
   sshSettings,
   uninstallCommand,
+  updateCommand,
 } from "@/lib/machines"
+import { followsPull } from "@/lib/sandbox"
 import {
   catalogLabel,
   catalogText,
@@ -52,7 +57,7 @@ import {
   workerIds,
   type Catalog,
 } from "@/lib/sandbox-catalog"
-import { listWords } from "@/lib/tools"
+import { listWords, refId } from "@/lib/tools"
 
 const quiet = "text-[13px] text-muted-foreground"
 const link = "font-medium text-primary-text hover:underline"
@@ -114,6 +119,12 @@ export function MachineDetails({
       ssh.host
         ? `Over SSH as ${ssh.user}, to ${ssh.host}${ssh.port === 22 ? "" : `, port ${ssh.port}`}`
         : "With the program you installed on it",
+    ])
+  const server = useQuery(discoveryQueryOptions).data?.server?.version
+  if (connected && agentVersion(machine))
+    facts.push([
+      "Program",
+      <ProgramVersion key="program" machine={machine} server={server} />,
     ])
   const runtimes = machineRuntimes(machine)
   const detail = catalogText(machine, "statusDetail").trim()
@@ -251,6 +262,34 @@ export function MachineDetails({
   )
 }
 
+/** The version of Substrate's program there, and what brings the server's. */
+function ProgramVersion({
+  machine,
+  server,
+}: {
+  machine: SubstrateRecord
+  server?: string
+}) {
+  const version = `Version ${agentVersion(machine)}`
+  if (!otherVersion(machine, server)) return version
+  if (machine.properties.connect === "ssh")
+    return `${version}. This server has version ${server} and brings it by itself once no command runs there.`
+  return (
+    <div className="space-y-2">
+      <p>
+        {version}. This server has version {server}. Run this on the machine to
+        update it. Commands that run there then end.
+      </p>
+      <CopyBox value={updateCommand(window.location.origin)} what="command" />
+      <p className={quiet}>
+        Did you give the program a name with{" "}
+        <code className="font-mono">--name</code>? Then add{" "}
+        <code className="font-mono">-s -- --name</code> and that name.
+      </p>
+    </div>
+  )
+}
+
 function WorkerLinks({
   machine,
   catalog,
@@ -358,6 +397,16 @@ function ManageMachine({
     ? { is: "is paused", first: "resume it" }
     : { is: "is not connected", first: "connect it again" }
   const them = count === 1 ? "it" : "them"
+  const active = useQuery({
+    ...activeWatchesQueryOptions(!!count && asking === "remove"),
+    staleTime: 0,
+  })
+  const busy = environments.filter((env) =>
+    active.data?.records.some(
+      (watch) =>
+        !followsPull(watch) && refId(watch.properties.server) === env.id
+    )
+  )
   // The server deletes an environment's files only over a live connection.
   const left = !own
     ? ""
@@ -448,11 +497,6 @@ function ManageMachine({
                 </p>
               )}
               <RemovalCommand byItself={byItself} />
-              {agentVersion(machine) && (
-                <p className={quiet}>
-                  Installed now: version {agentVersion(machine)}.
-                </p>
-              )}
             </div>
           </MoreOptions>
         </div>
@@ -460,7 +504,7 @@ function ManageMachine({
       <ConfirmDialog
         open={asking === "pause"}
         title={`Pause ${name}?`}
-        consequence="Agents can’t start work there until you resume it. Nothing is deleted."
+        consequence="Agents can’t start work there until you resume it. What already runs goes on to its end. Nothing is deleted."
         confirm="Pause"
         pending={toggle.isPending}
         error={toggle.error?.message}
@@ -485,6 +529,12 @@ function ManageMachine({
           remove.reset()
         }}
       >
+        {busy.length > 0 && (
+          <p className="text-sm">
+            A command still runs or waits in {listWords(busy.map(catalogLabel))}
+            . Its result is lost.
+          </p>
+        )}
         {left && <p className="text-sm">{left}</p>}
         {own && (connected || !!machine.properties.lastSeen) && (
           <div className="space-y-3 text-sm">

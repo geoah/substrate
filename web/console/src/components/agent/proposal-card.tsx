@@ -19,6 +19,7 @@ import { ChangeValue, DecisionButtons } from "@/components/change-request"
 import { RecordRef } from "@/components/identity/record-ref"
 import { ResolvedBy } from "@/components/agent/resolved-by"
 import { StateBadge } from "@/components/identity/state-badge"
+import { SecretsTaken } from "@/components/machines/taken-secrets"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
@@ -218,6 +219,7 @@ export function ProposalCard({ id }: { id: string }) {
           skip={heading?.key}
         />
       )}
+      <SecretsTaken request={record} record={targetRecord.data} />
       {technical && verdict && (
         <p className="text-[12.5px] [overflow-wrap:anywhere] text-muted-foreground">
           {verdictWords(verdict)}

@@ -320,8 +320,9 @@ itself again, and the drafts go on with the new settings, also with commands
 that wait in line. Such a command keeps the variables that it was accepted with,
 until it has run or its chat cancels it. If one of them is a secret, it does not
 run after a change of what commands run or run in, and the chat is told to start
-it again. Build output in the drafts is made anew. After a change of the setup, the check, the start command, the image or
-the packages, a draft has to pass its check again.
+it again. Build output in the drafts is made anew. After a change of the setup,
+the check, the start command, the image or the packages, a draft has to pass its
+check again.
 
 These changes end the work that is open. Publish or close the drafts first, and
 start a new chat afterwards:
@@ -377,7 +378,8 @@ environment prepares itself again when a setting changes, when one of its files
 that call for a new setup changes on the branch, and once a day while the branch
 moves. Changes to `mise.toml`, `.mise.toml`, `mise.lock` and `.tool-versions`
 count by themselves. After a failure it tries again after 15 minutes, then less
-and less often, up to every six hours. An SSH key that could not read the
+and less often, up to every six hours, and at once when you save a new value of
+a variable or of one of its secrets. An SSH key that could not read the
 repository is the exception: the machine has it for one fetch only, so choose
 **Prepare again** when the key is on GitHub.
 
@@ -469,6 +471,8 @@ curl -fsSL https://substrate.example.com/agent/install.sh | sh
 Commands that run at that moment end, and drafts stay. If the new program does
 not stay up, the script puts the older one back.
 
+The machine's page says when its program has another version than the server.
+
 Run it again also when you installed Docker after the program. If root installed
 it, the script then gives its user the right to use Docker.
 
@@ -507,13 +511,13 @@ below [`environments`](#where-its-files-are) while the program is stopped.
 
 ## Pause or remove it
 
-**Pause** a machine or an environment to stop all work there for a while.
-Nothing is deleted.
+**Pause** a machine or an environment and nothing new starts there. A command or
+a build that already runs goes on to its end. Nothing is deleted.
 
 To remove a machine and everything that Substrate put on it:
 
 1. Publish the drafts that you want to keep. Removing an environment deletes
-   them.
+   them, and what you allowed agents to do there.
 2. Remove the machine's environments while it is **Connected**. The server then
    deletes their files, containers and images there. Give it a minute. The
    machine's page says how many still wait for that.

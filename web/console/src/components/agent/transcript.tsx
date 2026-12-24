@@ -60,7 +60,7 @@ import {
 } from "@/lib/api/transcript"
 import type { SubstrateRecord } from "@/lib/api/types"
 import { splitRecordPath } from "@/lib/record-path"
-import type { SandboxAction } from "@/lib/sandbox"
+import { backgroundRun, type SandboxAction } from "@/lib/sandbox"
 import { toolResult } from "@/lib/tool-views"
 import { toolName } from "@/lib/tools"
 import { nextRunWords } from "@/lib/turn-outcome"
@@ -194,7 +194,7 @@ function SystemTurn({
                 ? `You declined ${approvedTool}${approval.said ? ":" : ""}`
                 : approval.ok === false
                   ? `You approved ${approvedTool}, but it didn’t work${approval.error ? `: ${approval.error}` : ""}`
-                  : `You approved ${approvedTool}, and it ran`}
+                  : `You approved ${approvedTool}, and it ${approval.background ? "went on in the background" : "ran"}`}
             </span>
           ) : ended ? (
             <span>
@@ -416,6 +416,8 @@ function isRoutineToolCall(
   // A stored call carries its change stamps even for a bundle function.
   // During streaming, a host write can arrive before the stamps do.
   if (call.changes?.length || call.subagentWrites?.records) return false
+  // It answered, and its work may still run.
+  if (backgroundRun(call.output)) return false
   const resolved = resolveTool(agent, call.name, call.callable)
   if (resolved.function === HOST_FUNCTION_WRITE) return false
   if (scheduledIdOf(call, resolved)) return false

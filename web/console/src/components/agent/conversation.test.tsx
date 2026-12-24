@@ -208,6 +208,7 @@ function Harness({
   agent,
   keylessProvider,
   context,
+  startEnvironment,
 }: {
   initialThread?: string
   initialDraft?: string
@@ -217,6 +218,7 @@ function Harness({
   agent?: SubstrateRecord
   keylessProvider?: string
   context?: string[]
+  startEnvironment?: string
 }) {
   const [draft, setDraft] = useState(initialDraft)
   const [thread, setThread] = useState(initialThread)
@@ -234,6 +236,7 @@ function Harness({
       threadRecord={threadRecord}
       keylessProvider={keylessProvider}
       context={context}
+      startEnvironment={startEnvironment}
     />
   )
 }
@@ -3142,7 +3145,7 @@ describe("calls that wait for the owner", () => {
    * the read of the open ones knows of. The answer says that one moved. */
   function serve(
     approvals: () => ReturnType<typeof approval>[],
-    { listed = approvals, messages = () => rows } = {}
+    { listed = approvals, messages = () => rows, watch = {} } = {}
   ) {
     const feeds: ReadableStreamDefaultController<Uint8Array>[] = []
     const line = (value: unknown) =>
@@ -3161,6 +3164,8 @@ describe("calls that wait for the owner", () => {
             }),
             { headers: { "content-type": "application/x-ndjson" } }
           )
+        if (url.pathname.endsWith("/llm/watch/w1"))
+          return Response.json({ id: "w1", version: 1, properties: watch })
         const [, id] = url.pathname.split("/llm/approval/")
         if (id) {
           const one = approvals().find((a) => a.id === id)
@@ -3286,6 +3291,38 @@ describe("calls that wait for the owner", () => {
     act(() => moved("own"))
     expect(await screen.findByText("Declined")).toBeTruthy()
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
+  })
+
+  it("hears that a command in the background has left the line, and its end", async () => {
+    agentsRevision = 17
+    const watch = {
+      state: "active",
+      attempts: 1,
+      lastSummary: "Waiting in line (poll 1)",
+    }
+    const moved = serve(
+      () => [
+        approval("own", "done", {
+          tool: "workspace_exec",
+          mcp: {
+            server: { ref: "substrate.reamde.dev/llm/mcpserver/worker" },
+            sandbox: true,
+            tool: "workspace_exec",
+          },
+          output:
+            '<mcp-tool-result server="Worker" tool="workspace_exec">\n{"running":true,"watch":"w1"}\n</mcp-tool-result>',
+        }),
+      ],
+      { watch }
+    )
+    mount("t-60")
+    await screen.findByText("Approved, waiting in line")
+    watch.lastSummary = "Running in background (poll 2)"
+    act(() => moved("w1"))
+    await screen.findByText("Approved, running in the background")
+    watch.state = "completed"
+    act(() => moved("w1"))
+    await screen.findByText("Approved and done")
   })
 
   it("keeps a call that has ended below until the run that asked it has a row for it", async () => {
@@ -3706,6 +3743,18 @@ describe("session configuration (revision 12)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }))
     await waitFor(() => expect(calls).toHaveLength(1))
     expect(calls[0].autonomy).toBeUndefined()
+  })
+
+  it("begins with the environment that another page chose, and shows which", async () => {
+    agentsRevision = 17
+    stubSessionApis()
+    mount(undefined, { initialDraft: "Fix it", startEnvironment: "env-a" })
+    // Nothing is called unavailable before the environments were read.
+    expect(screen.queryByText(/Environment unavailable/)).toBeNull()
+    await screen.findByText("Worker A")
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0].environment).toBe("env-a")
   })
 
   it("keeps a withdrawn environment explicit until the owner chooses another", async () => {
