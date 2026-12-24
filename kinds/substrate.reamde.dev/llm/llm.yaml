@@ -75,7 +75,9 @@ data:
   # Version 26 keeps when an agent last saved a task, changed or not.
   # Version 27 keeps when an MCP connection stopped working.
   # Version 28 adds the openailive liveWire and seeds OpenAI's GPT-Live models.
-  version: 28
+  # Version 29 ships OpenAI's current models in place of GPT-5 and GPT-5 mini,
+  # and prices a Sonnet 5.5 cache read at 0.10.
+  version: 29
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not

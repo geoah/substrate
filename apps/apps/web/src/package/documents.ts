@@ -72,7 +72,7 @@ export const PACKAGE_DOCUMENT_SUMMARIES: ReadonlyArray<{
  * A thread stays on the model it began on. */
 export const BUILDER_MODELS = [
   "anthropic:claude-opus-5-5",
-  "openai:gpt-5",
+  "openai:gpt-6.2-sol",
   "gemini:gemini-2.5-pro",
 ]
 
@@ -80,7 +80,7 @@ export const BUILDER_MODELS = [
  * which answers one word in about a second for a fraction of a cent. */
 export const CHOOSER_MODELS = [
   "anthropic:claude-haiku-5-5",
-  "openai:gpt-5-mini",
+  "openai:gpt-6.1-terra",
   "gemini:gemini-2.5-flash",
 ]
 

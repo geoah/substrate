@@ -30,7 +30,9 @@ data:
   package: readinglist
   # version 15: the curator reads the pages it proposes to save, since a
   # proposal's target is a read (decision record 0276).
-  version: 15
+  # version 16: the agents run on GPT-6.2 Sol and GPT-6.1 Terra at `low`;
+  # OpenAI switched GPT-5 off.
+  version: 16
 ---
 # ---- the bundle document: the install unit --------------------------------
 # `installs:` names EXACTLY the package's schema members (every kind but the
@@ -308,9 +310,9 @@ data:
     whether it is an article, a tool, or a video, set its class with the
     setclass tool, then hand the page to the curator.
   provider: openai
-  model: gpt-5
+  model: gpt-6.2-sol
   params:
-    reasoningEffort: minimal
+    reasoningEffort: low
   tools:
     - function: samples.substrate.reamde.dev/readinglist/setclass
   subagents: [samples.substrate.reamde.dev/readinglist/curator]
@@ -343,9 +345,9 @@ data:
     directly. You also carry a stampdigest tool, but under a caller whose emit
     does not name digest it will be refused — propose instead.
   provider: openai
-  model: gpt-5-mini
+  model: gpt-6.1-terra
   params:
-    reasoningEffort: minimal
+    reasoningEffort: low
   tools:
     - function: substrate.reamde.dev/core/propose
     - function: samples.substrate.reamde.dev/readinglist/stampdigest
@@ -382,9 +384,9 @@ data:
     samples.substrate.reamde.dev/readinglist/digest plus that id); reads name
     a kind beside the id too.
   provider: openai
-  model: gpt-5-mini
+  model: gpt-6.1-terra
   params:
-    reasoningEffort: minimal
+    reasoningEffort: low
   tools:
     - function: substrate.reamde.dev/core/query
     - function: substrate.reamde.dev/core/propose

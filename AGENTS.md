@@ -304,8 +304,8 @@ collection views of `llm/memory` and `core/contact`, the saved views a
 collection shows as tabs
 ([0229](docs/decisions/0229-a-collections-shipped-saved-views-are-records-of-a-seeded-console-kind.md)).
 No row sets a `reasoningEffort` default: the accepted set is the MODEL's, not
-the row's (`gpt-5` refuses `none`, the gpt-5.6 family needs it for tools), so
-a tool-using agent names the value itself. `tasks` is a SAMPLE
+the row's (GPT-6.2 Sol refuses `none`, and no current OpenAI model knows
+`minimal`), so an agent names the value itself. `tasks` is a SAMPLE
 package a repository adds for itself, so a walkthrough
 that reaches for any collection outside the seed takes one first. `tasks`
 `requires:` `people` and `scheduling`, and adding one whose requirement is

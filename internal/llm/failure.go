@@ -234,6 +234,9 @@ func openaiFailure(status int, errType, errCode string) FailureClass {
 		return FailureModelUnavailable
 	case "context_length_exceeded", "string_above_max_length":
 		return FailureContextTooLong
+	case "invalid_prompt", "bio_policy", "misalignment_policy_violation", "data_residency_mismatch":
+		// How a reply of the Responses API fails for what its request holds.
+		return FailureRejected
 	}
 	switch errType {
 	case "insufficient_quota":
@@ -250,6 +253,9 @@ func openaiFailure(status int, errType, errCode string) FailureClass {
 		return FailureKeyRefused
 	}
 	if status == 0 || status == http.StatusOK {
+		if errType == "invalid_request_error" {
+			return FailureRejected
+		}
 		// A stream's error event with a type and code this does not know.
 		if errType != "" || errCode != "" {
 			return FailureUnavailable

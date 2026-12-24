@@ -114,11 +114,12 @@ data:
         # The union of what the wires accept, weakest first: `reasoning_effort`
         # on openai and azure, `output_config.effort` on anthropic. The
         # accepted SUBSET is the model's, not the wire's, and the endpoint
-        # refuses one its model does not know: gpt-5 takes minimal..high and
-        # rejects `none`, the gpt-5.6 family takes `none`. ABSENT IS NOT
-        # `none`: a gpt-5.6 model reasons by default and then refuses function
-        # tools for any effort but none on chat completions, so an agent with
-        # tools on one of those says the word here.
+        # refuses one its model does not know: OpenAI's current models do not
+        # know `minimal`, and GPT-6.2 Sol does not take `none`. ABSENT IS NOT
+        # `none`: a model may reason at an effort of its own. On OpenAI's own
+        # endpoint tools and reasoning go together; on a gateway that speaks
+        # Chat Completions the newer OpenAI models take tools only with
+        # `none`, or not at all.
         reasoningEffort:
           type: enum
           values:

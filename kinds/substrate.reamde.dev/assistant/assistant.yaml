@@ -101,7 +101,9 @@ data:
   #     tools, so the prompts of Moss and the coder leave them out.
   # 51: Moss looks at the open alerts when asked what is not working. The
   #     list of kinds in its prompt leaves that kind out, as an internal one.
-  version: 51
+  # 52: the OpenAI models in `runsOn` are GPT-6.2 Sol and GPT-6.1 Terra;
+  #     OpenAI switched GPT-5 off.
+  version: 52
 ---
 # ---- Moss: the owner's assistant, with a name and a temperament ------------
 # Moss grows on what is already there, which is the job: an assistant that
@@ -416,7 +418,7 @@ data:
     - reflection:beam-1-0-501b-a23b
     - litellm:reflection-beam-1-0-501b-a23b
     - anthropic:claude-opus-5-5
-    - openai:gpt-5
+    - openai:gpt-6.2-sol
   params:
     reasoningEffort: low
     reasoningSummary: true
@@ -613,7 +615,7 @@ data:
     - reflection:beam-1-0-501b-a23b
     - litellm:reflection-beam-1-0-501b-a23b
     - anthropic:claude-opus-5-5
-    - openai:gpt-5
+    - openai:gpt-6.2-sol
   params:
     reasoningEffort: high
     maxTokens: 16000
@@ -672,7 +674,7 @@ data:
     - reflection:beam-1-0-501b-a23b
     - litellm:reflection-beam-1-0-501b-a23b
     - anthropic:claude-sonnet-5-5
-    - openai:gpt-5-mini
+    - openai:gpt-6.1-terra
   params:
     reasoningEffort: low
     maxTokens: 16000
@@ -778,7 +780,7 @@ data:
     - reflection:beam-1-0-501b-a23b
     - litellm:reflection-beam-1-0-501b-a23b
     - anthropic:claude-sonnet-5-5
-    - openai:gpt-5-mini
+    - openai:gpt-6.1-terra
   params:
     reasoningEffort: medium
     maxTokens: 16000
@@ -851,7 +853,7 @@ data:
     - reflection:beam-1-0-501b-a23b
     - litellm:reflection-beam-1-0-501b-a23b
     - anthropic:claude-opus-5-5
-    - openai:gpt-5
+    - openai:gpt-6.2-sol
   params:
     reasoningEffort: medium
     reasoningSummary: true
@@ -914,7 +916,7 @@ data:
   runsOn:
     - anthropic:claude-sonnet-5-5
     - anthropic:claude-opus-5-5
-    - openai:gpt-5
+    - openai:gpt-6.2-sol
   toolsFrom:
     - mcp: sandbox
       tools:
@@ -955,7 +957,7 @@ data:
   runsOn:
     - anthropic:claude-sonnet-5-5
     - anthropic:claude-opus-5-5
-    - openai:gpt-5
+    - openai:gpt-6.2-sol
   budgets:
     maxTurns: 2
     deadlineSeconds: 120

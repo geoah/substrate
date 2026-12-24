@@ -21,6 +21,8 @@ import (
 // The OpenAI-wire adapter — the one every gateway that copied that wire uses,
 // and Azure's variant, which differs only in how the client is configured
 // (deployment-shaped paths and an api-key header, both the SDK's business).
+// Both speak Chat Completions; OpenAI's own endpoint is spoken to over the
+// Responses API (openairesponses.go).
 
 type openaiClient struct {
 	client *openai.Client
@@ -32,6 +34,11 @@ type openaiClient struct {
 	// cacheKey and cacheBreakpoints are the row's Config.CacheKey and
 	// Config.CacheBreakpoints.
 	cacheKey, cacheBreakpoints bool
+	// responses sends this row over the Responses API (openairesponses.go),
+	// through doer to baseURL; client then carries nothing.
+	responses bool
+	doer      openai.HTTPDoer
+	baseURL   string
 }
 
 func newOpenAI(cfg Config, azure bool) *openaiClient {
@@ -56,6 +63,7 @@ func newOpenAI(cfg Config, azure bool) *openaiClient {
 	return &openaiClient{
 		client: openai.NewClientWithConfig(oc), apiKey: cfg.APIKey,
 		cacheKey: cfg.CacheKey, cacheBreakpoints: cfg.CacheBreakpoints,
+		responses: !azure && responsesEndpoint(oc.BaseURL), doer: oc.HTTPClient, baseURL: oc.BaseURL,
 	}
 }
 
@@ -402,6 +410,9 @@ func (c *openaiClient) Complete(ctx context.Context, req Request, onDelta func(D
 }
 
 func (c *openaiClient) complete(ctx context.Context, req Request, onDelta func(Delta)) (*Result, error) {
+	if c.responses {
+		return c.completeResponses(ctx, req, onDelta)
+	}
 	messages, echoed := openaiMessages(req)
 	oreq := openai.ChatCompletionRequest{Model: req.Model, Messages: messages}
 	patch := &bodyPatch{messages: echoed, missingBeamReasoning: missingBeamReasoning(req.Model, messages)}
@@ -424,9 +435,9 @@ func (c *openaiClient) complete(ctx context.Context, req Request, onDelta func(D
 	}
 	// Sent only when the row or the agent named one: a gateway that predates
 	// the key ignores it, but an endpoint that knows it treats an explicit
-	// value as a decision, and "none" is the only way to put tools on a
-	// gpt-5.6 model here — that family reasons by default and refuses
-	// function tools for any effort but none on /v1/chat/completions.
+	// value as a decision, and "none" is the only way to put tools on the
+	// newer OpenAI models here: behind a gateway on /chat/completions they
+	// refuse function tools beside any other effort.
 	oreq.ReasoningEffort = req.Params.ReasoningEffort
 	if req.Params.ReasoningSummary && isClaudeModel(req.Model) {
 		patch.extra = map[string]any{"thinking": thinkingSummarized()}

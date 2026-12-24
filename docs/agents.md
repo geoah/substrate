@@ -59,9 +59,9 @@ data:
     whether it is an article, a tool, or a video, set its class with the
     setclass tool, then hand the page to the reading-list agent.
   provider: openai
-  model: gpt-5
+  model: gpt-6.2-sol
   params:
-    reasoningEffort: minimal
+    reasoningEffort: low
   tools:
     - function: samples.substrate.reamde.dev/readinglist/setclass
   subagents: [samples.substrate.reamde.dev/readinglist/curator]
@@ -97,11 +97,11 @@ data:
   silently does nothing. `reasoningEffort` is one of `none`, `minimal`, `low`,
   `medium`, `high`, `xhigh`, `max` — the union of what the wires take, and
   **the accepted subset is the model's, not the wire's**, so the endpoint
-  refuses one its model does not know: `gpt-5` takes `minimal` through `high`
-  and rejects `none`, while the gpt-5.6 family takes `none`. **Absent is not
-  `none`**: a gpt-5.6 model reasons by default and then refuses function tools
-  for any effort but none on chat completions, so an agent with `tools:` on one
-  of those needs `reasoningEffort: none` said out loud. For the same reason a
+  refuses one its model does not know: OpenAI's current models do not know
+  `minimal`, and GPT-6.2 Sol does not take `none`. **Absent is not `none`**: a
+  model may reason at an effort of its own. On OpenAI's own endpoint tools and
+  reasoning go together. On a gateway that speaks Chat Completions the newer
+  OpenAI models take function tools only with `none`, or not at all. A
   provider row's `defaults` is the wrong home for this knob — one row serves
   several models — and none of the seeded rows sets it. The effort also
   decides whether a model thinks at all, and so whether a chat streams
@@ -111,7 +111,9 @@ data:
   `reasoningSummary: true` asks: it sends
   `thinking: {type: adaptive, display: summarized}` as the request key on the
   anthropic wire and as an extra body key on the openai and azure wires,
-  which LiteLLM forwards to an Anthropic model. The model still decides
+  which LiteLLM forwards to an Anthropic model. OpenAI's own endpoint is sent
+  nothing: it refuses a summary to an organization it has not verified, which
+  would fail every call. The model still decides
   whether a turn is worth thinking about, and a short question often is not.
   The key is not a standard openai one: LiteLLM accepted it for the OpenAI and
   Gemini models tried, and an endpoint that refuses unknown keys refuses the
@@ -2406,6 +2408,12 @@ deployment `baseURL` spelled out. New code is only ever needed for a new wire,
 and a model that speaks none of these three wraps as a function tool, never as
 the transport.
 
+The `openai` wire is two APIs, chosen by the row's host alone. A `baseURL` on
+`api.openai.com`, or on a host that ends in `.api.openai.com`, is spoken to
+over the Responses API, with `store: false`. Every other host, and the `azure`
+wire, gets Chat Completions
+([decision 0357](decisions/0357-openais-own-endpoint-is-spoken-to-over-the-responses-api.md)).
+
 **`pricing` is deprecated**: a model's price is its [model record](#models).
 An entry the row still carries prices its model exactly as it always has,
 keyed by the model id as sent, and wins over a record for the same model,
@@ -2441,7 +2449,8 @@ compaction call asks for nothing, since nothing reads its prompt back.
   them to an Anthropic model: LiteLLM reads the `cache_control` of a tool, of a
   message or of a message's part, and `ttl` rides inside it. The row says so;
   nothing infers it from a model id, because the row cannot know which models a
-  gateway sends to Anthropic.
+  gateway sends to Anthropic. OpenAI's own endpoint is sent neither the marks
+  nor `ttl`.
 
 OpenAI caches a long prefix on its own without either key, and the thread's
 `cacheReadTokens` and `cacheWriteTokens` say what any wire actually cached.
@@ -2519,8 +2528,7 @@ The shipped assistant names `provider: anthropic`, so a fresh repository's
 Moss runs once that row is keyed; every shipped sample agent names
 `provider: openai`. Those that carry `tools:` or `subagents:` name a
 `reasoningEffort` their model accepts on their own `params`: `low` for Moss,
-`medium` for its architect, and `minimal`, the weakest value `gpt-5`
-accepts, for the sample's lessons. The rows themselves set no reasoning
+`medium` for its architect, and `low` for the sample's lessons. The rows themselves set no reasoning
 default, because the accepted set belongs to the model and one row serves
 several. The LLM sample (**All data → Add a collection → Start from a
 sample**) ships the same three rows, so adding it to a repository that
@@ -2879,8 +2887,9 @@ no second turn: sent to a thread a chat turn runs on, it joins that turn
 
 On a repository's own key, Moss lets the model choose the output limit for
 chat replies on the `openai` and `azure` wires, including Reflection on the
-`openai` wire. The request omits `max_completion_tokens` even when the
-provider sets `defaults.maxTokens`. This applies to pinned models, follow-up
+`openai` wire. The request omits its output limit (`max_completion_tokens`,
+or `max_output_tokens` on OpenAI's own endpoint) even when the provider sets
+`defaults.maxTokens`. This applies to pinned models, follow-up
 messages and Continue. Other request defaults still apply.
 
 The `anthropic` wire requires `max_tokens`, so Moss keeps its declared

@@ -1196,7 +1196,7 @@ opens the agent's panel as a sheet.
   latest finished one, and the sandbox with its pull request and what still
   runs in it, and folds again. A chat starts with it folded, or, on a wide
   screen, as you last left it.
-- **The panel** says what the agent runs on (**Runs on OpenAI, gpt-5**, the
+- **The panel** says what the agent runs on (**Runs on OpenAI, gpt-6.2-sol**, the
   AI model linking to its card on [Providers](#providers)), what it can see,
   change and ask, what it is always allowed to do (each rule with
   **Revoke**) and which tools it uses, and links **Runs and permissions** to
@@ -1358,7 +1358,7 @@ which asks first and deletes your key. The key is written under the version
 the row had when the form opened, so a key written elsewhere meanwhile is
 refused rather than overwritten, and the typed key is kept nowhere once it is
 sent. Where the operator serves a row, the card names the models its key
-allows: "Using _Site_'s key, for gpt-5 and gpt-5-mini." The card that search by meaning runs
+allows: "Using _Site_'s key, for gpt-6.2-sol and gpt-6.1-terra." The card that search by meaning runs
 through adds "Search by meaning: _Site_'s key" or "Search by meaning: your
 key"; choosing another row for it is done on the row's record. A seeded row
 you deleted is an **Add** card, which writes it back with the fields it was

@@ -33,13 +33,14 @@ const (
 	rlPageType   = rlPackage + "/page"
 	convMsgType  = "samples.substrate.reamde.dev/messaging/conversationmessage"
 
-	// The models the shipped agents name on the `openai` provider row:
-	// distinct between the nested pair, so one fake server drives the
-	// chain by model. curator and weeklyrollup share gpt-5-mini; the
+	// The models of the three agents, in place of the shipped ones: the fake
+	// serves Chat Completions, where the client refuses those with tools
+	// (decision 0357). Distinct between the nested pair, so one fake server
+	// drives the chain by model. curator and weeklyrollup share one; the
 	// rollup is scripted only after the nested pair has drained.
-	modelStrong = "gpt-5"      // pageclassifier
-	modelMid    = "gpt-5-mini" // curator
-	modelCheap  = "gpt-5-mini" // weeklyrollup
+	modelStrong = "strong" // pageclassifier
+	modelMid    = "mid"    // curator
+	modelCheap  = "mid"    // weeklyrollup
 
 	exampleDir = "../../samples/readinglist"
 
@@ -219,6 +220,12 @@ func TestURLHarvesterBundleConformance(t *testing.T) {
 
 	// --- install the bundle atomically, from the shipped manifests ---------
 	vocabularyDocs := loadYAMLDocs(t, exampleDir+"/bundle.yaml")
+	served := map[any]string{"gpt-6.2-sol": modelStrong, "gpt-6.1-terra": modelMid}
+	for _, doc := range vocabularyDocs {
+		if data, _ := doc["data"].(map[string]any); data["model"] != nil {
+			data["model"] = served[data["model"]]
+		}
+	}
 	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, vocabularyDocs); err != nil {
 		t.Fatalf("install the reading-list bundle: %v", err)
 	}

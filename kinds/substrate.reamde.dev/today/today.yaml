@@ -290,7 +290,9 @@ data:
   # 19 (2026-12-22): preparer and checker may take one more turn and one more
   # call. A connected server with many tools now waits until its reader loads
   # them (`load_tools`), and that costs a call and at most a turn.
-  version: 19
+  # 20 (2026-12-24): preparer and checker list GPT-6.2 Sol in place of GPT-5,
+  # which OpenAI switched off.
+  version: 20
 ---
 # ---- the bundle document: the install unit ------------------------------------
 # Thirteen kinds, eight functions and three agents. The triggers (triggers.yaml)

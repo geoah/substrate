@@ -1476,10 +1476,10 @@ llm:
     baseURL: https://api.openai.com/v1
     apiKey: {file: /run/secrets/openai}
     models:                        # the only models it serves, each priced in USD per 1M tokens
-      - {model: gpt-5, inputPer1M: "1.25", outputPer1M: "10", contextWindow: 400000}
-      - {model: gpt-5-mini, inputPer1M: "0.25", outputPer1M: "2"}
+      - {model: gpt-6.2-sol, inputPer1M: "2", outputPer1M: "10", contextWindow: 272000}
+      - {model: gpt-6.1-terra, inputPer1M: "1", outputPer1M: "5"}
     maxOutputTokens: 16000         # sent where a request names none, caps one that names more
-    titleModel: gpt-5-mini         # optional; one of models
+    titleModel: gpt-6.1-terra      # optional; one of models
     defaults: {reasoningEffort: low}   # optional; request params under the agent's own
     cache: {key: true}             # optional; ttl, key and breakpoints as on a row
     headers: []                    # optional; [{name, value}]; Idempotency-Key and X-Idempotency-Key are refused

@@ -240,7 +240,7 @@ describe("the builder agent", () => {
     expect(
       declarationMatches(doc, {
         ...stored,
-        runsOn: [ref("substrate.reamde.dev/llm/model", "openai:gpt-5")],
+        runsOn: [ref("substrate.reamde.dev/llm/model", "openai:gpt-6.2-sol")],
       })
     ).toBe(false)
   })

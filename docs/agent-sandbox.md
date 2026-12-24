@@ -1030,7 +1030,7 @@ starts, or the agent opens the one a request needs. Either way the
 conversation is bound to its repository, branch, directory and connection.
 Choose **No sandbox** for work that only needs records. When the owner sets
 `allowedModels` on `llm/environment`, use exact entries such as
-`openai:gpt-5`. A restricted environment is available only to a
+`openai:gpt-6.2-sol`. A restricted environment is available only to a
 conversation bound to it, and the agent can open it only while it runs on
 an allowed model. The server checks every model call, including
 helpers. A changed destination or model policy requires a new conversation.

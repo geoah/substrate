@@ -37,10 +37,9 @@ var defaultLLMProviders = []struct {
 			"wire":    "openai",
 			"baseURL": "https://api.openai.com/v1",
 			// No reasoningEffort default: the accepted set is the MODEL's, not
-			// the row's, and one row serves several. gpt-5 takes minimal..high
-			// and refuses "none"; the gpt-5.6 family takes "none" and needs it
-			// to put function tools on a chat completion. An agent names the
-			// value its own model accepts.
+			// the row's, and one row serves several: GPT-6.2 Sol refuses "none"
+			// and GPT-6 Luna takes it. An agent names the value its own model
+			// accepts.
 			//
 			// OpenAI's own endpoint takes prompt_cache_key; the gemini row's
 			// endpoint is not held to, so it is left out there.

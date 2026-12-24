@@ -36,7 +36,8 @@ data:
   # `substrateSummarizer`) left; Moss, shipped, replaces them.
   # 33: the provider rows carry no prices; the seeded llm/model records do
   # (decision record 0242).
-  version: 33
+  # 34: the agents run on GPT-6.2 Sol at `low`; OpenAI switched GPT-5 off.
+  version: 34
 ---
 kind: substrate.reamde.dev/core/bundle
 metadata:
@@ -104,9 +105,9 @@ data:
     short line naming the scratchpad id you touched. You cannot write any
     other kind, so do not try.
   provider: openai
-  model: gpt-5
+  model: gpt-6.2-sol
   params:
-    reasoningEffort: minimal
+    reasoningEffort: low
   tools:
     - function: substrate.reamde.dev/core/query
     - function: substrate.reamde.dev/core/write
@@ -164,9 +165,9 @@ data:
     changes, so accepting another kind's change will refuse. Then answer in
     one line: the request id and your verdict.
   provider: openai
-  model: gpt-5
+  model: gpt-6.2-sol
   params:
-    reasoningEffort: minimal
+    reasoningEffort: low
   tools:
     - function: substrate.reamde.dev/core/query
     - function: substrate.reamde.dev/core/write
@@ -229,7 +230,7 @@ data:
 
     Escalate whenever you are unsure: a human reads escalations.
   provider: openai
-  model: gpt-5
+  model: gpt-6.2-sol
   # The reply is parsed, so the engine's guidance (record links, prose
   # rules) stays out of the prompt.
   params:
