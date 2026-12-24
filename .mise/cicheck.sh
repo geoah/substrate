@@ -355,6 +355,10 @@ for file in internal/engine/x.go internal/engine/migrations/1.up.sql internal/ap
   web/console/p.json apps/kit/web/client/x.ts apps/kit/x.swift .golangci.yml go.mod AGENTS.md; do
   sseed "$file"
 done
+sseed internal/engine/x_db_test.go "$(printf 'func %s\n' 'TestMain(m *testing.M) {' 'TestX2(t *testing.T) {' 'TestX1(t *testing.T) {' 'helper(t *testing.T) {')"
+sseed internal/engine/xy_db_test.go 'func ExampleXY() {'
+sseed internal/engine/other_db_test.go 'func TestOther(t *testing.T) {'
+sseed cmd/substratectl/commands/a_test.go 'func TestA(t *testing.T) {'
 mkdir -p "$steps/.mise" "$tmp/stepbin"
 cp "$changescheck" "$steps/.mise/changescheck.sh"
 # A suite says its name, its shard and what it runs under, and fails if asked to.
@@ -373,8 +377,13 @@ sg update-ref refs/remotes/origin/main main
 cat >"$tmp/stepbin/go" <<'FAKE'
 #!/usr/bin/env bash
 if [ "$1" = test ]; then
-  echo "go test" >>"$FAKE_LOG"
-  exit 0
+  args="$*"
+  case "$args" in
+  *' -run '*) echo "own ${args#test } ${SUBSTRATE_REQUIRE_PROVIDER_SUITES:-}" >>"$FAKE_LOG" ;;
+  *) echo "go test" >>"$FAKE_LOG" ;;
+  esac
+  [ "${FAKE_FAIL:-}" != "${*: -1}" ]
+  exit
 fi
 [ -z "${FAKE_LIST_FAILS:-}" ] || exit 1
 for arg in "$@"; do
@@ -488,7 +497,8 @@ changed_steps FAKE_LIST_FAILS=1 -- --list
 [ "$steps_out" = "ci:changed: lint lint-go go db-engine db-api db-catalog db-providertest db-rest" ] ||
   flag "go list failed: '${steps_out}', expected every database suite"
 changed_steps --
-[ "$steps_status" -eq 0 ] || flag "steps that pass: exit ${steps_status}: ${steps_out}"
+[ "$steps_status" -eq 0 ] && [[ "$steps_out" == *"ci:changed: all that this change needs passed" ]] ||
+  flag "steps that pass: exit ${steps_status}: ${steps_out}"
 want="$(printf '%s\n' 'run ci:lint ' 'run ci:lint:go 1 linux/amd64' 'run test:short ' 'suite internal/engine '{1,2,3,4,5,6,7,8}'/8 1' 'suite internal/api 1/1 1' 'go test')"
 [ "$(cat "$tmp/steps.log")" = "$want" ] || flag "steps that pass ran '$(cat "$tmp/steps.log")', expected '${want}'"
 changed_steps FAKE_FAIL=ci:lint --
@@ -502,6 +512,56 @@ changed_steps FAKE_FAIL=internal/engine --
   flag "a suite that fails: exit ${steps_status}: ${steps_out}"
 changed_steps -- db-api
 [ "$(cat "$tmp/steps.log")" = "suite internal/api 1/1 1" ] || flag "one step by name ran '$(cat "$tmp/steps.log")'"
+# A step run again after a failure is not the whole check.
+for how in '' --quick; do
+  changed_steps -- ${how:+"$how"} db-api
+  [[ "$steps_out" == *"ci:changed: db-api passed. No other step ran" ]] || flag "one step by name, '${how}', ended with '${steps_out}'"
+done
+# The short run: of the suites only the tests that belong to the change.
+changed_steps -- --quick --list
+[ "$steps_out" = "ci:changed: lint lint-go go db-own" ] || flag "--quick calls for '${steps_out}'"
+changed_steps -- --quick
+own='own -count=1 -timeout 12m -run'
+want="$(printf '%s\n' "$(head -3 <<<"$want")" "$own"' ^(ExampleXY|TestX1|TestX2)$ ./internal/engine/ 1')"
+[ "$steps_status" -eq 0 ] && [ "$(cat "$tmp/steps.log")" = "$want" ] ||
+  flag "--quick ran '$(cat "$tmp/steps.log")' (exit ${steps_status}), expected '${want}'"
+[[ "$steps_out" == *"ci:changed: all but the database suites passed. CI runs those" ]] || flag "--quick ended with '${steps_out}'"
+changed_steps FAKE_FAIL=./internal/engine/ -- --quick
+[ "$steps_status" -eq 1 ] && [[ "$steps_out" == *"FAILED   db-own"* ]] || flag "a test of the change that fails: exit ${steps_status}: ${steps_out}"
+changed_steps FAKE_FAIL=ci:lint -- --quick
+[ "$steps_status" -eq 1 ] && [[ "$steps_out" == *"skipped  db-own"* ]] || flag "--quick after a failure: exit ${steps_status}: ${steps_out}"
+# A changed test file brings its own tests alone, and each package runs apart.
+sg checkout --quiet --force main
+sg clean -fdq
+sg checkout --quiet -b steps-own
+sseed internal/engine/x_db_test.go 'func TestX3(t *testing.T) {'
+sseed cmd/substratectl/commands/a.go changed
+sseed internal/lone/x_test.go 'func TestLone(t *testing.T) {'
+want="$(printf '%s\n' "$own"' ^(TestA)$ ./cmd/substratectl/commands/ 1' "$own"' ^(TestX3)$ ./internal/engine/ 1')"
+changed_steps -- db-own
+[ "$steps_status" -eq 0 ] && [ "$(cat "$tmp/steps.log")" = "$want" ] || flag "db-own ran '$(cat "$tmp/steps.log")' (exit ${steps_status})"
+# What fails in the first package fails the step, and the second runs all the same.
+changed_steps FAKE_FAIL=./cmd/substratectl/commands/ -- db-own
+[ "$steps_status" -eq 1 ] && [ "$(cat "$tmp/steps.log")" = "$want" ] ||
+  flag "db-own with a failure in its first package: exit ${steps_status}, ran '$(cat "$tmp/steps.log")'"
+# 401 tests are a run of 400 and one more.
+sseed internal/engine/x_db_test.go "$(seq -f 'func Test%.0f(t *testing.T) {' 1000 1400)"
+changed_steps -- db-own
+{ [ "$(grep -oE 'Test1[0-9]{3}' "$tmp/steps.log" | sort -u | grep -c .)" -eq 401 ] && grep -qF -- "${own} ^(Test1400)\$ ./internal/engine/" "$tmp/steps.log"; } ||
+  flag "401 tests ran as '$(cut -c1-60 "$tmp/steps.log")'"
+sg checkout --quiet --force main
+sg clean -fdq
+sg checkout --quiet -b steps-ownless
+sseed internal/api/x.go changed
+# The suites skip a live test too.
+sseed internal/engine/live_test.go 'func TestLiveX(t *testing.T) {'
+changed_steps -- --quick --list
+[ "$steps_out" = "ci:changed: lint lint-go go" ] || flag "--quick for files without tests to run calls for '${steps_out}'"
+changed_steps -- db-own
+[ "$steps_status" -eq 1 ] && [[ "$steps_out" == *"no test of the database suites belongs to this change"* ]] ||
+  flag "db-own without a test: exit ${steps_status}: ${steps_out}"
+sg checkout --quiet --force steps-run
+sseed internal/engine/x.go changed
 # A new linter config is checked against its schema.
 sseed .golangci.yml changed
 changed_steps -- lint-go
