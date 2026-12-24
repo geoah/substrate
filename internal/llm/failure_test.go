@@ -34,6 +34,10 @@ var anthropicAnswers = []vendorAnswer{
 		body: `{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 99999 > 64000, which is the maximum allowed"}}`,
 	},
 	{
+		name: "400 thinking whose conversation changed", status: 400, want: FailureRejected,
+		body: `{"type":"error","error":{"type":"invalid_request_error","message":"messages.429.content.0: Invalid ` + "`signature` in `thinking`" + ` block. The block is bound to a different conversation. Remove the block, or set ` + "`thinking.block_binding.prefix_mismatch_behavior`" + ` to \"drop_block\"."}}`,
+	},
+	{
 		name: "400 a prompt past the window", status: 400, want: FailureContextTooLong,
 		body: `{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 214290 tokens > 200000 maximum"}}`,
 	},
@@ -99,6 +103,10 @@ var openaiAnswers = []vendorAnswer{
 	{
 		name: "400 context_length_exceeded", status: 400, want: FailureContextTooLong,
 		body: `{"error":{"message":"This model's maximum context length is 128000 tokens. However, your messages resulted in 130112 tokens.","type":"invalid_request_error","param":"messages","code":"context_length_exceeded"}}`,
+	},
+	{
+		name: "400 thinking whose conversation changed, through a gateway", status: 400, want: FailureRejected,
+		body: `{"error":{"message":"litellm.BadRequestError: AnthropicException - {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"messages.1.content.0: Invalid signature in thinking block. The block is bound to a different conversation.\"}}","type":null,"param":null,"code":"400"}}`,
 	},
 	{
 		name: "400 a parameter the model refuses", status: 400, want: FailureRejected,
@@ -278,6 +286,9 @@ func TestAFailedCallCarriesItsClassThroughEachWire(t *testing.T) {
 					}
 					if a.want == FailureContextTooLong && a.status == 400 && !errors.Is(err, ErrContextTooLong) {
 						t.Fatalf("a prompt past the window lost the mark the loop compacts on: %v", err)
+					}
+					if got := errors.Is(err, ErrThinkingRefused); got != strings.Contains(a.name, "thinking whose conversation changed") {
+						t.Fatalf("errors.Is(ErrThinkingRefused) = %v: %v", got, err)
 					}
 					if strings.Contains(err.Error(), key) {
 						t.Fatalf("the error carries the key: %v", err)

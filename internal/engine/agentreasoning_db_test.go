@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -109,6 +110,57 @@ func TestAReasoningModelStreamsItsThinkingAndTheRowKeepsASummary(t *testing.T) {
 			strings.Contains(string(raw), "reasoning") {
 			t.Fatalf("request %d replayed reasoning: %s", i, raw)
 		}
+	}
+}
+
+// refusesThinking is a provider's refusal of signed thinking whose conversation
+// changed, as a gateway passes it on.
+var refusesThinking = fakeTurn{status: 400, errBody: `{"error":{"message":"messages.1.content.0: Invalid signature in thinking block. The block is bound to a different conversation.","type":"invalid_request_error","code":"400"}}`}
+
+// thinks is the turn with signed thinking before it.
+func thinks(thought string, turn fakeTurn) fakeTurn {
+	turn.reasoning, turn.signature = thought, "signed"
+	return turn
+}
+
+// A run that changed what came before its own thinking goes on without it, as
+// often as that happens, and the refused calls take none of its turns.
+func TestARunGoesOnWithoutTheThinkingItsProviderRefuses(t *testing.T) {
+	t.Parallel()
+	ds, fake := openShopper(t)
+	mustPatchInternal(t, ds, kindAgent, planner, map[string]any{"budgets": map[string]any{"maxTurns": 4}})
+	fake.script("cbuyer",
+		thinks("one", looksUp), thinks("two", looksUp), refusesThinking,
+		thinks("three", looksUp), refusesThinking, says("Rice."))
+	res := tells(t, ds, substrate.ChatInput{Message: "What is for dinner?"})
+	if res.Status != threadOK || res.Reply != "Rice." || res.Turns != 4 || res.ToolCalls != 3 {
+		t.Fatalf("the run ended as %+v", res)
+	}
+	var thoughts, rest []string
+	for _, req := range fake.requestsOf("cbuyer") {
+		thought := ""
+		for _, m := range requestMessages(req) {
+			if blocks, ok := m["thinking_blocks"].([]any); ok {
+				thought += blocks[0].(map[string]any)["thinking"].(string) + " "
+				delete(m, "thinking_blocks")
+			}
+		}
+		thoughts, rest = append(thoughts, thought), append(rest, toolJSON(req["messages"]))
+	}
+	if !slices.Equal(thoughts, []string{"", "one ", "one two ", "", "three ", ""}) {
+		t.Fatalf("the calls carried the thinking %q", thoughts)
+	}
+	if rest[3] != rest[2] || rest[5] != rest[4] {
+		t.Fatalf("a call made again differs in more than its thinking:\n%s", strings.Join(rest, "\n"))
+	}
+
+	// With no thinking to leave out, the refusal ends the run like any other.
+	fake.script("cbuyer", refusesThinking)
+	if _, err := ds.ChatAgent(t.Context(), substrate.ActorPerson, planner, substrate.ChatInput{Thread: res.Thread, Message: "And tomorrow?"}, nil); err == nil {
+		t.Fatal("a refusal the run cannot help did not fail it")
+	}
+	if props := threadProps(t, ds, res.Thread); props["status"] != threadError || props["cause"] != substrate.CauseProviderRejected {
+		t.Fatalf("the thread ended as %v, cause %v", props["status"], props["cause"])
 	}
 }
 
