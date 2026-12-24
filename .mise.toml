@@ -1552,7 +1552,7 @@ depends = [
 ]
 
 [tasks."ci:changed"]
-description = "The required checks that this tree's changes can fail, the database suites last: step names, or --list"
+description = "The required checks that this tree's changes can fail, the database suites last: step names, --quick or --list"
 # One answer to "is this change ready", for an author and for an agent whose
 # sandbox has no network. .mise/changed.sh picks the steps. No workflow runs
 # it.

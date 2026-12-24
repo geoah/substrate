@@ -25,6 +25,10 @@ Go test reads runs the linters alone, one to the engine runs the Go checks and
 every database suite, those last and only if the rest passed. It compares the
 index and the working tree with the merge base, so it reads the same before a
 commit and after; `--list` names the steps, and naming steps runs just those.
+On one machine the database suites take most of an hour. `--quick` leaves them
+to CI and runs the tests in them that belong to the change: those of a changed
+test file, and those of each test file whose name begins like a changed source
+file's (`agents.go`, `agents_db_test.go`).
 Three things are CI's alone: the check on the pull request's title and commits
 (`mise run commits:check`), your branch merged with a base that has moved on,
 and, from a Mac, the tests that only Linux can run. `mise run

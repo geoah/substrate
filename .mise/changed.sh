@@ -14,8 +14,14 @@
 # base with the base branch, so it reads the same before a commit and after.
 #
 #   mise run ci:changed                     every step that this change needs
+#   mise run ci:changed --quick             the same without the database suites
 #   mise run ci:changed --list              name them and run nothing
 #   mise run ci:changed lint-go db-engine   these steps, needed or not
+#
+# --quick takes minutes where the suites take most of an hour, and leaves those
+# to CI. In their place it runs the tests that belong to the change, `db-own`:
+# those of a changed test file, and those of the test files whose name begins
+# like a changed source file's.
 #
 # A step's output goes to a file, and only a failure prints some of it. The
 # database suites run last, one at a time, and only if all else passed: they
@@ -27,21 +33,26 @@ set -uo pipefail
 
 cd "$(git rev-parse --show-toplevel)" || exit 2
 
-steps=(lint lint-go console console-test apps-web go db-engine db-api db-catalog db-providertest db-rest)
+steps=(lint lint-go console console-test apps-web go db-own db-engine db-api db-catalog db-providertest db-rest)
 # Each worktree has its own.
 logs="$(git rev-parse --git-path ci-changed)"
 
 list=''
+quick=''
 wanted=()
 for arg in "$@"; do
-  case " --list ${steps[*]} " in
+  case " --list --quick ${steps[*]} " in
   *" $arg "*) ;;
   *)
     echo "ci:changed: no step ${arg}. The steps are ${steps[*]}" >&2
     exit 2
     ;;
   esac
-  if [ "$arg" = --list ]; then list=1; else wanted+=("$arg"); fi
+  case "$arg" in
+  --list) list=1 ;;
+  --quick) quick=1 ;;
+  *) wanted+=("$arg") ;;
+  esac
 done
 
 base="${CHANGED_BASE:-}"
@@ -86,7 +97,29 @@ reads() {
   grep -qxFf <(printf '%s\n' "$folders") <<<"$dirs"
 }
 
+# The tests of the database suites that belong to this change: a line for each
+# package, with their names joined by `|`.
+own() {
+  local file test
+  while IFS= read -r file; do
+    [[ "$file" =~ ^(internal/(engine|api|catalog|providertest|testenv)|cmd/substrate(ctl|d))/.*\.go$ ]] || continue
+    for test in "$file" "${file%.go}"*_test.go; do
+      [[ "$test" == *_test.go && -f "$test" ]] || continue
+      sed -nE "s#^func ((Test|Example|Fuzz)[A-Za-z0-9_]*)\\(.*#${test%/*} \\1#p" "$test"
+    done
+  done <<<"$changed" | grep -v ' TestMain$' | sort -u |
+    awk '{ names[$1] = names[$1] (names[$1] ? "|" : "") $2 } END { for (package in names) print package, names[package] }' | sort
+}
+
 needed() {
+  # Without --quick the suites hold what db-own would run.
+  case "${quick:-0} $1" in
+  '1 db-own')
+    [ -n "$(own)" ]
+    return
+    ;;
+  '1 db-'* | '0 db-own') return 1 ;;
+  esac
   case "$1" in
   lint) [ -n "$changed" ] ;;
   lint-go) touched '.*\.go$|go\.(mod|sum)$|\.golangci\.yml$|\.mise\.toml$' ;;
@@ -133,6 +166,14 @@ run() {
     # has 12 minutes.
     local shard failures=0
     for shard in 1 2 3 4 5 6 7 8; do SHARD=$shard SHARDS=8 suite internal/engine || failures=1; done
+    return "$failures"
+    ;;
+  db-own)
+    local package names failures=0
+    while read -r package names <&3; do
+      SUBSTRATE_REQUIRE_PROVIDER_SUITES=1 .mise/dblock.sh go test -count=1 -timeout 12m \
+        -skip '^TestLive|^TestReleaseAcceptanceDrill$' -run "^(${names})\$" "./${package}/" || failures=1
+    done 3< <(own)
     return "$failures"
     ;;
   db-api) suite internal/api ;;
@@ -183,5 +224,9 @@ done
 if [ "${#failed[@]}" -gt 0 ]; then
   echo "ci:changed: failed: ${failed[*]}. To run one again: mise run ci:changed ${failed[0]}"
   exit 1
+fi
+if [ -n "$quick" ]; then
+  echo "ci:changed: all but the database suites passed. CI runs those"
+  exit 0
 fi
 echo "ci:changed: all that this change needs passed"
