@@ -1996,6 +1996,22 @@ outlives the window; forgetting every park, or disabling the trigger,
 silences it the same way. A trigger whose parks were all forgotten while its
 callable is still broken reads `ok` until a new park outlives the window.
 
+**A trigger whose agent never finishes reads `failing` too.** An agent's run
+that uses up its turns, its tool calls, its time or its model's output ends
+before its work is finished. Its delivery still settles `ok`, because what the
+run wrote stands and nothing retries it, so neither alert above opens. When a
+limit ended the last three runs of a trigger's agent, the same pass opens an
+alert keyed `trigger.unfinished/<trigger id>` at level `error`: `detail` names
+the limit the newest run hit and what to change, `count` is the runs in a row,
+and `about` references the trigger, the agent and the newest run's thread,
+which the run row holds as `thread`. A thread counts as it stands when the
+pass reads it, so one that somebody continued and that then finished is a
+finished run. Parked runs, and threads that run again or were stopped, neither
+count nor end the streak. The pass that finds a finished run resolves the
+alert, and so does the one after the trigger is disabled or deleted. The owner
+who resolves it by hand hears again after three more such runs. It
+counts for `health` and `failingSince` as the failing alert does.
+
 **A direct call of a networked function writes a run row.** A call through
 the call API of a function that declares `permissions.network`, or whose
 `permissions.call` grant reaches one that does at any depth, writes one

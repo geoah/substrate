@@ -50,7 +50,7 @@ dispatcher pass of the server process last reached the trigger, and
 LASTDELIVERED how long ago a delivery of it last settled (ran, skipped or
 parked past). The server keeps both in memory: a restart clears them, and a
 webhook trigger shows neither. HEALTH is ok, or failing and for how
-long, while the trigger's trigger.failing alert is open. HELD says why an
+long, while the trigger's trigger.failing or trigger.unfinished alert is open. HELD says why an
 agent trigger's deliveries wait at a spend cap: the cap and the spend so far.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

@@ -166,6 +166,9 @@ func (ds *dataset) raiseFailingAlerts(ctx context.Context, triggers []loadedTrig
 		}
 	}
 	if ctx.Err() == nil {
+		if err := ds.settleUnfinishedAlerts(ctx, active, enabled); err != nil {
+			errs = append(errs, err)
+		}
 		if err := ds.resolveGoneTriggerAlerts(ctx, enabled); err != nil {
 			errs = append(errs, err)
 		}
@@ -191,13 +194,13 @@ func (ds *dataset) resolveStaleFailing(ctx context.Context, triggerID, reason st
 	return err
 }
 
-// resolveGoneTriggerAlerts resolves the open failing and parked-deliveries
-// alerts of every trigger that is no longer loaded: deleting a trigger drops
-// its ledger rows (dropTriggerBookkeeping) but leaves its alerts, which
-// nothing else would resolve. loaded holds every live trigger's id.
+// resolveGoneTriggerAlerts resolves the open failing, unfinished and
+// parked-deliveries alerts of every trigger that is no longer loaded:
+// deleting a trigger drops its ledger rows (dropTriggerBookkeeping) but
+// leaves its alerts, which nothing else would resolve. loaded holds every live trigger's id.
 func (ds *dataset) resolveGoneTriggerAlerts(ctx context.Context, loaded map[string]bool) error {
 	gone := map[string]bool{}
-	for _, prefix := range []string{alertKeyTriggerFailing, alertKeyTriggerParked} {
+	for _, prefix := range []string{alertKeyTriggerFailing, alertKeyTriggerParked, alertKeyTriggerUnfinished} {
 		open, err := openAlerts(ctx, ds.db, prefix)
 		if err != nil {
 			return err
@@ -220,6 +223,9 @@ func (ds *dataset) resolveGoneTriggerAlerts(ctx context.Context, loaded map[stri
 				return err
 			}
 			resolved = true
+			if err := t.resolveUnfinishedAlert(id); err != nil {
+				return err
+			}
 			// Nothing stands for a deleted trigger, so this resolves the
 			// parked-deliveries alert and, with it, the failing one.
 			return t.settleParkedAlert(id)
@@ -401,7 +407,7 @@ func windowText(d time.Duration) string {
 // --- the status reads ----------------------------------------------------------
 
 // triggerHealth is what the status reads join onto each trigger, keyed by
-// trigger id: the open failing alerts' firstSeenAt, and the newest ok run's
+// trigger id: the open failing and unfinished alerts' firstSeenAt, and the newest ok run's
 // finishedAt.
 type triggerHealth struct {
 	failingSince map[string]time.Time
@@ -415,6 +421,15 @@ func (ds *dataset) readTriggerHealth(ctx context.Context) (triggerHealth, error)
 	failing, err := openAlerts(ctx, ds.db, alertKeyTriggerFailing)
 	if err != nil {
 		return h, err
+	}
+	unfinished, err := openAlerts(ctx, ds.db, alertKeyTriggerUnfinished)
+	if err != nil {
+		return h, err
+	}
+	for id, since := range unfinished {
+		if at, both := failing[id]; !both || since.Before(at) {
+			failing[id] = since
+		}
 	}
 	h.failingSince = failing
 	ref := referencePathSQL("props", "trigger")

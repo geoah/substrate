@@ -320,7 +320,7 @@ func (t *txn) alertActorOfTrigger(triggerID string) (substrate.Actor, error) {
 	if tr != nil {
 		return alertActorOf(tr), nil
 	}
-	for _, key := range []string{failingAlertKey(triggerID), parkedAlertKey(triggerID)} {
+	for _, key := range []string{failingAlertKey(triggerID), parkedAlertKey(triggerID), unfinishedAlertKey(triggerID)} {
 		row, err := t.loadRow(eref{Kind: kindAlert, ID: alertID(key)}, false)
 		if err != nil {
 			return substrate.ActorSystem, err

@@ -20,7 +20,7 @@ data:
     runs are kept until their failure is retried away; the rest are pruned
     to the newest few per trigger. A direct call of a networked function writes
     one with mode call and no trigger, never pruned.
-  version: 22
+  version: 23
   purpose: internal
   # Bookkeeping: what the substrate wrote about its own runs, which nobody
   # reads back after a week. The run's latest state is always kept, and the
@@ -119,6 +119,11 @@ data:
       type: string
       description: why a non-success run settled as it did; the last error
         on a parked run
+    thread:
+      type: reference
+      kind: substrate.reamde.dev/llm/thread
+      description: the conversation an agent's run settled on, whose status
+        says whether a limit ended it before its work was finished
     # `caller`, `token`, `output` and `outputBytes` are a call run's audit of
     # who called and what came back. A delivery has no caller: its trigger is
     # the why. The output is kept whole up to a cap and never truncated,

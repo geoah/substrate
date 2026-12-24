@@ -1025,7 +1025,8 @@ type deliverResult struct {
 	// paused sync); empty for a guard-false, which needs no words.
 	reason  string
 	effects map[string]int
-	pages   int // committed pages when the body paged; 1 for a single-shot body
+	pages   int    // committed pages when the body paged; 1 for a single-shot body
+	thread  string // the thread an agent's delivery ran on
 }
 
 // settledResult is a delivery's outcome from its effect summary: ran when
@@ -1604,7 +1605,7 @@ func (ds *dataset) dispatchSettlement(tr *trigger, ch substrate.Change, from int
 		return t.putSystemRun(runRecord{
 			trigger: tr.ID, callable: tr.callablePath(), mode: runner.ModeRecord,
 			seq: ch.Seq, recordID: ch.RecordID, status: runStatusOK,
-			attempt: s.attempt, startedAt: started, effects: res.effects, pages: res.pages,
+			attempt: s.attempt, startedAt: started, effects: res.effects, pages: res.pages, thread: res.thread,
 		}, true)
 	}
 	return s
@@ -2282,7 +2283,7 @@ func (ds *dataset) fireSettlement(tr *trigger, mode, fid string, at time.Time, l
 		return t.putSystemRun(runRecord{
 			trigger: tr.ID, callable: tr.callablePath(), mode: mode,
 			fireID: fid, status: runStatusOK, attempt: s.attempt,
-			startedAt: started, effects: res.effects, pages: res.pages,
+			startedAt: started, effects: res.effects, pages: res.pages, thread: res.thread,
 		}, true)
 	}
 	if lastFire != nil {
@@ -2686,7 +2687,8 @@ type runRecord struct {
 	startedAt time.Time
 	errMsg    string
 	effects   map[string]int
-	pages     int // committed pages for a paged (backfill) delivery; >1 only when the body paged
+	thread    string // the thread an agent's delivery settled on, where it did
+	pages     int    // committed pages for a paged (backfill) delivery; >1 only when the body paged
 	// A call run's audit (callrun.go): the door the call came through, the
 	// token behind it, and what it returned.
 	caller substrate.Actor
@@ -2749,6 +2751,15 @@ func (t *txn) putRun(r runRecord) error {
 	}
 	if r.errMsg != "" {
 		props["reason"] = r.errMsg
+	}
+	if r.thread != "" {
+		// A repository opened before its upgrade landed has a run kind
+		// without the property, and the run must land all the same.
+		if ty, err := t.resolveType(typeTriggerRun); err != nil {
+			return err
+		} else if _, declared := ty.Prop("thread"); declared {
+			props["thread"] = vocabulary.RecordPath(typeThread, r.thread)
+		}
 	}
 	if len(r.effects) > 0 {
 		summary := make(map[string]any, len(r.effects))
@@ -4170,7 +4181,7 @@ func (ds *dataset) retryHeldFailure(ctx context.Context, tr *trigger, f foldFail
 	settle.attempt = int(f.Attempts) + 1
 	settle.record = func(t *txn, res deliverResult) error {
 		run := retryRun(tr, f, settle.attempt, started)
-		run.status, run.effects, run.pages = runStatusOK, res.effects, res.pages
+		run.status, run.effects, run.pages, run.thread = runStatusOK, res.effects, res.pages, res.thread
 		if res.skipped {
 			run.status, run.errMsg = runStatusSkipped, res.reason
 		}

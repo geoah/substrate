@@ -99,9 +99,11 @@ type TriggerStatus struct {
 	// (a core/alert record) is open, and `ok` otherwise. The dispatcher opens
 	// that alert once every delivery since the trigger's newest ok run has
 	// parked for longer than SUBSTRATE_HEALTH_FAILING_AFTER, and the next ok
-	// delivery, dispatched or retried by hand, resolves it. FailingSince is
-	// the open alert's firstSeenAt, the oldest of those parks; absent while
-	// Health is `ok`.
+	// delivery, dispatched or retried by hand, resolves it. It is `failing`
+	// too while the `trigger.unfinished/<id>` alert is open, because a limit
+	// ended the last runs of the trigger's agent before they finished.
+	// FailingSince is the open alert's firstSeenAt, the oldest of those runs;
+	// absent while Health is `ok`.
 	Health       string     `json:"health"`
 	FailingSince *time.Time `json:"failingSince,omitempty"`
 	// LastOkAt is when the trigger's newest ok run finished, dispatched or

@@ -82,8 +82,8 @@ function Failure({
         </dl>
       </div>
       <p className="text-muted-foreground">
-        Every delivery since then has failed. The next one that succeeds clears
-        this.
+        Every run since then failed or ended before its work was finished. The
+        next one that finishes clears this.
       </p>
     </div>
   )

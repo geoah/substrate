@@ -146,7 +146,8 @@ data:
   # version 77: schedule's card says a follow-up may wake the chat it came from.
   # version 78: threadtask's card says one request keeps one plan.
   # version 79: a secret may take its value from one of the owner's own.
-  version: 79
+  # version 80: a trigger's run names the thread its agent ran on.
+  version: 80
   # `run` became `triggerrun` (2026-09-12). The old name is NOT retired here:
   # the boot upgrade never prunes, so a header retiring a kind an existing
   # repository still declares is refused whole and `triggerrun` never lands

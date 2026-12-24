@@ -9,8 +9,9 @@
 # a `threadmark` is how far one person has read one thread. A
 # repository that never runs an agent still holds these kinds, because the
 # binary seeds every package it ships. Core declares against them in exactly
-# four places: the `agent` kind's `provider` and `runsOn` references,
-# `recordpatchrequest`'s `thread`, and the `ask` built-in's write permission.
+# five places: the `agent` kind's `provider` and `runsOn` references,
+# `recordpatchrequest`'s `thread`, `triggerrun`'s `thread`, and the `ask`
+# built-in's write permission.
 #
 # The `agent` kind itself stays in core: it is a MANIFEST document kind
 # (vocabulary.DocAgent), and a manifest document is a record of a core kind

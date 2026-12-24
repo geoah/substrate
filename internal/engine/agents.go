@@ -111,7 +111,7 @@ func agentCompletion(settle *settlement, claim int64, advance bool) func(t *txn,
 // agentResult is a settled agent delivery's outcome: ran when the loop
 // applied any effect, moved when the dispatch owned the cursor.
 func agentResult(advance bool, ares *substrate.AgentResult) deliverResult {
-	res := deliverResult{moved: advance, effects: ares.EffectsByAction}
+	res := deliverResult{moved: advance, effects: ares.EffectsByAction, thread: ares.Thread}
 	if ares.Effects > 0 {
 		res.ran = 1
 	}
