@@ -1096,6 +1096,15 @@ func (ds *dataset) callFunctionOnce(ctx context.Context, caller substrate.Actor,
 		}
 		return output, effects, call.settle(ctx, substrate.FunctionCalled{Output: output, Effects: effects})
 	}
+	// From here on a keyed attempt no longer needs its caller. A client that
+	// gave up on it asks again under the key, and a body cut off with the
+	// request could have sent its message and left no outcome, so that repeat
+	// would send it again. The body's own clock ends it, as it does any run. A
+	// call without a key has nobody who comes back for it, and ends with the
+	// request.
+	if call != nil {
+		ctx = context.WithoutCancel(ctx)
+	}
 	// The key the body hands its external effects. Under a client key it
 	// derives from (repository, function, client key), so an attempt that
 	// completed an external request and died before settling is retried
