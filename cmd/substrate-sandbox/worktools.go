@@ -16,6 +16,7 @@ import (
 
 	"github.com/geoah/substrate/internal/agentgithub"
 	"github.com/geoah/substrate/internal/agentguest"
+	"github.com/geoah/substrate/internal/machine"
 	"github.com/geoah/substrate/internal/mcp"
 	"github.com/geoah/substrate/internal/strictjson"
 )
@@ -133,6 +134,9 @@ func (s *workspaceStore) tools() []mcp.Tool {
 			}
 			input["x-substrate-checkout"] = desc
 		}
+		if s.config.takesVariables() && slices.Contains(variableTools, name) {
+			input[machine.VariablesKey] = true
+		}
 		out = append(out, mcp.Tool{
 			Name: name, Title: strings.ReplaceAll(name, "_", " "), Description: description, Input: input, Hints: mcp.Hints{ReadOnly: read, Idempotent: read},
 			Run: func(ctx context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
@@ -140,7 +144,8 @@ func (s *workspaceStore) tools() []mcp.Tool {
 				if err := strictjson.DecodeBytes(raw, &a, false); err != nil {
 					return nil, err
 				}
-				return s.call(ctx, name, a)
+				answer, err := s.call(ctx, name, a)
+				return answer, variablesFrom(ctx).redactError(err)
 			},
 		})
 	}

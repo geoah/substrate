@@ -74,6 +74,10 @@ func validCheckoutToken(value string) bool {
 	return len(value) >= 16 && len(value) <= 4096 && checkoutTokenPattern.MatchString(value)
 }
 
+// checkoutDestination are the properties of an environment that say where its
+// secrets go. Its connection has one of its own, grantBinding.
+var checkoutDestination = []string{"environmentProvider", "codeRepository", "repository", "base", "directory", "runtime"}
+
 func (t *txn) guardCheckoutSecret(sp *applySpec, prop func(string) any, server *erow) error {
 	if t.movingSecret {
 		return nil
@@ -104,7 +108,7 @@ func (t *txn) guardCheckoutSecret(sp *applySpec, prop func(string) any, server *
 		return nil
 	}
 	if !writesToken && sp.existing != nil {
-		for _, k := range []string{"environmentProvider", "codeRepository", "repository", "base", "directory", "runtime"} {
+		for _, k := range checkoutDestination {
 			if !jsonEqual(prop(k), sp.existing.Props[k]) {
 				return fmt.Errorf("%w: remove or replace the checkout credential before changing this destination", substrate.ErrForbidden)
 			}

@@ -1030,6 +1030,63 @@ conversation never receive the credential. The operator must trust the
 worker host and its local Git configuration. Remove the token in the
 console to stop using it and revoke it at GitHub to invalidate it.
 
+### Environment variables
+
+An environment can give its commands variables. Each has a name and either a
+plain value or one of your saved secrets. Only a person can set them:
+
+```json
+{
+  "variables": [
+    { "name": "TEST_REGION", "value": "north" },
+    { "name": "REGISTRY_TOKEN", "from": "registry-token" }
+  ]
+}
+```
+
+The next command has a changed value. An environment takes up to 64 variables,
+32 KiB in all. `PATH` can be set. These cannot, because the sandbox or its shell
+sets them: `HOME`, `PWD`, `OLDPWD`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `_`,
+`IFS`, `OPTIND`, `PPID`, `UID`, `EUID`, `SHELLOPTS`, `BASHOPTS`, `BASH_VERSINFO`
+and names that begin with `SUBSTRATE_`.
+
+A secret has to differ from ordinary words, or every text with that word would
+be hidden and refused. It needs 8 characters, or 16 if it has only letters. Enter
+a shorter one as a plain value, or use a longer random one.
+
+The secrets go to the connection for which you saved the variables. If its
+address or credential changes, commands fail until you open the environment and
+save its variables again. A change of the provider, repository, branch, directory
+or runtime needs the variables in the same save. Only a conversation that has
+this sandbox open can run its commands.
+
+Commands, the check and the start command of a prepared sandbox get them. The
+setup command of a worker's own `prepare` does not. The agent learns the names.
+Where a command prints a secret value, the answer has the name instead, such as
+`[REGISTRY_TOKEN]`. Of a value with several lines, a line of 24 characters or
+more is hidden by itself too. A changed file, a title or a body with a secret
+value is not published. A path that the repository already has can stay.
+
+**Commands can read the variables, and a command with network access could send
+one away.** The worker finds a value that is printed as it is, not one that a
+command encodes first. Use secrets with the least access that does the job.
+
+After a secret gets a new value, a file that a command wrote earlier may still
+hold the old one, and an open sandbox then shows it. Revoke the old value where
+it came from.
+
+Where commands run [directly on a machine](machines.md), other programs of the
+same user can read them too.
+
+The worker has to come from a catalog, run commands in Docker or directly on the
+machine, and be reached over HTTPS with its bearer token. A proxy in front of it
+must let through 64 KiB of request headers. An older worker does not take
+variables, and commands then fail with a message that says so. Update the
+worker, then refresh its connection.
+
+`TestVariablesDocker` checks this against a real Docker daemon. It needs the
+image of [the prepared sandbox test](#run-the-prepared-sandbox-test).
+
 ### Plan, delegate and review
 
 A conversation works in one environment. You choose it when the chat

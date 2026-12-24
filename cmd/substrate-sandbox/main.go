@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/geoah/substrate/internal/agentdesktop"
+	"github.com/geoah/substrate/internal/machine"
 	"github.com/geoah/substrate/internal/mcp"
 	functions "github.com/geoah/substrate/internal/runner"
 )
@@ -112,7 +113,7 @@ func main() {
 	srv := &http.Server{
 		Addr: addr, Handler: handler,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
-		WriteTimeout: 150 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
+		WriteTimeout: 150 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: maxHeaders,
 	}
 	cert, key := os.Getenv("SUBSTRATE_SANDBOX_TLS_CERT"), os.Getenv("SUBSTRATE_SANDBOX_TLS_KEY")
 	if cert != "" || key != "" {
@@ -163,6 +164,9 @@ func scriptRuntime(name, image string) (string, runner, error) {
 func workerHandler(token, image string, run runner, extra ...mcp.Tool) http.Handler {
 	return toolHandler(token, append(workerTools(image, run), extra...), nil)
 }
+
+// maxHeaders holds an environment's variables, which come as base64.
+const maxHeaders = 64 << 10
 
 func toolHandler(token string, tools []mcp.Tool, catalog *workspaceStore) http.Handler {
 	expected := sha256.Sum256([]byte("Bearer " + token))
@@ -239,6 +243,18 @@ func toolHandler(token string, tools []mcp.Tool, catalog *workspaceStore) http.H
 				return
 			}
 			ctx = context.WithValue(ctx, checkoutTokenKey{}, values[0])
+		}
+		if values := r.Header.Values(machine.VariablesHeader); len(values) != 0 {
+			if catalog == nil || len(values) != 1 || !catalog.config.variablesCall(body) {
+				http.Error(w, "environment variables refused", http.StatusBadRequest)
+				return
+			}
+			list, err := machine.DecodeVariables(values[0])
+			if err != nil {
+				http.Error(w, "environment variables refused: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+			ctx = withVariables(ctx, newVariables(list))
 		}
 		status, response := server.Handle(ctx, nil, body, r.Header.Get("MCP-Protocol-Version"))
 		w.Header().Set("Content-Type", "application/json")

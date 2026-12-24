@@ -221,6 +221,9 @@ func (l *agentLoop) preparePublication(ctx context.Context, row *erow, args map[
 		}
 		review.WriteString(page.Chunk)
 		if page.Next == 0 && review.Len() == page.Bytes {
+			if err := l.keepVariablesIn(ctx, row.ID, args, review.String()); err != nil {
+				return nil, err
+			}
 			out := maps.Clone(args)
 			out["review"] = review.String()
 			if grant := l.githubGrant(ctx, row); grant != nil {

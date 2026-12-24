@@ -1127,7 +1127,7 @@ func (s *workspaceStore) runBackground(ctx context.Context, job *pendingCheck, w
 	s.setInFlight(job.scope, false)
 	s.mu.Unlock()
 	if err != nil {
-		slog.Error("background check result unavailable", "error", err)
+		slog.Error("background check result unavailable", "error", variablesFrom(ctx).redactError(err))
 		return
 	}
 	if job.callbackURL != "" && job.callbackToken != "" {
@@ -1221,7 +1221,7 @@ func (s *workspaceStore) finishExec(ctx context.Context, scope string, w *worksp
 // settleChanges takes what a command changed into the draft if the call asked
 // for it, and says in the output what became of it.
 func (s *workspaceStore) settleChanges(ctx context.Context, scope string, w *workspace, out *result, keep bool) (kept bool, err error) {
-	names := changedNames(out.changes)
+	names := variablesFrom(ctx).redact(changedNames(out.changes))
 	switch {
 	case len(out.changes) == 0:
 		if keep {
@@ -1314,12 +1314,19 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 	if !s.config.AllowPullRequests || len(w.Conflicts) > 0 || !bounded(a.Title, 256) || strings.ContainsAny(a.Title, "\r\n") || !bounded(a.Body, 8192) {
 		return nil, errors.New("publication requires a draft without conflicts, a title, a body and enabled GitHub publishing")
 	}
+	vars := variablesFrom(ctx)
+	if secret := vars.in([]byte(a.Title + "\x00" + a.Body)); secret != "" {
+		return nil, fmt.Errorf("the title or the body holds the secret value of %s. Take it out: a pull request would show it", secret)
+	}
 	var delta agentgithub.Delta
 	var review string
 	var err error
 	if s.config.Worktree != nil {
 		delta, err = s.worktreeDelta(ctx, a.Scope, w)
 		if err == nil {
+			if err := vars.keepOut(delta.Changed, delta.OriginalChanged); err != nil {
+				return nil, err
+			}
 			review, err = delta.Review()
 		}
 	} else {

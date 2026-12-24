@@ -551,11 +551,18 @@ func (c *Client) parseToolsPage(raw json.RawMessage) ([]RemoteTool, string, erro
 	return out, parsed.NextCursor, nil
 }
 
+// variablesKey says that a worker takes an environment's variables with a call
+// of the tool (machine.VariablesKey).
+const variablesKey = "x-substrate-variables"
+
 // Keep the worker identity in the discovery cache only. The ordinary
 // schema sanitizer strips it before constructing model-facing arguments.
 func discoveredSchema(name string, raw any) map[string]any {
 	schema := SanitizeSchema(raw)
 	data, _ := raw.(map[string]any)
+	if data[variablesKey] == true {
+		schema[variablesKey] = true
+	}
 	meta, found := data["x-substrate-checkout"]
 	if name != "workspace_preflight" || !found {
 		return schema

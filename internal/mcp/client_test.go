@@ -422,6 +422,21 @@ func TestCheckoutRuntimeDiscovery(t *testing.T) {
 	}
 }
 
+func TestVariablesDiscovery(t *testing.T) {
+	for _, tc := range []struct {
+		value any
+		want  bool
+	}{{true, true}, {false, false}, {"true", false}, {map[string]any{"a": "b"}, false}} {
+		schema := discoveredSchema("workspace_exec", map[string]any{"type": "object", variablesKey: tc.value})
+		if got, present := schema[variablesKey]; present != tc.want || present && got != true {
+			t.Errorf("%v was discovered as %v", tc.value, got)
+		}
+		if _, present := SanitizeSchema(schema)[variablesKey]; present {
+			t.Error("a worker's mark is in the arguments that a model sees")
+		}
+	}
+}
+
 func TestClientChallengeScrubsHeaders(t *testing.T) {
 	t.Setenv(egress.AllowVar, "127.0.0.1")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

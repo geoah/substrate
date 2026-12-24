@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/geoah/substrate/internal/machine"
 	"github.com/geoah/substrate/internal/mcp"
 	"github.com/geoah/substrate/internal/oauthflow"
 	"github.com/geoah/substrate/internal/substrate"
@@ -56,6 +57,7 @@ type resolvedMCPTool struct {
 	targetDigest      string
 	desktopConnection string
 	remoteName        string
+	takesVariables    bool // its worker takes the environment's variables with a call
 	description       string
 	inputSchema       map[string]any
 	effect            string
@@ -587,6 +589,10 @@ func (s agentMCPServer) resolve(rt mcp.RemoteTool) *resolvedMCPTool {
 			tool.inputSchema = maps.Clone(rt.InputSchema)
 			delete(tool.inputSchema, "x-substrate-checkout")
 		}
+		if tool.takesVariables = rt.InputSchema[machine.VariablesKey] == true; tool.takesVariables {
+			tool.inputSchema = maps.Clone(tool.inputSchema)
+			delete(tool.inputSchema, machine.VariablesKey)
+		}
 		if tool.sandbox && rt.Name == "desktop_start" {
 			tool.desktopConnection = fmt.Sprintf("%x", mcpConnectionDigest(s.row))
 		}
@@ -1029,6 +1035,9 @@ func (l *agentLoop) invokeRawMCPTool(ctx context.Context, row *erow, tool *resol
 	}
 	if tool.sandbox && tool.registered {
 		if err = l.configureCheckout(ctx, row, tool.remoteName, args, &cfg); err != nil {
+			return "", toolError(err.Error()), false
+		}
+		if err = l.configureVariables(ctx, row, tool, &cfg); err != nil {
 			return "", toolError(err.Error()), false
 		}
 		secrets = cfg.Secrets

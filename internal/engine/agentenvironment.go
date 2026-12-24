@@ -98,6 +98,11 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 				}
 			}
 		}
+		if variables, changing := sp.props[propEnvironmentVariables]; changing {
+			if err := t.guardEnvironmentVariables(variables); err != nil {
+				return err
+			}
+		}
 		if id != sp.id {
 			return fmt.Errorf("%w: environment id must match its provider connection", substrate.ErrValidation)
 		}
@@ -120,6 +125,9 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 			return fmt.Errorf("%w: choose an environment provider", substrate.ErrValidation)
 		}
 		if err = t.guardCheckoutSecret(sp, prop, server); err != nil {
+			return err
+		}
+		if err = guardVariablesDestination(sp, prop); err != nil {
 			return err
 		}
 		if _, err = t.checkEnvironmentProfiles(prop); err != nil {
@@ -270,7 +278,7 @@ func (l *agentLoop) executionServer(ctx context.Context, row *erow, ag *vocabula
 		if env.DeletedAt != nil || env.Props["enabled"] != true || propString(env, "lifecycle") != "ondemand" || propRefID(env.Props["provider"]) != row.ID || propString(row, "preset") != "sandbox" || !substrate.IsPerson(substrate.OnBehalfOfFrom(ctx)) {
 			return s, nil
 		}
-		if !matchesWorker(env, row) || propString(env, "checkoutBinding") != "" && l.in.environment != env.ID {
+		if !matchesWorker(env, row) || (propString(env, "checkoutBinding") != "" || len(variableNames(env)) > 0) && l.in.environment != env.ID {
 			return s, nil
 		}
 		if ok, err := l.ds.sandboxCatalogAvailable(ctx, env); !ok {

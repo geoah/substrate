@@ -1527,6 +1527,11 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 			}
 		}
 	}
+	if sp.ty.Identity == vocabulary.KindLLMEnvironment {
+		if accepted, err = t.stampVariablesBinding(sp, row, accepted, deleted); err != nil {
+			return nil, err
+		}
+	}
 	if sp.ty.Identity == kindSecret {
 		accepted = t.settlePublicKey(row, accepted, deleted)
 	}

@@ -5,7 +5,8 @@ data:
   authority: substrate.reamde.dev
   package: llm
   # Version 23 adds variables, and what an environment on a machine is made of.
-  version: 23
+  # Version 24 keeps which connection the variables were saved for.
+  version: 24
   description: >-
     A named configuration an agent can use. Its id matches its dedicated worker
     connection. A provider can supply several environments.
@@ -104,6 +105,11 @@ data:
           mustExist: true
           description: the secret that holds the value, which commands can
             read and Substrate never shows
+    variablesBinding:
+      type: string
+      writer: system
+      description: the grantBinding of the connection that a person last saved
+        the variables for; their secrets go to no other
     image:
       type: string
       description: the container image to prepare from on a machine with Docker,

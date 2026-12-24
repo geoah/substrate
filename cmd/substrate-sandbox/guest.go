@@ -102,10 +102,11 @@ git diff-tree -r -z --no-renames --raw "$1" "$tree"`
 const guestBlobs = `exec git cat-file --batch`
 
 // guestStart runs the start command $1. A service that it leaves running can
-// hold on to its output for good, so that goes to a file.
+// hold on to its output for good, so that goes to a file. The worker takes
+// secrets out of what is read of it and only then cuts it short.
 const guestStart = `code=0
 /bin/sh -ec "$1" > .git/substrate/start 2>&1 < /dev/null || code=$?
-tail -c 2048 .git/substrate/start
+tail -c 1048576 .git/substrate/start
 exit $code`
 
 // agentShell runs an agent's command $1 the way people run theirs: in bash
@@ -512,12 +513,14 @@ func (g *preparedGuests) sync(ctx context.Context, name, pack, draft, base strin
 // script runs one of the worker's own scripts in a container.
 func (g *preparedGuests) script(ctx context.Context, name string, stdin io.Reader, stdout io.Writer, script string, args ...string) error {
 	var said excerpt
+	log := variablesFrom(ctx).writer(&said)
 	if stdout == nil {
-		stdout = &said
+		stdout = log
 	}
 	err := g.rooms.exec(ctx, name, roomCommand{
-		stdin: stdin, stdout: stdout, stderr: &said, argv: append([]string{"/bin/sh", "-c", script, "sandbox"}, args...), own: true,
+		stdin: stdin, stdout: stdout, stderr: log, argv: append([]string{"/bin/sh", "-c", script, "sandbox"}, args...), own: true,
 	})
+	log.flush()
 	if ctx.Err() != nil {
 		return context.Cause(ctx)
 	}
@@ -528,14 +531,17 @@ func (g *preparedGuests) script(ctx context.Context, name string, stdin io.Reade
 	return nil
 }
 
-// shell runs a command of the profile or of the agent in a container and
-// answers with its exit code.
+// shell runs a command of the profile or of the agent in a container, with the
+// environment's variables, and answers with its exit code.
 func (g *preparedGuests) shell(ctx context.Context, name string, limit time.Duration, command string, said *excerpt, args ...string) (int, error) {
 	run := []string{"/bin/sh", "-ec", command}
 	if len(args) > 0 {
 		run = append(append(run, "sandbox"), args...)
 	}
-	err := g.rooms.exec(ctx, name, roomCommand{limit: limit, stdout: said, stderr: said, argv: run})
+	vars := variablesFrom(ctx)
+	out := vars.writer(said)
+	err := g.rooms.exec(ctx, name, roomCommand{env: vars.env(), limit: limit, stdout: out, stderr: out, argv: run})
+	out.flush()
 	if ctx.Err() != nil {
 		return 0, context.Cause(ctx)
 	}

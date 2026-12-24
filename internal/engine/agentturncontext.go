@@ -115,7 +115,7 @@ func (ds *dataset) sessionEnvironmentBlock(ctx context.Context, envID string) st
 			attrs = append(attrs, fmt.Sprintf("%s=%q", pair.attr, v))
 		}
 	}
-	block := fmt.Sprintf("<session_environment %s/>", strings.Join(attrs, " "))
+	block := fmt.Sprintf("<session_environment %s/>", strings.Join(attrs, " ")) + variablesBlock(row)
 	if propRefID(row.Props["codeRepository"]) != "" {
 		repo, err := ds.liveSandboxCatalog(ctx, row)
 		if err != nil || repo == nil {

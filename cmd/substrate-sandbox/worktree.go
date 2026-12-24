@@ -973,6 +973,9 @@ func (s *workspaceStore) keepChanges(ctx context.Context, scope string, w *works
 			after[c.name] = files[c.name]
 		}
 	}
+	if err := variablesFrom(ctx).keepOut(files, before); err != nil {
+		return err
+	}
 	if err := checkNewWorktreePaths(ctx, wtDir, added...); err != nil {
 		return err
 	}
@@ -1081,7 +1084,7 @@ func (s *workspaceStore) checkWorktree(ctx context.Context, scope string, w *wor
 	}
 	if len(out.changes) > 0 {
 		// What passed is not what would be published.
-		out.note("The check changed files of the draft: " + changedNames(out.changes) + ". Run what changes them with workspace_exec and keep=true, then check again.")
+		out.note("The check changed files of the draft: " + variablesFrom(ctx).redact(changedNames(out.changes)) + ". Run what changes them with workspace_exec and keep=true, then check again.")
 		out.ExitCode = max(out.ExitCode, 1)
 	}
 	if out.ExitCode != 0 {
@@ -1307,15 +1310,25 @@ func (s *workspaceStore) execWorktreeDocker(ctx context.Context, wtDir, command 
 	defer func() { _ = os.RemoveAll(cidDir) }()
 	cidFile := filepath.Join(cidDir, "cid")
 	args := worktreeDockerArgs(s.image, name, wtDir, cfg, timeoutSec, command)
-	dockerArgs := make([]string, 0, len(args)+1)
+	dockerArgs := make([]string, 0, len(args)+4)
 	dockerArgs = append(dockerArgs, args[0], "--cidfile="+cidFile)
+	vars := variablesFrom(ctx)
+	if vars != nil {
+		dockerArgs = append(dockerArgs, "--interactive")
+		args = append(args[:len(args)-1], variablesShell, "sandbox", command)
+	}
 	dockerArgs = append(dockerArgs, args[1:]...)
 	cmd := exec.CommandContext(rctx, "docker", dockerArgs...)
 	cmd.Env = dockerEnv()
+	if vars != nil {
+		cmd.Stdin = strings.NewReader(vars.assignments())
+	}
 	output := capture{limit: agentguest.MaxOutput}
-	cmd.Stdout, cmd.Stderr = &output, &output
+	redacted := vars.writer(&output)
+	cmd.Stdout, cmd.Stderr = redacted, redacted
 	cmd.WaitDelay = time.Second
 	err = cmd.Run()
+	redacted.flush()
 	if rctx.Err() != nil {
 		cleanup, done := context.WithTimeout(context.Background(), 5*time.Second)
 		defer done()
