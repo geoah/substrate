@@ -1,0 +1,400 @@
+package machinelink
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/geoah/substrate/internal/machine"
+)
+
+func TestMain(m *testing.M) {
+	// The tests of an installation use this binary as the agent.
+	if len(os.Args) > 1 && os.Args[1] == "agent" {
+		if err := runTestAgent(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	pingAfter, pingWait = time.Second, 2*time.Second
+	firstWait, longestWait = 10*time.Millisecond, 50*time.Millisecond
+	replaceLook = 100 * time.Millisecond
+	os.Exit(m.Run())
+}
+
+const testToken = "a-token-of-this-test"
+
+// fakeServer accepts agents as the server does.
+type fakeServer struct {
+	*httptest.Server
+	links chan machine.Link
+	asked atomic.Int32
+}
+
+func newFakeServer(t *testing.T) *fakeServer {
+	t.Helper()
+	s := &fakeServer{links: make(chan machine.Link, 8)}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.asked.Add(1)
+		if r.URL.Path != ConnectPath || r.Header.Get("Authorization") != "Bearer "+testToken {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		l, err := Accept(w, r)
+		if err != nil {
+			return
+		}
+		s.links <- l
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+func (s *fakeServer) link(t *testing.T) machine.Link {
+	t.Helper()
+	select {
+	case l := <-s.links:
+		t.Cleanup(func() { _ = l.Close() })
+		return l
+	case <-time.After(10 * time.Second):
+		t.Fatal("no agent connected")
+		return nil
+	}
+}
+
+// agentHandler echoes at /echo, answers 3 MiB at /large, holds /wait until its
+// caller gives up, does not read what /ignore gets, and has too much to say in
+// the header of /header.
+func agentHandler(ended chan<- struct{}) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+machine.PathInfo, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"protocol":1,"hostname":"example"}`)
+	})
+	mux.HandleFunc("POST /echo", func(w http.ResponseWriter, r *http.Request) { _, _ = io.Copy(w, r.Body) })
+	mux.HandleFunc("GET /large", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(bytes.Repeat([]byte("0123456789abcdef"), 3<<16))
+	})
+	mux.HandleFunc("POST /ignore", func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	mux.HandleFunc("GET /header", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Example", strings.Repeat("x", 2*maxResponseHeader))
+	})
+	mux.HandleFunc("GET /wait", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+		ended <- struct{}{}
+	})
+	return mux
+}
+
+func connect(t *testing.T, server string, handler http.Handler) (stop func() error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Connect(ctx, server, testToken, handler) }()
+	stop = sync.OnceValue(func() error { cancel(); return <-done })
+	t.Cleanup(func() { _ = stop() })
+	return stop
+}
+
+func get(ctx context.Context, l machine.Link, path string) (string, error) {
+	return send(ctx, l, http.MethodGet, path, "")
+}
+
+func send(ctx context.Context, l machine.Link, method, path, body string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, method, "https://machines.invalid"+path, strings.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	resp, err := (&http.Client{Transport: l}).Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err == nil && resp.StatusCode != http.StatusOK {
+		err = fmt.Errorf("status %d: %s", resp.StatusCode, raw)
+	}
+	return string(raw), err
+}
+
+// checkLink proves what every Link promises, whatever carries it.
+func checkLink(t *testing.T, l machine.Link, ended <-chan struct{}) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	var calls sync.WaitGroup
+	for i := range 50 {
+		calls.Go(func() {
+			body := strings.Repeat(fmt.Sprintf("call %d,", i), 4000)
+			if got, err := send(ctx, l, http.MethodPost, "/echo", body); err != nil || got != body {
+				t.Errorf("call %d: %d bytes, %v", i, len(got), err)
+			}
+		})
+		calls.Go(func() {
+			if got, err := get(ctx, l, "/large"); err != nil || len(got) != 3<<20 {
+				t.Errorf("large answer %d: %d bytes, %v", i, len(got), err)
+			}
+		})
+	}
+	calls.Wait()
+
+	one, giveUp := context.WithCancel(ctx)
+	req, err := http.NewRequestWithContext(one, http.MethodGet, "https://machines.invalid/wait", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := l.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	giveUp()
+	waitFor(t, ended, "the request that was given up goes on at the agent")
+	if _, err := get(ctx, l, machine.PathInfo); err != nil {
+		t.Errorf("after a request that was given up: %v", err)
+	}
+}
+
+func waitFor(t *testing.T, c <-chan struct{}, otherwise string) {
+	t.Helper()
+	select {
+	case <-c:
+	case <-time.After(10 * time.Second):
+		t.Fatal(otherwise)
+	}
+}
+
+func TestAnAgentThatConnectsServesManyCalls(t *testing.T) {
+	server, ended := newFakeServer(t), make(chan struct{}, 1)
+	stop := connect(t, server.URL, agentHandler(ended))
+	l := server.link(t)
+	checkLink(t, l, ended)
+	// Silence is no reason to end.
+	time.Sleep(pingAfter + pingWait + pingAfter)
+	if _, err := get(t.Context(), l, machine.PathInfo); err != nil {
+		t.Errorf("after a silence: %v", err)
+	}
+	if err := stop(); err != nil {
+		t.Errorf("Connect ended with %v", err)
+	}
+	waitFor(t, l.Done(), "the server does not see that the agent stopped")
+}
+
+func TestAnAgentComesBack(t *testing.T) {
+	server := newFakeServer(t)
+	connect(t, server.URL, agentHandler(nil))
+	for range 3 {
+		l := server.link(t)
+		if _, err := get(t.Context(), l, machine.PathInfo); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.Close(); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, l.Done(), "a closed link is not done")
+	}
+}
+
+func TestATokenThatTheServerRefusesEndsTheAgent(t *testing.T) {
+	server := newFakeServer(t)
+	err := Connect(t.Context(), server.URL, "another-token", http.NotFoundHandler())
+	if !errors.Is(err, ErrTokenRefused) || server.asked.Load() != 1 {
+		t.Fatalf("%v after %d attempts", err, server.asked.Load())
+	}
+}
+
+func TestOtherAnswersAreTriedAgain(t *testing.T) {
+	var asked atomic.Int32
+	ctx, cancel := context.WithCancel(t.Context())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if asked.Add(1) == 4 {
+			cancel()
+		}
+		http.Error(w, "starting", http.StatusBadGateway)
+	}))
+	defer server.Close()
+	if err := Connect(ctx, server.URL, testToken, http.NotFoundHandler()); err != nil || asked.Load() < 4 {
+		t.Fatalf("%v after %d attempts", err, asked.Load())
+	}
+}
+
+func TestAPageInABrowserIsNoAgent(t *testing.T) {
+	server := newFakeServer(t)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+ConnectPath, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{
+		"Authorization": "Bearer " + testToken, "Origin": server.URL, "Connection": "Upgrade", "Upgrade": "websocket",
+		"Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+	} {
+		req.Header.Set(name, value)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("answered %d", resp.StatusCode)
+	}
+}
+
+func TestUnreadRequestsDoNotHoldUpOthers(t *testing.T) {
+	server := newFakeServer(t)
+	connect(t, server.URL, agentHandler(nil))
+	l := server.link(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var calls sync.WaitGroup
+	defer calls.Wait()
+	unread, giveUp := context.WithCancel(ctx)
+	defer giveUp()
+	for range 8 {
+		calls.Go(func() { _, _ = send(unread, l, http.MethodPost, "/ignore", strings.Repeat("x", 2<<20)) })
+	}
+	time.Sleep(500 * time.Millisecond)
+	body := strings.Repeat("x", 100<<10)
+	if got, err := send(ctx, l, http.MethodPost, "/echo", body); err != nil || got != body {
+		t.Errorf("%d bytes, %v", len(got), err)
+	}
+}
+
+func TestAnAnswerHasALimitForItsHeader(t *testing.T) {
+	server := newFakeServer(t)
+	connect(t, server.URL, agentHandler(nil))
+	l := server.link(t)
+	if _, err := get(t.Context(), l, "/header"); err == nil {
+		t.Error("a header of any size is taken")
+	}
+	// That may cost the connection, but not the agent.
+	if _, err := get(t.Context(), l, machine.PathInfo); err != nil {
+		if _, err = get(t.Context(), server.link(t), machine.PathInfo); err != nil {
+			t.Errorf("afterwards: %v", err)
+		}
+	}
+}
+
+// One frame of the usual size would take longer over this line than a side
+// waits for a sign of life.
+func TestALargeAnswerComesOverASlowLine(t *testing.T) {
+	server := newFakeServer(t)
+	proxy, _ := slowProxy(t, server.Listener.Addr().String(), 300<<10)
+	connect(t, "http://"+proxy, agentHandler(nil))
+	l := server.link(t)
+	if got, err := get(t.Context(), l, "/large"); err != nil || len(got) != 3<<20 {
+		t.Errorf("%d bytes, %v", len(got), err)
+	}
+}
+
+// stallingProxy passes bytes on until it is told to swallow them, as a network
+// that is gone does.
+func stallingProxy(t *testing.T, target string) (address string, stall func()) {
+	t.Helper()
+	return slowProxy(t, target, 0)
+}
+
+// slowProxy lets through this many bytes a second, or any number if it is 0.
+func slowProxy(t *testing.T, target string, rate int) (address string, stall func()) {
+	t.Helper()
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	var stalled atomic.Bool
+	pass := func(to, from net.Conn) {
+		buffer := make([]byte, 32<<10)
+		for {
+			n, err := from.Read(buffer)
+			if stalled.Load() {
+				if err != nil {
+					return
+				}
+				continue
+			}
+			if err != nil {
+				_ = to.Close()
+				return
+			}
+			if rate > 0 {
+				time.Sleep(time.Duration(n) * time.Second / time.Duration(rate))
+			}
+			_, _ = to.Write(buffer[:n])
+		}
+	}
+	go func() {
+		for {
+			in, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			out, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", target)
+			if err != nil {
+				_ = in.Close()
+				continue
+			}
+			if rate > 0 {
+				// Little is on its way at a time, as on a real line.
+				_ = in.(*net.TCPConn).SetReadBuffer(16 << 10)
+			}
+			go pass(in, out)
+			go pass(out, in)
+		}
+	}()
+	return listener.Addr().String(), func() { stalled.Store(true) }
+}
+
+func TestBothSidesNoticeADeadConnection(t *testing.T) {
+	server, ended := newFakeServer(t), make(chan struct{}, 1)
+	proxy, stall := stallingProxy(t, server.Listener.Addr().String())
+	connect(t, "http://"+proxy, agentHandler(ended))
+	l := server.link(t)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://machines.invalid/wait", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := l.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	stall()
+	waitFor(t, l.Done(), "the server does not notice")
+	waitFor(t, ended, "the agent does not notice")
+	if _, err := io.ReadAll(resp.Body); err == nil {
+		t.Error("a call of a dead connection ended well")
+	}
+}
+
+func TestTheServersAddress(t *testing.T) {
+	for given, want := range map[string]string{
+		"https://substrate.example.com":                    "wss://substrate.example.com" + ConnectPath,
+		"https://substrate.example.com/":                   "wss://substrate.example.com" + ConnectPath,
+		"https://substrate.example.com:8443" + ConnectPath: "wss://substrate.example.com:8443" + ConnectPath,
+		"http://127.0.0.1:8080":                            "ws://127.0.0.1:8080" + ConnectPath,
+		"http://localhost:8080":                            "ws://localhost:8080" + ConnectPath,
+		"http://substrate.example.com":                     "",
+		"https://user@substrate.example.com":               "",
+		"substrate.example.com":                            "",
+		"":                                                 "",
+	} {
+		got, err := connectAddress(given)
+		if got != want || (err == nil) != (want != "") {
+			t.Errorf("%q: %q, %v", given, got, err)
+		}
+	}
+}

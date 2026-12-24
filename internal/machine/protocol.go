@@ -58,6 +58,9 @@ type Info struct {
 	MemoryBytes   uint64                   `json:"memoryBytes"`
 	DiskFreeBytes uint64                   `json:"diskFreeBytes"`
 	Runtimes      map[Runtime]RuntimeState `json:"runtimes"`
+	// Commands is how many commands run now, in the background too. The server
+	// replaces the agent's program only while there are none.
+	Commands int `json:"commands,omitempty"`
 }
 
 // RuntimeState is whether commands can run in a runtime on this machine.
