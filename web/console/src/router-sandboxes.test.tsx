@@ -5,7 +5,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router"
-import { cleanup, render, screen } from "@testing-library/react"
+import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 import { crumbsFor } from "@/components/app-shell"
 import { discoveryQueryOptions } from "@/lib/api/discovery"
@@ -43,6 +43,7 @@ async function open(path: string, revision = 17) {
       <RouterProvider router={app} />
     </QueryClientProvider>
   )
+  return app
 }
 
 it.each([
@@ -52,8 +53,6 @@ it.each([
   ["providers", "edit", "Edit provider"],
   ["environments", "new", "Add environment"],
   ["environments", "edit", "Edit environment"],
-  ["credentials", "token", "Set checkout token"],
-  ["credentials", "remove", "Remove checkout token"],
 ])(
   "opens %s %s directly and links back to its list",
   async (section, action, label) => {
@@ -72,9 +71,24 @@ it.each([
 )
 
 it("keeps catalog forms behind server discovery even on a direct visit", async () => {
-  await open("/sandboxes/credentials/worker/token", 1)
+  await open("/sandboxes/environments/worker/edit", 1)
   expect(
     await screen.findByText(/doesn’t support sandbox activity/)
   ).toBeTruthy()
   expect(screen.queryByRole("status")).toBeNull()
+})
+
+it.each([
+  ["/sandboxes/credentials", "/secrets"],
+  [
+    "/sandboxes/credentials/worker/token",
+    "/sandboxes/environments/worker#repository-access",
+  ],
+  [
+    "/sandboxes/credentials/worker/remove",
+    "/sandboxes/environments/worker#repository-access",
+  ],
+])("leads from %s to %s", async (from, to) => {
+  const app = await open(from)
+  await waitFor(() => expect(app.state.location.href).toBe(to))
 })

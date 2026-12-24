@@ -43,12 +43,14 @@ import { CR_NAME } from "@/lib/api/changerequests"
 import { CORE_AUTHORITY, CORE_PACKAGE_NAME, joinKind } from "@/lib/api/http"
 import { kindsQueryOptions } from "@/lib/api/kinds"
 import { MR_NAME } from "@/lib/api/mergerequests"
+import { SECRET_KIND } from "@/lib/api/settings"
 import {
   authorityTitle,
   collectionSource,
   packageTitle,
 } from "@/lib/collections"
 import {
+  ENVIRONMENT_KIND,
   isMachinery,
   isSeededOwnerData,
   sharedOwnerDataGroup,
@@ -203,6 +205,12 @@ export function crumbsFor(pathname: string, technical = false): Crumb[] {
           ? { label: rest.join("/"), mono: true }
           : { label: agentName(rest.join("/")) },
       ]
+    case "secrets":
+      if (!rest.length) return [{ label: "Secrets" }]
+      return [
+        { label: "Secrets", to: "/secrets" },
+        { label: "Secret", record: { kind: SECRET_KIND, id: rest[0] } },
+      ]
     case "sandboxes": {
       const section = sandboxSections.find(
         (item) => item.to === "/sandboxes/" + rest[0]
@@ -217,15 +225,18 @@ export function crumbsFor(pathname: string, technical = false): Crumb[] {
           ? section.create
           : action === "edit" && "edit" in section
             ? section.edit
-            : action === "token"
-              ? "Set checkout token"
-              : action === "remove"
-                ? "Remove checkout token"
-                : action === "access"
-                  ? "Agent access"
-                  : undefined
+            : action === "access"
+              ? "Agent access"
+              : rest[1]
+                ? "Environment"
+                : undefined
       if (label)
-        crumbs.push({ label: section.label, to: section.to }, { label })
+        crumbs.push(
+          { label: section.label, to: section.to },
+          label === "Environment"
+            ? { label, record: { kind: ENVIRONMENT_KIND, id: rest[1] } }
+            : { label }
+        )
       else crumbs.push({ label: section.label })
       return crumbs
     }

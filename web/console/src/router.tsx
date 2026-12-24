@@ -42,6 +42,7 @@ import { MCPServerDetailPage, MCPServerNewPage } from "@/pages/mcp-server"
 import { SandboxAccessPage } from "@/pages/sandbox-access"
 import { SandboxesPage, SandboxSectionPage } from "@/pages/sandboxes"
 import { ScheduledPage } from "@/pages/scheduled"
+import { SecretPage, SecretsPage } from "@/pages/secrets"
 import { ProvidersPage } from "@/pages/providers"
 import {
   oauthReturnRedirect,
@@ -554,46 +555,86 @@ const sandboxAccessRoute = createRoute({
 
 type SandboxEntry = "repositories" | "providers" | "environments"
 
-function sandboxSection<P extends SandboxEntry | "credentials">(section: P) {
-  return createRoute({
-    getParentRoute: () => shellRoute,
-    path: `/sandboxes/${section}` as const,
-    component: () => <SandboxSectionPage section={section} />,
-  })
-}
-
-function sandboxItem<
-  P extends SandboxEntry | "credentials",
-  A extends "edit" | "token" | "remove",
->(section: P, action: A) {
-  return createRoute({
-    getParentRoute: () => shellRoute,
-    path: `/sandboxes/${section}/$id/${action}` as const,
-    component: function SandboxItemPage() {
-      const { id } = useParams({ strict: false })
-      return (
-        <SandboxSectionPage
-          key={id}
-          section={section}
-          action={action}
-          id={id}
-        />
-      )
-    },
-  })
-}
-
 function sandboxEntryRoutes<P extends SandboxEntry>(section: P) {
   return [
-    sandboxSection(section),
+    createRoute({
+      getParentRoute: () => shellRoute,
+      path: `/sandboxes/${section}` as const,
+      component: () => <SandboxSectionPage section={section} />,
+    }),
     createRoute({
       getParentRoute: () => shellRoute,
       path: `/sandboxes/${section}/new` as const,
       component: () => <SandboxSectionPage section={section} action="new" />,
     }),
-    sandboxItem(section, "edit"),
+    createRoute({
+      getParentRoute: () => shellRoute,
+      path: `/sandboxes/${section}/$id/edit` as const,
+      component: function SandboxEditPage() {
+        const { id } = useParams({ strict: false })
+        return (
+          <SandboxSectionPage
+            key={id}
+            section={section}
+            action="edit"
+            id={id}
+          />
+        )
+      },
+    }),
   ] as const
 }
+
+const environmentRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/sandboxes/environments/$id",
+  component: function EnvironmentPage() {
+    const { id } = useParams({ strict: false })
+    return (
+      <SandboxSectionPage
+        key={id}
+        section="environments"
+        action="view"
+        id={id}
+      />
+    )
+  },
+})
+
+// Saved links use these addresses. A secret is on Secrets, and the token and
+// account of an environment on the environment's page.
+const credentialsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/sandboxes/credentials",
+  beforeLoad: () => {
+    throw redirect({ to: "/secrets", replace: true })
+  },
+})
+
+const environmentCredentialsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/sandboxes/credentials/$id/$action",
+  beforeLoad: ({ params }) => {
+    throw redirect({
+      to: "/sandboxes/environments/$id",
+      params: { id: params.id },
+      hash: "repository-access",
+      replace: true,
+    })
+  },
+})
+
+const secretsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/secrets",
+  component: SecretsPage,
+})
+
+const secretRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/secrets/$id",
+  component: SecretPage,
+})
 
 export const providersRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -688,9 +729,11 @@ const routeTree = rootRoute.addChildren([
     ...sandboxEntryRoutes("providers"),
     ...sandboxEntryRoutes("environments"),
     sandboxAccessRoute,
-    sandboxSection("credentials"),
-    sandboxItem("credentials", "token"),
-    sandboxItem("credentials", "remove"),
+    environmentRoute,
+    credentialsRoute,
+    environmentCredentialsRoute,
+    secretsRoute,
+    secretRoute,
     mcpServerNewRoute,
     mcpServerRoute,
     providerRoute,

@@ -23,6 +23,7 @@ import {
   DatabaseIcon,
   HistoryIcon,
   HomeIcon,
+  KeyRoundIcon,
   LogOutIcon,
   MoonIcon,
   PlugIcon,
@@ -93,6 +94,7 @@ import {
 import { kindByIdentity } from "@/lib/definition"
 import { displayPlural } from "@/lib/kind-names"
 import { OBSERVED_TRAIT, SCHEDULED_ACTION_KIND } from "@/lib/core-kinds"
+import { savesSecrets } from "@/lib/secrets"
 import { stageNote, type Stage } from "@/lib/stage"
 import { kindHasTrait } from "@/lib/sync"
 import { cn } from "@/lib/utils"
@@ -117,6 +119,7 @@ type Place =
   | "/scheduled"
   | "/tools"
   | "/providers"
+  | "/secrets"
   | "/sandboxes"
   | "/history"
   | "/settings"
@@ -159,6 +162,13 @@ function NavRow({
       <span className="ml-auto flex shrink-0 items-center">{extra}</span>
     </Link>
   )
+}
+
+/** The owner's saved secrets, a place where the server can save one. */
+function SecretsRow() {
+  const discovery = useQuery(discoveryQueryOptions)
+  if (!savesSecrets(discovery.data)) return null
+  return <NavRow to="/secrets" icon={KeyRoundIcon} label="Secrets" />
 }
 
 function SandboxesRow() {
@@ -748,6 +758,7 @@ export function AppSidebar({
             extra={<ProviderCount />}
             onPrefetch={prefetchProviders}
           />
+          <SecretsRow />
           <SandboxesRow />
           <NavRow to="/tools" icon={WrenchIcon} label="Tools" />
           <NavRow to="/history" icon={HistoryIcon} label="History" />

@@ -221,6 +221,14 @@ const READERS: Record<string, Partial<Record<Used, Use[]>>> = {
   "src/lib/api/repository.ts": {
     listPath: [{ by: "firstPage", why: "the repository record" }],
   },
+  "src/lib/api/secrets.ts": {
+    fetchRecordsPage: [
+      { by: "walkPages", why: "the secrets and what uses them, read whole" },
+    ],
+    fetchChangesPage: [
+      { by: "firstPage", why: "the latest changes of the secrets" },
+    ],
+  },
   "src/lib/api/settings.ts": {
     listPath: [{ by: "firstPage", why: "the settings and secrets, one page" }],
   },

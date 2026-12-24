@@ -32,6 +32,7 @@ import {
   envelopeError,
   request,
 } from "./http"
+import { refId } from "@/lib/tools"
 import { startOverWhenRefused, walkPages } from "./compacted"
 import { sessionRequest, sessionExpired } from "./session"
 import {
@@ -79,13 +80,14 @@ export function providerEndpoint(record: SubstrateRecord): string {
   }
 }
 
-/** Whether a provider row carries its own key. A secret-typed property reads
+/** Whether a provider row carries its own key, or takes one from a saved
+ * secret. A secret-typed property reads
  * back redacted, so set / not set is the only question the console can answer.
  * A row runs on its own key, or on the operator's where the server supplies
  * one for that row id (`GET /api/v1/operator/defaults` says which). */
 export function providerHasKey(record: SubstrateRecord): boolean {
-  const key = record.properties.apiKey
-  return typeof key === "string" && key !== ""
+  const { apiKey, apiKeyFrom } = record.properties
+  return (typeof apiKey === "string" && apiKey !== "") || !!refId(apiKeyFrom)
 }
 
 /** Interactive conversations a person opened directly or resumed. */

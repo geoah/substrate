@@ -1,5 +1,5 @@
-/** A key for one AI model row, typed in place on its Providers card: the
- * row's `apiKey`, written as one property under the version the row had when
+/** A key for one AI model row, chosen or typed in place on its Providers
+ * card: the row's `apiKey`, or a saved secret in `apiKeyFrom`, written as one property under the version the row had when
  * the form opened (`useEditBase`), so a key someone else wrote meanwhile is
  * refused as a conflict instead of overwritten. The write is the secret one
  * (`useSecretPatch`): the typed key is cleared from the form as it is sent,
@@ -7,7 +7,7 @@
  * or fails. The words say what the key changes: switching from the
  * operator's key, replacing your own, or adding the first. */
 
-import { useState } from "react"
+import { useId, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 
 import {
@@ -15,12 +15,19 @@ import {
   useSecretPatch,
   writeError,
 } from "@/components/property-sheet/use-record-patch"
+import { SecretPicker } from "@/components/secrets/secret-picker"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
+import { secretProperties, useSavedSecrets } from "@/hooks/use-saved-secrets"
 import { operatorDefaultsQueryOptions } from "@/lib/api/operator"
 import type { SubstrateRecord } from "@/lib/api/types"
 import type { OperatorWords } from "@/lib/operator-defaults"
+import {
+  NOTHING_TYPED,
+  storedChoice,
+  writes,
+  type SecretChoice,
+} from "@/lib/secret-choice"
 
 export type KeyFormMode = "switch" | "replace" | "add"
 
@@ -50,61 +57,76 @@ export function ModelKeyForm({
   mode: KeyFormMode
   onDone: () => void
 }) {
-  const [key, setKey] = useState("")
+  const saved = useSavedSecrets()
+  const [choice, setChoice] = useState<SecretChoice>(() => {
+    const stored = storedChoice(row, "apiKey")
+    return stored.from === "saved" ? stored : NOTHING_TYPED
+  })
+  const [settling, setSettling] = useState(false)
+  const [refused, setRefused] = useState<Error | null>(null)
   const write = useSecretPatch(row, "apiKey", useEditBase(row))
   const client = useQueryClient()
-  const id = `model-key-${row.id}`
+  const id = `model-key-${useId()}`
+  const pending = settling || write.pending
+  const error = refused ?? write.error
+
+  async function save() {
+    setRefused(null)
+    setSettling(true)
+    try {
+      const settled = await saved.settle(choice, `${name} API key`, setChoice)
+      if (settled && "value" in settled)
+        setChoice({ ...NOTHING_TYPED, save: false })
+      await write.write(secretProperties("apiKey", settled))
+      void client.invalidateQueries({
+        queryKey: operatorDefaultsQueryOptions.queryKey,
+      })
+      onDone()
+    } catch (failure) {
+      setRefused(
+        failure instanceof Error ? failure : new Error(String(failure))
+      )
+    } finally {
+      setSettling(false)
+    }
+  }
+
   return (
     <form
       className="relative z-10 rounded-lg border border-border bg-panel p-3"
       onSubmit={(e) => {
         e.preventDefault()
-        const value = key.trim()
-        if (!value) return
-        setKey("")
-        write.save(value).then(
-          () => {
-            void client.invalidateQueries({
-              queryKey: operatorDefaultsQueryOptions.queryKey,
-            })
-            onDone()
-          },
-          // The refusal shows below the field, which is empty again.
-          () => {}
-        )
+        if (writes(choice)) void save()
       }}
     >
-      <label className="text-[12.5px] font-medium" htmlFor={id}>
-        Your {name} API key
-      </label>
-      <Input
+      <SecretPicker
         id={id}
-        type="password"
-        autoComplete="off"
-        spellCheck={false}
+        label={`Your ${name} API key`}
+        saved={saved}
+        choice={choice}
+        onChange={setChoice}
+        proposed={`${name} API key`}
+        disabled={pending}
         autoFocus
-        value={key}
-        onChange={(e) => setKey(e.target.value)}
-        className="mt-1.5 font-mono"
       />
       <p className="mt-2 text-[12px] text-faint">
         {consequence(mode, name, words)}
       </p>
-      {write.error && (
+      {error && (
         <p role="alert" className="mt-2 text-[12.5px] text-destructive">
-          {writeError(write.error)}
+          {writeError(error)}
         </p>
       )}
       <div className="mt-2.5 flex flex-wrap gap-2">
-        <Button size="sm" type="submit" disabled={!key.trim() || write.pending}>
-          {write.pending && <Spinner className="size-3" />}
+        <Button size="sm" type="submit" disabled={!writes(choice) || pending}>
+          {pending && <Spinner className="size-3" />}
           Save key
         </Button>
         <Button
           variant="ghost"
           size="sm"
           type="button"
-          disabled={write.pending}
+          disabled={pending}
           onClick={onDone}
         >
           Cancel

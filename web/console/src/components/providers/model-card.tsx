@@ -160,7 +160,10 @@ function UseOperatorAgain({
   const clear = useMutation({
     mutationFn: () =>
       patchRecord(CORE_AUTHORITY, LLM_PACKAGE_NAME, "provider", row.id, {
-        properties: { apiKey: null },
+        properties: {
+          apiKey: null,
+          ...(row.properties.apiKeyFrom ? { apiKeyFrom: null } : {}),
+        },
         ifVersion: row.version,
       }),
     onSuccess: async () => {
@@ -176,7 +179,7 @@ function UseOperatorAgain({
       <ConfirmDialog
         open={open}
         title={`Use ${words.possessive} ${name} key again?`}
-        consequence={`This deletes your ${name} key. Your agents then call ${name} with ${words.possessive} key, which counts toward today’s allowance. You can add your own key again at any time.`}
+        consequence={`${row.properties.apiKeyFrom ? `${name} stops using your saved secret, which stays in Secrets.` : `This deletes your ${name} key.`} Your agents then call ${name} with ${words.possessive} key, which counts toward today’s allowance. You can add your own key again at any time.`}
         confirm={`Use ${words.possessive} key`}
         destructive
         pending={clear.isPending}

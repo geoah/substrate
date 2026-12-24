@@ -114,7 +114,7 @@ describe("BundleSettingsForm", () => {
     const secret = await screen.findByLabelText(/API key/)
     expect(secret.getAttribute("type")).toBe("password")
     expect((secret as HTMLInputElement).value).toBe("")
-    expect(screen.getByText("Not saved yet")).toBeTruthy()
+    expect(screen.getByPlaceholderText("Not saved yet")).toBeTruthy()
     expect(
       screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")
     ).toBe(true)

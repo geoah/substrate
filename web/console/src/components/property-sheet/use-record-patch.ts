@@ -188,22 +188,27 @@ export function useSecretPatch(
   // until a write lands sees this one.
   const mutation = useSecretMutation({
     mutationKey: [...recordPatchKey(record), "secret", property],
-    mutationFn: (value: string) =>
+    mutationFn: (properties: Record<string, unknown>) =>
       patchRecord(authority, pkg, name, record.id, {
-        properties: { [property]: value },
+        properties,
         ifVersion: base,
       }),
     onSuccess: (saved) => afterWrite(client, record, saved),
   })
-  async function save(value: string): Promise<SubstrateRecord> {
+  async function write(
+    properties: Record<string, unknown>
+  ): Promise<SubstrateRecord> {
     if (draft) {
-      draft.write({ [property]: value })
+      draft.write(properties)
       return record
     }
-    return mutation.mutateAsync(value)
+    return mutation.mutateAsync(properties)
   }
   return {
-    save,
+    save: (value: string) => write({ [property]: value }),
+    /** The same write where the value may come from a saved secret:
+     * `secretProperties` says what the record stores. */
+    write,
     pending: mutation.isPending,
     error: mutation.error,
     reset: mutation.reset,

@@ -27,12 +27,6 @@ export const catalogSections = {
       "Pair a provider with an optional repository. Each environment uses a dedicated worker and starts sandboxes on demand.",
     empty: "Add an environment, then grant agents access to its tools.",
   },
-  credentials: {
-    to: "/sandboxes/credentials",
-    label: "Credentials",
-    description:
-      "Manage worker authentication, private checkouts and GitHub publishing separately. Keep tokens and passwords out of repository guidance.",
-  },
 } as const
 
 export const sandboxSections = Object.values(catalogSections)

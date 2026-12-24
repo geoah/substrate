@@ -145,6 +145,8 @@ The live routes in `src/router.tsx`, each with the page it renders:
 | `/agents`, `/agents/$id`                   | the chat over every agent; the `$id` route is one agent's page                                        |
 | `/tools`, `/tools/$authority/$pkg/$name`   | every function that can act on the data; the second route is one tool                                 |
 | `/providers`, `/providers/$authority/$pkg` | every provider, and one provider's accounts, sync state and settings                                  |
+| `/secrets`, `/secrets/$id`                 | the owner's saved secrets, and one: what uses it and which agents reach it through that               |
+| `/sandboxes/environments/$id`              | one environment: its variables, the token for its private repository and its GitHub account           |
 | `/history`                                 | the changelog as sentences                                                                            |
 | `/search`                                  | the ranked read (`GET /api/v1/records?q=`) as a page                                                  |
 | `/observations`                            | one row per stream in the records grid, and a Timeline panel drawing the selected streams             |
@@ -157,7 +159,9 @@ The live routes in `src/router.tsx`, each with the page it renders:
 Old addresses redirect: `/changelog` to `/history`; `/registry`,
 `/registry/$id`, `/connections`, `/connections/$authority/$pkg/$name/$id` and
 `/settings/$id` to `/providers` or one provider's page (a sample's
-`/registry/$id` to `/data`); `/account` and `/account/tokens` to `/settings`.
+`/registry/$id` to `/data`); `/account` and `/account/tokens` to `/settings`;
+`/sandboxes/credentials` to `/secrets`, and an environment's row there to that
+environment.
 
 ## Adding shadcn components
 

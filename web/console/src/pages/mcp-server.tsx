@@ -19,6 +19,11 @@ import { DocPage } from "@/components/identity/page-layout"
 import { Pill } from "@/components/identity/pill"
 import { SectionHead } from "@/components/identity/section-head"
 import { ConnectionAccess } from "@/components/providers/connection-access"
+import {
+  BearerField,
+  ClientSecretField,
+  HeaderFields,
+} from "@/components/providers/connection-secrets"
 import { OAuthReturnNote } from "@/components/providers/oauth-return-note"
 import {
   ProviderLogo,
@@ -43,7 +48,14 @@ import { Segmented } from "@/components/ui/segmented"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
+import {
+  NEW_HEADER,
+  useConnectionSecrets,
+  type HeaderDraft,
+  type SettledConnection,
+} from "@/hooks/use-connection-secrets"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
+import { secretProperties } from "@/hooks/use-saved-secrets"
 import { parseSubstrateOAuthMessage } from "@/lib/api/bundles"
 import {
   deleteMCPServer,
@@ -70,6 +82,7 @@ import {
   mcpServerDetails,
   mcpServerStanding,
 } from "@/lib/mcp-providers"
+import { writes } from "@/lib/secret-choice"
 import { mcpServerNewRoute, mcpServerRoute } from "@/router"
 
 function splitPatterns(raw: string): string[] {
@@ -140,19 +153,16 @@ function buildMCPPayload({
   authType,
   oauthScopesRaw,
   oauthClientId,
-  oauthClientSecret,
   oauthAuthorizeURL,
   oauthTokenURL,
-  bearerToken,
-  secretHeaderNames,
-  secretHeaderValues,
-  customHeaders,
+  secrets: { bearer, clientSecret, headers, sameSavedHeaders },
   mode,
   trustReadOnlyHint,
   allowedRaw,
   deniedRaw,
   timeoutSeconds,
   isCreate,
+  hadSavedHeaders = false,
 }: {
   label: string
   preset: string
@@ -162,19 +172,17 @@ function buildMCPPayload({
   authType: string
   oauthScopesRaw: string
   oauthClientId: string
-  oauthClientSecret: string
   oauthAuthorizeURL: string
   oauthTokenURL: string
-  bearerToken: string
-  secretHeaderNames: string[]
-  secretHeaderValues: Record<string, string>
-  customHeaders: Array<{ name: string; value: string; secret: boolean }>
+  secrets: SettledConnection
   mode: "readonly" | "readwrite"
   trustReadOnlyHint: boolean
   allowedRaw: string
   deniedRaw: string
   timeoutSeconds: number
   isCreate: boolean
+  /** The connection has headers from saved secrets now. */
+  hadSavedHeaders?: boolean
 }): Record<string, unknown> {
   const auth: Record<string, unknown> = { type: authType }
   const properties: Record<string, unknown> = {
@@ -208,46 +216,37 @@ function buildMCPPayload({
     if (Object.keys(oauth).length > 0) {
       auth.oauth = oauth
     }
-    if (oauthClientSecret.trim()) {
+    if (clientSecret) {
       if (!oauthClientId.trim() || !oauthTokenURL.trim()) {
         throw new Error(
           "Enter a client ID and token URL with the client secret."
         )
       }
-      properties.oauthClientSecret = oauthClientSecret.trim()
+      Object.assign(
+        properties,
+        secretProperties("oauthClientSecret", clientSecret)
+      )
     }
   } else if (authType === "bearer") {
-    if (bearerToken.trim()) {
-      properties.authToken = bearerToken.trim()
-    }
+    Object.assign(properties, secretProperties("authToken", bearer))
   } else if (authType === "headers") {
     const secretMap: Record<string, string> = {}
     const declaredSecretNames: string[] = []
-    for (const name of secretHeaderNames) {
-      if (!name.trim()) continue
-      if (!declaredSecretNames.includes(name)) {
-        declaredSecretNames.push(name)
-      }
-      const val = secretHeaderValues[name]?.trim()
-      if (val) {
-        secretMap[name] = val
-      }
-    }
     const plainHeaders: Array<{ name: string; value: string }> = []
-    for (const row of customHeaders) {
-      const name = row.name.trim()
-      const val = row.value.trim()
+    const saved: Array<{ name: string; secret: string }> = []
+    for (const header of headers) {
+      const name = header.name.trim()
       if (!name) continue
-      if (row.secret) {
-        if (!declaredSecretNames.includes(name)) {
-          declaredSecretNames.push(name)
-        }
-        if (val) {
-          secretMap[name] = val
-        }
-      } else if (val) {
-        plainHeaders.push({ name, value: val })
+      if ("text" in header) {
+        if (header.text.trim())
+          plainHeaders.push({ name, value: header.text.trim() })
+        continue
       }
+      if (!declaredSecretNames.includes(name)) declaredSecretNames.push(name)
+      if (!header.secret) continue
+      if ("ref" in header.secret)
+        saved.push({ name, secret: header.secret.ref })
+      else secretMap[name] = header.secret.value
     }
     if (declaredSecretNames.length > 0) {
       auth.secretHeaderNames = declaredSecretNames
@@ -258,10 +257,21 @@ function buildMCPPayload({
     if (Object.keys(secretMap).length > 0) {
       properties.authSecretHeaders = JSON.stringify(secretMap)
     }
+    // The whole list, so a header that no longer comes from a saved secret
+    // leaves it.
+    if (!sameSavedHeaders && (saved.length > 0 || hadSavedHeaders))
+      properties.secretHeadersFrom = saved
   }
 
   properties.auth = auth
   return properties
+}
+
+/** A template that asks for headers and names none starts with one row. */
+function firstHeaders(preset: MCPPreset): HeaderDraft[] {
+  return preset.authType === "headers" && !preset.secretHeaders?.length
+    ? [NEW_HEADER]
+    : []
 }
 
 function MCPSetupForm({
@@ -313,20 +323,11 @@ function MCPSetupForm({
     joinPatterns(initialPreset?.authScopes)
   )
   const [oauthClientId, setOauthClientId] = useState("")
-  const [oauthClientSecret, setOauthClientSecret] = useState("")
   const [oauthAuthorizeURL, setOauthAuthorizeURL] = useState("")
   const [oauthTokenURL, setOauthTokenURL] = useState("")
-  const [bearerToken, setBearerToken] = useState("")
-  const [secretHeaderValues, setSecretHeaderValues] = useState<
-    Record<string, string>
-  >({})
-  const [customHeaders, setCustomHeaders] = useState<
-    Array<{ name: string; value: string; secret: boolean }>
-  >(() =>
-    initialPreset?.authType === "headers" &&
-    (!initialPreset.secretHeaders || !initialPreset.secretHeaders.length)
-      ? [{ name: "", value: "", secret: true }]
-      : []
+  const secrets = useConnectionSecrets(
+    undefined,
+    initialPreset ? firstHeaders(initialPreset) : []
   )
   const [mode, setMode] = useState<"readonly" | "readwrite">(() =>
     initialPreset?.defaultPolicy.mode === "readwrite" ? "readwrite" : "readonly"
@@ -360,16 +361,9 @@ function MCPSetupForm({
     )
     setOauthScopesRaw(joinPatterns(p.authScopes))
     setOauthClientId("")
-    setOauthClientSecret("")
     setOauthAuthorizeURL("")
     setOauthTokenURL("")
-    setBearerToken("")
-    setSecretHeaderValues({})
-    setCustomHeaders(
-      p.authType === "headers" && (!p.secretHeaders || !p.secretHeaders.length)
-        ? [{ name: "", value: "", secret: true }]
-        : []
-    )
+    secrets.clear(firstHeaders(p))
     setMode(p.defaultPolicy.mode === "readwrite" ? "readwrite" : "readonly")
     setTrustReadOnlyHint(Boolean(p.defaultPolicy.trustReadOnlyHint))
     setAllowedRaw(joinPatterns(p.defaultPolicy.allowedTools))
@@ -386,8 +380,10 @@ function MCPSetupForm({
     mutationFn: async () => {
       if (!label.trim()) throw new Error("Server name is required.")
       if (!url.trim()) throw new Error("Endpoint URL is required.")
-      const secretHeaderNames = (activePreset?.secretHeaders ?? []).map(
-        (h) => h.name
+      const settled = await secrets.settle(
+        authType,
+        label,
+        (activePreset?.secretHeaders ?? []).map((h) => h.name)
       )
       const properties = buildMCPPayload({
         label,
@@ -398,13 +394,9 @@ function MCPSetupForm({
         authType,
         oauthScopesRaw,
         oauthClientId,
-        oauthClientSecret,
         oauthAuthorizeURL,
         oauthTokenURL,
-        bearerToken,
-        secretHeaderNames,
-        secretHeaderValues,
-        customHeaders,
+        secrets: settled,
         mode,
         trustReadOnlyHint,
         allowedRaw,
@@ -636,17 +628,6 @@ function MCPSetupForm({
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="mcp-new-client-secret">Client secret</Label>
-                    <Input
-                      id="mcp-new-client-secret"
-                      type="password"
-                      autoComplete="new-password"
-                      value={oauthClientSecret}
-                      onChange={(e) => setOauthClientSecret(e.target.value)}
-                      placeholder="Optional"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
                     <Label htmlFor="mcp-new-auth-url">Authorization URL</Label>
                     <Input
                       id="mcp-new-auth-url"
@@ -665,105 +646,20 @@ function MCPSetupForm({
                     placeholder="Optional override"
                   />
                 </div>
+                <ClientSecretField form={secrets} label={label} />
               </div>
             )}
 
             {authType === "bearer" && (
-              <div className="space-y-1.5">
-                <Label htmlFor="mcp-new-bearer">Bearer token</Label>
-                <Input
-                  id="mcp-new-bearer"
-                  type="password"
-                  autoComplete="new-password"
-                  value={bearerToken}
-                  onChange={(e) => setBearerToken(e.target.value)}
-                  placeholder="Paste API token"
-                  required
-                />
-              </div>
+              <BearerField form={secrets} label={label} />
             )}
 
             {authType === "headers" && (
-              <div className="space-y-3">
-                {(activePreset?.secretHeaders ?? []).map((sh) => (
-                  <div key={sh.name} className="space-y-1.5">
-                    <Label htmlFor={`mcp-hdr-${sh.name}`}>{sh.label}</Label>
-                    <Input
-                      id={`mcp-hdr-${sh.name}`}
-                      type="password"
-                      autoComplete="new-password"
-                      value={secretHeaderValues[sh.name] ?? ""}
-                      onChange={(e) =>
-                        setSecretHeaderValues((prev) => ({
-                          ...prev,
-                          [sh.name]: e.target.value,
-                        }))
-                      }
-                      placeholder={sh.description || sh.name}
-                    />
-                  </div>
-                ))}
-                {customHeaders.map((hdr, idx) => (
-                  <div
-                    key={idx}
-                    className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]"
-                  >
-                    <Input
-                      aria-label={`Header name ${idx + 1}`}
-                      value={hdr.name}
-                      onChange={(e) =>
-                        setCustomHeaders((prev) =>
-                          prev.map((item, i) =>
-                            i === idx ? { ...item, name: e.target.value } : item
-                          )
-                        )
-                      }
-                      placeholder="Header name (e.g. X-API-Key)"
-                    />
-                    <Input
-                      aria-label={`Header value ${idx + 1}`}
-                      type={hdr.secret ? "password" : "text"}
-                      autoComplete="new-password"
-                      value={hdr.value}
-                      onChange={(e) =>
-                        setCustomHeaders((prev) =>
-                          prev.map((item, i) =>
-                            i === idx
-                              ? { ...item, value: e.target.value }
-                              : item
-                          )
-                        )
-                      }
-                      placeholder="Value"
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() =>
-                        setCustomHeaders((prev) =>
-                          prev.filter((_, i) => i !== idx)
-                        )
-                      }
-                    >
-                      Remove
-                    </Button>
-                  </div>
-                ))}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    setCustomHeaders((prev) => [
-                      ...prev,
-                      { name: "", value: "", secret: true },
-                    ])
-                  }
-                >
-                  Add header
-                </Button>
-              </div>
+              <HeaderFields
+                form={secrets}
+                label={label}
+                headers={activePreset?.secretHeaders ?? []}
+              />
             )}
           </div>
         </section>
@@ -916,7 +812,15 @@ function ConfiguredMCPServerView({
 
   const details = useMemo(() => mcpServerDetails(record), [record])
   const sandbox = details.preset === "sandbox"
-  const [advanced, setAdvanced] = useState(false)
+  // A link to the credentials opens the part that holds them and goes there.
+  const toCredentials = window.location.hash === "#authentication"
+  const [advanced, setAdvanced] = useState(toCredentials)
+  useEffect(() => {
+    if (toCredentials)
+      document
+        .getElementById("authentication")
+        ?.scrollIntoView?.({ block: "start" })
+  }, [toCredentials])
   const simple = sandbox && !advanced
   const matchedPreset = useMemo(
     () => presets.find((p) => p.id === details.preset),
@@ -950,24 +854,11 @@ function ConfiguredMCPServerView({
     joinPatterns(details.oauthScopes)
   )
   const [oauthClientId, setOauthClientId] = useState(details.oauthClientId)
-  const [oauthClientSecret, setOauthClientSecret] = useState("")
   const [oauthAuthorizeURL, setOauthAuthorizeURL] = useState(
     details.oauthAuthorizeURL
   )
   const [oauthTokenURL, setOauthTokenURL] = useState(details.oauthTokenURL)
-  const [bearerToken, setBearerToken] = useState("")
-  const [secretHeaderValues, setSecretHeaderValues] = useState<
-    Record<string, string>
-  >({})
-  const [customHeaders, setCustomHeaders] = useState<
-    Array<{ name: string; value: string; secret: boolean }>
-  >(() =>
-    details.headers.map((h) => ({
-      name: h.name,
-      value: h.value,
-      secret: false,
-    }))
-  )
+  const secrets = useConnectionSecrets(record)
 
   const [mode, setMode] = useState<"readonly" | "readwrite">(
     details.policy.mode
@@ -1092,12 +983,16 @@ function ConfiguredMCPServerView({
   })
 
   const saveConnectionMutation = useMutation({
-    mutationFn: () => {
-      const secretHeaderNames = Array.from(
-        new Set([
-          ...details.secretHeaderNames,
-          ...(matchedPreset?.secretHeaders ?? []).map((h) => h.name),
-        ])
+    mutationFn: async () => {
+      const settled = await secrets.settle(
+        authType,
+        label,
+        Array.from(
+          new Set([
+            ...details.secretHeaderNames,
+            ...(matchedPreset?.secretHeaders ?? []).map((h) => h.name),
+          ])
+        )
       )
       const properties = buildMCPPayload({
         label,
@@ -1108,25 +1003,22 @@ function ConfiguredMCPServerView({
         authType,
         oauthScopesRaw,
         oauthClientId,
-        oauthClientSecret,
         oauthAuthorizeURL,
         oauthTokenURL,
-        bearerToken,
-        secretHeaderNames,
-        secretHeaderValues,
-        customHeaders,
+        secrets: settled,
         mode,
         trustReadOnlyHint,
         allowedRaw,
         deniedRaw,
         timeoutSeconds,
         isCreate: false,
+        hadSavedHeaders: Array.isArray(record.properties.secretHeadersFrom),
       })
       if (
         details.oauthTokenURLToConfirm &&
         authType === "oauth2" &&
         oauthTokenURL.trim() &&
-        !oauthClientSecret.trim()
+        !writes(secrets.clientSecret)
       ) {
         if (
           oauthTokenURL.trim() !== details.oauthTokenURLToConfirm ||
@@ -1164,11 +1056,9 @@ function ConfiguredMCPServerView({
         }
       )
     },
-    onSuccess: async () => {
+    onSuccess: async (stored) => {
       setActionError(null)
-      setBearerToken("")
-      setOauthClientSecret("")
-      setSecretHeaderValues({})
+      secrets.load(stored)
       await invalidate()
       toast.add({
         type: "success",
@@ -1497,9 +1387,9 @@ function ConfiguredMCPServerView({
         )}
       </section>
 
-      <section hidden={simple} aria-labelledby="mcp-connection-edit">
+      <section hidden={simple} aria-labelledby="authentication">
         <SectionHead
-          id="mcp-connection-edit"
+          id="authentication"
           title="Connection & authentication"
           hint="Moving to another host or kind of authentication clears saved credentials. Enter replacement secrets here and reconnect OAuth if needed. A new path keeps them."
         />
@@ -1588,19 +1478,6 @@ function ConfiguredMCPServerView({
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="mcp-edit-client-secret">
-                  Replace client secret
-                </Label>
-                <Input
-                  id="mcp-edit-client-secret"
-                  type="password"
-                  autoComplete="new-password"
-                  value={oauthClientSecret}
-                  onChange={(e) => setOauthClientSecret(e.target.value)}
-                  placeholder="Enter a replacement secret"
-                />
-              </div>
-              <div className="space-y-1.5">
                 <Label htmlFor="mcp-edit-auth-url">Authorization URL</Label>
                 <Input
                   id="mcp-edit-auth-url"
@@ -1615,7 +1492,7 @@ function ConfiguredMCPServerView({
                   <p className="text-[12.5px] text-muted-foreground">
                     To keep this connection, enter the token URL from your
                     provider’s documentation and save without changing any other
-                    authentication settings. Leave the replacement secret blank.
+                    authentication settings. Do not change the client secret.
                   </p>
                 )}
                 <Input
@@ -1625,102 +1502,18 @@ function ConfiguredMCPServerView({
                   placeholder="Auto-discovered"
                 />
               </div>
+              <div className="sm:col-span-2">
+                <ClientSecretField form={secrets} label={label} />
+              </div>
             </div>
           )}
 
           {authType === "bearer" && (
-            <div className="space-y-1.5">
-              <Label htmlFor="mcp-edit-bearer">Replace bearer token</Label>
-              <Input
-                id="mcp-edit-bearer"
-                type="password"
-                autoComplete="new-password"
-                value={bearerToken}
-                onChange={(e) => setBearerToken(e.target.value)}
-                placeholder="Enter a replacement token"
-              />
-            </div>
+            <BearerField form={secrets} label={label} />
           )}
 
           {authType === "headers" && (
-            <div className="space-y-3">
-              {headerFields.map((sh) => (
-                <div key={sh.name} className="space-y-1.5">
-                  <Label htmlFor={`mcp-edit-hdr-${sh.name}`}>{sh.label}</Label>
-                  <Input
-                    id={`mcp-edit-hdr-${sh.name}`}
-                    type="password"
-                    autoComplete="new-password"
-                    value={secretHeaderValues[sh.name] ?? ""}
-                    onChange={(e) =>
-                      setSecretHeaderValues((prev) => ({
-                        ...prev,
-                        [sh.name]: e.target.value,
-                      }))
-                    }
-                    placeholder="Enter a replacement value"
-                  />
-                </div>
-              ))}
-              {customHeaders.map((hdr, idx) => (
-                <div
-                  key={idx}
-                  className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]"
-                >
-                  <Input
-                    aria-label={`Header name ${idx + 1}`}
-                    value={hdr.name}
-                    onChange={(e) =>
-                      setCustomHeaders((prev) =>
-                        prev.map((item, i) =>
-                          i === idx ? { ...item, name: e.target.value } : item
-                        )
-                      )
-                    }
-                    placeholder="Header name"
-                  />
-                  <Input
-                    aria-label={`Header value ${idx + 1}`}
-                    type={hdr.secret ? "password" : "text"}
-                    autoComplete="new-password"
-                    value={hdr.value}
-                    onChange={(e) =>
-                      setCustomHeaders((prev) =>
-                        prev.map((item, i) =>
-                          i === idx ? { ...item, value: e.target.value } : item
-                        )
-                      )
-                    }
-                    placeholder="Value"
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() =>
-                      setCustomHeaders((prev) =>
-                        prev.filter((_, i) => i !== idx)
-                      )
-                    }
-                  >
-                    Remove
-                  </Button>
-                </div>
-              ))}
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  setCustomHeaders((prev) => [
-                    ...prev,
-                    { name: "", value: "", secret: true },
-                  ])
-                }
-              >
-                Add secret header
-              </Button>
-            </div>
+            <HeaderFields form={secrets} label={label} headers={headerFields} />
           )}
 
           <Button type="submit" disabled={saveConnectionMutation.isPending}>

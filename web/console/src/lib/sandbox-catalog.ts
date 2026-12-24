@@ -4,6 +4,7 @@ import {
   type MCPServerDetails,
 } from "@/lib/mcp-providers"
 import { readReference, type SubstrateRecord } from "@/lib/api/types"
+import { takesVariables } from "@/lib/environment-variables"
 import { refId } from "@/lib/tools"
 
 // Match agentgithub.ValidRepository. Checkout pins use the exact stored slug.
@@ -109,6 +110,8 @@ export function catalogMatches(
 export type CatalogWorker = MCPServerDetails & {
   checkout?: Record<string, unknown>
   invalidCheckout?: boolean
+  /** The worker gives commands the environment's variables. */
+  variables: boolean
 }
 
 function object(input: unknown): Record<string, unknown> | undefined {
@@ -129,6 +132,7 @@ export function catalogWorker(row: SubstrateRecord): CatalogWorker {
   return {
     ...mcpServerDetails(row),
     checkout,
+    variables: takesVariables(row),
     invalidCheckout:
       preflight.length > 1 ||
       (!!schema && "x-substrate-checkout" in schema && !checkout),
@@ -325,5 +329,84 @@ export function sandboxChoice(
     id: env.id,
     label: typeof p.label === "string" && p.label ? p.label : env.id,
     detail: details.join(" · "),
+  }
+}
+
+/** A text property of a catalog record; empty where it holds none. */
+export function catalogText(row: SubstrateRecord | undefined, key: string) {
+  const text = row?.properties[key]
+  return typeof text === "string" ? text : ""
+}
+
+export function catalogLabel(row: SubstrateRecord) {
+  return catalogText(row, "label") || row.id
+}
+
+export function checkoutDetails(row: SubstrateRecord) {
+  const directory = catalogText(row, "directory")
+  const base = catalogText(row, "base")
+  return [
+    base && "Branch " + base,
+    directory === "." ? "Whole repository" : directory && "Folder " + directory,
+  ]
+    .filter(Boolean)
+    .join(", ")
+}
+
+export function catalogScope(row: SubstrateRecord) {
+  const url = githubCloneUrl(catalogText(row, "repository"))
+  return url
+    ? [url, checkoutDetails(row)].filter(Boolean).join(", ")
+    : "No repository"
+}
+
+export function runtimeName(row: SubstrateRecord) {
+  return row.properties.runtime === "docker"
+    ? "Docker"
+    : row.properties.runtime === "agentsubstrate"
+      ? "Agent Substrate"
+      : row.properties.runtime === "host"
+        ? "On the machine itself"
+        : "Runtime unspecified"
+}
+
+export type Catalog = {
+  repositories: SubstrateRecord[]
+  providers: SubstrateRecord[]
+  environments: SubstrateRecord[]
+  workers: CatalogWorker[]
+}
+
+/** Where a checkout token goes, as the owner reviews it. */
+type CheckoutTarget = { origin: string; worker: string; binding: string }
+
+export function checkoutTarget(
+  env: SubstrateRecord,
+  catalog: Catalog
+): CheckoutTarget | string {
+  const worker = catalog.workers.find((w) => w.id === env.id)
+  if (!env.properties.environmentProvider || !env.properties.codeRepository)
+    return "Select a provider and code repository in the environment first."
+  if (checkoutMismatch(env, worker))
+    return "The worker checkout differs from this environment. Check the runtime, repository, branch and folder."
+  const provider = catalog.providers.find(
+    (p) => p.id === refId(env.properties.environmentProvider)
+  )
+  const repo = catalog.repositories.find(
+    (r) => r.id === refId(env.properties.codeRepository)
+  )
+  if (!catalogMatches(env, provider, repo))
+    return "Review the provider and repository settings before adding a token."
+  if (!worker?.enabled || worker.status !== "connected" || !worker.grantBinding)
+    return "Connect the worker to add a token."
+  if (worker.checkout?.token !== true)
+    return "This worker does not advertise support for checkout tokens. Refresh the connection after upgrading it."
+  const origin = checkoutOrigin(worker)
+  if (!origin)
+    return "Choose a trusted worker with Streamable HTTP over HTTPS and bearer authentication."
+  return {
+    origin,
+    worker: worker.label,
+    binding: worker.grantBinding,
   }
 }

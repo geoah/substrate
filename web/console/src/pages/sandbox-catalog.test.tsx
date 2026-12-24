@@ -11,6 +11,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react"
 import { beforeEach, afterEach, expect, it, vi } from "vitest"
 
@@ -88,7 +89,7 @@ const rows = {
 }
 
 function show(
-  section: "repositories" | "providers" | "environments" | "credentials",
+  section: "repositories" | "providers" | "environments",
   data: Record<string, unknown[]> = rows,
   mode?: "conflict" | "retry" | "paged" | "echo",
   suffix = ""
@@ -146,7 +147,12 @@ function show(
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   client.setQueryData(discoveryQueryOptions.queryKey, {
-    features: [{ name: "agents", stability: "experimental", revision: 17 }],
+    features: [
+      { name: "agents", stability: "experimental", revision: 17 },
+      ...("secret" in data
+        ? [{ name: "secrets", stability: "experimental", revision: 1 }]
+        : []),
+    ],
   })
   const history = createMemoryHistory({
     initialEntries: ["/sandboxes/" + section + suffix],
@@ -366,19 +372,18 @@ it("clears repository scope and publishing together", async () => {
   })
 })
 
-it("links to credential and environment settings without exposing URLs or secret values", async () => {
-  const { reads } = show("credentials")
-  await screen.findByText("Account linked")
-  expect(screen.getByText(/Workers that support checkout tokens/)).toBeTruthy()
+it("shows an environment on a page of its own without URLs or secret values", async () => {
+  const { reads } = show("environments", rows, undefined, "/taken")
+  await screen.findByText(/A GitHub account is linked/)
   expect(
-    screen.getByText(/Guest commands never receive the token/)
-  ).toBeTruthy()
+    screen.getByRole("link", { name: "Worker taken" }).getAttribute("href")
+  ).toBe("/providers/mcp/taken#authentication")
   expect(
-    screen.getAllByText("Manage authentication")[0].getAttribute("href")
-  ).toBe("/providers/mcp/free")
-  expect(screen.getByText("Manage environments").getAttribute("href")).toBe(
-    "/sandboxes/environments"
-  )
+    screen.getByRole("link", { name: "Change account" }).getAttribute("href")
+  ).toBe("/sandboxes/environments/taken/edit")
+  expect(
+    screen.getByRole("link", { name: "Agent access" }).getAttribute("href")
+  ).toBe("/sandboxes/environments/taken/access")
   expect(document.body.innerHTML).not.toMatch(
     /private\.test|private-value|hidden-token|Unrelated/
   )
@@ -579,21 +584,31 @@ function credentials(
     ],
   }
 }
+/** The page of the environment called Production. */
+function page(
+  data: Record<string, unknown[]>,
+  mode?: Parameters<typeof show>[2]
+) {
+  return show("environments", data, mode, "/taken")
+}
+async function press(name: string) {
+  fireEvent.click(await screen.findByRole("button", { name }))
+}
 it.each([
-  [undefined, "Add token"],
-  ["reviewed-worker", "Replace token"],
-  ["old-worker", "Replace token"],
+  [undefined, "Choose token"],
+  ["reviewed-worker", "Change token"],
+  ["old-worker", "Change token"],
 ])(
   "seals a checkout credential with the current reviewed binding (previous %s)",
   async (binding, button) => {
-    const { writes, client } = show("credentials", credentials(binding))
-    await edit(button + " for Production")
+    const { writes, client } = page(credentials(binding))
+    await press(button)
     if (binding === "old-worker")
-      expect(screen.getByText("Worker changed.")).toBeTruthy()
+      expect(screen.getByText(/The worker changed since/)).toBeTruthy()
     expect(screen.getByRole("heading", { name: "Production" })).toBeTruthy()
     expect(screen.getByText("https://github.com/team/code.git")).toBeTruthy()
-    expect(screen.getByText(/Branch main · Folder pkg/)).toBeTruthy()
-    expect(screen.getByText("Worker taken")).toBeTruthy()
+    expect(screen.getByText(/Branch main, Folder pkg/)).toBeTruthy()
+    expect(screen.getAllByText("Worker taken")).toHaveLength(2)
     expect(screen.getByText("https://worker.test")).toBeTruthy()
     expect(document.body.textContent).not.toContain("internal=hidden")
     const input = screen.getByLabelText<HTMLInputElement>(
@@ -627,13 +642,33 @@ it.each([
   }
 )
 
+it("binds a saved secret to the worker they looked at", async () => {
+  const CORE = "substrate.reamde.dev/core"
+  const { writes } = page({
+    ...credentials(),
+    secret: [row("github-token", { displayName: "GitHub token" })],
+  })
+  await press("Choose token")
+  await press("Read-only GitHub token")
+  fireEvent.click(await screen.findByRole("option", { name: "GitHub token" }))
+  await press("Save token")
+  await waitFor(() => expect(writes).toHaveLength(1))
+  expect(writes[0].body).toEqual({
+    ifVersion: 7,
+    properties: {
+      checkoutTokenFrom: CORE + "/secret/github-token",
+      checkoutBinding: "reviewed-worker",
+    },
+  })
+})
+
 it("clears a submitted password and never echoes credential errors", async () => {
-  show("credentials", credentials(), "echo")
-  await edit("Add token for Production")
+  page(credentials(), "echo")
+  await press("Choose token")
   set("Read-only GitHub token", "credentials-are-private")
   fireEvent.click(screen.getByRole("button", { name: "Save token" }))
   expect((await screen.findByRole("alert")).textContent).toContain(
-    "Couldn’t update"
+    "Couldn’t save the token"
   )
   expect(
     screen.getByLabelText<HTMLInputElement>("Read-only GitHub token").value
@@ -642,17 +677,13 @@ it("clears a submitted password and never echoes credential errors", async () =>
 })
 
 it("allows removal on an environment whose worker is missing", async () => {
-  const { writes } = show("credentials", {
-    ...credentials("previous"),
-    mcpserver: [],
-  })
-  await screen.findByText("Worker changed")
-  expect(screen.queryByText("Replace token")).toBeNull()
-  await edit("Remove token for Production")
-  fireEvent.click(screen.getByRole("button", { name: "Remove token" }))
-  await waitFor(() =>
-    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull()
-  )
+  const { writes } = page({ ...credentials("previous"), mcpserver: [] })
+  await screen.findByText(/The worker changed since/)
+  expect(screen.queryByText("Change token")).toBeNull()
+  await press("Remove token")
+  const dialog = await screen.findByRole("dialog")
+  fireEvent.click(within(dialog).getByRole("button", { name: "Remove token" }))
+  await waitFor(() => expect(writes).toHaveLength(1))
   expect(writes[0].body).toEqual({
     ifVersion: 7,
     properties: { checkoutToken: null, checkoutBinding: null },
@@ -660,14 +691,13 @@ it("allows removal on an environment whose worker is missing", async () => {
 })
 
 it("warns about a mismatched checkout without offering to send a token", async () => {
-  show(
-    "credentials",
+  page(
     credentials("reviewed-worker", {
       discoveredTools: preflight({ base: "other" }),
     })
   )
   expect(await screen.findByText(/worker checkout differs/i)).toBeTruthy()
-  expect(screen.queryByText("Replace token")).toBeNull()
+  expect(screen.queryByText("Change token")).toBeNull()
   expect(screen.getByText("Remove token")).toBeTruthy()
 })
 
@@ -682,21 +712,21 @@ it.each([
   { discoveredTools: preflight({ token: false }) },
   { discoveredTools: preflight({ directory: "." }) },
 ])("withholds token entry on unsupported workers %j", async (change) => {
-  show("credentials", credentials(undefined, change))
-  await screen.findByText("GitHub checkout tokens")
-  expect(screen.queryByText("Add token")).toBeNull()
+  page(credentials(undefined, change))
+  await screen.findByText("Private repository access")
+  expect(screen.queryByText("Choose token")).toBeNull()
 })
 
 it("does not redirect an open confirmation to a changed worker", async () => {
   const data = credentials()
-  const { client, writes } = show("credentials", data)
-  await edit("Add token for Production")
+  const { client, writes } = page(data)
+  await press("Choose token")
   set("Read-only GitHub token", "credentials-are-private")
   data.mcpserver = credentials(undefined, {
     grantBinding: "different",
   }).mcpserver
   await client.invalidateQueries({ queryKey: ["records"] })
-  await screen.findByText(/Settings changed/)
+  await screen.findByText(/The worker changed. Reload/)
   expect(
     screen.getByRole<HTMLButtonElement>("button", { name: "Save token" })
       .disabled
@@ -854,8 +884,7 @@ it("does not silently adopt a direct worker with a server-managed checkout", asy
 
 it.each([
   ["/missing/edit", "repositories", /no longer available/],
-  ["/taken/remove", "credentials", /no checkout token/],
-  ["/taken/token", "credentials", /Select a provider/],
+  ["/missing", "environments", /no longer available/],
 ] as const)(
   "rejects unavailable actions on direct visit to %s",
   async (suffix, section, reason) => {
@@ -867,19 +896,16 @@ it.each([
   }
 )
 
-it("goes back from token entry without writing or putting the token in history", async () => {
-  const { writes, history } = show("credentials", credentials())
-  await edit("Add token for Production")
+it("forgets a typed token when the form is closed", async () => {
+  const { writes } = page(credentials())
+  await press("Choose token")
   set("Read-only GitHub token", "credentials-are-private")
-  expect(history.location.href).toBe("/sandboxes/credentials/taken/token")
-  history.back()
-  await screen.findByText("GitHub checkout tokens")
-  expect(writes).toHaveLength(0)
-  history.forward()
+  await press("Cancel")
+  await press("Choose token")
   expect(
-    (await screen.findByLabelText<HTMLInputElement>("Read-only GitHub token"))
-      .value
+    screen.getByLabelText<HTMLInputElement>("Read-only GitHub token").value
   ).toBe("")
+  expect(writes).toHaveLength(0)
 })
 
 it("blocks assigning a Docker checkout to an Agent Substrate provider", async () => {

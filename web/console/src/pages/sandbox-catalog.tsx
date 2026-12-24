@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import {
   useMutation,
   useQueries,
@@ -8,8 +8,8 @@ import {
 import { Link, useNavigate } from "@tanstack/react-router"
 import { PlusIcon } from "lucide-react"
 
+import { EnvironmentDetails } from "@/components/agent/environment-details"
 import { RepositoryScope } from "@/components/agent/repository-scope"
-import { ExternalLink } from "@/components/external-link"
 import { PageHeader } from "@/components/identity/page-header"
 import { DocPage } from "@/components/identity/page-layout"
 import { Pill } from "@/components/identity/pill"
@@ -19,6 +19,7 @@ import { Callout } from "@/components/ui/callout"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
+import { RepositorySummary } from "@/components/agent/repository-summary"
 import { useLiveRecords } from "@/hooks/use-live-records"
 import { providerOfKind } from "@/lib/actor-identity"
 import {
@@ -38,14 +39,18 @@ import {
   githubCloneUrl,
   githubSlug,
   repositoryDirectory,
+  catalogLabel,
   catalogMatches,
+  catalogScope,
+  catalogText,
+  runtimeName,
   workerIds,
   sameCheckout,
   catalogWorker,
   checkoutMismatch,
   checkoutOrigin,
   checkoutRuntime,
-  type CatalogWorker,
+  type Catalog,
 } from "@/lib/sandbox-catalog"
 import { catalogSections as sections } from "@/lib/sandbox-sections"
 import { accountViewsOf } from "@/lib/sync"
@@ -58,77 +63,11 @@ const kinds = {
   workers: MCP_SERVER_KIND,
 }
 type Editable = Exclude<keyof typeof kinds, "workers">
-type Section = Editable | "credentials"
 const quiet = "text-[13px] text-muted-foreground"
 const link = "text-[13px] font-medium text-primary-text hover:underline"
 const list = "divide-y border-y text-sm [overflow-wrap:anywhere]"
 const select =
   "h-9 w-full rounded-lg border border-input bg-background px-2 text-base disabled:opacity-60 md:text-sm"
-
-function value(row: SubstrateRecord | undefined, key: string) {
-  const text = row?.properties[key]
-  return typeof text === "string" ? text : ""
-}
-
-function label(row: SubstrateRecord) {
-  return value(row, "label") || row.id
-}
-
-function checkoutDetails(row: SubstrateRecord) {
-  const directory = value(row, "directory")
-  const base = value(row, "base")
-  return [
-    base && "Branch " + base,
-    directory === "." ? "Whole repository" : directory && "Folder " + directory,
-  ]
-    .filter(Boolean)
-    .join(" · ")
-}
-
-function scope(row: SubstrateRecord) {
-  const url = githubCloneUrl(value(row, "repository"))
-  return url
-    ? [url, checkoutDetails(row)].filter(Boolean).join(" · ")
-    : "No repository"
-}
-
-function RepositorySummary({ row }: { row: SubstrateRecord }) {
-  const url = githubCloneUrl(value(row, "repository"))
-  if (!url)
-    return (
-      <p className={quiet}>
-        {row.properties.environmentProvider
-          ? "No repository"
-          : "Checkout managed by the worker"}
-      </p>
-    )
-  return (
-    <>
-      <ExternalLink href={url.replace(/\.git$/, "")} className={link}>
-        {url}
-      </ExternalLink>
-      <p className={quiet}>
-        {checkoutDetails(row)}
-        {row.properties.githubAccount ? " · GitHub linked" : ""}
-      </p>
-    </>
-  )
-}
-
-function runtime(row: SubstrateRecord) {
-  return row.properties.runtime === "docker"
-    ? "Docker"
-    : row.properties.runtime === "agentsubstrate"
-      ? "Agent Substrate"
-      : "Runtime unspecified"
-}
-
-type Catalog = {
-  repositories: SubstrateRecord[]
-  providers: SubstrateRecord[]
-  environments: SubstrateRecord[]
-  workers: CatalogWorker[]
-}
 
 // A worker that already has an environment must stay unavailable even when
 // the environment falls beyond the first page.
@@ -155,7 +94,7 @@ function catalogQuery(kind: string) {
       )
       return pages
         .flatMap((p) => p.records)
-        .sort((a, b) => label(a).localeCompare(label(b)))
+        .sort((a, b) => catalogLabel(a).localeCompare(catalogLabel(b)))
     },
   }
 }
@@ -185,8 +124,9 @@ export function SandboxCatalogPage({
   action,
   id,
 }: {
-  section: Section
-  action?: "new" | "edit" | "token" | "remove"
+  section: Editable
+  /** `view` is one environment's own page; the others are edited alone. */
+  action?: "new" | "edit" | "view"
   id?: string
 }) {
   const requested =
@@ -210,34 +150,48 @@ export function SandboxCatalogPage({
       .filter((worker) => worker.preset === "sandbox"),
   }
   const info = sections[section]
-  const row =
-    section === "credentials"
-      ? catalog.environments.find((e) => e.id === id)
-      : catalog[section].find((e) => e.id === id)
+  const row = catalog[section].find((e) => e.id === id)
   const title = !action
     ? info.label
-    : section === "credentials"
-      ? action === "remove"
-        ? "Remove checkout token"
-        : row?.properties.checkoutBinding
-          ? "Replace checkout token"
-          : "Add checkout token"
-      : action === "new"
-        ? sections[section].create
-        : sections[section].edit
+    : action === "new"
+      ? info.create
+      : action === "edit"
+        ? info.edit
+        : row
+          ? catalogLabel(row)
+          : "Environment"
   const missing = action && action !== "new" && !row
   return (
     <DocPage>
       <PageHeader
         title={title}
         stage="alpha"
-        description={
-          action && section === "credentials" ? undefined : info.description
+        description={action === "view" ? undefined : info.description}
+        actions={
+          action === "view" &&
+          row && (
+            <>
+              <Link
+                className={buttonVariants({ size: "sm", variant: "outline" })}
+                to="/sandboxes/environments/$id/access"
+                params={{ id: row.id }}
+              >
+                Agent access
+              </Link>
+              <Link
+                className={buttonVariants({ size: "sm", variant: "outline" })}
+                to="/sandboxes/environments/$id/edit"
+                params={{ id: row.id }}
+              >
+                Edit
+              </Link>
+            </>
+          )
         }
       />
       {queries.some((q) => q.isError) ? (
         <Callout className="mt-6 flex flex-wrap items-center gap-3" tone="bad">
-          Couldn’t load {title.toLowerCase()}.
+          Couldn’t load {info.label.toLowerCase()}.
           <Button
             size="sm"
             variant="outline"
@@ -258,17 +212,8 @@ export function SandboxCatalogPage({
             Back to {info.label.toLowerCase()}
           </Link>
         </Callout>
-      ) : section === "credentials" ? (
-        row && (action === "token" || action === "remove") ? (
-          <CheckoutEditor
-            key={action + "/" + row.id}
-            env={row}
-            catalog={catalog}
-            remove={action === "remove"}
-          />
-        ) : (
-          <Credentials catalog={catalog} />
-        )
+      ) : action === "view" && row ? (
+        <EnvironmentDetails key={row.id} env={row} catalog={catalog} />
       ) : action ? (
         <Editor
           key={section + "/" + action + "/" + id}
@@ -347,7 +292,17 @@ function Entries({
               >
                 <div className="min-w-0 flex-1 basis-52 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium">{label(row)}</span>
+                    {section === "environments" ? (
+                      <Link
+                        className="font-medium hover:underline"
+                        to="/sandboxes/environments/$id"
+                        params={{ id: row.id }}
+                      >
+                        {catalogLabel(row)}
+                      </Link>
+                    ) : (
+                      <span className="font-medium">{catalogLabel(row)}</span>
+                    )}
                     {section !== "repositories" && (
                       <Status row={row} section={section} catalog={catalog} />
                     )}
@@ -366,7 +321,7 @@ function Entries({
                   className={buttonVariants({ size: "sm", variant: "outline" })}
                   to={`/sandboxes/${section}/$id/edit`}
                   params={{ id: row.id }}
-                  aria-label={`${legacy ? "Link provider to" : "Edit"} ${label(row)}`}
+                  aria-label={`${legacy ? "Link provider to" : "Edit"} ${catalogLabel(row)}`}
                 >
                   {legacy ? "Link provider" : "Edit"}
                 </Link>
@@ -429,7 +384,7 @@ function EntryDetail({
     const workers = workerIds(row)
     return (
       <>
-        <p className={quiet}>{runtime(row)}</p>
+        <p className={quiet}>{runtimeName(row)}</p>
         <ul className="space-y-1">
           {workers.map((id) => {
             const worker = catalog.workers.find((w) => w.id === id)
@@ -444,7 +399,7 @@ function EntryDetail({
                 {env ? (
                   <>
                     {" "}
-                    · {label(env)}
+                    · {catalogLabel(env)}
                     {!env.properties.environmentProvider
                       ? " (direct connection)"
                       : refId(env.properties.environmentProvider) !== row.id
@@ -479,8 +434,8 @@ function EntryDetail({
   return (
     <>
       <p className={quiet}>
-        {provider && <>{label(provider)} · </>}
-        {declared && <>{runtime(declared)} · </>}
+        {provider && <>{catalogLabel(provider)} · </>}
+        {declared && <>{runtimeName(declared)} · </>}
         {worker?.label ?? "Missing worker"}
       </p>
       <RepositorySummary row={row} />
@@ -491,99 +446,6 @@ function EntryDetail({
             repository, branch and folder.
           </p>
         )}
-    </>
-  )
-}
-
-function Credentials({ catalog }: { catalog: Catalog }) {
-  const linked = catalog.environments.filter((row) => row.properties.repository)
-  const checkouts = catalog.environments.filter(
-    (env) =>
-      env.properties.checkoutBinding ||
-      env.properties.repository ||
-      env.properties.codeRepository
-  )
-  return (
-    <>
-      <SectionHead title="Worker connections" actions={<ConnectWorker />} />
-      {!catalog.workers.length ? (
-        <p className={quiet}>
-          Connect a worker to configure its authentication.
-        </p>
-      ) : (
-        <ul className={list}>
-          {catalog.workers.map((worker) => (
-            <li
-              key={worker.id}
-              className="flex flex-wrap items-center gap-3 py-3"
-            >
-              <div className="min-w-0 flex-1 basis-44">
-                <p className="font-medium">{worker.label}</p>
-                <p className={quiet}>
-                  {worker.authType === "bearer"
-                    ? "Bearer token"
-                    : worker.authType === "headers"
-                      ? "Headers"
-                      : worker.authType === "oauth2"
-                        ? "OAuth"
-                        : "No authentication"}
-                </p>
-              </div>
-              <WorkerLink id={worker.id}>Manage authentication</WorkerLink>
-            </li>
-          ))}
-        </ul>
-      )}
-      <SectionHead title="GitHub checkout tokens" />
-      <p className={quiet}>
-        Workers that support checkout tokens use them to fetch private
-        repositories. Guest commands never receive the token. Select a GitHub
-        account on the environment for approved pull requests and CI checks.
-      </p>
-      {checkouts.length ? (
-        <ul className={list + " mt-3"}>
-          {checkouts.map((env) => (
-            <CheckoutCredential key={env.id} env={env} catalog={catalog} />
-          ))}
-        </ul>
-      ) : (
-        <p className={quiet + " mt-2"}>
-          Choose a code repository in an environment to configure a token.
-        </p>
-      )}
-      <SectionHead
-        title="GitHub publishing"
-        actions={
-          <Link className={link} to="/providers">
-            Manage accounts
-          </Link>
-        }
-      />
-      <p className={quiet}>
-        Choose a connected GitHub account when editing an environment. Substrate
-        uses it to publish approved changes and follow CI.
-      </p>
-      {!!linked.length && (
-        <ul className={list + " mt-3"}>
-          {linked.map((env) => (
-            <li key={env.id} className="flex flex-wrap items-center gap-3 py-3">
-              <div className="min-w-0 flex-1 basis-44">
-                <p className="font-medium">{label(env)}</p>
-                <RepositorySummary row={env} />
-              </div>
-              <Pill tone={env.properties.githubAccount ? "ok" : "neutral"}>
-                {env.properties.githubAccount ? "Account linked" : "No account"}
-              </Pill>
-            </li>
-          ))}
-        </ul>
-      )}
-      <Link
-        className={link + " mt-3 inline-block"}
-        to="/sandboxes/environments"
-      >
-        Manage environments
-      </Link>
     </>
   )
 }
@@ -733,7 +595,7 @@ function Editor({ section, ...initial }: EditorProps & { section: Editable }) {
             required
             maxLength={160}
             name="label"
-            defaultValue={value(row, "label")}
+            defaultValue={catalogText(row, "label")}
           />
         </Field>
         {section === "repositories" ? (
@@ -818,15 +680,12 @@ function RepositoryFields({ row }: Pick<EditorProps, "row">) {
             autoCapitalize="none"
             autoComplete="off"
             aria-describedby="repository-help"
-            defaultValue={githubCloneUrl(value(row, "repository"))}
+            defaultValue={githubCloneUrl(catalogText(row, "repository"))}
           />
         </Field>
         <p className={quiet} id="repository-help">
-          Paste an HTTPS or SSH URL from GitHub.com. Manage private access in{" "}
-          <Link className={link} to="/sandboxes/credentials">
-            Credentials
-          </Link>
-          .
+          Paste an HTTPS or SSH URL from GitHub.com. For a private repository,
+          choose a token on the page of each environment that uses it.
         </p>
       </div>
       <Field label="Base branch">
@@ -835,10 +694,10 @@ function RepositoryFields({ row }: Pick<EditorProps, "row">) {
           required
           autoCapitalize="none"
           spellCheck={false}
-          defaultValue={value(row, "base") || "main"}
+          defaultValue={catalogText(row, "base") || "main"}
         />
       </Field>
-      <RepositoryScope directory={value(row, "directory")} />
+      <RepositoryScope directory={catalogText(row, "directory")} />
       <fieldset className="min-w-0 space-y-3 border-t pt-2">
         <legend className="pr-2 font-medium">Agent guidance (optional)</legend>
         <p className={quiet}>
@@ -856,7 +715,7 @@ function RepositoryFields({ row }: Pick<EditorProps, "row">) {
             <Textarea
               name={name}
               maxLength={2048}
-              defaultValue={value(row, name)}
+              defaultValue={catalogText(row, name)}
             />
           </Field>
         ))}
@@ -873,7 +732,7 @@ function ProviderFields({ row, catalog }: EditorProps) {
         <select
           className={select}
           name="runtime"
-          defaultValue={value(row, "runtime") || "docker"}
+          defaultValue={catalogText(row, "runtime") || "docker"}
         >
           <option value="docker">Docker</option>
           <option value="agentsubstrate">Agent Substrate</option>
@@ -911,7 +770,9 @@ function ProviderFields({ row, catalog }: EditorProps) {
                         : "Unknown runtime"}
                   </span>
                 )}
-                {owner && <span className={quiet}>Used by {label(owner)}</span>}
+                {owner && (
+                  <span className={quiet}>Used by {catalogLabel(owner)}</span>
+                )}
               </label>
             )
           })}
@@ -961,7 +822,7 @@ function EnvironmentFields({ row, catalog }: EditorProps) {
               value={p.id}
               disabled={!!row && !workerIds(p).includes(row.id)}
             >
-              {label(p)} · {runtime(p)}
+              {catalogLabel(p)} · {runtimeName(p)}
               {!p.properties.enabled ? " (paused)" : ""}
             </option>
           ))}
@@ -1021,17 +882,21 @@ function EnvironmentFields({ row, catalog }: EditorProps) {
       </p>
       {row?.properties.checkoutBinding ? (
         <Callout tone="warn">
-          Before changing the provider or checkout, remove the token in{" "}
-          <Link to="/sandboxes/credentials" className={link}>
-            Credentials
+          Before changing the provider or checkout, remove the token under{" "}
+          <Link
+            to="/sandboxes/environments/$id"
+            params={{ id: row.id }}
+            className={link}
+          >
+            Private repository access
           </Link>
           .
         </Callout>
       ) : null}
       {needsChoice && row && !!row.properties.repository && (
         <Callout tone="warn">
-          Current checkout is {scope(row)}. Select a matching repository to keep
-          it, or choose No repository to remove it.
+          Current checkout is {catalogScope(row)}. Select a matching repository
+          to keep it, or choose No repository to remove it.
         </Callout>
       )}
       <Field label="Code repository">
@@ -1046,13 +911,15 @@ function EnvironmentFields({ row, catalog }: EditorProps) {
           <option value="@none">No repository</option>
           {catalog.repositories.map((r) => (
             <option key={r.id} value={r.id}>
-              {label(r)} · {scope(r)}
+              {catalogLabel(r)} · {catalogScope(r)}
             </option>
           ))}
         </select>
       </Field>
       {repo && (
-        <p className={quiet + " [overflow-wrap:anywhere]"}>{scope(repo)}</p>
+        <p className={quiet + " [overflow-wrap:anywhere]"}>
+          {catalogScope(repo)}
+        </p>
       )}
       {!catalog.repositories.length && (
         <Link className={link} to="/sandboxes/repositories/new">
@@ -1075,7 +942,7 @@ function EnvironmentFields({ row, catalog }: EditorProps) {
             row &&
             sameCheckout(row, repo) &&
             (repo.id === initialRepo || needsChoice)
-              ? value(row, "githubAccount")
+              ? catalogText(row, "githubAccount")
               : ""
           }
         />
@@ -1135,265 +1002,5 @@ function GitHubAccounts({ current }: { current: string }) {
         Substrate uses this account for approved pull requests and CI checks.
       </p>
     </>
-  )
-}
-
-type CheckoutTarget = { origin: string; worker: string; binding: string }
-
-function checkoutTarget(
-  env: SubstrateRecord,
-  catalog: Catalog
-): CheckoutTarget | string {
-  const worker = catalog.workers.find((w) => w.id === env.id)
-  if (!env.properties.environmentProvider || !env.properties.codeRepository)
-    return "Select a provider and code repository in the environment first."
-  if (checkoutMismatch(env, worker))
-    return "The worker checkout differs from this environment. Check the runtime, repository, branch and folder."
-  const provider = catalog.providers.find(
-    (p) => p.id === refId(env.properties.environmentProvider)
-  )
-  const repo = catalog.repositories.find(
-    (r) => r.id === refId(env.properties.codeRepository)
-  )
-  if (!catalogMatches(env, provider, repo))
-    return "Review the provider and repository settings before adding a token."
-  if (!worker?.enabled || worker.status !== "connected" || !worker.grantBinding)
-    return "Connect the worker to add a token."
-  if (worker.checkout?.token !== true)
-    return "This worker does not advertise support for checkout tokens. Refresh the connection after upgrading it."
-  const origin = checkoutOrigin(worker)
-  if (!origin)
-    return "Choose a trusted worker with Streamable HTTP over HTTPS and bearer authentication."
-  return {
-    origin,
-    worker: worker.label,
-    binding: worker.grantBinding,
-  }
-}
-
-function CheckoutCredential({
-  env,
-  catalog,
-}: {
-  env: SubstrateRecord
-  catalog: Catalog
-}) {
-  const target = checkoutTarget(env, catalog)
-  const binding = value(env, "checkoutBinding")
-  const worker = catalog.workers.find((w) => w.id === env.id)
-  const stale = !!binding && binding !== worker?.grantBinding
-  const action = binding ? "Replace token" : "Add token"
-  return (
-    <li className="flex flex-wrap items-center gap-3 py-3">
-      <div className="min-w-0 flex-1 basis-56 space-y-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-medium">{label(env)}</span>
-          <Pill tone={stale ? "warn" : binding ? "ok" : "neutral"}>
-            {stale
-              ? "Worker changed"
-              : binding
-                ? "Token configured"
-                : "No token"}
-          </Pill>
-        </div>
-        <RepositorySummary row={env} />
-        {worker && <p className={quiet}>{worker.label}</p>}
-        {stale && (
-          <p className="text-[13px] text-warning">
-            Replace the token for the current worker or remove it.
-          </p>
-        )}
-        {typeof target === "string" && <p className={quiet}>{target}</p>}
-      </div>
-      {typeof target !== "string" && (
-        <Link
-          className={buttonVariants({ size: "sm", variant: "outline" })}
-          to="/sandboxes/credentials/$id/token"
-          params={{ id: env.id }}
-          aria-label={action + " for " + label(env)}
-        >
-          {action}
-        </Link>
-      )}
-      {binding && (
-        <Link
-          className={buttonVariants({ size: "sm", variant: "outline" })}
-          to="/sandboxes/credentials/$id/remove"
-          params={{ id: env.id }}
-          aria-label={"Remove token for " + label(env)}
-        >
-          Remove token
-        </Link>
-      )}
-    </li>
-  )
-}
-
-function CheckoutEditor({
-  env,
-  catalog,
-  remove,
-}: {
-  env: SubstrateRecord
-  catalog: Catalog
-  remove: boolean
-}) {
-  const client = useQueryClient()
-  const navigate = useNavigate()
-  const close = () =>
-    void navigate({ to: "/sandboxes/credentials", replace: true })
-  // Keep the exact destination shown on entry. Losing eligibility must
-  // never turn a token submission into a removal, even on a direct link.
-  const current = checkoutTarget(env, catalog)
-  const [review] = useState({ env, target: current })
-  const target =
-    !remove && typeof review.target !== "string" ? review.target : undefined
-  const changed =
-    review.env.version !== env.version ||
-    (!!target &&
-      (typeof current === "string" ||
-        current.binding !== target.binding ||
-        current.origin !== target.origin ||
-        current.worker !== target.worker))
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState("")
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (
-      saving ||
-      changed ||
-      (remove ? !review.env.properties.checkoutBinding : !target)
-    )
-      return
-    const form = event.currentTarget
-    // Read once at submit and bypass the mutation cache. Neither server
-    // responses nor validation errors are safe to echo in a credential form.
-    const field = event.currentTarget.elements.namedItem("token")
-    let token: string | null = null
-    if (target) {
-      if (!(field instanceof HTMLInputElement)) return
-      token = field.value.trim()
-      field.value = ""
-      if (!/^[A-Za-z0-9._-]{16,4096}$/.test(token)) {
-        setError("Enter a valid GitHub token without spaces.")
-        return
-      }
-    }
-    const { authority, pkg, name } = splitKind(ENVIRONMENT_KIND)
-    setError("")
-    setSaving(true)
-    try {
-      await patchRecord(authority, pkg, name, env.id, {
-        ifVersion: review.env.version,
-        properties: {
-          checkoutBinding: target?.binding ?? null,
-          checkoutToken: token,
-        },
-      })
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ["records"] }),
-        client.invalidateQueries({
-          queryKey: ["record", authority, pkg, name, env.id],
-        }),
-      ])
-      if (form.isConnected) close()
-    } catch (cause) {
-      if (cause instanceof ApiError && cause.code === "conflict") {
-        setError(
-          "This environment changed. Reload this page to review the latest settings."
-        )
-        void client.invalidateQueries({ queryKey: ["records"] })
-      } else
-        setError(
-          "Couldn’t update the checkout token. Check the worker and try again."
-        )
-    } finally {
-      setSaving(false)
-    }
-  }
-  const unavailable = remove
-    ? !review.env.properties.checkoutBinding &&
-      "This environment has no checkout token."
-    : typeof review.target === "string" && review.target
-  if (unavailable)
-    return (
-      <Callout tone="warn" className="mt-6">
-        {unavailable}{" "}
-        <Link className={link} to="/sandboxes/credentials">
-          Back to credentials
-        </Link>
-      </Callout>
-    )
-  return (
-    <form
-      className="mt-6 grid max-w-xl min-w-0 gap-4 text-sm [overflow-wrap:anywhere]"
-      onSubmit={submit}
-      autoComplete="off"
-    >
-      <div>
-        <h2 className="font-medium">{label(review.env)}</h2>
-        <RepositorySummary row={review.env} />
-      </div>
-      {target ? (
-        <>
-          <Callout tone="warn" className="[overflow-wrap:anywhere]">
-            {!!review.env.properties.checkoutBinding &&
-              review.env.properties.checkoutBinding !== target.binding && (
-                <strong>Worker changed. </strong>
-              )}
-            Only continue if you trust <strong>{target.worker}</strong> at{" "}
-            <strong>{target.origin}</strong>. Substrate sends the token to this
-            worker for Git fetch. Guest commands never receive it.
-          </Callout>
-          <Field label="Read-only GitHub token">
-            <Input
-              type="password"
-              name="token"
-              autoComplete="new-password"
-              maxLength={4096}
-              spellCheck={false}
-              required
-              disabled={saving || changed}
-              aria-describedby="checkout-token-help"
-            />
-          </Field>
-          <p id="checkout-token-help" className={quiet}>
-            Limit the token to read-only access to{" "}
-            {githubCloneUrl(value(review.env, "repository"))}. Substrate seals
-            it and never displays it again.
-          </p>
-        </>
-      ) : (
-        <p>
-          Substrate will stop sending this token for new fetches. Private
-          checkouts may fail. Remove the token in GitHub to revoke it there.
-        </p>
-      )}
-      {changed && !saving ? (
-        <Callout tone="warn">
-          Settings changed. Reload this page to review the environment and
-          worker again.
-        </Callout>
-      ) : (
-        error && <Callout tone="bad">{error}</Callout>
-      )}
-      <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
-        <Button
-          type="button"
-          variant="outline"
-          disabled={saving}
-          onClick={close}
-        >
-          Cancel
-        </Button>
-        <Button
-          type="submit"
-          variant={target ? "default" : "destructive"}
-          disabled={saving || changed}
-        >
-          {saving ? "Saving…" : target ? "Save token" : "Remove token"}
-        </Button>
-      </div>
-    </form>
   )
 }

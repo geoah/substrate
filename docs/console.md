@@ -86,8 +86,8 @@ The sidebar holds, top to bottom:
 - **Favorites**;
 - **Data**: **All data**, then the collections;
 - at the foot, **Manage**: **Providers**, with the provider packages added
-  plus the AI models with a key counted beside it, **Tools**, **History** and
-  **Settings**. Settings opens General and unfolds its five sections
+  plus the AI models with a key counted beside it, **Secrets**, **Tools**,
+  **History** and **Settings**. Settings opens General and unfolds its five sections
   (General, Sessions, Apps, AI assistants, Developer) beneath it; its chevron
   folds them.
 

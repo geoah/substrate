@@ -82,6 +82,12 @@ export const AGENT_OVERRIDE_KIND = `${LLM_PACKAGE}/agentoverride`
 /** One sandbox execution environment record paired with its mcpserver row. */
 export const ENVIRONMENT_KIND = `${LLM_PACKAGE}/environment`
 
+/** Where environments run: a machine, or workers set up by hand. */
+export const ENVIRONMENT_PROVIDER_KIND = `${LLM_PACKAGE}/environmentprovider`
+
+/** An AI model provider: its endpoint and its key. */
+export const MODEL_PROVIDER_KIND = `${LLM_PACKAGE}/provider`
+
 /** One access grant giving an agent scoped permission to an MCP server or
  * environment. */
 export const GRANT_KIND = `${LLM_PACKAGE}/grant`

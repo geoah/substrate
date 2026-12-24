@@ -17,6 +17,7 @@ import type { SubstrateRecord } from "@/lib/api/types"
 import type { FormField } from "@/lib/record-form"
 import type { PropSpec } from "@/lib/record-schema"
 import { controlFor, humanizeName, inputTypeFor } from "@/lib/record-schema"
+import { refId } from "@/lib/tools"
 import { pendingUnits } from "@/lib/unit-reader"
 
 /** The reader a setting's field carries: a setting is never a quantity, so
@@ -52,7 +53,8 @@ export interface SettingField {
   value: string
   /** A value is stored. A sealed secret reads back as the redacted marker and
    * an empty one reads back empty, so set / not set is the only question the
-   * console can answer about a secret. */
+   * console can answer about a secret. A secret that takes its value from one
+   * of the owner's is set too. */
   set: boolean
   /** The control, label and description the field renders with. */
   field: FormField
@@ -144,7 +146,7 @@ export function settingField(record: SubstrateRecord): SettingField {
     // A secret's stored value never reaches the browser, so the form starts
     // blank whatever the read served.
     value: secret ? "" : stored,
-    set: stored !== "",
+    set: stored !== "" || !!refId(record.properties.valueFrom),
     field: {
       // The control's DOM id, so it must separate two records of one id the
       // same way the draft key does, without a newline in an attribute.

@@ -6,6 +6,8 @@ import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 
 import { writeError } from "@/components/property-sheet/use-record-patch"
+import { SecretPicker } from "@/components/secrets/secret-picker"
+import { secretProperties, useSavedSecrets } from "@/hooks/use-saved-secrets"
 import { useSecretMutation } from "@/hooks/use-secret-mutation"
 import { Button } from "@/components/ui/button"
 import {
@@ -24,6 +26,7 @@ import { operatorDefaultsQueryOptions } from "@/lib/api/operator"
 import { putRecord, recordWriteReaches } from "@/lib/api/records"
 import { CORE_AUTHORITY, LLM_PACKAGE_NAME } from "@/lib/api/http"
 import { LLM_PROVIDER_KIND } from "@/lib/operator-defaults"
+import { NOTHING_TYPED, type SecretChoice } from "@/lib/secret-choice"
 
 type WireProtocol = "openai" | "anthropic" | "azure"
 type LiveWireProtocol =
@@ -91,7 +94,8 @@ export function AddCustomModelDialog({
   const [baseURL, setBaseURL] = useState("")
   const [liveWire, setLiveWire] = useState<LiveWireProtocol>("")
   const [liveBaseURL, setLiveBaseURL] = useState("")
-  const [apiKey, setApiKey] = useState("")
+  const [apiKey, setApiKey] = useState<SecretChoice>(NOTHING_TYPED)
+  const saved = useSavedSecrets()
   const [validationError, setValidationError] = useState<string | null>(null)
 
   const reset = () => {
@@ -102,18 +106,21 @@ export function AddCustomModelDialog({
     setBaseURL("")
     setLiveWire("")
     setLiveBaseURL("")
-    setApiKey("")
+    setApiKey(NOTHING_TYPED)
     setValidationError(null)
   }
 
+  const keyName = `${label.trim() || id.trim() || "Provider"} API key`
+
   const save = useSecretMutation<
-    { id: string; properties: Record<string, unknown> },
+    { id: string; properties: Record<string, unknown>; key: SecretChoice },
     string
   >({
     mutationKey: ["custom-llm-provider"],
     mutationFn: async (input) => {
+      const key = await saved.settle(input.key, keyName, setApiKey)
       await putRecord(CORE_AUTHORITY, LLM_PACKAGE_NAME, "provider", input.id, {
-        properties: input.properties,
+        properties: { ...input.properties, ...secretProperties("apiKey", key) },
       })
       return input.id
     },
@@ -142,7 +149,6 @@ export function AddCustomModelDialog({
     const cleanId = id.trim()
     const cleanLabel = label.trim()
     const cleanURL = baseURL.trim()
-    const cleanKey = apiKey.trim()
 
     if (!cleanId) {
       setValidationError("Provider id is required.")
@@ -169,16 +175,14 @@ export function AddCustomModelDialog({
     }
 
     setValidationError(null)
-    setApiKey("")
 
     const properties: Record<string, unknown> = { wire }
     if (cleanLabel) properties.label = cleanLabel
     if (cleanURL) properties.baseURL = cleanURL
     if (liveWire) properties.liveWire = liveWire
     if (cleanLiveURL) properties.liveBaseURL = cleanLiveURL
-    if (cleanKey) properties.apiKey = cleanKey
 
-    save.mutate({ id: cleanId, properties })
+    save.mutate({ id: cleanId, properties, key: apiKey })
   }
 
   return (
@@ -187,7 +191,7 @@ export function AddCustomModelDialog({
         <form
           onSubmit={handleSubmit}
           noValidate
-          className="flex flex-col gap-4"
+          className="flex min-w-0 flex-col gap-4"
         >
           <DialogHeader>
             <DialogTitle>Add custom provider</DialogTitle>
@@ -301,21 +305,15 @@ export function AddCustomModelDialog({
             </Field>
           )}
 
-          <Field>
-            <FieldLabel htmlFor="custom-provider-key">
-              API key <span className="font-normal text-faint">(optional)</span>
-            </FieldLabel>
-            <Input
-              id="custom-provider-key"
-              type="password"
-              value={apiKey}
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="Add now or later from the provider card"
-              className="font-mono"
-              onChange={(e) => setApiKey(e.target.value)}
-            />
-          </Field>
+          <SecretPicker
+            id="custom-provider-key"
+            label="API key (optional)"
+            saved={saved}
+            choice={apiKey}
+            onChange={setApiKey}
+            proposed={keyName}
+            placeholder="Add now or later from the provider card"
+          />
 
           {(validationError || save.error) && (
             <p role="alert" className="text-[12.5px] text-destructive">

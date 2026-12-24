@@ -233,14 +233,22 @@ function EnvironmentSettings({
       )}
       {catalog && (
         <p className="mt-2 text-[13px]">
-          <Link
-            to="/sandboxes/environments"
-            className="font-medium text-primary-text hover:underline"
-          >
-            {environment
-              ? "Manage environment and credentials"
-              : "Create an environment"}
-          </Link>
+          {environment ? (
+            <Link
+              to="/sandboxes/environments/$id"
+              params={{ id: environment.id }}
+              className="font-medium text-primary-text hover:underline"
+            >
+              Open environment
+            </Link>
+          ) : (
+            <Link
+              to="/sandboxes/environments"
+              className="font-medium text-primary-text hover:underline"
+            >
+              Create an environment
+            </Link>
+          )}
         </p>
       )}
       {environment ? (

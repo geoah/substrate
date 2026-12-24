@@ -51,18 +51,18 @@ export const settingRecordsQueryOptions = queryOptions({
   staleTime: 30_000,
 })
 
-/** Write one setting's value. A PATCH, never a PUT: the bundle owns every
+/** Write one setting's value, or the saved secret it comes from. A PATCH, never a PUT: the bundle owns every
  * other property on the record (its label, its description, its type) and a
  * full-document write from this form would drop them. A secret left blank is
  * the caller's to skip — sending one would seal an empty string over the
  * stored value. */
-export function saveSettingValue(
+export function saveSetting(
   record: SubstrateRecord,
-  value: string
+  properties: { value: string } | { valueFrom: string }
 ): Promise<SubstrateRecord> {
   const name = record.kind === SECRET_KIND ? SECRET_NAME : SETTING_NAME
   return patchRecord(CORE_AUTHORITY, CORE_PACKAGE_NAME, name, record.id, {
-    properties: { value },
+    properties,
   })
 }
 

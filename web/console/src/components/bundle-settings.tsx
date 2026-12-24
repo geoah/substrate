@@ -4,22 +4,25 @@
  *
  * The controls are `PropertyField`'s, the same ones every other typed surface
  * renders, so a datatype looks and validates the same wherever it is edited.
- * A save PATCHES each changed record's `value` alone: the bundle owns the rest
- * of the record, and a blank secret is never sent, because that would seal an
+ * A secret is chosen or typed in the `SecretPicker`. A save PATCHES each
+ * changed record's `value` or `valueFrom` alone: the bundle owns the rest of
+ * the record, and a blank secret is never sent, because that would seal an
  * empty string over the stored one. */
 
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 
 import { PropertyField } from "@/components/record/property-field"
+import { SecretPicker } from "@/components/secrets/secret-picker"
 import { Button } from "@/components/ui/button"
 import { FieldGroup } from "@/components/ui/field"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
+import { useSavedSecrets } from "@/hooks/use-saved-secrets"
 import { useSecretMutation } from "@/hooks/use-secret-mutation"
-import { saveSettingValue } from "@/lib/api/settings"
-import type { SubstrateRecord } from "@/lib/api/types"
+import { saveSetting } from "@/lib/api/settings"
 import type { FormValue } from "@/lib/record-form"
+import { storedChoice, writes, type SecretChoice } from "@/lib/secret-choice"
 import { unset, type SettingField } from "@/lib/settings"
 
 /** The value a control holds, as the record stores it: `value` is a string on
@@ -38,10 +41,16 @@ function seedOf(fields: SettingField[]): Record<string, FormValue> {
   )
 }
 
-/** Whether this field carries a write. A secret has no stored value to compare
- * against, so anything typed into one is a write and a blank one is not. */
+function choicesOf(fields: SettingField[]): Record<string, SecretChoice> {
+  return Object.fromEntries(
+    fields
+      .filter((f) => f.secret)
+      .map((f) => [f.key, storedChoice(f.record, "value")])
+  )
+}
+
+/** Whether this field carries a write. */
 function changed(field: SettingField, value: FormValue): boolean {
-  if (field.secret) return stored(value) !== ""
   return stored(value) !== field.value
 }
 
@@ -50,6 +59,8 @@ export function BundleSettingsForm({ fields }: { fields: SettingField[] }) {
   const [values, setValues] = useState<Record<string, FormValue>>(() =>
     seedOf(fields)
   )
+  const saved = useSavedSecrets()
+  const [choices, setChoices] = useState(() => choicesOf(fields))
   // What the person actually touched. A control has a value whether or not
   // anybody typed into it — an empty bool renders as `false` — so a save that
   // went by the value alone would fill in every unset checkbox on the card and
@@ -67,12 +78,28 @@ export function BundleSettingsForm({ fields }: { fields: SettingField[] }) {
   if (seeded !== seedKey) {
     setSeeded(seedKey)
     setValues(seedOf(fields))
+    setChoices(choicesOf(fields))
     setEdited([])
     setAttempted(false)
   }
 
+  const touch = (key: string) =>
+    setEdited((prev) => (prev.includes(key) ? prev : [...prev, key]))
+  const choose = (key: string, choice: SecretChoice) => {
+    setChoices((prev) => ({ ...prev, [key]: choice }))
+    touch(key)
+  }
+  const missing = (field: SettingField) =>
+    unset(field) &&
+    (attempted || edited.includes(field.key)) &&
+    !pending.includes(field)
+      ? "Required. This has no value yet."
+      : undefined
+
   const pending = fields.filter(
-    (f) => edited.includes(f.key) && changed(f, values[f.key])
+    (f) =>
+      edited.includes(f.key) &&
+      (f.secret ? writes(choices[f.key]) : changed(f, values[f.key]))
   )
 
   // A secret's value is among the writes, so they go through
@@ -80,12 +107,23 @@ export function BundleSettingsForm({ fields }: { fields: SettingField[] }) {
   const save = useSecretMutation({
     mutationKey: ["bundle-settings"],
     mutationFn: async (
-      writes: { record: SubstrateRecord; value: string }[]
+      changes: { field: SettingField; choice?: SecretChoice; value: string }[]
     ) => {
-      for (const write of writes) {
-        await saveSettingValue(write.record, write.value)
+      for (const { field, choice, value } of changes) {
+        if (!choice) {
+          await saveSetting(field.record, { value })
+          continue
+        }
+        const settled = await saved.settle(choice, field.field.label, (next) =>
+          choose(field.key, next)
+        )
+        if (settled)
+          await saveSetting(
+            field.record,
+            "ref" in settled ? { valueFrom: settled.ref } : settled
+          )
       }
-      return writes.length
+      return changes.length
     },
     onSuccess: (count) => {
       toast.add({
@@ -114,46 +152,57 @@ export function BundleSettingsForm({ fields }: { fields: SettingField[] }) {
         if (pending.length)
           save.mutate(
             pending.map((f) => ({
-              record: f.record,
+              field: f,
+              choice: f.secret ? choices[f.key] : undefined,
               value: stored(values[f.key]),
             }))
           )
       }}
     >
       <FieldGroup className="gap-5">
-        {fields.map((field) => (
-          <PropertyField
-            key={field.key}
-            field={field.field}
-            idPrefix="setting"
-            value={values[field.key] ?? ""}
-            onChange={(next) => {
-              setValues((prev) => ({ ...prev, [field.key]: next }))
-              setEdited((prev) =>
-                prev.includes(field.key) ? prev : [...prev, field.key]
-              )
-            }}
-            mode="patch"
-            error={
-              unset(field) &&
-              (attempted || edited.includes(field.key)) &&
-              !pending.includes(field)
-                ? "Required. This has no value yet."
-                : undefined
-            }
-            labelAction={
-              field.secret ? (
-                <span
-                  className={
-                    field.set ? "text-xs text-ok" : "text-xs text-warning"
-                  }
-                >
-                  {field.set ? "Saved" : "Not saved yet"}
-                </span>
-              ) : undefined
-            }
-          />
-        ))}
+        {fields.map((field) =>
+          field.secret ? (
+            <div key={field.key} className="flex flex-col gap-1.5">
+              <SecretPicker
+                id={`setting-${field.key}`}
+                label={field.field.label}
+                help={field.field.description}
+                saved={saved}
+                choice={choices[field.key]}
+                onChange={(next) => choose(field.key, next)}
+                proposed={field.field.label}
+                kept={
+                  field.record.properties.value
+                    ? "The value saved here"
+                    : undefined
+                }
+                placeholder={
+                  field.set
+                    ? "Saved. Paste a new value to replace it"
+                    : "Not saved yet"
+                }
+              />
+              {missing(field) && (
+                <p role="alert" className="text-[12.5px] text-destructive">
+                  {missing(field)}
+                </p>
+              )}
+            </div>
+          ) : (
+            <PropertyField
+              key={field.key}
+              field={field.field}
+              idPrefix="setting"
+              value={values[field.key] ?? ""}
+              onChange={(next) => {
+                setValues((prev) => ({ ...prev, [field.key]: next }))
+                touch(field.key)
+              }}
+              mode="patch"
+              error={missing(field)}
+            />
+          )
+        )}
       </FieldGroup>
       <div className="flex justify-end">
         <Button

@@ -43,10 +43,11 @@ An agent selects from the environments its grants allow.
    its own settings even when a provider lists the worker. **Link provider**
    permanently switches that environment to the catalog. Review its
    checkout, publishing rules and existing chats first.
-4. Under **Credentials**, manage connection authentication and optional
-   [private checkout access](#private-checkout-access). Set a publishing
-   account on the environment only when needed. Each publication requires
-   an approval of its own, for exactly the revision that goes out.
+4. Open the environment to give its commands variables and to set up
+   [private checkout access](#private-checkout-access). The worker's own
+   token is on its connection. Set a publishing account on the environment
+   only when needed. Each publication requires an approval of its own, for
+   exactly the revision that goes out.
 5. Under **Agent access**, select the connection and grant the agent its
    tools. For a live Git checkout, include `workspace_preflight`,
    `workspace_open`, `workspace_status` and `workspace_close`. Choose the
@@ -1016,11 +1017,12 @@ Choose a read-only GitHub token limited to the one repository. Either set
 `fetchTokenFile` on the worker or enable `allowCheckoutToken: true` on
 its catalog binding. The latter requires a trusted worker with an HTTPS
 streamable HTTP connection and bearer authentication. Refresh its tools,
-link the matching code repository and provider, then add the token under
-**Credentials**. The server stores it sealed and pins the worker connection.
-Start a new chat after adding, replacing or removing the token. With one of
-your own [secrets](secrets.md) in its place, start a new chat after choosing
-another secret. A new value of the same secret needs none.
+link the matching code repository and provider, then open the environment
+and choose the token under **Private repository access**: one saved on the
+**Secrets** page, or a new one. The server stores it sealed and pins the
+worker connection. Start a new chat after adding, replacing or removing the
+token, and after choosing another [secret](secrets.md). A new value of the
+same secret needs none.
 
 On an explicitly selected environment, the broker sends the token to
 that worker for preflight, opening the checkout and rechecking the base

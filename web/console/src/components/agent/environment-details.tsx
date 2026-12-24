@@ -1,0 +1,330 @@
+/** One environment's own page: what it is, its variables, the token that
+ * reads its private repository and the GitHub account that publishes. */
+
+import { useState, type FormEvent, type ReactNode } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { Link } from "@tanstack/react-router"
+
+import { EnvironmentVariables } from "@/components/agent/environment-variables"
+import { RepositorySummary } from "@/components/agent/repository-summary"
+import { Facts } from "@/components/identity/facts"
+import { SectionHead } from "@/components/identity/section-head"
+import { SecretPicker } from "@/components/secrets/secret-picker"
+import { Button } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
+import { Spinner } from "@/components/ui/spinner"
+import { secretProperties, useSavedSecrets } from "@/hooks/use-saved-secrets"
+import { useSecretMutation } from "@/hooks/use-secret-mutation"
+import { splitKind } from "@/lib/api/http"
+import { patchRecord } from "@/lib/api/records"
+import { ApiError, type SubstrateRecord } from "@/lib/api/types"
+import { ENVIRONMENT_KIND } from "@/lib/core-kinds"
+import {
+  catalogLabel,
+  catalogText,
+  checkoutTarget,
+  githubCloneUrl,
+  runtimeName,
+  type Catalog,
+} from "@/lib/sandbox-catalog"
+import {
+  NOTHING_TYPED,
+  storedChoice,
+  writes,
+  type SecretChoice,
+} from "@/lib/secret-choice"
+import { refId } from "@/lib/tools"
+
+const quiet = "text-[13px] text-muted-foreground"
+const link = "font-medium text-primary-text hover:underline"
+
+export function EnvironmentDetails({
+  env,
+  catalog,
+}: {
+  env: SubstrateRecord
+  catalog: Catalog
+}) {
+  const worker = catalog.workers.find((w) => w.id === env.id)
+  const provider = catalog.providers.find(
+    (p) => p.id === refId(env.properties.environmentProvider)
+  )
+  const facts: Array<[string, ReactNode]> = [
+    [
+      "Runs on",
+      provider ? (
+        <>
+          {catalogLabel(provider)}, {runtimeName(provider)}
+        </>
+      ) : (
+        runtimeName(env)
+      ),
+    ],
+    [
+      "Connection",
+      worker ? (
+        <Link
+          className={link}
+          to="/providers/mcp/$id"
+          params={{ id: worker.id }}
+          hash="authentication"
+        >
+          {worker.label}
+        </Link>
+      ) : (
+        "Missing"
+      ),
+    ],
+    ["Repository", <RepositorySummary key="repository" row={env} />],
+  ]
+  return (
+    <>
+      <div className="mt-6">
+        <Facts rows={facts} />
+      </div>
+      <EnvironmentVariables env={env} worker={worker} />
+      {!!(
+        env.properties.codeRepository ||
+        env.properties.repository ||
+        env.properties.checkoutBinding
+      ) && (
+        <>
+          <RepositoryAccess key={env.version} env={env} catalog={catalog} />
+          <SectionHead
+            title="Pull requests"
+            actions={
+              <Link
+                className={"text-[13px] " + link}
+                to="/sandboxes/environments/$id/edit"
+                params={{ id: env.id }}
+              >
+                {env.properties.githubAccount
+                  ? "Change account"
+                  : "Choose account"}
+              </Link>
+            }
+          />
+          <p className={quiet}>
+            {env.properties.githubAccount
+              ? "A GitHub account is linked. Substrate uses it for the pull requests you approve and to follow their checks."
+              : "No GitHub account yet. Choose one so that agents can open the pull requests you approve."}
+          </p>
+        </>
+      )}
+    </>
+  )
+}
+
+/** The token that fetches a private repository. Saving it is the owner's
+ * word that the worker shown may have it, so the binding they saw goes with
+ * the write. */
+function RepositoryAccess({
+  env,
+  catalog,
+}: {
+  env: SubstrateRecord
+  catalog: Catalog
+}) {
+  const client = useQueryClient()
+  const saved = useSavedSecrets()
+  const current = checkoutTarget(env, catalog)
+  // What the page said when it opened. A worker that changes under an open
+  // form must be read again before it gets a token.
+  const [target] = useState(current)
+  const binding = catalogText(env, "checkoutBinding")
+  const stale =
+    !!binding &&
+    binding !== catalog.workers.find((w) => w.id === env.id)?.grantBinding
+  const changed =
+    typeof target !== "string" &&
+    (typeof current === "string" ||
+      current.binding !== target.binding ||
+      current.origin !== target.origin ||
+      current.worker !== target.worker)
+  const proposed = `${catalogLabel(env)} repository token`
+  const [open, setOpen] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  // The server takes a new worker only together with a token, and it can't
+  // give back the one stored here, so that one can't be chosen again.
+  const opening = (): SecretChoice => {
+    const stored = storedChoice(env, "checkoutToken")
+    return stale && stored.from === "kept" ? NOTHING_TYPED : stored
+  }
+  const [choice, setChoice] = useState(opening)
+  const [error, setError] = useState("")
+
+  const write = useSecretMutation({
+    mutationKey: ["checkout-token", env.id],
+    mutationFn: async (next: SecretChoice | null) => {
+      const { authority, pkg, name } = splitKind(ENVIRONMENT_KIND)
+      const properties =
+        next && typeof target !== "string"
+          ? {
+              checkoutBinding: target.binding,
+              ...secretProperties(
+                "checkoutToken",
+                await saved.settle(next, proposed, setChoice)
+              ),
+            }
+          : {
+              checkoutBinding: null,
+              checkoutToken: null,
+              ...(saved.supported ? { checkoutTokenFrom: null } : {}),
+            }
+      return patchRecord(authority, pkg, name, env.id, {
+        ifVersion: env.version,
+        properties,
+      })
+    },
+    onSuccess: async () => {
+      setOpen(false)
+      setRemoving(false)
+      setChoice(opening())
+      await client.invalidateQueries({ queryKey: ["records"] })
+    },
+    // The server's own words could repeat what was typed.
+    onError: (cause) => {
+      setChoice((held) =>
+        held.from === "typed" ? { ...held, value: "" } : held
+      )
+      setError(
+        cause instanceof ApiError && cause.code === "conflict"
+          ? "This environment changed. Reload the page to see the latest settings."
+          : "Couldn’t save the token. Check the worker and try again."
+      )
+    },
+  })
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (write.isPending || changed || typeof target === "string") return
+    setError("")
+    if (choice.from === "kept") {
+      setOpen(false)
+      return
+    }
+    if (!writes(choice)) {
+      setError("Enter a token.")
+      return
+    }
+    if (
+      choice.from === "typed" &&
+      !/^[A-Za-z0-9._-]{16,4096}$/.test(choice.value.trim())
+    ) {
+      setError("Enter a valid GitHub token without spaces.")
+      return
+    }
+    write.mutate(choice)
+  }
+
+  return (
+    <section aria-labelledby="repository-access">
+      <SectionHead
+        id="repository-access"
+        title="Private repository access"
+        actions={
+          !open && (
+            <>
+              {binding && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setRemoving(true)}
+                >
+                  Remove token
+                </Button>
+              )}
+              {typeof target !== "string" && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setOpen(true)}
+                >
+                  {binding ? "Change token" : "Choose token"}
+                </Button>
+              )}
+            </>
+          )
+        }
+      />
+      <p className={quiet}>
+        {binding
+          ? stale
+            ? "The worker changed since you chose the token, so it doesn’t get it. Choose the token again or remove it."
+            : "A token is set. Only the worker gets it, to fetch the code. Commands and agents don’t."
+          : "A private repository needs a GitHub token that can read it. Only the worker gets it, to fetch the code. Commands and agents don’t."}
+      </p>
+      {typeof target === "string" && (
+        <p className={quiet + " mt-1"}>{target}</p>
+      )}
+      {open && typeof target !== "string" && (
+        <form
+          autoComplete="off"
+          onSubmit={submit}
+          className="mt-3 space-y-4 rounded-surface border bg-background p-4 [overflow-wrap:anywhere]"
+        >
+          <SecretPicker
+            id="checkout-token"
+            label="Read-only GitHub token"
+            help={`Let the token only read ${githubCloneUrl(catalogText(env, "repository"))}.`}
+            saved={saved}
+            choice={choice}
+            onChange={setChoice}
+            proposed={proposed}
+            kept={
+              env.properties.checkoutToken && !stale
+                ? "The token saved here"
+                : undefined
+            }
+            disabled={write.isPending || changed}
+          />
+          <p className={quiet}>
+            Substrate sends it to <strong>{target.worker}</strong> at{" "}
+            <strong>{target.origin}</strong>. Go on only if you trust that
+            worker.
+          </p>
+          {changed ? (
+            <Callout tone="warn">
+              The worker changed. Reload this page to look at it again.
+            </Callout>
+          ) : (
+            error && <Callout tone="bad">{error}</Callout>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={write.isPending}
+              onClick={() => {
+                setOpen(false)
+                setError("")
+                setChoice(opening())
+              }}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={write.isPending || changed}>
+              {write.isPending && <Spinner className="size-3.5" />}
+              Save token
+            </Button>
+          </div>
+        </form>
+      )}
+      <ConfirmDialog
+        open={removing}
+        title="Remove the token?"
+        consequence="Substrate stops using it to fetch this repository, so a private one can’t be fetched any more. The token itself stays valid until you delete it in GitHub."
+        confirm="Remove token"
+        destructive
+        pending={write.isPending}
+        error={error}
+        onConfirm={() => write.mutate(null)}
+        onClose={() => {
+          setRemoving(false)
+          setError("")
+        }}
+      />
+    </section>
+  )
+}

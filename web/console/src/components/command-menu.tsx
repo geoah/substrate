@@ -12,6 +12,7 @@ import {
   DatabaseIcon,
   HistoryIcon,
   HomeIcon,
+  KeyRoundIcon,
   PlugIcon,
   SearchIcon,
   SlidersHorizontalIcon,
@@ -34,6 +35,7 @@ import {
 } from "@/components/ui/command"
 import { useConsolePreferences } from "@/hooks/use-console-preferences"
 import { splitKind } from "@/lib/api/http"
+import { discoveryQueryOptions } from "@/lib/api/discovery"
 import { kindsQueryOptions } from "@/lib/api/kinds"
 import { searchQueryOptions } from "@/lib/api/records"
 import type { KindInfo, SubstrateRecord } from "@/lib/api/types"
@@ -48,6 +50,7 @@ import { recordTitle } from "@/lib/format"
 import { displayName, displayPlural } from "@/lib/kind-names"
 import { INCLUDE_SYSTEM_LABEL, searchPurposes } from "@/lib/search"
 import { OBSERVED_TRAIT, SCHEDULED_ACTION_KIND } from "@/lib/core-kinds"
+import { savesSecrets } from "@/lib/secrets"
 import { kindHasTrait } from "@/lib/sync"
 
 const pages = [
@@ -64,6 +67,11 @@ const pages = [
  * the sidebar places it. */
 const scheduledPages = [
   { title: "Scheduled", to: "/scheduled", icon: CalendarClockIcon },
+] as const
+
+/** Offered only where the server can save a secret. */
+const secretPages = [
+  { title: "Secrets", to: "/secrets", icon: KeyRoundIcon },
 ] as const
 
 /** Offered only where a kind binds core's `observed` trait, after All data,
@@ -190,6 +198,7 @@ export function CommandMenu({
     )
   }
 
+  const discovery = useQuery(discoveryQueryOptions)
   const declared = registry.data ?? []
   const observed = declared.some((k) => kindHasTrait(k, OBSERVED_TRAIT))
   const schedules = kindByIdentity(declared, SCHEDULED_ACTION_KIND)
@@ -198,7 +207,9 @@ export function CommandMenu({
     ...(observed ? observationPages : []),
     ...pages.slice(2, 3),
     ...(schedules ? scheduledPages : []),
-    ...pages.slice(3),
+    ...pages.slice(3, 5),
+    ...(savesSecrets(discovery.data) ? secretPages : []),
+    ...pages.slice(5),
   ]
   const matchedPages = places.filter((p) => matchesWordPrefixes(query, p.title))
   const hits = ready ? (records.data?.records ?? []) : []

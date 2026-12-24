@@ -169,7 +169,7 @@ export function mcpServerDetails(record: SubstrateRecord): MCPServerDetails {
       auth.type === "oauth2" &&
       oauth.clientId &&
       !oauth.tokenURL &&
-      p.oauthClientSecret &&
+      (p.oauthClientSecret || p.oauthClientSecretFrom) &&
       !session.registeredClientId &&
       session.authorizeURL &&
       (p.oauthAccessToken || p.oauthRefreshToken)
