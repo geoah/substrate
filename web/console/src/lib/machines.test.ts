@@ -13,10 +13,17 @@ import {
   preparationReport,
   sameSettings,
   secretsWords,
+  WORK_TOOLS,
 } from "./machines"
+import { sandboxAction } from "./sandbox"
 
 const row = (properties: Record<string, unknown>) => ({ properties })
 const GB = 1024 ** 3
+
+it("gives a new grant what a helper’s work needs, each with a name", () => {
+  expect(WORK_TOOLS).toContain("workspace_take")
+  expect(WORK_TOOLS.filter((tool) => !sandboxAction(tool))).toEqual([])
+})
 
 describe("how a machine stands", () => {
   it.each([

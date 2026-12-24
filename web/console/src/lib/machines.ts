@@ -338,6 +338,7 @@ export const WORK_TOOLS: readonly string[] = [
   "workspace_status",
   "workspace_diff",
   "workspace_edit",
+  "workspace_take",
   "workspace_checkpoint",
   "workspace_check",
   "workspace_exec",

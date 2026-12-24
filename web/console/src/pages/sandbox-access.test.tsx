@@ -113,6 +113,7 @@ async function open({
                 "workspace_diff",
                 "workspace_publish",
                 "workspace_ci",
+                "workspace_take",
                 "run_script",
               ].map((name) => ({ name })),
             }),
@@ -193,6 +194,8 @@ it.each(["agentsubstrate", "docker"])(
     )
     expect(writes).toEqual([])
     fireEvent.click(screen.getByLabelText("Check pull request status"))
+    // A tool that a newer worker brought is there to add.
+    fireEvent.click(screen.getByLabelText("Take a helper’s changes"))
     fireEvent.click(screen.getByRole("button", { name: "Save grant" }))
     await waitFor(() =>
       expect(writes).toEqual([
@@ -208,6 +211,7 @@ it.each(["agentsubstrate", "docker"])(
                 "workspace_diff",
                 "workspace_publish",
                 "workspace_ci",
+                "workspace_take",
               ],
               automatic: [],
             },

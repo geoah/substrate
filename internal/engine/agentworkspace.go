@@ -40,7 +40,7 @@ func (s agentMCPServer) sandboxPermission(name string, ceiling []string) (bool, 
 	switch name {
 	case "desktop_observe", "workspace_source", "workspace_preflight", "workspace_status", "workspace_read", "workspace_search", "workspace_diff", "workspace_ci":
 		effect, approval = vocabulary.FunctionEffectRead, mcpApprovalNone
-	case "desktop_stop", "workspace_edit", "workspace_checkpoint", "workspace_cancel":
+	case "desktop_stop", "workspace_edit", workspaceTake, "workspace_checkpoint", "workspace_cancel":
 		effect, approval = vocabulary.FunctionEffectWrite, mcpApprovalNone
 	case "desktop_start", "desktop_action", "run_script", "workspace_run", "workspace_cloud", "workspace_open", "workspace_check", "workspace_exec", "workspace_publish", "workspace_close":
 	default:
@@ -148,8 +148,12 @@ func (l *agentLoop) workerScope(ctx context.Context, row *erow) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	return l.draftScope(ctx, row, thread, agent), nil
+}
+
+func (l *agentLoop) draftScope(ctx context.Context, row *erow, thread, agent string) string {
 	data, _ := json.Marshal([]any{l.ds.info.ID, l.ds.turnPerson(ctx), thread, agent, mcpConnectionDigest(row)})
-	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
+	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
 func (l *agentLoop) workerArgs(ctx context.Context, row *erow, name string, args map[string]any) (map[string]any, error) {
@@ -166,6 +170,11 @@ func (l *agentLoop) workerArgs(ctx context.Context, row *erow, name string, args
 	out := make(map[string]any)
 	maps.Copy(out, args)
 	out["_scope"] = scope
+	if name == workspaceTake {
+		if err := l.takeArgs(ctx, row, out); err != nil {
+			return nil, err
+		}
+	}
 	return out, nil
 }
 

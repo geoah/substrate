@@ -69,6 +69,14 @@ const actions = new Map<string, [action: string, doing: string, done: string]>([
   ],
   ["workspace_edit", ["Edit files", "Editing files", "Edited files"]],
   [
+    "workspace_take",
+    [
+      "Take a helper’s changes",
+      "Taking a helper’s changes",
+      "Took a helper’s changes",
+    ],
+  ],
+  [
     "workspace_checkpoint",
     ["Save progress", "Saving progress", "Saved progress"],
   ],

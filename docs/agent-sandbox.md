@@ -467,6 +467,7 @@ persisting it. A different task cannot replace a live draft.
 | `workspace_read`, `workspace_diff` | List paths (with optional `glob`), page through UTF-8 text or `startLine`..`endLine` slices, or inspect the patch. |
 | `workspace_search` | Search live UTF-8 files in the working copy for a literal single-line query, optionally filtered by `path` or `glob`. |
 | `workspace_edit` | Replace one unique substring, write a file or remove it (except the last remaining file) in the private draft. This clears previous verification. |
+| `workspace_take` | Bring everything that a helper changed in its own draft into this one, or nothing. The helper's draft ends with it. This clears previous verification, as an edit does. See [Plan, delegate and review](#plan-delegate-and-review). |
 | `workspace_checkpoint` | Save completed steps, supporting evidence and the next step. |
 | `workspace_check` | Run the configured command and image offline after approval or standing consent. Pass `background: true` for long runs watched automatically via `llm/watch`. Retain the result, and a build artifact by SHA-256 on success. |
 | `workspace_exec` | When `"allowExec": true` (and optional `"allowedExecPrefixes"`), run an offline command against current edits without changing check verification. Supports `background: true` with durable watch wakeup. In a [prepared sandbox](#prepare-a-sandbox-with-a-repositorys-tools), `keep: true` takes the files that the command changed into the draft. |
@@ -1209,6 +1210,31 @@ For sandbox work, grant that agent only the required status, preflight,
 open, read, search, edit, check and diff tools on the selected connection.
 No helper can publish.
 
+`workspace_take` brings what a helper did into the draft of the agent that
+called it. It takes the id of the helper's thread, which the helper's result
+names, and moves the whole draft: edits, new and deleted files and executable
+bits. It needs no approval, because nothing leaves the sandbox, and a chat in
+which every edit asks also asks here. The draft gets a new revision and has to
+be checked again, on the whole.
+
+- A file that both drafts changed is merged line by line against the version
+  that the helper started from, so the two can stand on different commits of
+  the base branch.
+- Where a file does not fit, nothing is taken. The answer names the files and
+  shows what the helper changed in them. The caller settles them in its own
+  draft and calls again.
+- The helper's draft ends with the take, also one in which the helper changed
+  nothing. While a command of that draft runs or waits in line, the take is
+  refused.
+- Only a helper that this conversation called can be named, and only when it
+  has answered. The server decides that, and the worker never learns the
+  thread.
+
+A grant that you made before the tool existed does not have it. Refresh the
+connection's tools, then tick **Take a helper’s changes** for Moss under
+**Agent access** of the environment. Neither the helper nor the reviewer needs
+it, and the server refuses it to both.
+
 The separate `assistant/reviewer` judges a result against its goal. In a
 sandbox it reads the draft of the agent that calls it, with the status,
 diff, read and search tools and no other. Of those four it has the ones
@@ -1218,7 +1244,7 @@ the draft alone until the review is in, because an edit advances the
 revision and refuses the next read. Outside a sandbox the reviewer has no
 tools and judges what its caller supplies.
 
-The parent compares results, resolves overlapping changes, tests the
+The parent compares results, takes the drafts that it wants, tests the
 combined draft and requests publication approval. Helpers and the reviewer
 share the root cost accounting.
 

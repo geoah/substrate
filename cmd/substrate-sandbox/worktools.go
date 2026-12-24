@@ -26,6 +26,8 @@ type workspaceArgs struct {
 	KeepBase        bool                     `json:"keepBase"`
 	Previous        bool                     `json:"previous"`
 	Scope           string                   `json:"_scope"`
+	From            string                   `json:"_from"`  // the scope of a helper's draft
+	Thread          string                   `json:"thread"` // the server sends From in its place
 	Task            string                   `json:"task"`
 	Revision        int                      `json:"revision"`
 	Repository      string                   `json:"repository"`
@@ -191,6 +193,9 @@ func (s *workspaceStore) tools() []mcp.Tool {
 		diffOpts += " previous"
 	}
 	add("workspace_edit", editDesc, editRequired, editOptional, false)
+	if s.config.Worktree != nil {
+		add("workspace_take", "Bring everything that a helper changed in its own draft into this one: edits, new and deleted files. Pass the thread that the helper's result names. It takes the whole draft or nothing. Files that both drafts changed are merged, and where that does not fit, the answer names them and shows the helper's changes. The helper's draft ends with it. As after an edit, this draft has to be checked again.", current+" thread", "", false)
+	}
 	add("workspace_checkpoint", "Save the complete progress summary, next action and evidence references for a later run. Use the returned revision.", current+" completed next evidence", "", false)
 	options, network := "", "offline"
 	if s.config.Worktree != nil && s.config.Worktree.CommandNetwork {
@@ -391,7 +396,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	}
 	if s.running(a.Scope) {
 		if name == "workspace_open" || name == "workspace_check" || name == "workspace_exec" ||
-			name == "workspace_edit" || name == "workspace_checkpoint" || name == "workspace_publish" {
+			name == "workspace_edit" || name == "workspace_take" || name == "workspace_checkpoint" || name == "workspace_publish" {
 			return nil, errors.New("check in progress. Wait for it, or stop it with workspace_cancel")
 		}
 	}
@@ -769,6 +774,11 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		if err := w.edit(a); err != nil {
 			return nil, err
 		}
+	case "workspace_take":
+		if s.config.Worktree == nil {
+			return nil, errors.New("unknown workspace operation")
+		}
+		return s.takeLocked(ctx, a, w, &locked)
 	case "workspace_checkpoint":
 		if !bounded(a.Completed, 1536) || !bounded(a.Next, 1024) || !bounded(a.Evidence, 1024) {
 			return nil, errors.New("provide bounded completed, next and evidence text")

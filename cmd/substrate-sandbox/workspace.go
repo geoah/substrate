@@ -291,11 +291,12 @@ type workspace struct {
 	Queued            *queuedRun `json:"queued,omitempty"`
 	NotRun            *unstarted `json:"notRun,omitempty"`
 	PublishIntent     string
-	PendingDigest     string `json:"pendingDigest,omitempty"`
-	PublishRevision   int    `json:"publishRevision,omitempty"`
-	ConfirmedIntent   string `json:"confirmedIntent,omitempty"`
-	PublishedRevision int    `json:"publishedRevision,omitempty"`
-	PublishedHead     string `json:"publishedHead,omitempty"`
+	PendingDigest     string       `json:"pendingDigest,omitempty"`
+	PublishRevision   int          `json:"publishRevision,omitempty"`
+	ConfirmedIntent   string       `json:"confirmedIntent,omitempty"`
+	PublishedRevision int          `json:"publishedRevision,omitempty"`
+	PublishedHead     string       `json:"publishedHead,omitempty"`
+	Took              []takenDraft `json:"took,omitempty"` // the helpers' drafts whose changes are in this one
 
 	// The files are the same from the revision SameSince to SameUntil. That is
 	// an earlier one than the draft's after anything that is not a step.
@@ -712,6 +713,7 @@ func (s *workspaceStore) reap(ctx context.Context) {
 // tend is the work of each minute.
 func (s *workspaceStore) tend(ctx context.Context) {
 	_, _ = s.reapOnce()
+	s.endTaken()
 	s.guests.tidy(ctx)
 }
 

@@ -575,21 +575,29 @@ func (s *workspaceStore) worktreeOpen(ctx context.Context, scope, sha string) (s
 	if !commitPattern.MatchString(treeSHA) {
 		return "", "", errors.New("invalid base tree SHA")
 	}
-	wtDir := s.worktreePath(scope)
-	if err := s.removeWorktreeLocked(scope, wtDir); err != nil {
+	if err := s.checkoutLocked(ctx, scope, sha); err != nil {
 		return "", "", err
 	}
-	cmd := gitCmd(ctx, nil, "--git-dir="+cfg.Mirror, "worktree", "add", "--detach", "--force", wtDir, sha)
+	return sha, treeSHA, nil
+}
+
+// checkoutLocked makes a slot a fresh checkout of a commit in the mirror.
+func (s *workspaceStore) checkoutLocked(ctx context.Context, slot, sha string) error {
+	wtDir := s.worktreePath(slot)
+	if err := s.removeWorktreeLocked(slot, wtDir); err != nil {
+		return err
+	}
+	cmd := gitCmd(ctx, nil, "--git-dir="+s.config.Worktree.Mirror, "worktree", "add", "--detach", "--force", wtDir, sha)
 	if err := cmd.Run(); err != nil {
-		return "", "", errors.New("cannot create git worktree")
+		return errors.New("cannot create git worktree")
 	}
 	// Make the worktree root readable by uid 65532 inside the read-only bind
 	// mount while keeping the parent workspace storage directory mode 0700.
 	if err := os.Chmod(wtDir, 0o755); err != nil { //nolint:gosec // G302: container guest uid 65532 needs traverse/read access inside the 0700 parent.
-		_ = s.removeWorktreeLocked(scope, wtDir)
-		return "", "", errors.New("cannot prepare worktree permissions")
+		_ = s.removeWorktreeLocked(slot, wtDir)
+		return errors.New("cannot prepare worktree permissions")
 	}
-	return sha, treeSHA, nil
+	return nil
 }
 
 func (s *workspaceStore) worktreeRemove(scope string) error {

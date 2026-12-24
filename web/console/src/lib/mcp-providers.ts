@@ -353,6 +353,7 @@ export function evaluateMCPToolAllowed(
         return { allowed: true, effect: "read" + suffix }
       case "desktop_stop":
       case "workspace_edit":
+      case "workspace_take":
       case "workspace_checkpoint":
       case "workspace_cancel":
         return { allowed: true, effect: "write" + suffix }

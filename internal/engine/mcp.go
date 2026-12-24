@@ -1074,6 +1074,9 @@ func (l *agentLoop) dispatchMCPTool(ctx context.Context, c *toolRun, offered *re
 		if _, ok := args["_scope"]; ok {
 			return toolError("worker scope is supplied by the engine"), false
 		}
+		if _, ok := args["_from"]; ok {
+			return toolError("worker scope is supplied by the engine"), false
+		}
 		if _, ok := args["githubAccount"]; ok {
 			return toolError("the engine selects the GitHub account"), false
 		}

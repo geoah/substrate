@@ -510,3 +510,4 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0367](0367-the-agent-of-a-machine-comes-from-its-server.md) | The agent of a machine comes from its server | accepted |
 | [0368](0368-the-end-of-a-pull-request-brings-the-logs-of-its-failed-jobs.md) | The end of a pull request brings the logs of its failed jobs | accepted |
 | [0370](0370-a-proposed-command-takes-an-environments-secrets-back.md) | A proposed command takes an environment's secrets back | accepted |
+| [0373](0373-a-caller-takes-the-whole-draft-of-its-helper.md) | A caller takes the whole draft of its helper | accepted |

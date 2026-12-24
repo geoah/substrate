@@ -383,7 +383,7 @@ func (l *agentLoop) readConnectionGrants(ctx context.Context, kinds []string, ca
 // for one remote draft. A standalone script is a task in its own right.
 func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, args map[string]any, content string) error {
 	switch op {
-	case "run_script", "workspace_run", "workspace_status", "workspace_open", "workspace_edit", "workspace_checkpoint", "workspace_check", "workspace_exec", "workspace_publish", "workspace_close":
+	case "run_script", "workspace_run", "workspace_status", "workspace_open", "workspace_edit", workspaceTake, "workspace_checkpoint", "workspace_check", "workspace_exec", "workspace_publish", "workspace_close":
 	default:
 		return nil
 	}
@@ -403,6 +403,13 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 		result = answer
 	}
 	remote, _ := args["task"].(string)
+	ended, helperTask := "", ""
+	if op == workspaceTake {
+		if _, ended, err = l.takenScope(ctx, row, args); err != nil {
+			return err
+		}
+		helperTask, _ = result["helperTask"].(string)
+	}
 	// A background result is recorded on the first observation of the
 	// finished revision. Other status reads must leave task history alone.
 	settling := op == "workspace_status"
@@ -471,7 +478,7 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 		if status, ok := result["phase"].(string); ok && status != "" {
 			phase = status
 		}
-	case "workspace_edit":
+	case "workspace_edit", workspaceTake:
 		phase = "edited"
 	case "workspace_check":
 		if result["running"] == true {
@@ -519,6 +526,11 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 		}
 	}
 	return l.ds.runRecordTx(ctx, l.actor, exemptConversation, func(t *txn) error {
+		if op == workspaceTake {
+			if err := t.endTakenDraft(ended, helperTask); err != nil || len(listOf(result["files"])) == 0 {
+				return err // Without a file this draft is as it was.
+			}
+		}
 		workspace, err := t.loadRow(eref{Kind: vocabulary.KindLLMWorkspace, ID: wid}, false)
 		if err != nil {
 			return err
