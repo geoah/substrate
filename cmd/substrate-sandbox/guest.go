@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -166,10 +165,10 @@ func (g *preparedGuests) command(ctx context.Context, c guestCall) (out result, 
 
 	name := g.name(checkScope)
 	if c.check {
-		defer g.cleanup(ctx, name, g.remove)
+		defer g.cleanup(ctx, name, g.rooms.remove)
 	} else {
 		name = g.name(c.scope)
-		defer g.cleanup(ctx, name, g.kill)
+		defer g.cleanup(ctx, name, g.rooms.kill)
 		g.mu.Lock()
 		g.used[c.scope] = g.store.now()
 		g.mu.Unlock()
@@ -237,7 +236,7 @@ func (g *preparedGuests) ready(ctx context.Context, name string, image preparedI
 		case !again:
 			return "", fmt.Errorf("the sandbox's start command ended with exit code %d. Tell the owner: %s", code, said.last(2<<10))
 		}
-		g.remove(ctx, name)
+		g.rooms.remove(ctx, name)
 	}
 }
 
@@ -261,14 +260,14 @@ func (g *preparedGuests) place(ctx context.Context, name string, image preparedI
 	if !c.check {
 		scope = c.scope
 		// A command may have left a checkout that Git cannot repair.
-		if g.resume(ctx, name, image.id) && g.sync(ctx, name, pack, draft, c.draft.SHA) == nil {
+		if g.rooms.resume(ctx, name, image.id) && g.sync(ctx, name, pack, draft, c.draft.SHA) == nil {
 			return draft, true, nil
 		}
 	}
-	g.remove(ctx, name)
+	g.rooms.remove(ctx, name)
 	// The container ends by itself if the worker does not end it.
 	life := time.Duration(g.store.config.Worktree.backgroundTimeout())*time.Second + 10*time.Minute
-	if err := g.create(ctx, name, scope, image.id, "none", life); err != nil {
+	if err := g.rooms.create(ctx, roomRequest{name: name, scope: scope, image: image.id, life: life}); err != nil {
 		return "", false, err
 	}
 	return draft, false, g.sync(ctx, name, pack, draft, c.draft.SHA)
@@ -482,83 +481,11 @@ func (g *preparedGuests) changes(ctx context.Context, name, draft string, conten
 	return all, nil
 }
 
-// create starts a container that idles until a command runs in it. Its first
-// process reaps what a command leaves behind. No process ever holds
-// SYS_PTRACE, as none runs as root or gains a privilege. Docker's system call
-// filter reads from it that a process may look into others of its own user,
-// which debuggers and tests of process sandboxes do.
-func (g *preparedGuests) create(ctx context.Context, name, scope, image, network string, life time.Duration) error {
-	cfg := g.store.config.Worktree
-	args := []string{
-		"run", "--detach", "--pull=never", "--name=" + name,
-		"--label=" + guestWorkerLabel + "=" + g.id, "--label=" + guestScopeLabel + "=" + scope, "--label=" + guestImageLabel + "=" + image,
-		"--network=" + network, "--no-healthcheck", "--init",
-		"--cap-drop=ALL", "--cap-add=SYS_PTRACE", "--security-opt=no-new-privileges", "--user=65532:65532",
-		"--cpus=" + cfg.cpus(), "--memory=" + cfg.memory(), "--memory-swap=" + cfg.memory(), "--pids-limit=" + strconv.Itoa(cfg.pidsLimit()),
-		"--shm-size=" + cfg.memory(), "--log-driver=none", "--workdir=/workspace",
-	}
-	// Docker can inject proxy credentials from its client configuration.
-	for _, proxy := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "FTP_PROXY"} {
-		args = append(args, "--env="+proxy+"=", "--env="+strings.ToLower(proxy)+"=")
-	}
-	args = append(args, "--entrypoint=/bin/sleep", image, strconv.Itoa(int(life.Seconds())))
-	var said excerpt
-	if err := g.docker(ctx, nil, io.Discard, &said, args...); err != nil {
-		if ctx.Err() != nil {
-			return context.Cause(ctx)
-		}
-		slog.Error("cannot start a sandbox container", "error", err, "output", said.last(1<<10))
-		return errSandbox
-	}
-	return nil
-}
-
-// resume starts a draft's container again, if it has one of this image.
-func (g *preparedGuests) resume(ctx context.Context, name, image string) bool {
-	var out bytes.Buffer
-	if g.docker(ctx, nil, &out, io.Discard, "container", "inspect", `--format={{index .Config.Labels "`+guestImageLabel+`"}}`, name) != nil ||
-		strings.TrimSpace(out.String()) != image {
-		return false
-	}
-	g.kill(ctx, name) // What an earlier command started must not go on.
-	return g.docker(ctx, nil, io.Discard, io.Discard, "start", name) == nil
-}
-
-func (g *preparedGuests) kill(ctx context.Context, name string) {
-	_ = g.docker(ctx, nil, io.Discard, io.Discard, "kill", name)
-}
-
-func (g *preparedGuests) remove(ctx context.Context, name string) {
-	_ = g.docker(ctx, nil, io.Discard, io.Discard, "rm", "--force", "--volumes", name)
-}
-
 // cleanup ends a container even when the call's own time is over.
 func (g *preparedGuests) cleanup(ctx context.Context, name string, end func(context.Context, string)) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	end(ctx, name)
-}
-
-type guestContainer struct {
-	name, scope, image string
-	used               time.Time
-}
-
-func (g *preparedGuests) list(ctx context.Context) ([]guestContainer, error) {
-	var out bytes.Buffer
-	if g.docker(ctx, nil, &out, io.Discard, "ps", "--all", "--no-trunc", "--filter=label="+guestWorkerLabel+"="+g.id,
-		`--format={{.Names}} {{.Label "`+guestScopeLabel+`"}} {{.Label "`+guestImageLabel+`"}}`) != nil {
-		return nil, errSandbox
-	}
-	var all []guestContainer
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	for line := range strings.Lines(out.String()) {
-		if f := strings.Fields(line); len(f) == 3 {
-			all = append(all, guestContainer{name: f[0], scope: f[1], image: f[2], used: g.used[f[1]]})
-		}
-	}
-	return all, nil
 }
 
 func (g *preparedGuests) sync(ctx context.Context, name, pack, draft, base string) error {
@@ -581,15 +508,13 @@ func (g *preparedGuests) sync(ctx context.Context, name, pack, draft, base strin
 
 // script runs one of the worker's own scripts in a container.
 func (g *preparedGuests) script(ctx context.Context, name string, stdin io.Reader, stdout io.Writer, script string, args ...string) error {
-	run := []string{"exec"}
-	if stdin != nil {
-		run = append(run, "--interactive")
-	}
 	var said excerpt
 	if stdout == nil {
 		stdout = &said
 	}
-	err := g.docker(ctx, stdin, stdout, &said, append(append(run, name, "/bin/sh", "-c", script, "sandbox"), args...)...)
+	err := g.rooms.exec(ctx, name, roomCommand{
+		stdin: stdin, stdout: stdout, stderr: &said, argv: append([]string{"/bin/sh", "-c", script, "sandbox"}, args...),
+	})
 	if ctx.Err() != nil {
 		return context.Cause(ctx)
 	}
@@ -603,11 +528,11 @@ func (g *preparedGuests) script(ctx context.Context, name string, stdin io.Reade
 // shell runs a command of the profile or of the agent in a container and
 // answers with its exit code.
 func (g *preparedGuests) shell(ctx context.Context, name string, limit time.Duration, command string, said *excerpt, args ...string) (int, error) {
-	run := []string{"exec", name, "/usr/bin/timeout", "-s", "KILL", strconv.Itoa(max(int(limit.Seconds()), 1)), "/bin/sh", "-ec", command}
+	run := []string{"/bin/sh", "-ec", command}
 	if len(args) > 0 {
 		run = append(append(run, "sandbox"), args...)
 	}
-	err := g.docker(ctx, nil, said, said, run...)
+	err := g.rooms.exec(ctx, name, roomCommand{limit: limit, stdout: said, stderr: said, argv: run})
 	if ctx.Err() != nil {
 		return 0, context.Cause(ctx)
 	}
