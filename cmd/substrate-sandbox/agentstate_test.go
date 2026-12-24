@@ -829,8 +829,10 @@ func TestAgentWatchesTheToolFiles(t *testing.T) {
 		}
 		waitFor(t, func() bool { return f.status("demo").Commit == head })
 	}
-	if got := f.status("own").Commit; got != was["own"] {
-		t.Errorf("an image that the owner named was prepared again, from %s", got)
+	// The files count with an image that the owner named as well.
+	waitFor(t, func() bool { return f.status("own").Commit == f.status("demo").Commit })
+	if got := f.status("own").Commit; got == was["own"] {
+		t.Errorf("an image that the owner named was not prepared again, still from %s", got)
 	}
 }
 
