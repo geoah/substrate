@@ -429,40 +429,97 @@ func TestAnAnswerHasALimitForItsHeader(t *testing.T) {
 	}
 }
 
-// One frame of the usual size would take longer over this line than a side
-// waits for a sign of life.
+func TestUnreadAnswersDoNotHoldUpOthers(t *testing.T) {
+	server := newFakeServer(t)
+	connect(t, server.URL, agentHandler(nil))
+	l := server.link(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	for range 2 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://machines.invalid/large", http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := l.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+	}
+	time.Sleep(500 * time.Millisecond)
+	if got, err := get(ctx, l, "/large"); err != nil || len(got) != 3<<20 {
+		t.Errorf("%d bytes, %v", len(got), err)
+	}
+}
+
+// What the agent sends ahead stands before the reply to a ping, however slow
+// the line is.
+func TestAnAgentSendsLittleAhead(t *testing.T) {
+	server := newFakeServer(t)
+	line := newLine(t, server.Listener.Addr().String(), 0)
+	const calls = 8
+	asked, begin := make(chan struct{}, calls), make(chan struct{})
+	connect(t, "http://"+line.address, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked <- struct{}{}
+		<-begin
+		_, _ = w.Write(make([]byte, 3<<20))
+	}))
+	l := server.link(t)
+	var ended sync.WaitGroup
+	defer ended.Wait()
+	for range calls {
+		ended.Go(func() { _, _ = get(t.Context(), l, "/") })
+	}
+	for range calls {
+		waitFor(t, asked, "a call does not reach the agent")
+	}
+	line.stalled.Store(true)
+	close(begin)
+	waitFor(t, line.ended, "the agent does not give up")
+	// HTTP/2's own 64 KiB, and some for the headers of the frames.
+	if sent := line.swallowed.Load(); sent == 0 || sent > maxAnswers+64<<10+8<<10 {
+		t.Errorf("the agent sent %d bytes that nobody took", sent)
+	}
+}
+
 func TestALargeAnswerComesOverASlowLine(t *testing.T) {
 	server := newFakeServer(t)
-	proxy, _ := slowProxy(t, server.Listener.Addr().String(), 300<<10)
-	connect(t, "http://"+proxy, agentHandler(nil))
+	line := newLine(t, server.Listener.Addr().String(), 300<<10)
+	connect(t, "http://"+line.address, agentHandler(nil))
 	l := server.link(t)
 	if got, err := get(t.Context(), l, "/large"); err != nil || len(got) != 3<<20 {
 		t.Errorf("%d bytes, %v", len(got), err)
 	}
 }
 
-// stallingProxy passes bytes on until it is told to swallow them, as a network
-// that is gone does.
-func stallingProxy(t *testing.T, target string) (address string, stall func()) {
-	t.Helper()
-	return slowProxy(t, target, 0)
+// line passes bytes on between agents and a server until it is stalled. Then it
+// swallows them, as a network that is gone does.
+type line struct {
+	address   string
+	stalled   atomic.Bool
+	swallowed atomic.Int64  // of the agents' bytes
+	ended     chan struct{} // gets one when an agent closes a stalled connection
 }
 
-// slowProxy lets through this many bytes a second, or any number if it is 0.
-func slowProxy(t *testing.T, target string, rate int) (address string, stall func()) {
+// newLine makes one that lets through this many bytes a second each way, or any
+// number if it is 0.
+func newLine(t *testing.T, target string, rate int) *line {
 	t.Helper()
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
-	var stalled atomic.Bool
-	pass := func(to, from net.Conn) {
+	l := &line{address: listener.Addr().String(), ended: make(chan struct{}, 8)}
+	pass := func(to, from net.Conn, swallow func(n int), end func()) {
 		buffer := make([]byte, 32<<10)
+		free := time.Now() // when the line has passed on what it got
 		for {
 			n, err := from.Read(buffer)
-			if stalled.Load() {
+			if l.stalled.Load() {
+				swallow(n)
 				if err != nil {
+					end()
 					return
 				}
 				continue
@@ -472,37 +529,39 @@ func slowProxy(t *testing.T, target string, rate int) (address string, stall fun
 				return
 			}
 			if rate > 0 {
-				time.Sleep(time.Duration(n) * time.Second / time.Duration(rate))
+				// A line that a busy computer woke late catches up. One that had
+				// nothing to do has saved up no time.
+				if now := time.Now(); free.Before(now.Add(-time.Second)) {
+					free = now
+				}
+				free = free.Add(time.Duration(n) * time.Second / time.Duration(rate))
+				time.Sleep(time.Until(free))
 			}
 			_, _ = to.Write(buffer[:n])
 		}
 	}
 	go func() {
 		for {
-			in, err := listener.Accept()
+			agent, err := listener.Accept()
 			if err != nil {
 				return
 			}
-			out, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", target)
+			server, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", target)
 			if err != nil {
-				_ = in.Close()
+				_ = agent.Close()
 				continue
 			}
-			if rate > 0 {
-				// Little is on its way at a time, as on a real line.
-				_ = in.(*net.TCPConn).SetReadBuffer(16 << 10)
-			}
-			go pass(in, out)
-			go pass(out, in)
+			go pass(server, agent, func(n int) { l.swallowed.Add(int64(n)) }, func() { l.ended <- struct{}{} })
+			go pass(agent, server, func(int) {}, func() {})
 		}
 	}()
-	return listener.Addr().String(), func() { stalled.Store(true) }
+	return l
 }
 
 func TestBothSidesNoticeADeadConnection(t *testing.T) {
 	server, ended := newFakeServer(t), make(chan struct{}, 1)
-	proxy, stall := stallingProxy(t, server.Listener.Addr().String())
-	connect(t, "http://"+proxy, agentHandler(ended))
+	line := newLine(t, server.Listener.Addr().String(), 0)
+	connect(t, "http://"+line.address, agentHandler(ended))
 	l := server.link(t)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://machines.invalid/wait", http.NoBody)
 	if err != nil {
@@ -513,7 +572,7 @@ func TestBothSidesNoticeADeadConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	stall()
+	line.stalled.Store(true)
 	waitFor(t, l.Done(), "the server does not notice")
 	waitFor(t, ended, "the agent does not notice")
 	if _, err := io.ReadAll(resp.Body); err == nil {

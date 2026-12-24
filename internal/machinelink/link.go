@@ -35,7 +35,7 @@ var (
 // maxFrame is the smallest that HTTP/2 allows. A frame is one message of a
 // WebSocket, which has to be through within WriteByteTimeout, and a side that
 // waits for the rest of one hears nothing. At a mebibyte, the usual size, both
-// ended a connection over a slow line. This size needs a kilobyte a second.
+// ended a connection over a slow line.
 const maxFrame = 16 << 10
 
 func http2Config() *http.HTTP2Config {
@@ -44,9 +44,23 @@ func http2Config() *http.HTTP2Config {
 	}
 }
 
+// Answers on their way stand in the buffers of the agent's kernel and of the
+// proxies. The reply to a ping waits behind them, and Linux lets a writer go on
+// only when a third of a full buffer has left. Both have to happen within
+// pingWait, so the agent may send only this much that the server has not read.
+// HTTP/2 adds 64 KiB to the first, and all of it gets through in time at
+// 20 KiB a second. One answer may take less than all of them, so that one that
+// nobody reads does not hold up the others. It is also the most that one answer
+// gets through in a round trip.
+const (
+	maxAnswers = 256 << 10
+	maxAnswer  = 128 << 10
+)
+
 // An agent's handler that leaves the body of a request unread must not hold up
 // the other requests, so all of them together may have much more on the way
-// than one. The first is the most that net/http documents.
+// than one. The first is the most that net/http documents. It needs no limit
+// like maxAnswers: only some sixteen large requests at a time come to it.
 const (
 	maxUnread        = 4<<20 - 1
 	maxUnreadRequest = 256 << 10
@@ -100,6 +114,8 @@ func newLink(ctx context.Context, conn net.Conn, also func() error) (*link, erro
 		Protocols:              new(http.Protocols),
 		MaxResponseHeaderBytes: maxResponseHeader,
 	}
+	transport.HTTP2.MaxReceiveBufferPerConnection = maxAnswers
+	transport.HTTP2.MaxReceiveBufferPerStream = maxAnswer
 	transport.Protocols.SetUnencryptedHTTP2(true)
 	client, err := transport.NewClientConn(ctx, "http", "machine:80")
 	if err != nil {
