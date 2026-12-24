@@ -29,11 +29,20 @@ const (
 
 func provisionApprovalAgents(t *testing.T) (*dataset, *fakeLLM) {
 	t.Helper()
-	ctx := context.Background()
 	ds, fake := openAgentDataset(t)
+	installApprovalAgents(t, ds, fake)
+	return ds, fake
+}
+
+func installApprovalAgents(t *testing.T, ds *dataset, fake *fakeLLM) {
+	t.Helper()
+	ctx := context.Background()
 	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
 		Kind: typeProvider, ID: "apprllm",
-		Properties: map[string]any{"wire": "openai", "baseURL": fake.srv.URL, "apiKey": "row-key-apprllm"},
+		Properties: map[string]any{
+			"wire": "openai", "baseURL": fake.srv.URL, "apiKey": "row-key-apprllm",
+			"pricing": []any{map[string]any{"model": "amail", "inputPer1M": "1000", "outputPer1M": "1000"}},
+		},
 	}); err != nil {
 		t.Fatalf("put llm/provider row apprllm: %v", err)
 	}
@@ -87,11 +96,33 @@ def main(input, host):
 			"subagents":   []any{apprPackage + "/mailer"},
 			"permissions": map[string]any{"writes": []any{apprSent}},
 		}),
+		// chief calls the mailer in the background, and head reaches it through
+		// boss. quiet calls one that never resumes.
+		agent("chief", map[string]any{
+			"model":       "achief",
+			"tools":       []any{map[string]any{"function": vocabulary.HostFunctionWait}},
+			"subagents":   []any{map[string]any{"ref": apprPackage + "/mailer", "background": true}},
+			"permissions": map[string]any{"writes": []any{apprSent}},
+		}),
+		agent("head", map[string]any{
+			"model":       "ahead",
+			"subagents":   []any{map[string]any{"ref": apprPackage + "/boss", "background": true}},
+			"permissions": map[string]any{"writes": []any{apprSent}},
+		}),
+		agent("oncemailer", map[string]any{
+			"model": "aonce", "resume": vocabulary.AgentResumeNever,
+			"tools":       []any{map[string]any{"function": apprSend}},
+			"permissions": map[string]any{"writes": []any{apprSent}},
+		}),
+		agent("quiet", map[string]any{
+			"model":       "aquiet",
+			"subagents":   []any{apprPackage + "/oncemailer"},
+			"permissions": map[string]any{"writes": []any{apprSent}},
+		}),
 	}
 	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, docs); err != nil {
 		t.Fatalf("install the approvals package: %v", err)
 	}
-	return ds, fake
 }
 
 // approvalsOf lists the approvals asked on one conversation.
@@ -258,8 +289,9 @@ func TestDeclinedCallNeverRunsAndReports(t *testing.T) {
 	}
 }
 
-// A sub-agent's call is asked on the conversation the owner is in, and the
-// approved run writes under the sub-agent's own actor.
+// A sub-agent's call is asked on the conversation the owner is in, the
+// approved run writes under the sub-agent's own actor, and its outcome goes to
+// the sub-agent, whose call ends once it has gone on.
 func TestSubagentApprovalIsAskedOnTheRootConversation(t *testing.T) {
 	ds, fake := provisionApprovalAgents(t)
 	ctx := context.Background()
@@ -271,6 +303,7 @@ func TestSubagentApprovalIsAskedOnTheRootConversation(t *testing.T) {
 	fake.script("amail",
 		fakeTurn{calls: []fakeCall{{name: "send", args: `{"text":"hi"}`}}},
 		fakeTurn{content: "Waiting for approval."},
+		fakeTurn{content: "hi is sent."},
 	)
 	res, err := ds.CallAgent(ctx, apprPackage+"/boss", "have the mailer send hi")
 	if err != nil {
@@ -291,8 +324,14 @@ func TestSubagentApprovalIsAskedOnTheRootConversation(t *testing.T) {
 		_, props := threadStatusOf(t, ds, res.Thread)
 		return props[propThreadLastReply] == "Sent hi."
 	})
-	if envs := decidedRows(t, ds, res.Thread); len(envs) != 1 || envs[0]["requestedIn"] != child {
-		t.Fatalf("approval outcome lost its requesting thread: %v", envs)
+	if envs := decidedRows(t, ds, child); len(envs) != 1 || envs[0]["requestedIn"] != child || envs[0]["ok"] != true {
+		t.Fatalf("the sub-agent's thread was told %v, want the outcome once", envs)
+	}
+	if envs := decidedRows(t, ds, res.Thread); len(envs) != 0 {
+		t.Fatalf("the conversation was told what its sub-agent read: %v", envs)
+	}
+	if done := toolCompletedRows(t, ds, res.Thread); len(done) != 1 || !strings.Contains(done[0]["output"].(string), "hi is sent.") {
+		t.Fatalf("toolCompleted rows %v, want the mailer's result once", done)
 	}
 	row, err := ds.loadRowDB(ctx, eref{Kind: apprSent, ID: vocabulary.DerivedMintedID("hi")})
 	if err != nil || row == nil {

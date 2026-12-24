@@ -649,6 +649,26 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 		time.Sleep(500 * time.Millisecond)
 		return len(r.fake.requestsOf("digger")) == 0, "the job ran"
 	},
+	"agentsubagentwait.go:continueChild": func(t *testing.T, r *runsRepository) (bool, string) {
+		thread := r.staged(t, "scribe", fakeTurn{content: "first."})
+		child, err := r.ds.loadRowDB(context.Background(), eref{Kind: typeThread, ID: thread})
+		if err != nil {
+			return false, err.Error()
+		}
+		var unread string
+		if err := r.ds.inTx(context.Background(), substrate.ActorSystem, true, func(tx *txn) error {
+			unread, err = tx.putThreadSystemRowID(thread, map[string]any{"event": eventApprovalDecided}, nil,
+				map[string]any{"onBehalfOf": vocabulary.ActorRef(actorID(substrate.ActorPerson))})
+			return err
+		}); err != nil {
+			return false, err.Error()
+		}
+		before := len(r.fake.requestsOf("scribe"))
+		r.fail("holders")
+		defer r.heal()
+		ran, err := r.ds.continueChild(context.Background(), &agentJob{root: thread}, nil, nil, childStands{row: child, unread: unread})
+		return !ran && err == nil && len(r.fake.requestsOf("scribe")) == before, "the sub-agent went on"
+	},
 	"agentjobs.go:settleInterruptedJobs": func(t *testing.T, r *runsRepository) (bool, string) {
 		thread := r.staged(t, "scribe", fakeTurn{calls: []fakeCall{{"query", toolArgs(t, map[string]any{"kind": r.note})}}}, fakeTurn{content: "done."})
 		res, err := r.ds.db.ExecContext(context.Background(), `UPDATE records SET props = jsonb_set(props, '{job}', '{"state":"working"}')

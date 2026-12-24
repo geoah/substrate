@@ -28,6 +28,8 @@ type subagentOutcome struct {
 	// index work that call's context ended, where it was one.
 	failedTool, failedError string
 	failedCut               *indexBuildCut
+	// finishedAt is the thread's, as the run settled it.
+	finishedAt string
 }
 
 // noteTool records one settled call of the run; cut is the index work the

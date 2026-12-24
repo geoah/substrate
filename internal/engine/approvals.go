@@ -254,6 +254,20 @@ func (l *agentLoop) rootThread() string {
 	return l.threadID
 }
 
+// approvalNote tells the model what becomes of a call that waits for the
+// owner, who sees `seen`. A sub-agent has no owner to talk to: it ends its run
+// and goes on in another.
+func (l *agentLoop) approvalNote(seen string) string {
+	if l.rootThread() == l.threadID {
+		return "This call does not run until the owner approves it in the conversation, where they see " +
+			seen + ". Do not call it again or ask the owner in words: tell them it is " +
+			"waiting for their approval. The outcome arrives later as an approvalDecided message."
+	}
+	return "This call does not run until the owner approves it. They were asked, and see " + seen +
+		". Do not call it again. Finish what does not need it, then end with one sentence on what waits. " +
+		"The outcome arrives as an approvalDecided message, and you go on from there."
+}
+
 // dispatchApproval lands the approval a call of fn needs instead of running
 // it. What a caller can answer at once is answered now (the arguments, the
 // callee's lifecycle), so a call that could never run fails as a tool error
@@ -311,9 +325,7 @@ func (l *agentLoop) dispatchApproval(ctx context.Context, c *toolRun, fn *vocabu
 	return toolJSON(map[string]any{
 		"approval": id,
 		"status":   "waiting for the owner's approval",
-		"note": "This call does not run until the owner approves it in the conversation, where they see " +
-			"exactly these arguments. Do not call it again or ask the owner in words: tell them it is " +
-			"waiting for their approval. The outcome arrives later as an approvalDecided message.",
+		"note":     l.approvalNote("exactly these arguments"),
 	}), true
 }
 
@@ -375,9 +387,7 @@ func (l *agentLoop) dispatchMCPApproval(ctx context.Context, c *toolRun, tool *r
 	return toolJSON(map[string]any{
 		"approval": id,
 		"status":   "waiting for the owner's approval",
-		"note": "This call does not run until the owner approves it in the conversation, where they see " +
-			seen + ". Do not call it again or ask the owner in words: tell them it is " +
-			"waiting for their approval. The outcome arrives later as an approvalDecided message.",
+		"note":     l.approvalNote(seen),
 	}), true
 }
 
@@ -644,6 +654,12 @@ func (ds *dataset) reportApproval(ctx context.Context, row *erow, actor substrat
 	// Identify the requesting thread without replaying its arguments.
 	if child := propRefID(row.Props["requestedIn"]); child != "" {
 		env["requestedIn"] = child
+		if ds.jobs.follows(child) {
+			// The sub-agent that asked reads it and goes on in its call.
+			thread = child
+		} else {
+			env["subAgent"] = subAgentEnded
+		}
 	}
 	if said := strings.TrimSpace(propString(row, propApprovalReason)); said != "" && state == approvalDenied {
 		env[envOwnerSaid], env["note"] = said, ownerSaidNote
@@ -695,6 +711,10 @@ func (ds *dataset) reportApproval(ctx context.Context, row *erow, actor substrat
 	}
 	ds.deliverSystemRow(thread, systemRow, toolJSON(env))
 }
+
+// subAgentEnded tells a conversation of a decision that its sub-agent does not
+// read: the call that ran it has ended.
+const subAgentEnded = "The sub-agent that asked has ended and does not go on by itself. To have it go on, call it with requestedIn as its thread."
 
 // deliverSystemRow hands a system row written outside a running turn to its
 // thread: the loop running on it reads the row after its next batch of tool

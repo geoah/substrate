@@ -26,6 +26,7 @@ import {
   CircleAlertIcon,
   HourglassIcon,
   WrenchIcon,
+  XIcon,
 } from "lucide-react"
 
 import { ApprovalCard } from "@/components/agent/approval-card"
@@ -58,6 +59,12 @@ import {
   type ToolDetail,
   type ToolSubject,
 } from "@/lib/agent-chat"
+import {
+  approvalViewOf,
+  isOpenApproval,
+  subagentApprovalsQueryOptions,
+  type ApprovalView,
+} from "@/lib/api/approvals"
 import { kindsQueryOptions } from "@/lib/api/kinds"
 import { kindByIdentity } from "@/lib/definition"
 import { recordTitleQueryOptions } from "@/lib/reference-titles"
@@ -70,7 +77,9 @@ import {
 import type { SubstrateRecord } from "@/lib/api/types"
 import { prettyJSON } from "@/lib/code"
 import { HOST_FUNCTIONS } from "@/lib/agent-grants"
+import { sandboxAction } from "@/lib/sandbox"
 import { toolResult } from "@/lib/tool-views"
+import { toolName } from "@/lib/tools"
 import { cn } from "@/lib/utils"
 
 function Payload({ label, raw }: { label: string; raw: string }) {
@@ -247,6 +256,17 @@ export function ToolCallCard({
       />
     )
   }
+  if (call.child && client) {
+    return (
+      <BackgroundSubagentCall
+        call={call}
+        resolved={resolved}
+        child={call.child}
+        open={open}
+        onOpen={setOpen}
+      />
+    )
+  }
   return (
     <ToolCall call={call} resolved={resolved} open={open} onOpen={setOpen} />
   )
@@ -272,10 +292,71 @@ function TitledToolCall({
   return <ToolCall {...rest} title={title.data ?? undefined} />
 }
 
+/** A sub-agent's call that goes on in the background. What the sub-agent asks
+ * the owner is asked on this conversation, but the answer goes into its own,
+ * so the call says that it waits, and what was decided. */
+function BackgroundSubagentCall({
+  child,
+  ...rest
+}: {
+  call: ToolCallView
+  resolved: ResolvedTool
+  child: NonNullable<ToolCallView["child"]>
+  open: boolean
+  onOpen: (open: boolean) => void
+}) {
+  const { thread, from, to } = child
+  const approvals = useQuery(subagentApprovalsQueryOptions(thread))
+  const asked = (approvals.data?.records ?? [])
+    .filter(
+      ({ createdAt }) =>
+        (!from || Date.parse(createdAt) >= Date.parse(from)) &&
+        (!to || Date.parse(createdAt) <= Date.parse(to))
+    )
+    .map(approvalViewOf)
+    .reverse()
+  return (
+    <ToolCall
+      {...rest}
+      waits={asked.some((a) => a.state === "pending")}
+      decided={asked.filter((a) => !isOpenApproval(a.state))}
+    />
+  )
+}
+
+/** A call the owner decided, in the words of the line that a call of the
+ * conversation's own agent leaves in it. */
+function DecidedLine({ approval }: { approval: ApprovalView }) {
+  const ok = approval.state === "done"
+  const Icon = ok ? CheckIcon : XIcon
+  const action = approval.mcp?.sandbox && sandboxAction(approval.mcp.tool)
+  const tool = action ? `“${action}”` : toolName(approval.tool) || approval.tool
+  return (
+    <span className="flex items-start gap-1.5 pl-1 text-[12.5px] text-muted-foreground">
+      <Icon
+        aria-hidden
+        className={cn(
+          "mt-0.5 size-3.5 shrink-0",
+          ok ? "text-ok" : "text-faint"
+        )}
+      />
+      <span className="min-w-0 [overflow-wrap:anywhere]">
+        {approval.state === "denied"
+          ? `You declined ${tool}${approval.reason ? `: ${approval.reason}` : ""}`
+          : ok
+            ? `You approved ${tool}, and it ran`
+            : `You approved ${tool}, but it didn’t work${approval.error ? `: ${approval.error}` : ""}`}
+      </span>
+    </span>
+  )
+}
+
 function ToolCall({
   call,
   resolved,
   title,
+  waits,
+  decided,
   open,
   onOpen,
 }: {
@@ -283,6 +364,10 @@ function ToolCall({
   resolved: ResolvedTool
   /** The heading of the one record the call worked on, read for it. */
   title?: string
+  /** Its sub-agent asked for something the owner has not decided. */
+  waits?: boolean
+  /** What its sub-agent asked for and the owner decided. */
+  decided?: ApprovalView[]
   open: boolean
   onOpen: (open: boolean) => void
 }) {
@@ -345,7 +430,12 @@ function ToolCall({
   const line = (
     <div className="flex min-w-0 flex-col gap-0.5">
       <div className="flex min-w-0 items-center gap-2">
-        {running ? (
+        {working && waits ? (
+          <HourglassIcon
+            aria-hidden="true"
+            className="size-3.5 shrink-0 text-warning"
+          />
+        ) : running ? (
           <Spinner
             aria-hidden="true"
             className="size-3.5 shrink-0 motion-reduce:animate-none"
@@ -358,9 +448,14 @@ function ToolCall({
           className="min-w-0 [overflow-wrap:anywhere]"
         >
           {summary}
-          {working && (
-            <span className="block text-faint">Working in the background</span>
-          )}
+          {working &&
+            (waits ? (
+              <span className="block text-warning">Waiting for you</span>
+            ) : (
+              <span className="block text-faint">
+                Working in the background
+              </span>
+            ))}
         </span>
         {running ? null : held ? (
           <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-warning">
@@ -455,6 +550,9 @@ function ToolCall({
           )}
         </div>
       )}
+      {decided?.map((a) => (
+        <DecidedLine key={a.id} approval={a} />
+      ))}
       {known && (
         <div className="pl-1">
           <ToolResultView result={known} />

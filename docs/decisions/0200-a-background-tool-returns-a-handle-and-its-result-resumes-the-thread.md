@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-11-01
 decision-makers: George Antoniadis
+amended-by: 0372
 ---
 
 # 0200. A background tool returns a handle, and its result resumes the thread

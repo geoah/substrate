@@ -519,9 +519,10 @@ copies none of them. It carries `subagentWrites` instead: the child `thread`,
 wrote) and `kinds` (the kinds they wrote, in first-write order, at most 20,
 with `moreKinds` counting the rest). The engine stamps it when the child's
 run returns, whatever status it ended in, from the same entries the child
-rows stamp, on every call whose child thread opened, `records: 0` included.
-A write a later continuation of the child thread makes (a decision resume)
-is on the child's rows and not in the count. A reader that wants the entries
+rows stamp, on every call whose child thread opened, `records: 0` included. On a
+[background job](#background-jobs) it names the child thread from the start,
+and counts what was written when the job ends, a run after an approval
+included. A reader that wants the entries
 opens the child thread.
 
 **A sub-agent that did not finish says why.** The call's result is
@@ -1218,7 +1219,20 @@ the server's background context, bounded by the function's own timeout or the
 sub-agent's own budgets, never by the calling run's deadline, so the run can
 reply first ("I've started the import") and several sub-agents can work at
 once. A background sub-agent's spend counts against the root agent's caps and
-rolls up onto the root thread.
+rolls up onto the root thread. At most four background sub-agents of one
+conversation work or wait at a time. The next call starts nothing and says so.
+
+A sub-agent may stop at a call that waits for the owner's
+[approval](#approvals), or while a check it started still runs in its sandbox.
+Its call then stays a background job until that is over
+([0372](decisions/0372-a-sub-agent-goes-on-after-the-owners-decision-and-its-caller-hears-once.md)),
+also where it held the caller's run so far. The caller reads
+`{"status": "waiting", "thread", "waitingForOwner": 1, "note", "saidSoFar"}`,
+where the note says that the sub-agent goes on by itself. Each outcome goes
+into the sub-agent's own thread. Once none is open, the sub-agent goes on there
+within its budgets, and the caller hears once, when the sub-agent is done. A
+sub-agent that declares `resume: never` does not wait: its call ends, and the
+outcome goes to the conversation.
 
 When the job ends, one transaction moves the tool row's `job` to `completed`,
 `failed` or `canceled` with `finishedAt`, stamps what the call wrote
@@ -1240,7 +1254,8 @@ Stopping the thread cancels its working jobs. A thread with no running turn
 then settles `stopped`, so the canceled jobs resume nothing until its owner
 writes again. A job lives in the server process: a job a restart interrupted
 settles `failed` at the next open, with a toolCompleted row saying so, and the
-agent calls again if it still needs it. A background call from a sub-agent
+agent calls again if it still needs it. A sub-agent that waited, or whose run
+had ended, goes on after the restart. A background call from a sub-agent
 reports into the sub-agent's own thread.
 
 ### Work longer than one run
@@ -1412,12 +1427,14 @@ when it runs, for as long as the same call may take in a turn, and ends it
 `done` with `output` or `failed` with `error`. Then it writes one `system`
 row into the thread, `{event: "approvalDecided", approval, decision, tool,
 callable, agent, ok, output|error}`, and resumes the thread as a background
-job's end does, so the agent says what happened. A declined call writes the
-row with `decision: denied` and never runs. What the owner said with it is in
-the row's `ownerSaid`, and the agent follows it as it follows a message of
-theirs. Without words, the agent does not repeat the call. An approval a
-restart left `approved` or `running` is failed as interrupted at the next open
-and reported, never run again: the call may already have reached the provider.
+job's end does, so the agent says what happened. For a sub-agent's call the
+row goes into the sub-agent's thread, and it goes on there
+([background jobs](#background-jobs)). A declined call writes the row with
+`decision: denied` and never runs. What the owner said with it is in the row's
+`ownerSaid`, and the agent follows it as it follows a message of theirs.
+Without words, the agent does not repeat the call. An approval a restart left
+`approved` or `running` is failed as interrupted at the next open and
+reported, never run again: the call may already have reached the provider.
 
 The hold is an agent's: the owner's direct call and a trigger wired straight
 to the function run the body, and a function body that calls one through the

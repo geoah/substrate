@@ -1218,10 +1218,12 @@ export function toolDetails(
 ): ToolDetail[] {
   if (call.ok === undefined) return []
   // A sub-agent chain's writes are said whether or not the call worked: a
-  // child that failed may have written before it did.
-  const wrote = call.subagentWrites
-    ? { type: "wrote" as const, ...call.subagentWrites }
-    : undefined
+  // child that failed may have written before it did. A job's row names its
+  // child from the start, and what that wrote only at its end.
+  const wrote =
+    call.subagentWrites && call.job !== "working"
+      ? { type: "wrote" as const, ...call.subagentWrites }
+      : undefined
   if (call.ok === false) {
     const failed: ToolDetail = {
       type: "failed",

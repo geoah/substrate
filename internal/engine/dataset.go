@@ -292,6 +292,10 @@ type dataset struct {
 	// background job passes before it reads whose rules hold it, so a test
 	// can hold it while another turn claims its thread.
 	beforeJob func()
+	// beforeGoingOn is set only by tests, before any loop runs: a hook a
+	// sub-agent's call passes before it runs its sub-agent again, with the
+	// context that ends as the service stops.
+	beforeGoingOn func(context.Context)
 	// beforeTitle is set only by tests, before any loop runs: a hook the
 	// title's background task passes before it does anything, so a test can
 	// hold it while another turn claims the thread.

@@ -14,12 +14,15 @@ package engine
 // thread resumes under the resume budget and `resume: never`, and the
 // resolution sweep is the retry. A job lives in this process alone: a stop
 // cancels it, and one a restart interrupted settles `failed` at the next open
-// (settleInterruptedJobs).
+// (settleInterruptedJobs), but for a sub-agent's that only waited
+// (agentsubagentwait.go).
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +57,10 @@ type agentJob struct {
 	tool     string
 	callable string
 	turn     int
+	// root is the conversation the job belongs to, thread's own at the root,
+	// and sub says that the call runs a sub-agent.
+	root string
+	sub  bool
 	// row is the call's tool row, whose `job` the end moves.
 	row       string
 	startedAt time.Time
@@ -62,6 +69,14 @@ type agentJob struct {
 	// settles `stopped` on its own bounded writes, as under a chat turn.
 	hub  *turnHub
 	done chan struct{}
+	// asked is how many calls of the job's sub-agent wait for the owner's
+	// decision, and changed closes when that changes. Both under the
+	// registry's mu.
+	asked   int
+	changed chan struct{}
+	// heldAlso are the holders of what the job's sub-agent was told since it
+	// began: the end is held to them beside its tool row's.
+	heldAlso []map[string]any
 
 	// Set before done closes.
 	state      string
@@ -71,10 +86,24 @@ type agentJob struct {
 	finishedAt time.Time
 }
 
+func (j *agentJob) ended() bool {
+	select {
+	case <-j.done:
+		return true
+	default:
+		return false
+	}
+}
+
 // agentJobs is the dataset's registry of jobs, by thread and call id.
 type agentJobs struct {
 	mu       sync.Mutex
 	byThread map[string]map[string]*agentJob
+	// accepted are the background sub-agent calls whose job has yet to
+	// start, and followed the sub-agents' threads whose call has not ended,
+	// by thread (agentsubagentwait.go).
+	accepted []*pendingJob
+	followed map[string]*followedChild
 }
 
 func (r *agentJobs) add(j *agentJob) {
@@ -87,6 +116,18 @@ func (r *agentJobs) add(j *agentJob) {
 		r.byThread[j.thread] = map[string]*agentJob{}
 	}
 	r.byThread[j.thread][j.callID] = j
+}
+
+// start is add for a job of the call p: it takes the place p was accepted for
+// and the sub-agent's thread p follows.
+func (r *agentJobs) start(j *agentJob, p *pendingJob) {
+	r.add(j)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.accepted = slices.DeleteFunc(r.accepted, func(other *pendingJob) bool { return other == p })
+	if p.child != nil {
+		p.child.kept = true
+	}
 }
 
 func (r *agentJobs) remove(j *agentJob) {
@@ -112,25 +153,24 @@ func (r *agentJobs) working(thread string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, j := range r.byThread[thread] {
-		select {
-		case <-j.done:
-		default:
+		if !j.ended() {
 			return true
 		}
 	}
 	return false
 }
 
-// stop cancels every working job of a thread on behalf of actor and reports
-// how many it reached.
+// stop cancels every working job of a thread, and of the sub-agents of a
+// conversation it is the root of, on behalf of actor, and reports how many it
+// reached.
 func (r *agentJobs) stop(thread string, actor substrate.Actor) int {
 	r.mu.Lock()
 	var working []*agentJob
-	for _, j := range r.byThread[thread] {
-		select {
-		case <-j.done:
-		default:
-			working = append(working, j)
+	for _, jobs := range r.byThread {
+		for _, j := range jobs {
+			if (j.thread == thread || j.root == thread) && !j.ended() {
+				working = append(working, j)
+			}
 		}
 	}
 	r.mu.Unlock()
@@ -150,6 +190,16 @@ type pendingJob struct {
 	// foreground call would carry), and where the dispatch reports what it
 	// wrote.
 	run *toolRun
+	// caller and root are the thread that made the call and its conversation.
+	caller, root string
+	// child is set on a sub-agent call whose sub-agent ran and goes on by
+	// itself: the job follows its thread (agentsubagentwait.go). since is
+	// when the call began, and last and outcome its newest run's.
+	child   *followedChild
+	sub     *vocabulary.Agent
+	since   time.Time
+	last    *substrate.AgentResult
+	outcome *subagentOutcome
 }
 
 // jobDelivery is a finished job's system row, posted to the loop running on
@@ -185,6 +235,9 @@ func (l *agentLoop) dispatchBackground(c *toolRun) (string, bool) {
 		if input, _ := args["input"].(string); input == "" {
 			return toolError("input is required — the task for the sub-agent"), false
 		}
+		if thread, _ := args["thread"].(string); l.ds.jobs.follows(thread) {
+			return toolError(errStillFollowed(thread).Error()), false
+		}
 	case tool.fn.Input != nil:
 		var input any
 		if args != nil {
@@ -194,7 +247,14 @@ func (l *agentLoop) dispatchBackground(c *toolRun) (string, bool) {
 			return toolError("input: " + err.Error()), false
 		}
 	}
-	c.job = &pendingJob{tool: tool, args: args, run: &toolRun{call: c.call, turn: c.turn, seq: c.seq, tool: tool, args: args}}
+	job := &pendingJob{
+		tool: tool, args: args, caller: l.threadID, root: l.rootThread(),
+		run: &toolRun{call: c.call, turn: c.turn, seq: c.seq, tool: tool, args: args},
+	}
+	if tool.sub != nil && !l.ds.jobs.accept(job) {
+		return toolError(fmt.Sprintf("%d sub-agents of this conversation already work or wait. This call started nothing: make it once one of them has reported", maxSubagentJobs)), false
+	}
+	c.job = job
 	return toolJSON(map[string]any{"job": c.call.ID, "status": jobWorking}), true
 }
 
@@ -237,12 +297,14 @@ func (l *agentLoop) jobLoop(hub *turnHub, sub bool) *agentLoop {
 func (l *agentLoop) startJob(tc llm.ToolCall, turn int, row string, started time.Time, p *pendingJob) {
 	j := &agentJob{
 		thread: l.threadID, callID: tc.ID, tool: tc.Name, callable: p.tool.callable(),
+		root: l.rootThread(), sub: p.tool.sub != nil,
 		turn: turn, row: row, startedAt: started,
 		hub: newTurnHub(), done: make(chan struct{}),
 	}
 	jl := l.jobLoop(j.hub, p.tool.sub != nil)
+	jl.jobRow = row
 	ds := l.ds
-	ds.jobs.add(j)
+	ds.jobs.start(j, p)
 	// A stop of the turn that read the thread's jobs before this add missed
 	// this one; it stopped the turn first, so the job takes it from there.
 	if h := l.in.stopHub; h != nil {
@@ -250,9 +312,14 @@ func (l *agentLoop) startJob(tc llm.ToolCall, turn int, row string, started time
 			j.hub.stop(actor)
 		}
 	}
+	ds.spawnJob(j, jl, p)
+}
+
+func (ds *dataset) spawnJob(j *agentJob, jl *agentLoop, p *pendingJob) {
 	if !ds.spawn("agent background job", func(bg context.Context) { ds.runJob(bg, j, jl, p) }) {
 		// The shutdown began: the row stays `working`, and the next open
-		// settles it as interrupted.
+		// takes it up or settles it as interrupted. A sub-agent's thread stays
+		// followed, so that what is still reported goes into it.
 		ds.jobs.remove(j)
 		ds.spend.finish(jl.in.tally.spend)
 	}
@@ -265,8 +332,10 @@ func (ds *dataset) runJob(bg context.Context, j *agentJob, jl *agentLoop, p *pen
 	}
 	// The job and its end are held to its tool row's `heldTo` (heldto.go),
 	// never the thread's. Unread, nothing is written for no one: the row
-	// stays `working`, and the next open settles it as interrupted.
-	bg, err := ds.heldBy(bg, typeMessage, j.row)
+	// stays `working` for the next open, and a sub-agent's thread followed.
+	raw, cancel := context.WithCancel(bg)
+	defer cancel()
+	jctx, err := ds.heldBy(raw, typeMessage, j.row)
 	if err != nil {
 		ds.svc.log.Error("substrate: a background job did not start", "thread", j.thread, "call", j.callID, "error", err)
 		ds.spend.finish(jl.in.tally.spend)
@@ -274,15 +343,19 @@ func (ds *dataset) runJob(bg context.Context, j *agentJob, jl *agentLoop, p *pen
 		close(j.done)
 		return
 	}
-	jctx, cancel := context.WithCancel(bg)
-	defer cancel()
 	j.hub.setRun(jctx, cancel)
 	jl.runCtx = jctx
 	// A job stopped before it started does no work: it settles canceled.
 	var out string
 	ok := false
-	if j.hub.stopper() == "" {
+	if j.hub.stopper() == "" && p.child == nil {
 		out, ok = ds.runJobCall(jctx, jl, p)
+		if goesOn := p.run.job; goesOn != nil {
+			p = goesOn
+		}
+	}
+	if j.hub.stopper() == "" && p.child != nil {
+		out, ok = ds.followChild(raw, jctx, j, jl, p)
 	}
 	state := jobCompleted
 	if !ok {
@@ -290,15 +363,23 @@ func (ds *dataset) runJob(bg context.Context, j *agentJob, jl *agentLoop, p *pen
 	}
 	if actor := j.hub.stopper(); actor != "" {
 		state, ok, out = jobCanceled, false, toolError(reasonStoppedBy(actor))
+		if p.child != nil {
+			// Stopped with its call: no sweep and no late decision starts it.
+			if _, err := ds.stopIdleThread(context.WithoutCancel(jctx), actor, p.child.thread); err != nil && !errors.Is(err, substrate.ErrNotFound) {
+				ds.svc.log.Warn("substrate: a stopped sub-agent's thread does not say so", "thread", p.child.thread, "error", err)
+			}
+		}
 	} else if bg.Err() != nil {
 		// The shutdown: nothing is written on a closing pool, and the next
-		// open settles the row as interrupted.
+		// open takes the row up or settles it as interrupted. A sub-agent's
+		// thread stays followed: an approved call may still end and report.
 		ds.spend.finish(jl.in.tally.spend)
 		ds.jobs.remove(j)
 		close(j.done)
 		return
 	}
-	ds.endJob(bg, j, jl, p.run, state, ok, jl.capToolResult(out))
+	ds.jobs.unfollow(p.child)
+	ds.endJob(jctx, j, jl, p.run, state, ok, jl.capToolResult(out))
 }
 
 // runJobCall is the call itself, on the job's own lifecycle lease: the
@@ -363,7 +444,7 @@ func (ds *dataset) endJob(bg context.Context, j *agentJob, jl *agentLoop, run *t
 		if _, err := t.patch(eref{Kind: typeMessage, ID: j.row}, substrate.PatchInput{Properties: props}); err != nil {
 			return err
 		}
-		if tally.spend != nil && (tally.cost > 0 || tally.prompt > 0 || tally.completion > 0) {
+		if tally.spend != nil && tally.spent() {
 			var err error
 			if rootCost, rolled, err = t.rollJobSpend(tally.spend.thread, tally); err != nil {
 				return err
@@ -376,6 +457,11 @@ func (ds *dataset) endJob(bg context.Context, j *agentJob, jl *agentLoop, run *t
 		var held map[string]any
 		if tool != nil {
 			held = heldOf(tool.Props[propHeldTo])
+		}
+		for _, also := range j.heldAlso {
+			if ids, ok := storedHoldersOf(also); ok && held != nil {
+				held = alsoHeldTo(held, ids)
+			}
 		}
 		systemRow, err = t.putThreadSystemRowID(j.thread, env, run.changes, held)
 		return err
@@ -571,6 +657,7 @@ func (l *agentLoop) dispatchWait(ctx context.Context, args map[string]any) (stri
 	defer timer.Stop()
 	completed := []any{}
 	working := []string{}
+	waiting := []any{}
 	var unknown []string
 	expired := false
 	for _, id := range ids {
@@ -579,18 +666,24 @@ func (l *agentLoop) dispatchWait(ctx context.Context, args map[string]any) (stri
 			unknown = append(unknown, id)
 			continue
 		}
-		if !expired {
+		asked, changed := l.ds.jobs.waitsForOwner(j)
+		for asked == 0 && !expired && !j.ended() {
 			select {
 			case <-j.done:
+			case <-changed:
+				asked, changed = l.ds.jobs.waitsForOwner(j)
 			case <-timer.C:
 				expired = true
 			case <-ctx.Done():
 				expired = true
 			}
 		}
-		select {
-		case <-j.done:
-		default:
+		if !j.ended() {
+			if asked > 0 {
+				// The owner may take days, so nothing waits for them here.
+				waiting = append(waiting, map[string]any{"job": id, "waitingForOwner": asked})
+				continue
+			}
 			working = append(working, id)
 			continue
 		}
@@ -603,9 +696,17 @@ func (l *agentLoop) dispatchWait(ctx context.Context, args map[string]any) (stri
 		completed = append(completed, map[string]any{"job": id, "ok": j.ok, "state": j.state, "output": j.output})
 	}
 	out := map[string]any{"completed": completed, "working": working}
+	var notes []string
+	if len(waiting) > 0 {
+		out["waiting"] = waiting
+		notes = append(notes, "a waiting job goes on by itself once the owner has decided on its calls, and its result comes as a toolCompleted message: do not wait for it and do not do its part yourself")
+	}
 	if len(unknown) > 0 {
 		out["unknown"] = unknown
-		out["note"] = "an unknown job is not running in this thread now: a finished one's result is its toolCompleted message"
+		notes = append(notes, "an unknown job is not running in this thread now: a finished one's result is its toolCompleted message")
+	}
+	if len(notes) > 0 {
+		out["note"] = strings.Join(notes, ". ")
 	}
 	return toolJSON(out), true
 }
@@ -647,8 +748,8 @@ func (ds *dataset) stopIdleThread(ctx context.Context, actor substrate.Actor, th
 }
 
 // settleInterruptedJobs ends every tool row a stopped writer left `working`:
-// at open no job of this repository runs, so each one's work was lost. The
-// row moves to `failed` and its toolCompleted row says so, which the sweep
+// at open no job of this repository runs, so each one's work was lost, but
+// for a sub-agent whose thread had settled (followInterrupted). The row moves to `failed` and its toolCompleted row says so, which the sweep
 // then delivers like any other.
 func (ds *dataset) settleInterruptedJobs(ctx context.Context) error {
 	rows, err := ds.db.QueryContext(ctx, `
@@ -658,11 +759,7 @@ func (ds *dataset) settleInterruptedJobs(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	type lost struct {
-		id    string
-		props map[string]any
-	}
-	var found []lost
+	var found []interruptedCall
 	for rows.Next() {
 		var id string
 		var raw []byte
@@ -675,14 +772,18 @@ func (ds *dataset) settleInterruptedJobs(ctx context.Context) error {
 			_ = rows.Close()
 			return err
 		}
-		found = append(found, lost{id: id, props: props})
+		writes, _ := props["subagentWrites"].(map[string]any)
+		found = append(found, interruptedCall{
+			id: id, props: props, thread: referenceID(props[msgRelThread]), child: referenceID(writes["thread"]),
+		})
 	}
 	_ = rows.Close()
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	var followed []func()
 	for _, f := range found {
-		thread := referenceID(f.props[msgRelThread])
+		thread := f.thread
 		callID, _ := f.props["toolCallId"].(string)
 		name, _ := f.props["name"].(string)
 		started := nowUTC()
@@ -693,7 +794,18 @@ func (ds *dataset) settleInterruptedJobs(ctx context.Context) error {
 				}
 			}
 		}
+		start, stopped, err := ds.followInterrupted(ctx, f, started)
+		if err != nil {
+			return fmt.Errorf("take up interrupted job %s: %w", f.id, err)
+		}
+		if start != nil {
+			followed = append(followed, start)
+			continue
+		}
 		out := toolError(jobInterrupted)
+		if f.child != "" {
+			out = toolJSON(map[string]any{"error": jobInterrupted, "thread": f.child})
+		}
 		env := map[string]any{"event": eventToolCompleted, "toolCallId": callID, "name": name, "ok": false, "output": out}
 		if callable, _ := f.props["callable"].(string); callable != "" {
 			env["callable"] = callable
@@ -703,6 +815,12 @@ func (ds *dataset) settleInterruptedJobs(ctx context.Context) error {
 		jctx, err := ds.settlingHeld(ctx, typeMessage, f.id)
 		if err != nil {
 			return fmt.Errorf("settle interrupted job %s: %w", f.id, err)
+		}
+		if stopped {
+			// No late decision and no sweep starts the sub-agent.
+			if _, err := ds.stopIdleThread(jctx, substrate.ActorSystem, f.child); err != nil {
+				return fmt.Errorf("stop the sub-agent of job %s: %w", f.id, err)
+			}
 		}
 		err = ds.inTx(jctx, substrate.ActorSystem, true, func(t *txn) error {
 			if _, err := t.patch(eref{Kind: typeMessage, ID: f.id}, substrate.PatchInput{Properties: map[string]any{
@@ -721,6 +839,9 @@ func (ds *dataset) settleInterruptedJobs(ctx context.Context) error {
 		}
 		ds.svc.log.Warn("substrate: a background job was interrupted by a stop, marked failed",
 			"thread", thread, "call", strings.TrimSpace(callID))
+	}
+	for _, start := range followed {
+		start()
 	}
 	return nil
 }

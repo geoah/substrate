@@ -46,6 +46,7 @@ var oneCheckSkips = map[string]string{
 	"agentdecision.go:putThreadSystemRowAs":         "exempt (conversation): a decision's or a schedule's system row in its thread",
 	"scheduledactions.go:wakeScheduledChat":         "exempt (conversation): a schedule's message to the chat it came from",
 	"agentjobs.go:endJob":                           "exempt (conversation): a job's tool row ended, and its report",
+	"agentsubagentwait.go:rollJob":                  "exempt (conversation): what a job spent, put on its conversation before it waits",
 	"agentjobs.go:stopIdleThread":                   "internal: a stopped idle thread's settlement and its jobs', after mayContinue admitted the hand that stops it",
 	"agentloop.go:claimThread":                      "exempt (conversation): a turn's claim of its thread",
 	"agentloop.go:openThread":                       "exempt (conversation): the thread a run opens",

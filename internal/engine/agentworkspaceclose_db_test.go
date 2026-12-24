@@ -79,7 +79,7 @@ func openCloseTestDraft(t *testing.T, mode string) *closeTestDraft {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		fake.script(mossModel, fakeTurn{calls: []fakeCall{{"helper", `{"input":"prepare a patch"}`}}}, fakeTurn{content: "Ready."})
+		fake.script(mossModel, append(asksHelper("prepare a patch"), fakeTurn{content: "Ready."})...)
 	}
 	for _, in := range []substrate.PutInput{
 		{Kind: vocabulary.KindLLMEnvironment, ID: "demo", Properties: map[string]any{

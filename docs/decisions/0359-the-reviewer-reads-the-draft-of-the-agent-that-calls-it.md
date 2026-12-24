@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-12-24
 decision-makers: George Antoniadis
+amended-by: 0372
 ---
 
 # 0359. The reviewer reads the draft of the agent that calls it

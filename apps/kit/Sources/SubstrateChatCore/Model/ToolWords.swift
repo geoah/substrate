@@ -285,7 +285,9 @@ private func recordRef(_ value: JSONValue?) -> RecordRef? {
 /// as their own cards (a suggestion, a batch of questions).
 func toolDetails(_ call: ToolCall, _ resolved: ResolvedTool, skip: Set<String> = []) -> [ToolDetail] {
     guard let ok = call.ok else { return [] }
-    let wrote = call.subagentWrites.map { ToolDetail.wrote(records: $0.records, kinds: $0.kinds, moreKinds: $0.moreKinds) }
+    // A job's sub-agent has its thread on the row from its start, and what it
+    // wrote only at its end.
+    let wrote = (call.job == "working" ? nil : call.subagentWrites).map { ToolDetail.wrote(records: $0.records, kinds: $0.kinds, moreKinds: $0.moreKinds) }
     if !ok { return [.failed(toolFailure(call.output))] + (wrote.map { [$0] } ?? []) }
 
     let payload = JSONValue.parse(call.output)

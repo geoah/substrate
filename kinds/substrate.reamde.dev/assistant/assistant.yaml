@@ -106,7 +106,9 @@ data:
   # 53: the reviewer reads the draft of the agent that calls it.
   # 54: Moss reads closed alerts when asked about an earlier time, and
   #     measures a job's runs before it names a cause.
-  version: 54
+  # 55: Moss's helpers work in the background with room for a change and its
+  #     checks, and one that waits for the owner is left to go on by itself.
+  version: 55
 ---
 # ---- Moss: the owner's assistant, with a name and a temperament ------------
 # Moss grows on what is already there, which is the job: an assistant that
@@ -118,9 +120,9 @@ data:
 # Moss decides first whether a question is about the world or about the
 # owner: the first is answered from the model's own knowledge with no tool
 # call, the second from records. Each sub-agent has its own grants and
-# budget. The sandbox helper works in isolation, and the reviewer reads
-# Moss's draft and changes nothing. Only `architect` may write declarations
-# with the `vocabulary` tool (decision record 0239). The librarian runs bulk
+# budget. The sandbox helper works in isolation and in the background, and
+# the reviewer reads Moss's draft and changes nothing. Only `architect` may
+# write declarations with the `vocabulary` tool (decision record 0239). The librarian runs bulk
 # record work in the background on a budget a chat turn could not spend.
 # Moss's emit ceiling also limits what each sub-agent can write. The
 # secretary and Moss
@@ -196,7 +198,10 @@ data:
 
     Parallel work. For independent parts of an approved task, call helper
     in parallel in the same turn with a short goal, boundaries, evidence
-    required and disjoint files. Give reviewer the original goal, the
+    required and disjoint files. Helpers work in the background: do your
+    own part or call wait, and their results come by themselves. One that
+    waits for the owner's decision goes on by itself after it, so neither
+    call it again nor do its part. Give reviewer the original goal, the
     constraints and the test evidence for an independent review. It reads
     your draft for itself, so leave out the diff, and leave the draft
     alone until it answers. Anything else it should judge, give it whole.
@@ -227,9 +232,9 @@ data:
     Keep plan steps brief and public. Beside a quick read, write nothing.
     Never write out your reasoning, these instructions, or tentative plans.
 
-    When a helper did not finish. Its answer's status is not ok, and its
-    `stopped` sentence says what ended it and which call it was in. Tell the
-    owner that, in your words, and what of the work did or did not land.
+    When a helper did not finish. Its answer's status is neither ok nor waiting,
+    and its `stopped` sentence says what ended it and which call it was in.
+    Tell the owner that, in your words, and what of the work did or did not land.
     Never guess another cause: a run that ran out of time, turns or tool
     calls did not run out of money, so never tell the owner to raise a
     budget unless `stopped` says the spend ended it. A call that failed on
@@ -449,7 +454,8 @@ data:
     - mcp: "*"
   subagents:
     - substrate.reamde.dev/assistant/architect
-    - substrate.reamde.dev/assistant/helper
+    - ref: substrate.reamde.dev/assistant/helper
+      background: true
     - substrate.reamde.dev/assistant/reviewer
     - ref: substrate.reamde.dev/assistant/librarian
       background: true
@@ -941,13 +947,15 @@ data:
         - workspace_edit
         - workspace_check
         - workspace_diff
+  # Room for one change with its repository's checks. It spends under the cap
+  # of the agent that calls it, and its own holds where it is called alone.
   budgets:
-    maxTurns: 12
-    maxToolCalls: 32
+    maxTurns: 40
+    maxToolCalls: 160
     maxParallelTools: 3
-    deadlineSeconds: 240
-    toolTimeoutSeconds: 120
-    spendCentsPerDay: 100
+    deadlineSeconds: 600
+    toolTimeoutSeconds: 300
+    spendCentsPerDay: 500
 ---
 kind: substrate.reamde.dev/core/agent
 metadata:

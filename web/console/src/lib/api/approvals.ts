@@ -64,6 +64,8 @@ export interface ApprovalView {
   updatedAt?: string
   finishedAt?: string
   error?: string
+  /** What the owner said to the agent when they declined. */
+  reason?: string
 }
 
 /** Waiting for the owner, or approved and not ended yet. */
@@ -198,6 +200,7 @@ export function approvalViewOf(record: SubstrateRecord): ApprovalView {
       ? { finishedAt: p.finishedAt }
       : {}),
     ...(typeof p.error === "string" && p.error ? { error: p.error } : {}),
+    ...(typeof p.reason === "string" && p.reason ? { reason: p.reason } : {}),
   }
 }
 
@@ -238,6 +241,21 @@ export function openApprovalsQueryOptions(thread: string) {
       },
       properties: { state: { in: [...OPEN_STATES] } },
     },
+    first: 100,
+  })
+}
+
+/** The approvals a sub-agent asked for in its own conversation, `thread`. */
+export function subagentApprovalsQueryOptions(thread: string) {
+  return recordsQueryOptions({
+    kinds: [APPROVAL_KIND],
+    filter: {
+      referencing: {
+        ref: `${LLM_PACKAGE}/thread/${thread}`,
+        property: "requestedIn",
+      },
+    },
+    orderBy: "createdAt:desc",
     first: 100,
   })
 }

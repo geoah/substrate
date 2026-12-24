@@ -74,6 +74,10 @@ export interface ToolCallView {
    * `completed`, `failed` or `canceled`. The row's `job.state`, or the live
    * event's `job`; absent on a call that held the loop. */
   job?: string
+  /** The conversation of a sub-agent that a background call runs: its thread,
+   * when the call was made and, once its job has ended, when that was. A later
+   * call can go on in the same thread, and the times tell the two apart. */
+  child?: { thread: string; from?: string; to?: string }
   /** On a live card: the `turn` ordinal its tool row carries or will carry,
    * so the card is dropped once the stored rows hold that row. */
   turn?: number
@@ -444,6 +448,7 @@ export function transcriptOf(
   // Every call so far, settled or not: a background job's end settles its
   // call a second time.
   const located = new Map<string, ToolCallView>()
+  const made = new Map<string, string>()
 
   for (const record of messages) {
     const role = str(record.properties.role)
@@ -453,6 +458,7 @@ export function transcriptOf(
         if (!call.id) continue
         pending.set(call.id, call)
         located.set(call.id, call)
+        made.set(call.id, record.createdAt)
       }
       const reasoning =
         role === "assistant" ? str(record.properties.reasoning) : ""
@@ -531,6 +537,15 @@ export function transcriptOf(
       if (job) call.job = job
       const wrote = subagentWritesOf(record)
       if (wrote) call.subagentWrites = wrote
+      if (job && wrote?.thread) {
+        const from = made.get(call.id)
+        const to = jobEndOf(record)
+        call.child = {
+          thread: wrote.thread,
+          ...(from ? { from } : {}),
+          ...(to ? { to } : {}),
+        }
+      }
       if (callable && !call.callable) call.callable = callable
       pending.delete(str(record.properties.toolCallId))
       continue
@@ -1405,6 +1420,11 @@ function jobStateOf(record: SubstrateRecord): string | undefined {
   if (!job || typeof job !== "object") return undefined
   const state = (job as Record<string, unknown>).state
   return typeof state === "string" && state ? state : undefined
+}
+
+function jobEndOf(record: SubstrateRecord): string | undefined {
+  const at = (record.properties.job as Record<string, unknown>).finishedAt
+  return typeof at === "string" && at ? at : undefined
 }
 
 export function settleTool(

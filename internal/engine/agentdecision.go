@@ -392,6 +392,11 @@ func (t *txn) storedNextTurn(threadID string) (int64, error) {
 func (ds *dataset) resumeNotifiedThread(threadID string, decider substrate.Actor, row string) <-chan struct{} {
 	opened := make(chan struct{})
 	signal := sync.OnceFunc(func() { close(opened) })
+	if ds.jobs.tell(threadID) {
+		// A sub-agent's thread goes on in the job of its call.
+		signal()
+		return opened
+	}
 	if !ds.spawn("resume notified thread", func(ctx context.Context) {
 		defer signal()
 		if ds.admitResume(ctx, threadID, decider) {
@@ -476,13 +481,18 @@ func (ds *dataset) systemRowsSince(ctx context.Context, threadID string, since t
 }
 
 // lastWord is when a person last had a say on the thread after since: a
-// message into the chat, or a call they approved or declined (guardApproval).
-// since itself where nobody had one. Outside a chat a `user` row is the
-// caller's, which may be an agent.
+// message into the chat, or a call of it, or of the sub-agent whose thread it
+// is, that they approved or declined (guardApproval). since itself where
+// nobody had one. Outside a chat a `user` row is the caller's, which may be an
+// agent.
 func (ds *dataset) lastWord(ctx context.Context, thread *erow, since time.Time) (time.Time, error) {
 	b := &builder{}
 	from := b.arg(since) + `::timestamptz`
-	approvals, err := threadRecordsWhere(ctx, ds.db, b, "a", []string{vocabulary.KindLLMApproval}, thread.ID)
+	names := msgRelThread
+	if propString(thread, "mode") == agentModeSubagent {
+		names = "requestedIn"
+	}
+	approvals, err := recordsNamingThread(ctx, ds.db, b, "a", []string{vocabulary.KindLLMApproval}, names, thread.ID)
 	if err != nil {
 		return since, err
 	}
@@ -714,6 +724,9 @@ func (ds *dataset) SweepResolutions(ctx context.Context) (int, error) {
 	}
 	resumed := started
 	for _, id := range threads {
+		if ds.jobs.tell(id) {
+			continue
+		}
 		row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: id})
 		if err != nil || row == nil || row.DeletedAt != nil {
 			ds.svc.log.Warn("substrate: resume: thread does not resolve", "thread", id, "error", err)

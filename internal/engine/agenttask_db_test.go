@@ -489,7 +489,8 @@ func TestMossPlanningSkillsAndHelpers(t *testing.T) {
 	}
 	// Execution is an explicit new turn. Two calls to the same helper get
 	// distinct threads and cannot edit the parent or one another's checkout.
-	fake.script(mossModel, fakeTurn{calls: []fakeCall{{"helper", `{"input":"check trains"}`}, {"helper", `{"input":"check fares"}`}}}, fakeTurn{content: "Compared"})
+	fake.script(mossModel, fakeTurn{calls: []fakeCall{{"helper", `{"input":"check trains"}`}, {"helper", `{"input":"check fares"}`}}},
+		fakeTurn{calls: []fakeCall{{"wait", `{"jobs":["call_0","call_1"],"timeoutSeconds":120}`}}}, fakeTurn{content: "Compared"})
 	fake.script("claude-sonnet-5-5", fakeTurn{content: "first"}, fakeTurn{content: "second"})
 	if _, err = ds.ChatAgent(ctx, substrate.ActorPerson, mossID, substrate.ChatInput{Thread: res.Thread, Message: "Compare", Autonomy: "default"}, nil); err != nil {
 		t.Fatal(err)
@@ -507,7 +508,7 @@ func TestMossPlanningSkillsAndHelpers(t *testing.T) {
 		t.Fatal("reviewer must have no writes, and no tools but to read a draft")
 	}
 	scopes := map[string]bool{}
-	for _, row := range rows[len(rows)-2:] {
+	for _, row := range rows[len(rows)-3 : len(rows)-1] {
 		writes, _ := row["subagentWrites"].(map[string]any)
 		id := propRefID(writes["thread"])
 		if row["ok"] != true || id == "" || id == res.Thread {

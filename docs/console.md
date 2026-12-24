@@ -1180,7 +1180,8 @@ opens the agent's panel as a sheet.
   The outcome line the engine writes into the thread resumes the agent. A
   sub-agent's call waits at the end too. Its tool rows are in its own thread
   ([agents](agents.md#approvals)), so its card leaves this chat once the run
-  is over.
+  is over. The line that called the sub-agent says **Waiting for you** until
+  then, and keeps what you decided under it.
 - **A proposed pull request** is named on its approval's card: the title, the
   repository and branch it goes into, the GitHub account, how many files and
   lines change, and whether the repository's check passed on it, failed or has

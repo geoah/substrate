@@ -277,20 +277,26 @@ func (t *txn) guardThreadMarkOwner(kind string, row *erow, what string) error {
 // properties while a re-derivation still owes those rows
 // (threadMessagesWhere, which this is for the kinds beside the message).
 func threadRecordsWhere(ctx context.Context, x dbx, b *builder, alias string, kinds []string, threadID string) (string, error) {
-	pending, err := refsPending(ctx, x, kinds, msgRelThread)
+	return recordsNamingThread(ctx, x, b, alias, kinds, msgRelThread, threadID)
+}
+
+// recordsNamingThread is threadRecordsWhere for the records that name the
+// thread in another reference of theirs.
+func recordsNamingThread(ctx context.Context, x dbx, b *builder, alias string, kinds []string, property, threadID string) (string, error) {
+	pending, err := refsPending(ctx, x, kinds, property)
 	if err != nil {
 		return "", err
 	}
 	if pending {
 		probe, err := json.Marshal(map[string]any{
-			msgRelThread: referenceValueOf(vocabulary.RecordPath(typeThread, threadID)),
+			property: referenceValueOf(vocabulary.RecordPath(typeThread, threadID)),
 		})
 		if err != nil {
 			return "", err
 		}
 		return alias + `.props @> ` + b.arg(string(probe)) + `::jsonb`, nil
 	}
-	return refsAtSiteSQL(b, alias, nil, msgRelThread, true,
+	return refsAtSiteSQL(b, alias, nil, property, true,
 		[]refTarget{{kind: typeThread, ids: []string{threadID}}}), nil
 }
 

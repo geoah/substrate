@@ -35,6 +35,7 @@ vi.mock("@tanstack/react-router", () => ({
 }))
 
 import { ConsolePreferencesContext } from "@/hooks/use-console-preferences"
+import { subagentApprovalsQueryOptions } from "@/lib/api/approvals"
 import type { SubstrateRecord } from "@/lib/api/types"
 import { DEFAULT_SETTINGS } from "@/lib/console-preferences"
 import type { ToolCallView } from "@/lib/api/transcript"
@@ -57,7 +58,8 @@ function renderCard(
   view: ToolCallView,
   request?: SubstrateRecord,
   technical = false,
-  agent?: SubstrateRecord
+  agent?: SubstrateRecord,
+  asked?: SubstrateRecord[]
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -72,6 +74,12 @@ function renderCard(
         request.id,
       ],
       request
+    )
+  }
+  if (asked && view.child) {
+    client.setQueryData(
+      subagentApprovalsQueryOptions(view.child.thread).queryKey,
+      { records: asked, cursor: "" } as never
     )
   }
   return render(
@@ -170,6 +178,99 @@ describe("the tool line", () => {
     expect(screen.getByText("Working in the background")).toBeTruthy()
     expect(screen.queryByLabelText("Done")).toBeNull()
   })
+  describe("a helper that works in the background", () => {
+    const helper = (over: Partial<ToolCallView> = {}) =>
+      call({
+        name: "helper",
+        callable: "agent:substrate.reamde.dev:assistant:helper",
+        arguments: '{"input":"Fix the clock."}',
+        job: "working",
+        output: '{"job":"c1","status":"working"}',
+        subagentWrites: { thread: "t-9", records: 0, kinds: [], moreKinds: 0 },
+        child: { thread: "t-9", from: "2026-08-13T10:00:00Z" },
+        ...over,
+      })
+    const asked = (
+      id: string,
+      state: string,
+      createdAt: string,
+      over: Record<string, unknown> = {}
+    ): SubstrateRecord => ({
+      id,
+      kind: "substrate.reamde.dev/llm/approval",
+      properties: {
+        state,
+        tool: "sendmail",
+        requestedIn: { ref: "substrate.reamde.dev/llm/thread/t-9" },
+        ...over,
+      },
+      labels: {},
+      version: 1,
+      createdAt,
+      updatedAt: createdAt,
+    })
+
+    it("says that it waits for the owner while a call of its is not decided", () => {
+      renderCard(helper(), undefined, false, undefined, [
+        asked("a1", "pending", "2026-08-13T10:01:00Z"),
+      ])
+      expect(screen.getByText("Waiting for you")).toBeTruthy()
+      expect(screen.queryByText("Working in the background")).toBeNull()
+      // What it wrote is known only at its end.
+      expect(screen.queryByText(/Wrote no records/)).toBeNull()
+    })
+
+    it("works on after the decision, and keeps a line of what was decided", () => {
+      renderCard(helper(), undefined, false, undefined, [
+        asked("a3", "denied", "2026-08-13T10:03:00Z", {
+          reason: "Send it on Monday.",
+        }),
+        asked("a2", "failed", "2026-08-13T10:02:00Z", { error: "no answer" }),
+        asked("a1", "done", "2026-08-13T10:01:00Z", {
+          tool: "helper_mcp",
+          mcp: {
+            server: { ref: "substrate.reamde.dev/llm/mcpserver/box" },
+            tool: "workspace_open",
+            sandbox: true,
+          },
+        }),
+      ])
+      expect(screen.getByText("Working in the background")).toBeTruthy()
+      expect(
+        screen.getAllByText(/^You /).map((line) => line.textContent)
+      ).toEqual([
+        "You approved “Open a draft”, and it ran",
+        "You approved Send mail, but it didn’t work: no answer",
+        "You declined Send mail: Send it on Monday.",
+      ])
+    })
+
+    it("leaves out what the same conversation asked in another call", () => {
+      renderCard(
+        helper({
+          job: "completed",
+          output: '{"reply":"Fixed.","status":"ok"}',
+          child: {
+            thread: "t-9",
+            from: "2026-08-13T10:00:00Z",
+            to: "2026-08-13T11:00:00Z",
+          },
+        }),
+        undefined,
+        false,
+        undefined,
+        [
+          asked("a3", "pending", "2026-08-13T12:00:00Z"),
+          asked("a2", "done", "2026-08-13T10:30:00Z"),
+          asked("a1", "denied", "2026-08-13T09:00:00Z"),
+        ]
+      )
+      expect(screen.getByLabelText("Done")).toBeTruthy()
+      expect(screen.queryByText("Waiting for you")).toBeNull()
+      expect(screen.getAllByText(/^You /)).toHaveLength(1)
+    })
+  })
+
   it("carries a settled propose's suggestion: the change in words and its decisions", () => {
     const { container } = renderCard(call(), request)
     expect(screen.getByText("Suggested a change")).toBeTruthy()

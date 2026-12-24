@@ -193,6 +193,36 @@ struct SubagentPanelTests {
         #expect(done.changed == "Wrote 21 records in Places and Brands")
     }
 
+    /// The helper asked for the owner's approval in its own conversation: its
+    /// call says that it waits, and works again once that is decided.
+    @Test func aBackgroundCallWhoseHelperAskedSaysThatItWaits() throws {
+        let rows = [
+            asking([("c1", "librarian", librarianCallable, #"{"input":"Go."}"#)], turn: 1, createdAt: "2026-11-17T03:56:00Z"),
+            answering(
+                "c1", name: "librarian", turn: 2, content: #"{"job":"c1","status":"working"}"#, createdAt: "2026-11-17T03:56:08Z",
+                extra: [
+                    "job": ["state": "working", "startedAt": "2026-11-17T03:56:08Z"],
+                    "subagentWrites": ["thread": ["ref": .string("\(Kinds.thread)/child2")], "records": 0],
+                ]),
+        ]
+        let turns = TurnPresenter.present(transcript(of: rows), agent: nil, liveKey: nil, titles: [:])
+        func words(_ state: String, of thread: String) -> [String] {
+            let approval = Record(
+                id: "a1", kind: Kinds.approval, properties: ["state": .string(state), "requestedIn": ["ref": .string("\(Kinds.thread)/\(thread)")]],
+                createdAt: "2026-11-17T03:56:20Z", updatedAt: "2026-11-17T03:56:20Z")
+            return ChatApp.waiting(turns, on: [approval]).flatMap { turn -> [String] in
+                guard case let .assistant(reply) = turn.body else { return [] }
+                // It names its conversation from the start, and says what it
+                // wrote only at its end.
+                #expect(reply.tools.allSatisfy { $0.details.isEmpty && $0.thread?.thread == "child2" })
+                return reply.tools.compactMap(\.subagent?.stateWords)
+            }
+        }
+        #expect(words("pending", of: "child2") == ["Waiting for you"])
+        #expect(words("running", of: "child2") == ["Working in the background"])
+        #expect(words("pending", of: "child3") == ["Working in the background"])
+    }
+
     @Test func theStreamSaysWhenEachCallRanAndAReplayedStartIsKept() throws {
         let lines = [
             #"{"kind":"toolStarted","id":"c1","tool":"architect","callable":"\#(architectCallable)","args":"{\"input\":\"Left.\"}","turn":2,"startedAt":"2026-11-17T10:00:01Z"}"#,

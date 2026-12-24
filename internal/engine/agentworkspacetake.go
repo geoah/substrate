@@ -52,6 +52,10 @@ func (l *agentLoop) takeArgs(ctx context.Context, row *erow, args map[string]any
 	if err != nil {
 		return err
 	}
+	if l.ds.jobs.follows(thread.ID) {
+		// Its draft would end under the work it goes on with.
+		return fmt.Errorf("the helper in thread %s is not done: it works, or waits for the owner's decision and then goes on by itself. Take its draft when its result has come", thread.ID)
+	}
 	if _, running := l.ds.runningThreads.Load(thread.ID); running || propString(thread, "status") == threadRunning {
 		return fmt.Errorf("thread %s is still running. Take its draft when it has answered", thread.ID)
 	}

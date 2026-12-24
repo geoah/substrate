@@ -1215,6 +1215,9 @@ read text remains in history. Instructions cannot grant permissions.
 
 Moss can assign independent work to `assistant/helper`. Each call starts
 a separate thread and draft unless it explicitly resumes its own thread.
+Helpers work in the background, four at most in one conversation. A helper
+whose call waits for your approval goes on by itself once you decide, and Moss
+hears from it when it is done. What you say with a no goes to that helper.
 For sandbox work, grant that agent only the required status, preflight,
 open, read, search, edit, check and diff tools on the selected connection.
 No helper can publish.
@@ -1236,7 +1239,8 @@ be checked again, on the whole.
   nothing. While a command of that draft runs or waits in line, the take is
   refused.
 - Only a helper that this conversation called can be named, and only when it
-  has answered. The server decides that, and the worker never learns the
+  has answered. One that waits for your approval has not: it goes on in its
+  draft after you decide. The server decides that, and the worker never learns the
   thread.
 
 A grant that you made before the tool existed does not have it. Refresh the
@@ -1499,8 +1503,7 @@ outside the workspace still stops reconciliation.
 
 When helpers share a worker, up to four configured checks can run or wait
 for its single execution slot. A canceled waiter never starts a check.
-Approval results identify the requesting helper thread so the parent can
-record the correct outcome on its plan.
+The outcome of a helper's approval goes to that helper, which goes on with it.
 
 In the console, a `workspace_publish` approval names the pull request on its
 card and opens the whole change on a page of its own, with the description,

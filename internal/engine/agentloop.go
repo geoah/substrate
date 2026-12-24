@@ -891,6 +891,9 @@ type agentLoop struct {
 	jobInbox   []jobDelivery
 	consumed   []string
 	jobsClosed bool
+	// jobRow is the tool row of the background job this loop dispatches, ""
+	// in a run.
+	jobRow string
 
 	// rows are the thread's message rows this run replays from: those it
 	// loaded at open, plus any summary it wrote since (agentcompaction.go).
@@ -1191,10 +1194,13 @@ func (l *agentLoop) run(ctx context.Context) (res *substrate.AgentResult, err er
 	if l.spend != nil {
 		defer ds.spend.finish(l.spend)
 	}
+	// The call that waits for this thread looks at what the run left.
+	defer ds.jobs.tell(l.threadID)
 	defer ds.runningThreads.CompareAndDelete(l.threadID, l)
 	// Whatever path the run ends by, a job that ends after it resumes the
 	// thread itself (agentjobs.go deliverJob).
 	defer l.closeJobs()
+	defer ds.jobs.letGo(l.threadID)
 	l.runCtx = ctx
 	// Whoever sends a message the turn reads joins it (agentqueue.go): set
 	// before anything derives a context from this one.
@@ -2620,6 +2626,7 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 	var patched, goingOn bool
 	var total float64
 	var cause turnFailure
+	var finishedAt string
 	err = l.ds.runRecordTx(ctx, l.actor, exemptConversation, func(t *txn) error {
 		patched, held, goingOn, l.unreadReport = false, false, false, ""
 		t.causedBy = l.in.causedBy
@@ -2734,6 +2741,7 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 			}
 			t.unread = time.Time{}
 			patched, total = true, baseCost+cost
+			finishedAt, _ = props["finishedAt"].(string)
 			// What a push says of the settle (pushsignals.go), read from
 			// the row the patch left. Work that goes on has ended nothing.
 			if held && (!goingOn || len(l.raisedItems()) > 0) {
@@ -2754,6 +2762,9 @@ func (l *agentLoop) settle(ctx context.Context, status, reason, reply string, th
 	}
 	if err == nil {
 		l.settledStatus, l.settledReason, l.settledCause, l.goingOn = status, reason, cause, goingOn
+		if o := l.in.outcome; o != nil {
+			o.finishedAt = finishedAt
+		}
 	}
 	return held, err
 }
@@ -4234,6 +4245,16 @@ func (l *agentLoop) dispatchSubAgent(ctx context.Context, c *toolRun, sub *vocab
 	defer cancel()
 	defer context.AfterFunc(l.runCtx, cancel)()
 	child := continued
+	// An agent that never resumes is not followed: what it asked for is
+	// reported to its conversation.
+	var followed *followedChild
+	follows := sub.Resume != vocabulary.AgentResumeNever
+	if continued != "" && follows {
+		if followed = l.ds.jobs.follow(continued, l.threadID, l.jobRow != ""); followed == nil {
+			return toolError(errStillFollowed(continued).Error()), false
+		}
+	}
+	since := nowUTC()
 	outcome := &subagentOutcome{}
 	res, err := l.ds.runAgent(cctx, sub, agentInvocation{
 		mode: agentModeSubagent, autonomy: l.in.autonomy, user: input, notAfter: notAfter, outcome: outcome,
@@ -4252,8 +4273,18 @@ func (l *agentLoop) dispatchSubAgent(ctx context.Context, c *toolRun, sub *vocab
 		delivery: fmt.Sprintf("%s/agent/%s/%d", l.in.delivery, l.ag.Identity(), c.seq),
 		// After commit, so a thread row that rolled back is never named.
 		onThread: func(t *txn, id string) error {
-			t.afterCommit = append(t.afterCommit, func() { child = id })
-			return nil
+			t.afterCommit = append(t.afterCommit, func() {
+				child = id
+				if follows {
+					followed = l.ds.jobs.follow(id, l.threadID, l.jobRow != "")
+				}
+			})
+			if l.jobRow == "" {
+				return nil
+			}
+			// A restart finds the sub-agent of a working job by this.
+			_, err := t.patch(eref{Kind: typeMessage, ID: l.jobRow}, substrate.PatchInput{Properties: map[string]any{"subagentWrites": subagentWrites(id, nil)}})
+			return err
 		},
 	})
 	if child != "" {
@@ -4262,7 +4293,26 @@ func (l *agentLoop) dispatchSubAgent(ctx context.Context, c *toolRun, sub *vocab
 		c.writes = subagentWrites(child, l.in.tally.changesSince(mark))
 	}
 	if err != nil {
+		l.ds.jobs.unfollow(followed)
 		return toolError(err.Error()), false
+	}
+	if followed != nil {
+		sctx, done := context.WithTimeout(context.WithoutCancel(ctx), agentChatWriteTimeout)
+		stands, err := l.ds.childStands(sctx, child)
+		done()
+		if err != nil {
+			l.ds.jobs.unfollow(followed)
+			return toolJSON(map[string]any{"error": err.Error(), "thread": child}), false
+		}
+		if stands.goesOnByItself(res.Status) {
+			c.job = &pendingJob{
+				tool: c.tool, args: args, caller: l.threadID, root: l.rootThread(),
+				run:   &toolRun{call: c.call, turn: c.turn, seq: c.seq, tool: c.tool, args: args, writes: c.writes},
+				child: followed, sub: sub, since: since, last: res, outcome: outcome,
+			}
+			return toolJSON(waitingResult(sub, res, stands, c.writes)), true
+		}
+		l.ds.jobs.unfollow(followed)
 	}
 	return toolJSON(subagentResult(sub, res, outcome, c.writes)), res.Status != threadError
 }
@@ -4285,6 +4335,9 @@ func (l *agentLoop) continuedChild(ctx context.Context, sub *vocabulary.Agent, i
 	}
 	if parent := referenceID(row.Properties[threadRelPare]); parent != l.threadID {
 		return fmt.Errorf("thread %s was not opened from this conversation: leave thread out to start a fresh one", id)
+	}
+	if l.ds.jobs.follows(id) {
+		return errStillFollowed(id)
 	}
 	return nil
 }

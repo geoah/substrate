@@ -51,6 +51,15 @@ func (d *takenDraft) say(t *testing.T, autonomy string, turns ...fakeTurn) {
 	d.thread = res.Thread
 }
 
+// asksHelper is the turns of Moss that call a helper, which works in the
+// background, and wait for its answer in the same run.
+func asksHelper(input string) []fakeTurn {
+	return []fakeTurn{
+		{calls: []fakeCall{{"helper", toolJSON(map[string]any{"input": input})}}},
+		{calls: []fakeCall{{"wait", `{"jobs":["call_0"],"timeoutSeconds":120}`}}},
+	}
+}
+
 func takeCall(thread string, more map[string]any) fakeTurn {
 	args := map[string]any{"task": closeTestRemote, "revision": 3, "thread": thread}
 	for k, v := range more {
@@ -146,7 +155,7 @@ func openTakenDraft(t *testing.T) *takenDraft {
 	}
 	open := fakeCall{"mcp_demo_workspace_open", `{"goal":"Cook rice"}`}
 	fake.script("claude-sonnet-5-5", fakeTurn{calls: []fakeCall{open}}, fakeTurn{content: "Rice is written."})
-	d.say(t, "auto", fakeTurn{calls: []fakeCall{open}}, fakeTurn{calls: []fakeCall{{"helper", `{"input":"Write the rice"}`}}}, fakeTurn{content: "Ready."})
+	d.say(t, "auto", slices.Concat([]fakeTurn{{calls: []fakeCall{open}}}, asksHelper("Write the rice"), []fakeTurn{{content: "Ready."}})...)
 	threads, err := ds.liveRowsOf(d.ctx, typeThread)
 	if err != nil {
 		t.Fatal(err)
@@ -254,7 +263,7 @@ func TestOnlyTheDraftOfItsOwnHelperIsTaken(t *testing.T) {
 	first := d.thread
 	d.thread = ""
 	d.fake.script("claude-sonnet-5-5", fakeTurn{content: "Done."})
-	d.say(t, "auto", fakeTurn{calls: []fakeCall{{"helper", `{"input":"Write the soup"}`}}}, fakeTurn{content: "Ready."})
+	d.say(t, "auto", append(asksHelper("Write the soup"), fakeTurn{content: "Ready."})...)
 	refused("another conversation's helper", "not opened from this conversation", d.loop(t, mossID, d.thread), d.helper)
 	d.thread = first
 	// A reviewer it called has no draft but this one.
@@ -288,6 +297,10 @@ func TestOnlyTheDraftOfItsOwnHelperIsTaken(t *testing.T) {
 	d.runningThreads.Store(d.helper, &agentLoop{})
 	refused("a helper that runs", "still running", moss, d.helper)
 	d.runningThreads.Delete(d.helper)
+	// Its call for the owner's decision is open, and it goes on after it.
+	waits := d.jobs.follow(d.helper, d.thread, true)
+	refused("a helper that waits for the owner", "waits for the owner's decision", moss, d.helper)
+	d.jobs.unfollow(waits)
 	set := func(props map[string]any) {
 		t.Helper()
 		if err := d.runRecordTx(d.ctx, substrate.ActorSystem, exemptConversation, func(tx *txn) error {

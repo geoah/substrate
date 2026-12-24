@@ -543,6 +543,7 @@ extension ChatApp {
         let ended = CardPresenter.ended(folded)
         let said = Set(scan.said.filter { ended.contains($0.value) }.keys)
         if !said.isEmpty { folded.removeAll { said.contains($0.id) } }
+        folded = Self.waiting(folded, on: state.approvals)
         // The lines that stand say whose hand it was, as their cards do.
         for index in folded.indices {
             guard let card = scan.said[folded[index].id] else { continue }
@@ -666,6 +667,24 @@ extension ChatApp {
             guard waiting.contains(turn.id), case var .user(message) = turn.body else { return turn }
             message.queued = "Queued for \(live.name)'s next step"
             return TurnPresentation(id: turn.id, body: .user(message))
+        }
+    }
+
+    /// A helper that works in the background and asked for the owner's
+    /// approval says that it waits: its card is under the transcript.
+    static func waiting(_ turns: [TurnPresentation], on approvals: [Record]) -> [TurnPresentation] {
+        let threads = Set(approvals.filter(Self.waits).compactMap { $0["requestedIn"]?.referenceID })
+        guard !threads.isEmpty else { return turns }
+        return turns.map { turn in
+            guard case var .assistant(reply) = turn.body else { return turn }
+            for index in reply.tools.indices {
+                guard let panel = reply.tools[index].subagent, panel.state == .working, let thread = panel.thread?.thread,
+                    threads.contains(thread)
+                else { continue }
+                reply.tools[index].subagent?.stateWords = "Waiting for you"
+                reply.tools[index].statusLabel = "Waiting for you"
+            }
+            return TurnPresentation(id: turn.id, body: .assistant(reply))
         }
     }
 

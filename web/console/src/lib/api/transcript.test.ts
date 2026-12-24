@@ -407,6 +407,40 @@ describe("system turns and engine-stamped changes", () => {
     })
   })
 
+  it("names the conversation a background sub-agent works in, from its call to its job's end", () => {
+    const made = row({
+      role: "assistant",
+      toolCalls: [call("c1", "worker", '{"input":"go"}')],
+      turn: 0,
+    })
+    const answered = (job: Record<string, unknown>) =>
+      row({
+        role: "tool",
+        content: '{"job":"c1","status":"working"}',
+        toolCallId: "c1",
+        ok: true,
+        turn: 1,
+        job,
+        subagentWrites: {
+          thread: { ref: "substrate.reamde.dev/llm/thread/th1" },
+          records: 0,
+        },
+      })
+    const child = (job: Record<string, unknown>) =>
+      transcriptOf([made, answered(job)])[0].tools[0].child
+    expect(child({ state: "working" })).toEqual({
+      thread: "th1",
+      from: made.createdAt,
+    })
+    expect(
+      child({ state: "completed", finishedAt: "2026-07-15T09:00:00Z" })
+    ).toEqual({
+      thread: "th1",
+      from: made.createdAt,
+      to: "2026-07-15T09:00:00Z",
+    })
+  })
+
   it("drops a write summary that carries no count", () => {
     const turns = transcriptOf([
       row({

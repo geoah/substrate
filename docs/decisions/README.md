@@ -511,5 +511,6 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0368](0368-the-end-of-a-pull-request-brings-the-logs-of-its-failed-jobs.md) | The end of a pull request brings the logs of its failed jobs | accepted |
 | [0370](0370-a-proposed-command-takes-an-environments-secrets-back.md) | A proposed command takes an environment's secrets back | accepted |
 | [0371](0371-a-decline-may-say-what-should-change.md) | A decline may say what should change | accepted |
+| [0372](0372-a-sub-agent-goes-on-after-the-owners-decision-and-its-caller-hears-once.md) | A sub-agent goes on after the owner's decision, and its caller hears once | accepted |
 | [0373](0373-a-caller-takes-the-whole-draft-of-its-helper.md) | A caller takes the whole draft of its helper | accepted |
 | [0374](0374-a-private-repository-is-read-with-a-deploy-key-that-only-the-fetch-holds.md) | A private repository is read with a deploy key that only the fetch holds | accepted |
