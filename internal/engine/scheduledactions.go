@@ -24,6 +24,9 @@ const (
 	// way at once. The others wait for a later pass.
 	scheduleMaxFollowups = 4
 	eventScheduledAction = "scheduledActionCompleted"
+	// eventScheduledFollowup is the row a follow-up that asked for its chat
+	// leaves there: the schedule saying something, with its label.
+	eventScheduledFollowup = "scheduledFollowup"
 
 	schedOutcomeAuthRevoked = "authRevoked"
 	// schedOutcomeRerun stands on an action whose run was cut short and is
@@ -238,7 +241,10 @@ type schedOutcome struct {
 	lapse       *scheduleLapse
 	lastThread  string
 	lastChanges []any
-	rawChanges  []changeEntry
+	// told says the run already told its chat itself, by the row that woke
+	// it, so a success is not reported there a second time.
+	told       bool
+	rawChanges []changeEntry
 }
 
 // runScheduledAction runs one due action and answers whether it still was due.
@@ -598,6 +604,12 @@ func (ds *dataset) executeScheduledFollowup(ctx context.Context, row *erow, fm m
 		inputText += "\n\nSubject record: " + subj
 	}
 
+	// A follow-up that asked for its own chat goes back to it the way an
+	// approval's outcome or a finished job does, not as a run of its own.
+	if same, _ := fm["sameThread"].(bool); same {
+		return ds.wakeScheduledChat(ctx, row, fm, runs)
+	}
+
 	var openedThread string
 	res, err := ds.runAgent(ctx, ag, agentInvocation{
 		mode:        "schedule",
@@ -640,6 +652,80 @@ func (ds *dataset) executeScheduledFollowup(ctx context.Context, row *erow, fm m
 		countRun:   true,
 		lastThread: threadID,
 	}
+}
+
+// wakeScheduledChat is a follow-up that asked for the chat it came from. It
+// goes back as an approval's outcome does: a system row in the chat, written
+// in one transaction under a name of this run's, then handed to the turn that
+// is running there, or to a resume of the chat. The resume is held to the
+// people behind the schedule and to those behind anything still unanswered in
+// the chat, and a chat the owner stopped, or woken too often this hour, waits
+// as for any other continuation. The chat is the action's originThread, which
+// only the engine writes.
+func (ds *dataset) wakeScheduledChat(ctx context.Context, row *erow, fm map[string]any, runs int) schedOutcome {
+	lost := func(outcome, msg string) schedOutcome {
+		return schedOutcome{nextState: schedStateFailed, outcome: outcome, errMsg: msg, terminal: true, failed: true, countRun: true}
+	}
+	prompt, _ := fm["prompt"].(string)
+	threadID := propRefID(row.Props["originThread"])
+	if threadID == "" {
+		return lost("chatMissing", "this follow-up has no chat to go back to")
+	}
+	thread, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: threadID})
+	if err != nil {
+		return schedOutcome{nextState: schedStateFailed, outcome: "loadFailed", errMsg: err.Error(), failed: true, countRun: true}
+	}
+	if thread == nil || thread.DeletedAt != nil {
+		return lost("chatDeleted", "the chat this follow-up was scheduled in has been deleted")
+	}
+	agentIdent := propRefID(row.Props["createdByAgent"])
+	if propRefID(thread.Props["agent"]) != agentIdent {
+		return lost("chatMissing", "the chat this follow-up was scheduled in is not this agent's")
+	}
+
+	env := map[string]any{
+		"event":           eventScheduledFollowup,
+		"scheduledAction": vocabulary.RecordPath(vocabulary.KindCoreScheduledAction, row.ID),
+		"label":           propString(row, "label"),
+		"prompt":          prompt,
+		"run":             runs,
+	}
+	// The prompt stays as the agent wrote it; the context and the subject
+	// are fields of their own, so a client shows the prompt alone and the
+	// model still reads all three.
+	if ctxObj, ok := fm["context"].(map[string]any); ok && len(ctxObj) > 0 {
+		env["context"] = ctxObj
+	}
+	if subj := storedReferencePath(row.Props["subject"]); subj != "" {
+		env["subject"] = subj
+	}
+	// A schedule without holders is refused before it runs
+	// (verifyScheduledHolders), so the row always names whom it is held to.
+	held := heldOf(row.Props[propHeldTo])
+	// The row's name is this run's, so a run made again after a restart finds
+	// the row it wrote and writes none.
+	id := derivedMintedID("scheduled-followup", row.ID, fmt.Sprint(runs))
+	actor := substrate.Actor(agentActorOf(ds, agentIdent))
+	var wrote bool
+	if err := ds.runRecordTx(ctx, actor, exemptConversation, func(t *txn) error {
+		wrote = false
+		if cur, err := t.loadRow(eref{Kind: typeMessage, ID: id}, false); err != nil || cur != nil {
+			return err
+		}
+		if _, err := t.putThreadSystemRowAs(threadID, id, env, nil, held); err != nil {
+			return err
+		}
+		wrote = true
+		return nil
+	}); err != nil {
+		return schedOutcome{nextState: schedStateFailed, outcome: "followupFailed", errMsg: err.Error(), failed: true, countRun: true, lastThread: threadID}
+	}
+	// A row found already written was handed over then: a resume lost since
+	// is the resolution sweep's, and handing it over again could answer twice.
+	if wrote {
+		ds.deliverSystemRow(threadID, id, toolJSON(env))
+	}
+	return schedOutcome{nextState: schedStateDone, outcome: "done", countRun: true, lastThread: threadID, told: true}
 }
 
 // afterScheduledRun is what a run that ended in out leaves on its action, whose
@@ -725,7 +811,7 @@ func (ds *dataset) settleScheduledAction(ctx context.Context, row *erow, now tim
 	notifyPolicy := propString(row, "notifyPolicy")
 	shouldNotify := notifyPolicy == "always" || (notifyPolicy != "silent" && out.failed)
 	originThread := propRefID(row.Props["originThread"])
-	if nextState == "" || !shouldNotify || originThread == "" {
+	if nextState == "" || !shouldNotify || originThread == "" || (out.told && !out.failed) {
 		return
 	}
 

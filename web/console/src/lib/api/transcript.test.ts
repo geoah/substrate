@@ -18,6 +18,8 @@ import {
   pushDelta,
   pushToolStart,
   requestIdOf,
+  scheduleNoticeOf,
+  scheduleWords,
   settleTool,
   toolOK,
   transcriptOf,
@@ -644,6 +646,65 @@ describe("nextRunNoticeOf", () => {
     expect(of("system", '{"event":"proposalDecision"}')).toBeUndefined()
     expect(of("system", "{not json")).toBeUndefined()
     expect(of("system", "plain words")).toBeUndefined()
+  })
+})
+
+describe("scheduleNoticeOf", () => {
+  const followup = {
+    event: "scheduledFollowup",
+    scheduledAction: "substrate.reamde.dev/core/scheduledaction/s1",
+    label: "dinner",
+    prompt: "Is dinner decided?",
+    run: 1,
+  }
+  const completed = {
+    event: "scheduledActionCompleted",
+    scheduledAction: "substrate.reamde.dev/core/scheduledaction/s1",
+    label: "dinner",
+    state: "failed",
+    outcome: "chatDeleted",
+    ok: false,
+    runs: 1,
+    error: "the chat has been deleted",
+  }
+
+  it("names a follow-up by its label and what it asked", () => {
+    const [turn] = transcriptOf([
+      row({ role: "system", content: JSON.stringify(followup) }),
+    ])
+    const notice = scheduleNoticeOf(turn)
+    expect(notice).toEqual({
+      event: "scheduledFollowup",
+      label: "dinner",
+      scheduleId: "s1",
+      prompt: "Is dinner decided?",
+    })
+    expect(scheduleWords(notice!)).toBe(
+      "“dinner” came back to this chat: Is dinner decided?"
+    )
+  })
+
+  it("says how a scheduled run ended, and why when it did not work", () => {
+    const failed = scheduleNoticeOf({
+      role: "system",
+      content: JSON.stringify(completed),
+    })
+    expect(scheduleWords(failed!)).toBe(
+      "“dinner” didn’t finish: the chat has been deleted"
+    )
+    const worked = scheduleNoticeOf({
+      role: "system",
+      content: JSON.stringify({ ...completed, ok: true, error: undefined }),
+    })
+    expect(scheduleWords(worked!)).toBe("“dinner” finished")
+  })
+
+  it("reads no other row as one", () => {
+    const of = (role: "user" | "system", content: string) =>
+      scheduleNoticeOf({ role, content })
+    expect(of("user", JSON.stringify(followup))).toBeUndefined()
+    expect(of("system", '{"event":"workContinued"}')).toBeUndefined()
+    expect(of("system", "{not json")).toBeUndefined()
   })
 })
 

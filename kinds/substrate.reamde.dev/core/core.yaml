@@ -143,7 +143,8 @@ data:
   # version 74: threadtask's card says a chat's planned work goes on past a run.
   # version 75: threadtask's card says what a plan's update drops.
   # version 76: schedule's card says after how many runs a repeating one ends.
-  version: 76
+  # version 77: schedule's card says a follow-up may wake the chat it came from.
+  version: 77
   # `run` became `triggerrun` (2026-09-12). The old name is NOT retired here:
   # the boot upgrade never prunes, so a header retiring a kind an existing
   # repository still declares is refused whole and `triggerrun` never lands

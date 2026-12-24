@@ -473,8 +473,8 @@ data:
         (either patch or followup)"
     - name: followup
       type: json
-      description: "for op create: {agent?, prompt, context?, preconditions?}
-        (either patch or followup)"
+      description: "for op create: {agent?, prompt, context?, preconditions?,
+        sameThread?}; sameThread wakes this chat, plan and draft kept"
     - name: notifyPolicy
       type: enum
       values:

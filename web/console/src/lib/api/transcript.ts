@@ -677,6 +677,67 @@ export function nextRunNoticeOf(
   }
 }
 
+/** What a scheduled action said to the conversation, decoded from its system
+ * row (internal/engine/scheduledactions.go). A follow-up that asked for its
+ * chat arrives as `scheduledFollowup`, with the schedule's label and the
+ * prompt it asked for; the end of any scheduled run arrives as
+ * `scheduledActionCompleted`, with its label, whether it worked and why not. */
+export interface ScheduleNotice {
+  event: "scheduledFollowup" | "scheduledActionCompleted"
+  label: string
+  /** The schedule's record id (the path's last segment). */
+  scheduleId?: string
+  /** What a follow-up asked for. */
+  prompt?: string
+  /** Whether a completed run worked. */
+  ok?: boolean
+  error?: string
+}
+
+export function scheduleNoticeOf(
+  turn: Pick<TurnView, "role" | "content">
+): ScheduleNotice | undefined {
+  if (turn.role !== "system" || !turn.content.trim().startsWith("{"))
+    return undefined
+  try {
+    const parsed: unknown = JSON.parse(turn.content)
+    if (typeof parsed !== "object" || parsed === null) return undefined
+    const env = parsed as Record<string, unknown>
+    if (
+      env.event !== "scheduledFollowup" &&
+      env.event !== "scheduledActionCompleted"
+    )
+      return undefined
+    const path = str(env.scheduledAction)
+    const scheduleId = path.slice(path.lastIndexOf("/") + 1)
+    const prompt = str(env.prompt)
+    const error = str(env.error)
+    return {
+      event: env.event,
+      label: str(env.label),
+      ...(scheduleId ? { scheduleId } : {}),
+      ...(prompt ? { prompt } : {}),
+      ...(typeof env.ok === "boolean" ? { ok: env.ok } : {}),
+      ...(error ? { error } : {}),
+    }
+  } catch {
+    return undefined
+  }
+}
+
+/** The line for a schedule's turn: the schedule by its label, and for a
+ * follow-up what it asked for. */
+export function scheduleWords(notice: ScheduleNotice): string {
+  const name = notice.label ? `“${notice.label}”` : "A schedule"
+  if (notice.event === "scheduledFollowup")
+    return notice.prompt
+      ? `${name} came back to this chat: ${notice.prompt}`
+      : `${name} came back to this chat`
+  return notice.ok === false
+    ? `${name} didn’t finish${notice.error ? `: ${notice.error}` : ""}`
+    : `${name} finished`
+}
+
 /** A system turn's decision envelope, decoded — `undefined` for a system turn
  * that is not one (or not parseable), which renders as plain content. The
  * shape is the engine's (internal/engine/agentdecision.go): event

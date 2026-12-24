@@ -50,6 +50,7 @@ var (
 	}
 	scheduleFollowupKeys = map[string]bool{
 		"agent": true, "prompt": true, "context": true, "preconditions": true,
+		"sameThread": true,
 	}
 	scheduleAllowedNotify = map[string]bool{
 		"onfailure": true, "always": true, "silent": true,
@@ -605,7 +606,26 @@ func (l *agentLoop) validateScheduledPatch(ctx context.Context, pm map[string]an
 	return out, targetPath, nil
 }
 
-func (l *agentLoop) validateScheduledFollowup(_ context.Context, fm map[string]any) (map[string]any, error) {
+// requireChatThread refuses a call that was not made in a chat. It reads the
+// stored thread, not the loop's invocation, because a call the owner approved
+// runs in a loop built for it that has no mode: the thread it was asked in is
+// a chat when its own row says so and it is the root of its conversation.
+func (l *agentLoop) requireChatThread(ctx context.Context) error {
+	refused := fmt.Errorf("followup.sameThread can only be asked for in a chat, not in a helper's or a trigger's thread")
+	if l.threadID == "" || l.rootThread() != l.threadID {
+		return refused
+	}
+	row, err := l.ds.loadRowDB(ctx, eref{Kind: typeThread, ID: l.threadID})
+	if err != nil {
+		return fmt.Errorf("cannot read the thread: %w", err)
+	}
+	if row == nil || row.DeletedAt != nil || propString(row, "mode") != agentModeChat {
+		return refused
+	}
+	return nil
+}
+
+func (l *agentLoop) validateScheduledFollowup(ctx context.Context, fm map[string]any) (map[string]any, error) {
 	for k := range fm {
 		if !scheduleFollowupKeys[k] {
 			return nil, fmt.Errorf("unknown followup key %q", k)
@@ -652,6 +672,24 @@ func (l *agentLoop) validateScheduledFollowup(_ context.Context, fm map[string]a
 	}
 	if pre := fm["preconditions"]; pre != nil {
 		out["preconditions"] = pre
+	}
+	if raw, ok := fm["sameThread"]; ok && raw != nil {
+		same, isBool := raw.(bool)
+		if !isBool {
+			return nil, fmt.Errorf("followup.sameThread must be true or false")
+		}
+		if same {
+			// Only a chat has a conversation to go back to: a helper's thread
+			// or a trigger's has none. The chat is the schedule's originThread,
+			// which the engine writes; the follow-up stores no thread id.
+			if targetAg.Identity() != l.ag.Identity() {
+				return nil, fmt.Errorf("followup.sameThread needs agent to be this agent")
+			}
+			if err := l.requireChatThread(ctx); err != nil {
+				return nil, err
+			}
+			out["sameThread"] = true
+		}
 	}
 	return out, nil
 }

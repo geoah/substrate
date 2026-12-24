@@ -468,8 +468,15 @@ entry could name only a function.
   as a `followup`, once at `runAt` or on a `recurrence`; `op: list` and
   `op: cancel` read and stop them. A `recurrence` ends after 20 runs, or as
   many as its `maxRuns` or its rule's `COUNT` says, the smaller where both do
-  and at most 60. A follow-up runs under its own agent's reads and tools, so
-  its agent is the caller, a sub-agent the caller declares, or an agent that
+  and at most 60. A follow-up with `sameThread: true` wakes the chat that
+  scheduled it, plan and draft in place. It goes back the way an approval's
+  outcome does: a system row that names the schedule by its label, handed to
+  the turn running in the chat or to a resume of it, held to the people behind
+  the schedule and behind anything still unanswered there. A chat the owner
+  stopped stays stopped, the hourly limit on waking a chat applies, and a
+  deleted chat ends the schedule with an error. Only a chat may ask for this,
+  not a helper's or a trigger's thread. A follow-up runs under its own
+  agent's reads and tools, so its agent is the caller, a sub-agent the caller declares, or an agent that
   gets at nothing the caller and its sub-agents do not: its writes within the
   caller's, and every kind it reads, function it calls and MCP server it uses
   covered by theirs, with no tool that needs approval and no `propose`, `edit`

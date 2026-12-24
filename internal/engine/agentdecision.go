@@ -278,6 +278,16 @@ func (t *txn) putThreadSystemRow(threadID string, env map[string]any, wrote []ch
 // 0276). None is an item asked before this release: the row carries no
 // `heldTo`, so no resume runs from it, and it says so.
 func (t *txn) putThreadSystemRowID(threadID string, env map[string]any, wrote []changeEntry, held map[string]any) (string, error) {
+	id, err := newID()
+	if err != nil {
+		return "", err
+	}
+	return t.putThreadSystemRowAs(threadID, id, env, wrote, held)
+}
+
+// putThreadSystemRowAs is putThreadSystemRowID under an id the caller names,
+// for a report a retry must not write twice.
+func (t *txn) putThreadSystemRowAs(threadID, id string, env map[string]any, wrote []changeEntry, held map[string]any) (string, error) {
 	if held == nil {
 		if _, said := env["error"]; !said {
 			env["error"] = errAskAgain.Error()
@@ -288,10 +298,6 @@ func (t *txn) putThreadSystemRowID(threadID string, env map[string]any, wrote []
 		return "", err
 	}
 	turn, err := t.nextThreadTurn(threadID)
-	if err != nil {
-		return "", err
-	}
-	id, err := newID()
 	if err != nil {
 		return "", err
 	}

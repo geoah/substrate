@@ -115,6 +115,39 @@ func approvalNotice(_ turn: Turn) -> ApprovalNotice? {
         ok: env["ok"]?.bool, error: env["error"]?.text)
 }
 
+/// A system turn a scheduled action wrote (internal/engine/scheduledactions.go):
+/// a follow-up that went back to this chat, with what it asked for, or the end
+/// of a scheduled run. The console draws the same line
+/// (web/console/src/lib/api/transcript.ts).
+struct ScheduleNotice: Hashable, Sendable {
+    var followup: Bool
+    var label: String
+    var prompt: String?
+    /// For a run's end: whether it worked.
+    var ok: Bool?
+    var error: String?
+}
+
+func scheduleNotice(_ turn: Turn) -> ScheduleNotice? {
+    guard let env = envelope(turn, role: .system), let event = env["event"]?.string,
+        event == "scheduledFollowup" || event == "scheduledActionCompleted"
+    else { return nil }
+    return ScheduleNotice(
+        followup: event == "scheduledFollowup", label: env["label"]?.text ?? "", prompt: env["prompt"]?.text,
+        ok: env["ok"]?.bool, error: env["error"]?.text)
+}
+
+/// The line for a schedule's turn: the schedule by its label, and for a
+/// follow-up what it asked for.
+func scheduleWords(_ notice: ScheduleNotice) -> String {
+    let name = notice.label.isEmpty ? "A schedule" : "\u{201C}\(notice.label)\u{201D}"
+    if notice.followup {
+        return notice.prompt.map { "\(name) came back to this chat: \($0)" } ?? "\(name) came back to this chat"
+    }
+    if notice.ok == false { return "\(name) didn\u{2019}t finish" + (notice.error.map { ": \($0)" } ?? "") }
+    return "\(name) finished"
+}
+
 func nextRunNotice(_ turn: Turn) -> NextRunNotice? {
     guard let env = envelope(turn, role: .system), env["event"]?.string == "workContinued" else { return nil }
     return NextRunNotice(reason: env["reason"]?.text ?? "", openSteps: env["openSteps"]?.int ?? 0)

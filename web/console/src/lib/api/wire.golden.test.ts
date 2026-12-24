@@ -1872,6 +1872,7 @@ const notOnTheWire: Record<string, string> = {
   DeliveryNotice: "a view the console folds from llm/message records",
   JobNotice: "a view the console folds from llm/message records",
   NextRunNotice: "a view the console folds from llm/message records",
+  ScheduleNotice: "a view the console folds from llm/message records",
   ApprovalNotice: "a view the console folds from llm/message records",
   ApprovalView: "a view the console folds from an llm/approval record",
   ApprovalArgument: "one argument of an llm/approval, folded for the card",
