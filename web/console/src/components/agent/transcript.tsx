@@ -14,6 +14,7 @@ import {
   CheckCircle2Icon,
   CheckIcon,
   ChevronRightIcon,
+  ClockIcon,
   FastForwardIcon,
   FoldVerticalIcon,
   GitPullRequestIcon,
@@ -50,6 +51,8 @@ import {
   jobNoticeOf,
   nextRunNoticeOf,
   requestIdOf,
+  scheduleNoticeOf,
+  scheduleWords,
   type CompactionView,
   type JobNotice,
   type ToolCallView,
@@ -140,6 +143,19 @@ function SystemTurn({
     )
   const watch = watchNoticeOf(turn)
   if (watch) return <WatchTurn notice={watch} />
+  const schedule = scheduleNoticeOf(turn)
+  if (schedule)
+    return (
+      <div
+        data-slot="schedule"
+        className="flex items-start justify-center gap-1.5 text-[12.5px] text-muted-foreground"
+      >
+        <ClockIcon className="mt-0.5 size-3.5 shrink-0 text-faint" />
+        <span className="[overflow-wrap:anywhere]">
+          {scheduleWords(schedule)}
+        </span>
+      </div>
+    )
   const notice = decisionNoticeOf(turn)
   const interaction = interactionNoticeOf(turn)
   const ended = jobNoticeOf(turn)

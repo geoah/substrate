@@ -99,6 +99,9 @@ enum TurnPresenter {
                         : "You approved \(ended.tool), and it ran"
                 return TurnPresentation(id: turn.id, body: .approvalEnded(OutcomeLine(text: text, done: ended.approved && ended.ok != false)))
             }
+            if let scheduled = scheduleNotice(turn) {
+                return TurnPresentation(id: turn.id, body: .system(scheduleWords(scheduled)))
+            }
             if let next = nextRunNotice(turn) {
                 return TurnPresentation(id: turn.id, body: .system(nextRunWords(next, name: agent.map(\.name) ?? "The assistant")))
             }
