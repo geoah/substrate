@@ -115,6 +115,19 @@ export const ApprovalCard = memo(function ApprovalCard({
       ? refId(view.mcp.server)
       : undefined
   )
+  // Approving in a chat that was stopped runs the one call, and nothing
+  // goes on after it.
+  const thread = useQuery({
+    ...recordQueryOptions(
+      CORE_AUTHORITY,
+      LLM_PACKAGE_NAME,
+      "thread",
+      view?.thread ?? ""
+    ),
+    enabled: view?.state === "pending" && Boolean(view.thread),
+  })
+  const stopped =
+    view?.state === "pending" && thread.data?.properties?.status === "stopped"
   const fn = useQuery({
     ...recordQueryOptions(
       CORE_AUTHORITY,
@@ -248,6 +261,12 @@ export const ApprovalCard = memo(function ApprovalCard({
           <StateBadge value={view.state} className="ml-auto text-[12.5px]" />
         )}
       </div>
+      {stopped && (
+        <p className="text-[13px] text-muted-foreground">
+          This chat was stopped. Approving runs this one call, and nobody goes
+          on after it.
+        </p>
+      )}
       {!pending && record.data && (
         <ResolvedBy
           label={view.state === "denied" ? "Declined by" : "Approved by"}

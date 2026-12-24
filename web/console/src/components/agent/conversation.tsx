@@ -98,6 +98,7 @@ import {
 } from "@/lib/allowance"
 import {
   agentName,
+  chatCapable,
   examplePrompts,
   isReplayed,
   newestReplyTurn,
@@ -108,6 +109,7 @@ import {
   threadSubject,
 } from "@/lib/agent-chat"
 import {
+  callStillWorks,
   nextRunAhead,
   nextRunComing,
   pausedLimit,
@@ -2607,7 +2609,15 @@ export function Conversation({
       ? [{ label: "Accounts it may use", value: String(pinnedAccounts) }]
       : []),
   ]
-  const composerNode = (
+  // A helper works for the chat that called it, and the chat API refuses
+  // to talk to it: its page has nothing to write in.
+  const helperThread = Boolean(current && agent && !chatCapable(agent))
+  const composerNode = helperThread ? (
+    <p className="px-3.5 py-3 text-[13px] text-muted-foreground sm:px-4 md:px-6">
+      {name} works for another chat and takes no messages here. Write to the
+      chat that called it.
+    </p>
+  ) : (
     <Composer
       variant={isLanding ? "landing" : "docked"}
       value={draft}
@@ -2640,7 +2650,11 @@ export function Conversation({
       }
       canDisableSandbox={canDisableSandbox}
       agentChoosesSandbox={agentChoosesSandbox}
-      onStop={streaming || nextRun || paused ? stop : undefined}
+      onStop={
+        streaming || nextRun || paused || callStillWorks(turns)
+          ? stop
+          : undefined
+      }
       stopping={stopping}
       agentId={agentId}
       agents={current ? undefined : pickable}

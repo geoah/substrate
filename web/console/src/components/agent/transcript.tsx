@@ -60,7 +60,11 @@ import {
 } from "@/lib/api/transcript"
 import type { SubstrateRecord } from "@/lib/api/types"
 import { splitRecordPath } from "@/lib/record-path"
-import { backgroundRun, type SandboxAction } from "@/lib/sandbox"
+import {
+  backgroundRun,
+  type SandboxAction,
+  withoutWrapper,
+} from "@/lib/sandbox"
 import { toolResult } from "@/lib/tool-views"
 import { toolName } from "@/lib/tools"
 import { nextRunWords } from "@/lib/turn-outcome"
@@ -193,7 +197,7 @@ function SystemTurn({
               {approval.decision === "denied"
                 ? `You declined ${approvedTool}${approval.said ? ":" : ""}`
                 : approval.ok === false
-                  ? `You approved ${approvedTool}, but it didn’t work${approval.error ? `: ${approval.error}` : ""}`
+                  ? `You approved ${approvedTool}, but it didn’t work${approval.error ? `: ${withoutWrapper(approval.error)}` : ""}`
                   : `You approved ${approvedTool}, and it ${approval.background ? "went on in the background" : "ran"}`}
             </span>
           ) : ended ? (

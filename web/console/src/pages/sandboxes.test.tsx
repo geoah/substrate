@@ -267,6 +267,39 @@ it("links only engine-stamped sandbox requests back to the approving conversatio
   expect(section.queryByText(/unreviewed input|Open a pull request/)).toBeNull()
 })
 
+it("tells two helpers' requests apart by the goal of each draft", async () => {
+  const held = { agent, thread, state: "pending" }
+  show({
+    approval: [
+      row("open", {
+        ...held,
+        arguments: { goal: "Write the soup recipe" },
+        mcp: { server, sandbox: true, tool: "workspace_open" },
+      }),
+      row("check", {
+        ...held,
+        arguments: { task: "w-2", revision: 3 },
+        mcp: { server, sandbox: true, tool: "workspace_check" },
+      }),
+    ],
+    task: [
+      row("salad", {
+        workspace,
+        thread,
+        goal: "Write the salad recipe",
+        operation: "workspace_open",
+        phase: "edited",
+        remoteId: "w-2",
+      }),
+    ],
+  })
+  const section = within(
+    await screen.findByRole("region", { name: "Current requests" })
+  )
+  expect(section.getByText("Write the soup recipe")).toBeTruthy()
+  expect(await section.findByText("Write the salad recipe")).toBeTruthy()
+})
+
 it("offers setup for an empty repository and makes no activity requests on old servers", async () => {
   const requests = show({}, 10)
   expect(
