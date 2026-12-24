@@ -47,9 +47,10 @@ const (
 	decisionRejected = "rejected"
 )
 
-// resumeBudgetPerHour caps how often one thread wakes on resolutions: past
-// it the rows still land and the sweep or the next continuation picks them
-// up, but nothing turns a transition cycle into a token pump.
+// resumeBudgetPerHour caps how often one thread wakes on resolutions with no
+// word of a person between them (lastWord, decision 0358): past it the rows
+// still land and the sweep or the next continuation picks them up, but nothing
+// turns a transition cycle into a token pump.
 const resumeBudgetPerHour = 20
 
 // resolutionNote is the marker transition apply performed: which reference
@@ -399,7 +400,7 @@ func (ds *dataset) resumeNotifiedThread(threadID string, decider substrate.Actor
 // admitResume applies the resume bounds: the agent's own `resume: never`,
 // the self-exclusion (a thread's own agent resolving something never wakes
 // its own thread — it is already awake, or chose to settle), and the hourly
-// per-thread budget.
+// per-thread budget, which starts anew at a person's last word.
 func (ds *dataset) admitResume(ctx context.Context, threadID string, decider substrate.Actor) bool {
 	// Shutdown reaches here as a canceled context. Every query below would then
 	// fail and be logged as a thread that does not resolve, which is a false
@@ -430,7 +431,13 @@ func (ds *dataset) admitResume(ctx context.Context, threadID string, decider sub
 	if decider != "" && string(decider) == ag.Actor() {
 		return false
 	}
-	n, err := ds.systemRowsInLastHour(ctx, threadID)
+	since := nowUTC().Add(-time.Hour)
+	n, err := ds.systemRowsSince(ctx, threadID, since)
+	if err == nil && n > resumeBudgetPerHour {
+		if since, err = ds.lastWord(ctx, row, since); err == nil {
+			n, err = ds.systemRowsSince(ctx, threadID, since)
+		}
+	}
 	if err != nil {
 		ds.svc.log.Warn("substrate: resume: budget query failed", "thread", threadID, "error", err)
 		return false
@@ -443,10 +450,10 @@ func (ds *dataset) admitResume(ctx context.Context, threadID string, decider sub
 	return true
 }
 
-// systemRowsInLastHour approximates the thread's resume pressure: every
+// systemRowsSince approximates the thread's resume pressure: every
 // resolution writes exactly one system row, so counting them bounds how
 // often a transition cycle can wake the agent.
-func (ds *dataset) systemRowsInLastHour(ctx context.Context, threadID string) (int, error) {
+func (ds *dataset) systemRowsSince(ctx context.Context, threadID string, since time.Time) (int, error) {
 	b := &builder{}
 	kind := b.arg(typeMessage)
 	thread, err := threadMessagesWhere(ctx, ds.db, b, "e", threadID)
@@ -457,9 +464,35 @@ func (ds *dataset) systemRowsInLastHour(ctx context.Context, threadID string) (i
 	err = ds.db.QueryRowContext(ctx, `
 		SELECT count(*) FROM records e
 		WHERE e.kind = `+kind+` AND e.deleted_at IS NULL AND `+thread+`
-		  AND e.props->>'role' = `+b.arg(msgRoleSystem)+` AND e.created_at > `+b.arg(nowUTC().Add(-time.Hour)),
+		  AND e.props->>'role' = `+b.arg(msgRoleSystem)+` AND e.created_at > `+b.arg(since),
 		b.args...).Scan(&n)
 	return n, err
+}
+
+// lastWord is when a person last had a say on the thread after since: a
+// message into the chat, or a call they approved or declined (guardApproval).
+// since itself where nobody had one. Outside a chat a `user` row is the
+// caller's, which may be an agent.
+func (ds *dataset) lastWord(ctx context.Context, thread *erow, since time.Time) (time.Time, error) {
+	b := &builder{}
+	from := b.arg(since) + `::timestamptz`
+	approvals, err := threadRecordsWhere(ctx, ds.db, b, "a", []string{vocabulary.KindLLMApproval}, thread.ID)
+	if err != nil {
+		return since, err
+	}
+	words := `, (SELECT max((a.props->>'decidedAt')::timestamptz) FROM records a
+		WHERE a.kind = ` + b.arg(vocabulary.KindLLMApproval) + ` AND a.deleted_at IS NULL AND ` + approvals + ` AND a.updated_at > ` + from + `)`
+	if propString(thread, "mode") == agentModeChat {
+		messages, err := threadMessagesWhere(ctx, ds.db, b, "e", thread.ID)
+		if err != nil {
+			return since, err
+		}
+		words += `, (SELECT max(e.created_at) FROM records e
+		WHERE e.kind = ` + b.arg(typeMessage) + ` AND e.deleted_at IS NULL AND ` + messages + `
+		  AND e.props->>'role' = ` + b.arg("user") + ` AND e.created_at > ` + from + `)`
+	}
+	err = ds.db.QueryRowContext(ctx, `SELECT greatest(`+from+words+`)`, b.args...).Scan(&since)
+	return since, err
 }
 
 // continueThreadFrom runs one continuation of a settled thread: no user

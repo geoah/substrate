@@ -481,6 +481,61 @@ func TestAnApprovedCallThatUsesUpItsTimeIsReported(t *testing.T) {
 	}
 }
 
+// A chat that spent its hour's wakes still goes on with a call its person
+// approved, and after a message of theirs: either starts the count anew. The
+// thread's own cycles stay bounded, and outside a chat a `user` row is the
+// caller's word.
+func TestAPersonsWordStartsTheHoursWakesAnew(t *testing.T) {
+	ds, fake, _ := provisionMCPAgent(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	thread, approval := heldCommand(t, ds, fake, "it passed", func(context.Context) (any, error) {
+		return map[string]any{"revision": 2, "exitCode": 0, "output": "ok"}, nil
+	})
+	spend := func(thread string) {
+		t.Helper()
+		for range resumeBudgetPerHour + 1 {
+			if err := ds.inTx(ctx, substrate.ActorSystem, true, func(tx *txn) error {
+				return tx.putThreadSystemRow(thread, map[string]any{"event": "recordResolved"}, nil, map[string]any{})
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if ds.admitResume(ctx, thread, "") {
+			t.Fatal("a wake is admitted past the hour's budget")
+		}
+	}
+	spend(thread)
+	if err := decideApproval(t, ds, substrate.ActorPerson, approval, approvalApproved); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the conversation to hear of the call", func() bool {
+		_, props := threadStatusOf(t, ds, thread)
+		return props[propThreadLastReply] == "it passed"
+	})
+	spend(thread)
+	fake.script("mcp", fakeTurn{content: "well"})
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, mcpTestPackage+"/helper", substrate.ChatInput{Thread: thread, Message: "And now?"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !ds.admitResume(ctx, thread, "") {
+		t.Fatal("the budget holds a chat its person just wrote into")
+	}
+	spend(thread)
+
+	fake.script("mcp", fakeTurn{content: "called"})
+	called, err := ds.CallAgent(ctx, mcpTestPackage+"/helper", "look")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spend(called.Thread)
+	mustPutInternal(t, ds, substrate.PutInput{Kind: typeMessage, ID: "again", Properties: map[string]any{
+		"role": "user", "content": "again", "turn": 100, msgRelThread: called.Thread,
+	}})
+	if ds.admitResume(ctx, called.Thread, "") {
+		t.Fatal("a caller's word starts the count anew")
+	}
+}
+
 // An approved call has as long as its connection allows, as the same call
 // has in a turn.
 func TestAnApprovedCallHasTheTimeItsConnectionAllows(t *testing.T) {

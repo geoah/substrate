@@ -10,7 +10,7 @@ package engine
 //
 // The summary is its own role, never a `system` row with a marker, because
 // three queries read `system` rows as resolutions and resume the thread on
-// them (recheckResolutions, SweepResolutions, systemRowsInLastHour).
+// them (recheckResolutions, SweepResolutions, systemRowsSince).
 //
 // A cut never separates an open obligation from what closes it: an
 // unanswered tool call, or a pending interaction or change request the
