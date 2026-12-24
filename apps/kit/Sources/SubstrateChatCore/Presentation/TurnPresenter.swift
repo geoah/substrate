@@ -93,7 +93,7 @@ enum TurnPresenter {
             if let ended = approvalNotice(turn) {
                 let text =
                     !ended.approved
-                    ? "You declined \(ended.tool)"
+                    ? "You declined \(ended.tool)" + (ended.said.map { ": \($0)" } ?? "")
                     : ended.ok == false
                         ? "You approved \(ended.tool), but it didn't work" + (ended.error.map { ": \($0)" } ?? "")
                         : "You approved \(ended.tool), and it ran"

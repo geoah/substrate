@@ -393,7 +393,9 @@ var featureTable = []feature{
 	// it was spent in, `hourlyCost` (decision 0349).
 	// Revision 22: a message into a thread that already ran may name another
 	// `model`, which the thread keeps.
-	{name: "agents", stability: substrate.StabilityExperimental, revision: 22, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 23: the write that declines an approval may say why, `reason`
+	// (decision 0371).
+	{name: "agents", stability: substrate.StabilityExperimental, revision: 23, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
 		"GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",

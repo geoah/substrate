@@ -505,13 +505,14 @@ func (s *scopedDataset) requireRow(ctx context.Context, kind, id string) error {
 }
 
 // rowPatchable names what an app's patch of a row-gated kind may carry: a
-// thread's rename, an interaction's answer or dismissal, a mark's position
+// thread's rename, an interaction's answer or dismissal, an approval's
+// decision and what its person says with a no, a mark's position
 // and its three flags (unread, pinned, archived), a change request's decision. Nothing else of those
 // kinds is written through the agent verbs.
 var rowPatchable = map[string][]string{
 	kindThread:      {"subject"},
 	kindInteraction: {"state", "answers"},
-	kindApproval:    {"state"},
+	kindApproval:    {"state", "reason"},
 	kindThreadMark:  {"readThrough", "markedUnread", "pinned", "archived"},
 	kindRequest:     {"decision", "adjustedDiff"},
 }

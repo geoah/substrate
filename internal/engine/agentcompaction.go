@@ -179,6 +179,18 @@ func (r threadRow) content() string {
 	return s
 }
 
+// personWords is what the person wrote in the row: a message of theirs, or
+// their words in the report of a call they declined.
+func (r threadRow) personWords() string {
+	switch r.role() {
+	case "user":
+		return r.content()
+	case msgRoleSystem:
+		return ownerSaid(r.content())
+	}
+	return ""
+}
+
 // turnContext is the block the row was sent with, replayed verbatim.
 func (r threadRow) turnContext() string {
 	s, _ := r.props[propMsgContext].(string)
@@ -861,23 +873,22 @@ const (
 // after the range may only steer it. Those before the newest one follow while
 // there is room for the whole of each.
 func requestCovered(rows []threadRow, plan *compactionPlan, room int) string {
-	at := lastUserRow(rows[:plan.throughIdx+1])
-	if at < plan.fromIdx {
-		return ""
-	}
 	said := []string{}
-	for i := at; i >= plan.fromIdx; i-- {
-		if rows[i].role() != "user" {
+	for i := plan.throughIdx; i >= plan.fromIdx; i-- {
+		words := rows[i].personWords()
+		if words == "" {
 			continue
 		}
-		words := rows[i].content()
-		if i == at {
+		if len(said) == 0 {
 			words = cutRunes(words, room)
 		}
 		if room -= utf8.RuneCountInString(words); room < 0 {
 			break
 		}
 		said = append(said, "[User]: "+strings.ReplaceAll(words, "\n", "\n  "))
+	}
+	if len(said) == 0 {
+		return ""
 	}
 	slices.Reverse(said)
 	return requestHeading + strings.Join(said, "\n")

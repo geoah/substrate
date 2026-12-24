@@ -191,7 +191,7 @@ function SystemTurn({
           {approval ? (
             <span className="[overflow-wrap:anywhere]">
               {approval.decision === "denied"
-                ? `You declined ${approvedTool}`
+                ? `You declined ${approvedTool}${approval.said ? ":" : ""}`
                 : approval.ok === false
                   ? `You approved ${approvedTool}, but it didn’t work${approval.error ? `: ${approval.error}` : ""}`
                   : `You approved ${approvedTool}, and it ran`}
@@ -239,6 +239,11 @@ function SystemTurn({
       ) : (
         <p className="max-w-[85%] font-mono text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">
           {turn.content}
+        </p>
+      )}
+      {approval?.said && (
+        <p className="max-w-[85%] text-[13px] [overflow-wrap:anywhere] whitespace-pre-wrap text-foreground">
+          {approval.said}
         </p>
       )}
       {technical && turn.changes && turn.changes.length > 0 && (

@@ -158,11 +158,15 @@ func (ds *dataset) handoffContextBlock(ctx context.Context, sourceThreadID strin
 	}
 	var msgs []snippet
 	for _, r := range rows {
-		role, _ := r.props["role"].(string)
-		if role != "user" && role != "assistant" {
+		role, text := r.role(), r.content()
+		switch role {
+		case "user", "assistant":
+		case msgRoleSystem:
+			// What the person said when they declined a call is theirs.
+			role, text = "user", r.personWords()
+		default:
 			continue
 		}
-		text, _ := r.props["content"].(string)
 		if strings.TrimSpace(text) == "" {
 			continue
 		}

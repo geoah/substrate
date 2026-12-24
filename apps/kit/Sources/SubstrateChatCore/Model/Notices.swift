@@ -47,6 +47,8 @@ struct ApprovalNotice: Hashable, Sendable {
     /// Nil for a declined call, which never ran.
     var ok: Bool?
     var error: String?
+    /// What the person who declined it says to the agent.
+    var said: String?
 }
 
 /// The system turn a chat's work goes on from by itself, once its run ended
@@ -112,7 +114,7 @@ func approvalNotice(_ turn: Turn) -> ApprovalNotice? {
     else { return nil }
     return ApprovalNotice(
         approvalID: id, approved: decision == "approved", tool: env["tool"]?.text ?? "", agent: env["agent"]?.text,
-        ok: env["ok"]?.bool, error: env["error"]?.text)
+        ok: env["ok"]?.bool, error: env["error"]?.text, said: decision == "denied" ? env["ownerSaid"]?.text : nil)
 }
 
 /// A system turn a scheduled action wrote (internal/engine/scheduledactions.go):

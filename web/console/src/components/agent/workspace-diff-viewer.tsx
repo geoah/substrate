@@ -675,7 +675,7 @@ export function WorkspaceChangePage({
         if (!next) onClose()
       }}
     >
-      <DialogContent className="flex h-[88dvh] flex-col gap-0 overflow-hidden p-0 max-sm:inset-0 max-sm:h-dvh max-sm:max-h-none max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none sm:max-w-[min(92vw,72rem)]">
+      <DialogContent className="flex h-[88dvh] flex-col gap-0 overflow-hidden p-0 max-sm:inset-0 max-sm:h-(--visual-viewport-height,100dvh) max-sm:max-h-none max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none sm:max-w-[min(92vw,72rem)]">
         <DialogHeader className="shrink-0 border-b border-border py-3.5 pr-12 pl-4">
           <DialogTitle>
             {children ? "Review the change" : "The change"}

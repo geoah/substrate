@@ -23,10 +23,12 @@ import { ApprovalCard, OpenApprovals } from "./approval-card"
 import { ApprovalReview } from "./approval-review"
 import { ApprovalsBelowContext } from "./approvals-below"
 import type { SubstrateRecord } from "@/lib/api/types"
+import { setDeclineWords } from "@/lib/decline-words"
 
 const fetchMock = vi.fn<typeof fetch>()
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock)
+  setDeclineWords("a1", "")
   // No page is open yet, whatever the test before left open.
   window.history.replaceState(null, "", "/agents?thread=t1")
 })
@@ -288,19 +290,123 @@ it("renders a worker's complete patch without interpreting the contents", async 
   expect(code.childElementCount).toBe(0)
 })
 
-it("declines with the state alone", async () => {
-  serve(approval("pending"))
-  renderCard()
-  fireEvent.click(await screen.findByRole("button", { name: "Decline" }))
-  await waitFor(() =>
-    expect(
-      fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")
-    ).toBe(true)
+/** The field that Decline opens on `where`, with `words` typed in it. */
+async function startDecline(
+  words = "",
+  where: Pick<typeof screen, "findByRole" | "getByRole"> = screen
+) {
+  fireEvent.click(await where.findByRole("button", { name: "Decline" }))
+  const field = where.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "What should change? (optional)",
+  })
+  if (words) fireEvent.change(field, { target: { value: words } })
+  return field
+}
+
+const pressDecline = () =>
+  fireEvent.click(screen.getByRole("button", { name: "Decline" }))
+
+describe("declining", () => {
+  it.each(["", "  \n "])(
+    "sends the state alone without words",
+    async (blank) => {
+      serve(approval("pending"))
+      renderCard()
+      await startDecline(blank)
+      expect(patches()).toEqual([])
+      pressDecline()
+      await waitFor(() =>
+        expect(patches()).toEqual([
+          { properties: { state: "denied" }, ifVersion: 4 },
+        ])
+      )
+    }
   )
-  const [, init] = fetchMock.mock.calls.find(([, i]) => i?.method === "PATCH")!
-  expect(JSON.parse(String(init?.body))).toEqual({
-    properties: { state: "denied" },
-    ifVersion: 4,
+
+  it("sends what should change with the decline, and offers no yes beside it", async () => {
+    serve(approval("pending"))
+    renderCard()
+    const field = await startDecline(" Send it to Bo as well.\n")
+    expect(document.activeElement).toBe(field)
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
+    pressDecline()
+    await waitFor(() =>
+      expect(patches()).toEqual([
+        {
+          properties: { state: "denied", reason: "Send it to Bo as well." },
+          ifVersion: 4,
+        },
+      ])
+    )
+  })
+
+  it.each([{ metaKey: true }, { ctrlKey: true }])(
+    "sends on Enter with %o, and on no other Enter",
+    async (modifier) => {
+      serve(approval("pending"))
+      renderCard()
+      const field = await startDecline("Shorter.")
+      fireEvent.keyDown(field, { key: "Enter" })
+      fireEvent.keyDown(field, { key: "Enter", ...modifier, isComposing: true })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(patches()).toEqual([])
+      fireEvent.keyDown(field, { key: "Enter", ...modifier })
+      await waitFor(() =>
+        expect(patches()).toEqual([
+          { properties: { state: "denied", reason: "Shorter." }, ifVersion: 4 },
+        ])
+      )
+    }
+  )
+
+  it.each(["Cancel", "Escape"])(
+    "goes back to both decisions on %s, and keeps what was typed",
+    async (way) => {
+      serve(approval("pending"))
+      renderCard()
+      const field = await startDecline("Shorter.")
+      if (way === "Cancel")
+        fireEvent.click(screen.getByRole("button", { name: way }))
+      else fireEvent.keyDown(field, { key: way })
+      expect(screen.queryByRole("textbox")).toBeNull()
+      expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy()
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Decline" })
+      )
+      expect(patches()).toEqual([])
+      expect((await startDecline()).value).toBe("Shorter.")
+    }
+  )
+
+  it("keeps what was typed when sending it fails", async () => {
+    serve(approval("pending"))
+    renderCard()
+    const field = await startDecline("Shorter.")
+    fetchMock.mockRejectedValue(new TypeError("Load failed"))
+    pressDecline()
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "That didn’t go through"
+    )
+    expect(field.isConnected).toBe(true)
+    expect(field.value).toBe("Shorter.")
+    expect(field.disabled || field.readOnly).toBe(false)
+    expect(document.activeElement).toBe(field)
+  })
+
+  it("refuses more than the record takes, and counts characters, not units", async () => {
+    serve(approval("pending"))
+    renderCard()
+    const field = await startDecline("🙂".repeat(2001))
+    const send = screen.getByRole("button", { name: "Decline" })
+    expect(send.hasAttribute("disabled")).toBe(true)
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Keep it to 2,000 characters."
+    )
+    fireEvent.keyDown(field, { key: "Enter", metaKey: true })
+    fireEvent.change(field, { target: { value: "🙂".repeat(2000) } })
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(send.hasAttribute("disabled")).toBe(false)
+    expect(patches()).toEqual([])
   })
 })
 
@@ -345,6 +451,7 @@ it("sends one decision at a time", async () => {
   fireEvent.click(approve)
   await waitFor(() => expect(held()).toEqual([true, true]))
   fireEvent.click(decline)
+  expect(screen.queryByRole("textbox")).toBeNull()
   land()
   await waitFor(() => expect(held()).toEqual([false, false]))
   expect(patches()).toEqual([
@@ -972,16 +1079,39 @@ describe("the page of a proposed change", () => {
     expect(screen.queryByRole("dialog")).toBeNull()
   })
 
-  it.each([
-    ["Open pull request", "approved"],
-    ["Decline", "denied"],
-  ])("%s sends the state alone and closes it", async (name, state) => {
+  it("sends the approval's state alone and closes", async () => {
     serve(publication("pending"))
     renderCard()
     const page = await open()
-    fireEvent.click(within(page).getByRole("button", { name }))
+    fireEvent.click(
+      within(page).getByRole("button", { name: "Open pull request" })
+    )
     await closed()
-    expect(patches()).toEqual([{ properties: { state }, ifVersion: 4 }])
+    expect(patches()).toEqual([
+      { properties: { state: "approved" }, ifVersion: 4 },
+    ])
+    await backLeavesTheChat()
+  })
+
+  it("declines with the words begun on the card, and closes", async () => {
+    serve(publication("pending"))
+    renderCard()
+    await startDecline("Split it in two.")
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+    const page = await open()
+    const field = await startDecline("", within(page))
+    expect(field.value).toBe("Split it in two.")
+    // Escape leaves the field, not the page.
+    fireEvent.keyDown(field, { key: "Escape" })
+    await startDecline("", within(page))
+    fireEvent.click(within(page).getByRole("button", { name: "Decline" }))
+    await closed()
+    expect(patches()).toEqual([
+      {
+        properties: { state: "denied", reason: "Split it in two." },
+        ifVersion: 4,
+      },
+    ])
     await backLeavesTheChat()
   })
 

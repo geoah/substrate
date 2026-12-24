@@ -29,10 +29,11 @@ private func asked() -> ToolCall {
     return call
 }
 
-private func decided(_ decision: String, ok: Bool? = nil, error: String? = nil) -> Turn {
+private func decided(_ decision: String, ok: Bool? = nil, error: String? = nil, said: String? = nil) -> Turn {
     var env = #"{"event":"approvalDecided","approval":"substrate.reamde.dev/llm/approval/\#(approvalID)","decision":"\#(decision)","tool":"gmail_send""#
     if let ok { env += #","ok":\#(ok)"# }
     if let error { env += #","error":"\#(error)""# }
+    if let said { env += #","ownerSaid":"\#(said)""# }
     return Turn(id: "s1", role: .system, content: env + "}")
 }
 
@@ -56,6 +57,14 @@ struct ApprovalRows {
             body(decided("approved", ok: false, error: "quota"))
                 == .approvalEnded(OutcomeLine(text: "You approved gmail_send, but it didn't work: quota", done: false)))
         #expect(body(decided("denied")) == .approvalEnded(OutcomeLine(text: "You declined gmail_send", done: false)))
+        #expect(
+            body(decided("denied", said: "Shorter, please."))
+                == .approvalEnded(OutcomeLine(text: "You declined gmail_send: Shorter, please.", done: false)))
+        // A yes carries no words, and the line keeps them under another hand.
+        #expect(approvalNotice(decided("approved", ok: true, said: "Shorter, please."))?.said == nil)
+        let line = OutcomeLine(text: "", done: false)
+        let notice = approvalNotice(decided("denied", said: "Shorter, please."))
+        #expect(OutcomeWords.line(line, answer: nil, approval: notice, decision: nil, .other).text.hasSuffix("declined gmail_send: Shorter, please."))
     }
 
     @Test func thePendingCardListsExactlyWhatWouldRun() throws {

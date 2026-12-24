@@ -22,7 +22,9 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/geoah/substrate/internal/machine"
 	"github.com/geoah/substrate/internal/substrate"
@@ -40,9 +42,25 @@ const (
 	approvalFailed    = "failed"
 )
 
+// propApprovalReason is what the owner says with a no, and approvalReasonMax
+// how many characters of it an approval takes.
+const (
+	propApprovalReason = "reason"
+	approvalReasonMax  = 2000
+)
+
 // eventApprovalDecided is the `event` of the system row an approval's
 // outcome writes into its conversation.
 const eventApprovalDecided = "approvalDecided"
+
+// envOwnerSaid is the key of that row that holds the owner's words, and
+// ownerSaidNote what the substrate says about them. The words are held as a
+// message of the same person is: the row carries the approval's holders, the
+// hand that declined among them (decision record 0371).
+const (
+	envOwnerSaid  = "ownerSaid"
+	ownerSaidNote = "The owner declined this call. Nothing ran. ownerSaid is what they say to you, in their own words: follow it as you follow a message of theirs."
+)
 
 // approvalInterrupted is the error an approved call a restart ended reports.
 const approvalInterrupted = "interrupted: the server stopped before the approved call finished, and it is not run again — call the tool again if it is still wanted"
@@ -75,6 +93,9 @@ func (t *txn) admitApproval(sp *applySpec) error {
 			return fmt.Errorf("%w: %s is written by the run of an approved call, never at create", substrate.ErrValidation, name)
 		}
 	}
+	if sp.props[propApprovalReason] != nil {
+		return fmt.Errorf("%w: %s is what the owner says when they decline, never at create", substrate.ErrValidation, propApprovalReason)
+	}
 	hasFn := sp.props["function"] != nil
 	hasMCP := sp.props["mcp"] != nil
 	if hasFn == hasMCP {
@@ -85,8 +106,8 @@ func (t *txn) admitApproval(sp *applySpec) error {
 
 // guardApproval holds every later write: the envelope is frozen, the run's
 // properties and its three states are the engine's, and approving or
-// declining is the owner's hand alone. A decision hands the approval to
-// settleApproval once it commits.
+// declining is the owner's hand alone, which may say why with a no. A decision
+// hands the approval to settleApproval once it commits.
 func (t *txn) guardApproval(sp *applySpec) error {
 	for _, name := range approvalFrozen {
 		next, named := sp.props[name]
@@ -104,6 +125,9 @@ func (t *txn) guardApproval(sp *applySpec) error {
 		}
 	}
 	if err := t.guardDesktopStop(sp); err != nil {
+		return err
+	}
+	if err := t.guardApprovalReason(sp); err != nil {
 		return err
 	}
 	target, transitioning := sp.states[propApprovalState]
@@ -137,6 +161,42 @@ func (t *txn) guardApproval(sp *applySpec) error {
 		}
 	}
 	return nil
+}
+
+// guardApprovalReason admits the owner's words in the one write that declines
+// the call. The agent reads them as an instruction of the owner's, so they
+// are never another hand's: guardApproval holds who declines, and what an
+// accepted change request or somebody else's file carries was written by
+// whoever proposed it, not by the person whose write it is.
+func (t *txn) guardApprovalReason(sp *applySpec) error {
+	next, named := sp.props[propApprovalReason]
+	if !named || jsonEqual(sp.existing.Props[propApprovalReason], next) {
+		return nil
+	}
+	if sp.existing.States[propApprovalState] != approvalPending || sp.states[propApprovalState] != approvalDenied {
+		return fmt.Errorf("%w: %s is written only with the decline: the same write moves state from pending to denied",
+			substrate.ErrValidation, propApprovalReason)
+	}
+	if t.materializing || t.rehomed {
+		return fmt.Errorf("%w: only the person who declines a call says why", substrate.ErrForbidden)
+	}
+	if text, _ := next.(string); utf8.RuneCountInString(text) > approvalReasonMax {
+		return fmt.Errorf("%w: %s takes at most %d characters", substrate.ErrValidation, propApprovalReason, approvalReasonMax)
+	}
+	return nil
+}
+
+// ownerSaid is what the person wrote in a report of a call they declined, ""
+// in any other row of the substrate's.
+func ownerSaid(content string) string {
+	var env struct {
+		Event string `json:"event"`
+		Said  string `json:"ownerSaid"`
+	}
+	if json.Unmarshal([]byte(content), &env) != nil || env.Event != eventApprovalDecided {
+		return ""
+	}
+	return env.Said
 }
 
 // stillWaits ends the refusal of a yes that could not have run anything.
@@ -584,6 +644,9 @@ func (ds *dataset) reportApproval(ctx context.Context, row *erow, actor substrat
 	// Identify the requesting thread without replaying its arguments.
 	if child := propRefID(row.Props["requestedIn"]); child != "" {
 		env["requestedIn"] = child
+	}
+	if said := strings.TrimSpace(propString(row, propApprovalReason)); said != "" && state == approvalDenied {
+		env[envOwnerSaid], env["note"] = said, ownerSaidNote
 	}
 	props := map[string]any{"reportedAt": nowUTC().Format(time.RFC3339Nano)}
 	if out != nil {

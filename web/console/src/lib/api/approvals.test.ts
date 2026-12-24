@@ -81,6 +81,23 @@ describe("approvalNoticeOf", () => {
   const turn = (content: string): TurnView =>
     ({ role: "system", content }) as unknown as TurnView
 
+  it("decodes what the owner said with a no, and takes none with a yes", () => {
+    const said = (decision: string) =>
+      approvalNoticeOf(
+        turn(
+          JSON.stringify({
+            event: "approvalDecided",
+            approval: "substrate.reamde.dev/llm/approval/a1",
+            decision,
+            tool: "gmail_send",
+            ownerSaid: "Shorter, please.",
+          })
+        )
+      )?.said
+    expect(said("denied")).toBe("Shorter, please.")
+    expect(said("approved")).toBeUndefined()
+  })
+
   it("decodes an approved call that ran, and one that did not", () => {
     expect(
       approvalNoticeOf(

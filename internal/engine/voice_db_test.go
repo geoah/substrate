@@ -518,6 +518,9 @@ func TestVoiceSpokenApprovalAndDenial(t *testing.T) {
 	if row2.States[propApprovalState] != approvalDenied || row2.Props["approvedVia"] != "voice" {
 		t.Fatalf("approval 2 = (state=%q, approvedVia=%v), want (denied, voice)", row2.States[propApprovalState], row2.Props["approvedVia"])
 	}
+	if said := row2.Props[propApprovalReason]; said != nil {
+		t.Fatalf("a spoken no carries the words %v", said)
+	}
 }
 
 func TestVoiceBargeInPersistsCutByAndSpokenMs(t *testing.T) {

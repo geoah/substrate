@@ -490,10 +490,12 @@ file modes and quoted source lines. The worker recomputes it and refuses
 a mismatch. Before it updates a branch or opens a PR, the broker checks that
 the base branch still has the commit the draft stands on. The branch may
 have moved on since the check, as a busy one does while a request waits for
-its approval. The PR starts at the draft's commit, and its checks run on the
-merge with the newer base. If the two conflict, GitHub says so and runs no
-checks until the conflict is resolved. The task branch can move between two
-requests. If it does, inspect it and the PR before proceeding.
+its approval. If you want something changed first, decline and say what: the
+agent goes on with it in the same draft and asks again. The PR starts at the
+draft's commit, and its checks run on the merge with the newer base. If the two
+conflict, GitHub says so and runs no checks until the conflict is resolved. The
+task branch can move between two requests. If it does, inspect it and the PR
+before proceeding.
 
 The check is no condition of a publication. The review in the approval starts
 with what it came to for this revision: `Verified true` with the SHA-256 of its

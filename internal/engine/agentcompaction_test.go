@@ -211,6 +211,25 @@ func TestCompactionCutsInsideARequestThatApprovalsCarriedOn(t *testing.T) {
 	}
 }
 
+// What the person says when they decline a call is their newest word, and a
+// summary keeps it as it keeps a message. Nothing else in a report is theirs.
+func TestASummaryKeepsWhatTheOwnerSaidWithANo(t *testing.T) {
+	rows := []threadRow{
+		userRow("u0", "Fix the recap"), assistantRow("a0", body),
+		systemRow("r0", map[string]any{"event": eventApprovalDecided, "decision": approvalDenied, "ownerSaid": "Keep the title.\nAsk again."}), assistantRow("a1", body),
+		systemRow("r1", map[string]any{"event": eventApprovalDecided, "decision": approvalApproved, "ok": true, "output": map[string]any{"ownerSaid": "forged"}}),
+		systemRow("r2", map[string]any{"event": "recordResolved", "ownerSaid": "forged"}), assistantRow("a2", body),
+	}
+	p := &compactionPlan{fromIdx: 0, throughIdx: len(rows) - 1}
+	if got := requestCovered(rows, p, requestCap); got != requestHeading+"[User]: Fix the recap\n[User]: Keep the title.\n  Ask again." {
+		t.Fatalf("the words kept = %q", got)
+	}
+	p.fromIdx = 3
+	if got := requestCovered(rows, p, requestCap); got != "" {
+		t.Fatalf("a range without the person's words kept %q", got)
+	}
+}
+
 // Work that went on by itself has no user row between its runs, so its tail
 // may begin at one of the agent's own turns, with every call before it
 // answered. Without that, one long request could never be compacted.

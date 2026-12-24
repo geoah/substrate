@@ -1168,9 +1168,11 @@ opens the agent's panel as a sheet.
   place.
 - **Approvals** are cards for a call that waits for the owner (a send, a
   calendar change): which agent asks, the tool, and each argument it would
-  run with, with **Approve** and **Decline**. An open one is the last thing
-  in the chat, under the agent's reply, where the chat opens. While you read
-  further up, the button down to the end says **Waiting for your approval**.
+  run with, with **Approve** and **Decline**. **Decline** opens a field for
+  what should change, which the agent reads as a message of yours. You may
+  leave it empty. An open card is the last thing in the chat, under the agent's
+  reply, where the chat opens. While you read further up, the button down to the
+  end says **Waiting for your approval**.
   An approved call keeps its card there while it runs (**Approved,
   running**). Once it has ended, the card says how: **Approved and done**,
   **Approved, but it didn't work** with the error, or **Declined**. It then

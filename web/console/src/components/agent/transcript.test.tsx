@@ -478,6 +478,32 @@ describe("the transcript", () => {
     ).toBe("What is due?")
   })
 
+  it("shows what the owner said with a declined call, as plain text", () => {
+    const declined = (key: string, over = {}) =>
+      turn({
+        key,
+        role: "system",
+        content: JSON.stringify({
+          event: "approvalDecided",
+          approval: `substrate.reamde.dev/llm/approval/${key}`,
+          decision: "denied",
+          tool: "gmail_send",
+          ...over,
+        }),
+      })
+    const words = "Send it to Bo.\nAnd <b>shorter</b>, please."
+    render(
+      <Transcript
+        turns={[declined("a1", { ownerSaid: words }), declined("a2")]}
+      />
+    )
+    expect(screen.getByText("You declined Gmail send:")).toBeTruthy()
+    expect(screen.getByText("You declined Gmail send")).toBeTruthy()
+    const said = screen.getByText(/^Send it to Bo/)
+    expect(said.textContent).toBe(words)
+    expect(said.childElementCount).toBe(0)
+  })
+
   it("names the tools of an environment, and only of one", () => {
     const decided = (server: string, over = {}) =>
       turn({

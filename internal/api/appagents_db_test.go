@@ -503,6 +503,27 @@ func TestAnAgentsScopeWritesARenameAndAnAnswerAndNothingElse(t *testing.T) {
 	}
 }
 
+// An app that may send its person's message to an agent may send their words
+// with a no as well (decision 0371): in the write that declines, and beside
+// no yes.
+func TestAnAppDeclinesACallWithItsPersonsWords(t *testing.T) {
+	e := newAppAgentsEnv(t, true)
+	app := appScopedToken(t, e.dbEnv, "agents:"+e.repository+"/chat/*")
+	patch := func(body string) *httptest.ResponseRecorder {
+		return appScopedDo(t, e.dbEnv, http.MethodPatch, recordPath(kindApproval, e.aA), app, []byte(body), "application/json")
+	}
+	for _, body := range []string{`{"properties":{"state":"approved","reason":"fine"}}`, `{"properties":{"reason":"wait"}}`} {
+		wantErrorCode(t, patch(body), http.StatusUnprocessableEntity, codeValidation)
+	}
+	if got := e.get(t, kindApproval, e.aA); got.Properties["state"] != "pending" || got.Properties["reason"] != nil {
+		t.Fatalf("a refused write left %+v", got.Properties)
+	}
+	wantStatus(t, patch(`{"properties":{"state":"denied","reason":"Shorter, please."}}`), http.StatusOK)
+	if got := e.get(t, kindApproval, e.aA); got.Properties["state"] != "denied" || got.Properties["reason"] != "Shorter, please." {
+		t.Fatalf("the declined approval holds %+v", got.Properties)
+	}
+}
+
 // A read scope over the thread kind reads every thread, and the rename stays
 // the agent verb's: its own agents' threads, and a refusal, not a miss, for
 // the rest.

@@ -5,8 +5,8 @@
  * reports the outcome into the conversation, which resumes the agent.
  *
  * The arguments are MODEL-AUTHORED: they render as plain untrusted text, and
- * what the decision sends is the state alone, never anything derived from
- * them. */
+ * what the decision sends is the state, and with a decline what the person
+ * typed (decision record 0371), never anything derived from them. */
 
 import { queryOptions } from "@tanstack/react-query"
 
@@ -201,18 +201,27 @@ export function approvalViewOf(record: SubstrateRecord): ApprovalView {
   }
 }
 
+/** A decision on a waiting call. Only a decline may say something to the
+ * agent: the engine refuses words with a yes. */
+export type ApprovalAnswer =
+  { approve: true } | { approve: false; reason: string }
+
 /** Approve or decline one approval, against the version the owner read. */
 export function decideApproval(
   approval: Pick<ApprovalView, "id" | "version">,
-  approve: boolean
+  answer: ApprovalAnswer
 ): Promise<SubstrateRecord> {
+  const reason = answer.approve ? "" : answer.reason.trim()
   return patchRecord(
     CORE_AUTHORITY,
     LLM_PACKAGE_NAME,
     APPROVAL_NAME,
     approval.id,
     {
-      properties: { state: approve ? "approved" : "denied" },
+      properties: {
+        state: answer.approve ? "approved" : "denied",
+        ...(reason ? { reason } : {}),
+      },
       ifVersion: approval.version,
     }
   )

@@ -30,7 +30,9 @@ data:
   # Version 16 binds desktop cleanup to the original worker independently of grants.
   # Version 17 binds a reviewed call to the function declaration.
   # Version 18 names the environment variables that go with a sandbox call.
-  version: 18
+  # Version 19 keeps what the owner says when they decline, `reason` (decision
+  # record 0371).
+  version: 19
   purpose: internal
   names:
     singular: approval
@@ -181,6 +183,12 @@ data:
         - api
       description: the surface through which the owner approved or declined
         the call
+    # Written only by the write that declines, by the hand that does: the
+    # agent reads it as the owner's instruction (engine admission holds this).
+    reason:
+      type: text
+      description: what the owner says when they decline the call, such as
+        what to change first; at most 2,000 characters, and none with a yes
     finishedAt:
       type: datetime
       description: when the approved call finished running

@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-11-13
 decision-makers: George Antoniadis (via an agent session)
+amended-by: 0371
 ---
 
 # 0254. An agent's call of a function that declares approval waits for the owner in chat

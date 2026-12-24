@@ -347,7 +347,8 @@ enum OutcomeWords {
             if !answer.answered, hand == .unsaid { out.text = "The questions were dismissed" }
         } else if let approval {
             let ended: Approval = !approval.approved ? .declined : approval.ok == false ? .failed : .ran
-            out.text = self.approval(tool: approval.tool, ended, hand) + (ended == .failed ? approval.error.map { ": \($0)" } ?? "" : "")
+            let words = ended == .failed ? approval.error : approval.said
+            out.text = self.approval(tool: approval.tool, ended, hand) + (words.map { ": \($0)" } ?? "")
         } else if let decision {
             out.text = suggestion(applied: decision.accepted, adjusted: decision.adjusted, it: "the suggestion", hand)
         }

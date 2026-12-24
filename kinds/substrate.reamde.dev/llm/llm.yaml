@@ -91,7 +91,8 @@ data:
   # Version 35 names the registry and the workers of a machine that runs commands
   # in Agent Substrate, in place of a template.
   # Version 36 keeps which removed environments wait for their machine.
-  version: 36
+  # Version 37 keeps what the owner says when they decline an agent's call.
+  version: 37
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not

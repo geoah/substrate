@@ -610,8 +610,9 @@ export function jobNoticeOf(turn: TurnView): JobNotice | undefined {
 
 /** An approval's outcome, as it reports into the conversation
  * (internal/engine/approvals.go, event "approvalDecided"): which approval,
- * whether the owner approved it, the tool and the agent, and, for an
- * approved call, whether it ran and what it answered or why it failed. */
+ * whether the owner approved it, the tool and the agent, for an approved
+ * call whether it ran and what it answered or why it failed, and for a
+ * declined one what the owner said with it. */
 export interface ApprovalNotice {
   approvalId: string
   decision: "approved" | "denied"
@@ -621,6 +622,8 @@ export interface ApprovalNotice {
   agent?: string
   ok?: boolean
   error?: string
+  /** What the person who declined it says to the agent. */
+  said?: string
 }
 
 export function approvalNoticeOf(turn: TurnView): ApprovalNotice | undefined {
@@ -639,6 +642,7 @@ export function approvalNoticeOf(turn: TurnView): ApprovalNotice | undefined {
     const agent = str(env.agent)
     const callable = str(env.callable)
     const error = str(env.error)
+    const said = decision === "denied" ? str(env.ownerSaid) : ""
     return {
       approvalId,
       decision,
@@ -647,6 +651,7 @@ export function approvalNoticeOf(turn: TurnView): ApprovalNotice | undefined {
       ...(agent ? { agent } : {}),
       ...(typeof env.ok === "boolean" ? { ok: env.ok } : {}),
       ...(error ? { error } : {}),
+      ...(said ? { said } : {}),
     }
   } catch {
     return undefined
