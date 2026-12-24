@@ -22,10 +22,14 @@ const BLOB_DIGEST = /^blob-sha256-[0-9a-f]{64}$/
 /** Text names a stored file by its record's address (decision record 0369):
  * `![alt](<address>)` is a picture, `[name](<address>)` a file. */
 export const BLOB_ADDRESS = `substrate://${BLOB_KIND}/`
-const BLOB_ADDRESSES = new RegExp(
-  `${BLOB_ADDRESS.replace(/\./g, "\\.")}(blob-sha256-[0-9a-f]{64})`,
-  "g"
-)
+
+/** The digests of the stored files text names. */
+function blobsInText(text: string): string[] {
+  const after = text.split(BLOB_ADDRESS).slice(1)
+  return after
+    .map((rest) => rest.slice(0, "blob-sha256-".length + 64))
+    .filter(isBlobDigest)
+}
 
 export function isBlobDigest(value: unknown): value is string {
   return typeof value === "string" && BLOB_DIGEST.test(value)
@@ -217,7 +221,7 @@ function heldIn(properties: Record<string, unknown> | undefined): string[] {
   const visit = (value: unknown) => {
     if (typeof value === "string") {
       if (held.has(value)) out.add(value)
-      for (const [, digest] of value.matchAll(BLOB_ADDRESSES))
+      for (const digest of blobsInText(value))
         if (held.has(digest)) out.add(digest)
     } else if (value && typeof value === "object")
       Object.values(value).forEach(visit)
