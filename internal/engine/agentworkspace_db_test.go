@@ -387,14 +387,27 @@ func TestRepositoryImageGrantsAndReview(t *testing.T) {
 	}
 }
 
-func TestBackgroundCheckRequiresReview(t *testing.T) {
+// A check in the background is reviewed as one that the chat waits for: standing
+// consent covers both, and without it both wait for the owner. An app that
+// writes into the person's chat has none.
+func TestABackgroundCheckIsReviewedLikeAnyOther(t *testing.T) {
 	ds, fake, _ := provisionMCPAgent(t)
 	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
 	const agent = mcpTestPackage + "/helper"
 	var calls atomic.Int32
-	mountTestSandbox(t, ds, mcp.Tool{Name: "workspace_check", Input: map[string]any{"type": "object"}, Run: func(_ context.Context, _ mcp.API, _ json.RawMessage) (any, error) {
+	mountTestSandbox(t, ds, mcp.Tool{Name: "workspace_check", Input: map[string]any{"type": "object"}, Run: func(_ context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
 		calls.Add(1)
-		return map[string]any{"revision": 2, "verified": true, "exitCode": 0}, nil
+		var args struct {
+			Background bool
+			Revision   int
+		}
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return nil, err
+		}
+		if args.Background {
+			return map[string]any{"task": "first", "revision": args.Revision + 1, "running": true}, nil
+		}
+		return map[string]any{"task": "first", "revision": args.Revision + 1, "verified": true, "exitCode": 0}, nil
 	}})
 	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMEnvironment, ID: "demo", Properties: map[string]any{
 		"label": "Build", "provider": "demo", "enabled": true, "lifecycle": "ondemand",
@@ -406,24 +419,58 @@ func TestBackgroundCheckRequiresReview(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	fake.script("mcp", fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_check", `{"task":"first","revision":1}`}}},
-		fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_check", `{"task":"first","revision":2,"background":true}`}}},
-		fakeTurn{content: "Waiting."})
-	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, substrate.ChatInput{Message: "Check the draft", Autonomy: "auto"}, nil)
+	ask := func(ctx context.Context, in substrate.ChatInput) string {
+		t.Helper()
+		fake.script("mcp", fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_check", `{"task":"first","revision":1}`}}},
+			fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_check", `{"task":"first","revision":2,"background":true}`}}},
+			fakeTurn{content: "Started."})
+		in.Message = "Check the draft"
+		res, err := ds.ChatAgent(ctx, substrate.ActorPerson, agent, in, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Thread
+	}
+
+	thread := ask(ctx, substrate.ChatInput{Autonomy: "auto"})
+	if cards := approvalsOf(t, ds, thread); len(cards) != 0 || calls.Load() != 2 {
+		t.Errorf("in Auto: %d checks and %d cards, want 2 and none", calls.Load(), len(cards))
+	}
+	if watches := activeWatchesOf(t, ds); len(watches) != 1 || propRefID(watches[0].Props["thread"]) != thread || intFrom(watches[0].Props["revision"]) != 3 {
+		t.Errorf("the background check is followed by %v, want one watch of its chat", watches)
+	}
+
+	calls.Store(0)
+	asks := func(what string, ctx context.Context, in substrate.ChatInput) {
+		t.Helper()
+		cards := approvalsOf(t, ds, ask(ctx, in))
+		if len(cards) != 2 || calls.Load() != 0 {
+			t.Fatalf("%s: %d checks and %d cards, want none and 2", what, calls.Load(), len(cards))
+		}
+		if !slices.ContainsFunc(cards, func(card *erow) bool {
+			args, _ := card.Props["arguments"].(map[string]any)
+			return args["background"] == true && args["task"] == "first" && intFrom(args["revision"]) == 2
+		}) {
+			t.Errorf("%s: no card says that its check runs in the background", what)
+		}
+	}
+	asks("by default", ctx, substrate.ChatInput{Autonomy: "default"})
+	app, _, err := ds.MintToken(t.Context(), substrate.MintTokenInput{
+		Label: "Runner", ClientID: "https://app.example/client.json", ClientName: "Runner",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cards := approvalsOf(t, ds, res.Thread)
-	if len(cards) != 1 || calls.Load() != 1 {
-		t.Fatalf("expected one immediate check and one pending review, got %d and %d", calls.Load(), len(cards))
+	asks("an app in the Auto chat", substrate.WithPrincipal(ctx, app.ID), substrate.ChatInput{Thread: thread})
+	if _, err := ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindLLMGrant, "checks", substrate.PatchInput{Properties: map[string]any{
+		"binding": reviewedConnection(t, ds), "automatic": []any{},
+	}}); err != nil {
+		t.Fatal(err)
 	}
-	args, _ := cards[0].Props["arguments"].(map[string]any)
-	if args["background"] != true || args["task"] != "first" || intFrom(args["revision"]) != 2 {
-		t.Fatal("missing background review details")
-	}
+	asks("in Auto without standing consent", ctx, substrate.ChatInput{Autonomy: "auto"})
 }
 
-func TestSearchReadExecApprovalAndConfirmHidden(t *testing.T) {
+func TestSearchAndExecRunInAutoAndConfirmIsHidden(t *testing.T) {
 	ds, fake, _ := provisionMCPAgent(t)
 	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
 	const agent = mcpTestPackage + "/helper"
@@ -433,8 +480,15 @@ func TestSearchReadExecApprovalAndConfirmHidden(t *testing.T) {
 			searches.Add(1)
 			return map[string]any{"chunk": "src/app.go:1:package app"}, nil
 		}},
-		mcp.Tool{Name: "workspace_exec", Input: map[string]any{"type": "object"}, Run: func(_ context.Context, _ mcp.API, _ json.RawMessage) (any, error) {
+		mcp.Tool{Name: "workspace_exec", Input: map[string]any{"type": "object"}, Run: func(_ context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
 			execs.Add(1)
+			var args struct{ Background bool }
+			if err := json.Unmarshal(raw, &args); err != nil {
+				return nil, err
+			}
+			if args.Background {
+				return map[string]any{"task": "first", "revision": 3, "running": true}, nil
+			}
 			return map[string]any{"revision": 2, "exitCode": 0, "output": "ok"}, nil
 		}},
 		mcp.Tool{Name: "workspace_confirm", Input: map[string]any{"type": "object"}, Run: func(_ context.Context, _ mcp.API, _ json.RawMessage) (any, error) {
@@ -477,11 +531,10 @@ func TestSearchReadExecApprovalAndConfirmHidden(t *testing.T) {
 		t.Fatalf("workspace_confirm unexpectedly exposed to model: %v", exposed)
 	}
 	cards := approvalsOf(t, ds, res.Thread)
-	if searches.Load() != 1 || execs.Load() != 1 || len(cards) != 1 {
-		t.Fatalf("searches=%d execs=%d cards=%d, want 1, 1, 1", searches.Load(), execs.Load(), len(cards))
+	if searches.Load() != 1 || execs.Load() != 2 || len(cards) != 0 {
+		t.Fatalf("searches=%d execs=%d cards=%d, want 1, 2, 0", searches.Load(), execs.Load(), len(cards))
 	}
-	args, _ := cards[0].Props["arguments"].(map[string]any)
-	if args["background"] != true || args["command"] != "go test" {
-		t.Fatalf("expected background workspace_exec approval card, got %+v", args)
+	if watches := activeWatchesOf(t, ds); len(watches) != 1 || propString(watches[0], "kind") != watchKindSandboxExec || intFrom(watches[0].Props["revision"]) != 3 {
+		t.Fatalf("the background command is followed by %v, want one watch", watches)
 	}
 }

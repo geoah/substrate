@@ -14,7 +14,8 @@ private func words(_ env: String) -> String? {
 @Suite("What a schedule said to the chat")
 struct ScheduleNotices {
     @Test func aFollowupIsNamedByItsLabelAndWhatItAsked() {
-        let env = #"{"event":"scheduledFollowup","scheduledAction":"substrate.reamde.dev/core/scheduledaction/s1","label":"dinner","prompt":"Is dinner decided?","run":1}"#
+        let env =
+            #"{"event":"scheduledFollowup","scheduledAction":"substrate.reamde.dev/core/scheduledaction/s1","label":"dinner","prompt":"Is dinner decided?","run":1}"#
         #expect(words(env) == "\u{201C}dinner\u{201D} came back to this chat: Is dinner decided?")
         #expect(scheduleNotice(Turn(id: "s1", role: .system, content: env))?.followup == true)
     }
