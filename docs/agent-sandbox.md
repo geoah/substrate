@@ -1268,15 +1268,16 @@ budget. The draft limits, publication checks and 24-hour lifetime apply
 to all checks.
 
 For longer work, confirm `backgroundCheckSeconds` in `workspace_status`.
-Pass `background: true` to `workspace_check` or `workspace_exec` for up to 15 minutes of
-execution, bounded by task expiry. This requires an explicit review
-even with standing consent for foreground checks. The start receipt
-returns `running`, the task and the new revision. It provides no proof
-that a check passed. A worker accepts one active check. Read the draft
-or diff while waiting. Editing, checkpointing and publishing that draft
-are blocked. Call `workspace_cancel` (or click **Cancel** in the panel above
-the chat's message box or on the console's Sandboxes page) to abort the
-running process while keeping draft edits, or close the draft to discard
+Pass `background: true` to `workspace_check` or `workspace_exec` for up to
+15 minutes of execution, bounded by task expiry. It is reviewed as a
+foreground run is: in **Auto** it starts without a card where the grant
+names the tool in `automatic`. The start receipt returns `running`, the
+task and the new revision. It provides no proof that a check passed. A
+worker accepts one active check. Read the draft or diff while waiting.
+Editing, checkpointing and publishing that draft are blocked. Call
+`workspace_cancel` (or click **Cancel** in the panel above the chat's
+message box or on the console's Sandboxes page) to abort the running
+process while keeping draft edits, or close the draft to discard
 everything.
 
 When the server has a public URL and `agents` feature revision 13+, starting

@@ -978,9 +978,7 @@ func (l *agentLoop) dispatchMCPTool(ctx context.Context, c *toolRun, offered *re
 			return toolError(err.Error()), false
 		}
 	}
-	// A detached check may outlive the turn. Standing consent covers
-	// foreground checks only.
-	if (live.sandbox && (live.remoteName == "workspace_check" || live.remoteName == "workspace_exec") && args["background"] == true) || l.reviewRemoteCall(ctx, live) {
+	if l.reviewRemoteCall(ctx, live) {
 		return l.dispatchMCPApproval(ctx, c, live, args)
 	}
 	return l.callMCPTool(ctx, row, live, args)
@@ -1062,7 +1060,11 @@ func (l *agentLoop) invokeRawMCPTool(ctx context.Context, row *erow, tool *resol
 func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMCPTool, args map[string]any) (string, bool) {
 	wireInput := args
 	var pendingCB *pendingWatchEntry
-	if propString(row, "preset") == "sandbox" && (tool.remoteName == "workspace_check" || tool.remoteName == "workspace_exec") && args["background"] == true {
+	background := propString(row, "preset") == "sandbox" && (tool.remoteName == "workspace_check" || tool.remoteName == "workspace_exec") && args["background"] == true
+	if background {
+		var cancel context.CancelFunc
+		ctx, cancel = backgroundStart(ctx)
+		defer cancel()
 		var cbArgs map[string]any
 		pendingCB, cbArgs = l.prepareSandboxWatchCallback(args)
 		if cbArgs != nil {
@@ -1084,6 +1086,10 @@ func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMC
 		}
 	}
 	rawContent = l.registerWorkspaceWatches(ctx, row, tool, args, rawContent, pendingCB)
+	if background && l.stopRequested() != "" {
+		// The stop canceled the watches it found, before this one was saved.
+		l.ds.cancelThreadWatches(ctx, l.threadID)
+	}
 	// A model call has a tally. The owner's stop already has the exact
 	// launch card and records its own outcome.
 	if l.in.tally != nil && tool.remoteName == "desktop_stop" && propString(row, "preset") == "sandbox" && rawContent == desktopStopReceipt {
@@ -1111,6 +1117,18 @@ func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMC
 		}
 	}
 	return capToolResult(out, limit), true
+}
+
+// backgroundStart is the context a background run of a sandbox is started on.
+// The worker keeps the run when its caller goes away, so a turn that is
+// stopped or out of time meanwhile still takes the answer and saves the watch
+// that follows the run or cancels it.
+func backgroundStart(ctx context.Context) (context.Context, context.CancelFunc) {
+	until := nowUTC().Add(approvedCallTimeout)
+	if deadline, ok := ctx.Deadline(); ok {
+		until = deadline.Add(agentSettleTimeout)
+	}
+	return context.WithDeadline(context.WithoutCancel(ctx), until)
 }
 
 func (l *agentLoop) mcpResultCap(serverMax int) int {

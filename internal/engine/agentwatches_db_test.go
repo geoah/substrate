@@ -37,6 +37,94 @@ func watchRow(t *testing.T, ds *dataset, id string) *erow {
 	return row
 }
 
+// The worker keeps a check that it starts for a turn that ends meanwhile. A
+// turn that is stopped cancels the check, and one out of time follows it.
+func TestATurnThatEndsWhileItsCheckStarts(t *testing.T) {
+	const agent = mcpTestPackage + "/helper"
+	start := func(t *testing.T, budgets map[string]any) (*dataset, *chatRun, string, chan struct{}, *atomic.Int32) {
+		t.Helper()
+		ds, fake, _ := provisionMCPAgent(t)
+		ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+		if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
+			vocabulary.PackageManifest(mcpTestPackage, 0),
+			vocabulary.AgentManifest(mcpTestPackage, "helper", map[string]any{
+				"description": "MCP test agent", "prompt": "Use demo MCP tools.", "provider": "mcpllm", "model": "mcp",
+				"toolsFrom": []any{map[string]any{"mcp": "demo"}}, "budgets": budgets,
+			}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		called, answer, cancels := make(chan struct{}, 1), make(chan struct{}), &atomic.Int32{}
+		mountTestSandbox(t, ds,
+			mcp.Tool{Name: "workspace_check", Input: map[string]any{"type": "object"}, Run: func(ctx context.Context, _ mcp.API, _ json.RawMessage) (any, error) {
+				called <- struct{}{}
+				select {
+				case <-answer:
+					return map[string]any{"task": "draft", "revision": 2, "running": true}, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}},
+			mcp.Tool{Name: "workspace_cancel", Input: map[string]any{"type": "object"}, Run: func(_ context.Context, _ mcp.API, _ json.RawMessage) (any, error) {
+				cancels.Add(1)
+				return map[string]any{"task": "draft", "revision": 2, "canceled": true, "running": false}, nil
+			}},
+			mcp.Tool{Name: "workspace_status", Hints: mcp.Hints{ReadOnly: true}, Input: map[string]any{"type": "object"}, Run: func(_ context.Context, _ mcp.API, _ json.RawMessage) (any, error) {
+				return map[string]any{"checkRunning": cancels.Load() == 0, "checkpoint": map[string]any{"task": "draft", "revision": 2}}, nil
+			}},
+		)
+		if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMEnvironment, ID: "demo", Properties: map[string]any{
+			"label": "Build", "provider": "demo", "enabled": true, "lifecycle": "ondemand",
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: vocabulary.KindLLMGrant, ID: "checks", Properties: map[string]any{
+			"binding": reviewedConnection(t, ds), "provider": "demo", "agent": agent,
+			"tools": []any{"workspace_check", "workspace_cancel", "workspace_status"}, "automatic": []any{"workspace_check"},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		fake.script("mcp", fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_check", `{"task":"draft","revision":1,"background":true}`}}})
+		turn := startChatOn(ctx, ds, agent, substrate.ChatInput{Message: "Check the draft", Autonomy: "auto"})
+		waitArrived(t, called, "the worker to be asked")
+		return ds, turn, turn.log.waitFor(t, substrate.AgentEventThread).Thread, answer, cancels
+	}
+
+	t.Run("stopped", func(t *testing.T) {
+		ds, turn, thread, answer, cancels := start(t, nil)
+		// The stop looks for watches and then waits for the turn, which waits
+		// for the worker.
+		ctx, giveUp := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		defer giveUp()
+		if _, err := ds.StopAgentTurn(ctx, substrate.ActorPerson, thread); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("the stop answered %v before the worker did", err)
+		}
+		close(answer)
+		if res, err := turn.wait(t); err != nil || res.Status != threadStopped {
+			t.Fatalf("the turn ended with %+v, %v", res, err)
+		}
+		waitFor(t, "the check to be canceled", func() bool {
+			watches := activeWatchesOf(t, ds)
+			return len(watches) == 1 && propString(watches[0], "state") == watchStateCanceled && cancels.Load() == 1
+		})
+	})
+
+	t.Run("out of time", func(t *testing.T) {
+		ds, turn, thread, answer, cancels := start(t, map[string]any{"deadlineSeconds": 2})
+		time.Sleep(2100 * time.Millisecond)
+		close(answer)
+		res, err := turn.wait(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		watches := activeWatchesOf(t, ds)
+		if len(watches) != 1 || propRefID(watches[0].Props["thread"]) != thread || propString(watches[0], "state") != watchStateActive ||
+			watches[0].Props["cancelRequested"] == true || cancels.Load() != 0 {
+			t.Errorf("the check of a turn that ended %s is followed by %v after %d cancels, want one active watch", res.Status, watches, cancels.Load())
+		}
+	})
+}
+
 func systemMessagesOf(t *testing.T, ds *dataset, threadID string) []map[string]any {
 	t.Helper()
 	var out []map[string]any
