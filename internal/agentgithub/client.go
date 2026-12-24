@@ -265,6 +265,11 @@ func (c *Client) requireAncestor(ctx context.Context, ancestor, target string) e
 	return nil
 }
 
+// Contains says whether a commit is in the history of head.
+func (c *Client) Contains(ctx context.Context, head, sha string) bool {
+	return commitID.MatchString(head) && commitID.MatchString(sha) && c.requireAncestor(ctx, sha, head) == nil
+}
+
 func (c *Client) getCommit(ctx context.Context, sha string) (commit, error) {
 	var got commit
 	if !commitID.MatchString(sha) {

@@ -13,6 +13,17 @@ import (
 
 var workerDraftID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
+// The phases of a draft that is gone.
+const (
+	draftClosed = "closed" // discarded
+	draftMerged = "merged" // ended with its pull request
+)
+
+func draftGone(draft *erow) bool {
+	phase := propString(draft, "phase")
+	return phase == draftClosed || phase == draftMerged
+}
+
 func workerWorkspaceID(scope string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte("workspace/"+scope)))
 }
@@ -53,7 +64,7 @@ func (ds *dataset) CloseAgentWorkspace(ctx context.Context, actor substrate.Acto
 	defer cancel()
 	return ds.runRecordTx(recordCtx, actor, exemptConversation, func(t *txn) error {
 		_, err := t.patch(eref{Kind: vocabulary.KindLLMTask, ID: taskID}, substrate.PatchInput{
-			IfVersion: &ifVersion, Properties: map[string]any{"phase": "closed"},
+			IfVersion: &ifVersion, Properties: map[string]any{"phase": draftClosed},
 		})
 		return err
 	})
@@ -90,9 +101,9 @@ func (d *workspaceClose) reserve(t *txn, taskID string, version int64) error {
 		return fmt.Errorf("%w: select the original sandbox draft", substrate.ErrValidation)
 	}
 	switch propString(task, "phase") {
-	case "opened", "edited", "checked", "verified", "failed", "interrupted", "check interrupted", "check failed", "base changed", "completed":
+	case "opened", "edited", "checked", "verified", "failed", "interrupted", "check interrupted", "check failed", "base changed", "completed", "published":
 	default:
-		return fmt.Errorf("%w: only idle unpublished drafts can be discarded", substrate.ErrConflict)
+		return fmt.Errorf("%w: only idle drafts can be discarded", substrate.ErrConflict)
 	}
 	if expiry, exists := task.Props["expiresAt"]; exists {
 		if deadline, ok := parseWatchTime(expiry); !ok || !t.now.Before(deadline) {
@@ -180,12 +191,10 @@ func (d workspaceClose) discard(ctx context.Context, ds *dataset) error {
 	}
 	// Disposal here is the owner's decision. Keep the connection's policy
 	// without requiring permission for the model to request disposal.
-	remote, found := findDiscoveredMCPTool(server, "workspace_close")
-	properties, _ := remote.InputSchema["properties"].(map[string]any)
-	idle, _ := properties["idleOnly"].(map[string]any)
-	if !found || idle["type"] != "boolean" {
+	if !closesOnlyIdle(server) {
 		return fmt.Errorf("%w: update the sandbox worker and refresh its tools", substrate.ErrConflict)
 	}
+	remote, _ := findDiscoveredMCPTool(server, "workspace_close")
 	owner := mcpServerForAgent(server, ag)
 	if ag.Identity() == vocabulary.PackageAssistant+"/helper" && d.thread.ID != d.root {
 		// Helpers deliberately cannot request disposal. This selector lives
@@ -196,14 +205,85 @@ func (d workspaceClose) discard(ctx context.Context, ds *dataset) error {
 	if tool == nil || tool.approval != vocabulary.FunctionApprovalRequired {
 		return fmt.Errorf("%w: sandbox disposal blocked by policy", substrate.ErrForbidden)
 	}
-	// The worker checks task, revision, active commands and publication
-	// under one lock. A separate status poll could race a new command.
-	raw, _, ok := l.invokeRawMCPTool(ctx, server, tool, map[string]any{
-		"task": propString(d.task, "remoteId"), "revision": intFrom(d.task.Props["revision"]), "idleOnly": true,
-	})
-	body, _, _ := decodeWorkspaceResult(raw)
-	if !ok || body["discarded"] != true || body["actorCleanupPending"] == true {
+	if !l.closeIdle(ctx, server, tool, propString(d.task, "remoteId"), intFrom(d.task.Props["revision"])) {
 		return fmt.Errorf("%w: sandbox disposal was not confirmed, check the current draft", substrate.ErrConflict)
 	}
 	return nil
+}
+
+// closesOnlyIdle says whether a worker knows idleOnly: one that does not would
+// discard a draft in use.
+func closesOnlyIdle(server *erow) bool {
+	tool, found := findDiscoveredMCPTool(server, "workspace_close")
+	properties, _ := tool.InputSchema["properties"].(map[string]any)
+	idle, _ := properties["idleOnly"].(map[string]any)
+	return found && idle["type"] == "boolean"
+}
+
+// closeIdle has the worker discard a draft that nothing uses, and reports
+// whether it is gone. The worker checks task, revision, active commands and
+// publication under one lock: a separate status poll could race a new command.
+func (l *agentLoop) closeIdle(ctx context.Context, server *erow, tool *resolvedMCPTool, task string, revision int) bool {
+	raw, _, ok := l.invokeRawMCPTool(ctx, server, tool, map[string]any{"task": task, "revision": revision, "idleOnly": true})
+	body, _, _ := decodeWorkspaceResult(raw)
+	return ok && body["discarded"] == true && body["actorCleanupPending"] != true
+}
+
+// What a conversation is told of the draft whose pull request was merged.
+const (
+	mergeEndedDraft = "Its draft ended with it: workspace_open starts one for a next change."
+	mergeKeptDraft  = "Its draft is still there and may hold changes that were not merged: compare workspace_diff with the pull request, and tell the owner of any. " +
+		"It ends by itself, so ask to discard it only when a next change needs a new one."
+)
+
+// endMergedDraft discards the draft of a pull request that was merged at a
+// commit, and answers what to tell the conversation of it. It takes no
+// approval, because a draft with anything the merge lacks stays: the worker
+// refuses one that has more than its last publication, and the merge has to
+// have that publication, which may have arrived too late for it.
+func (l *agentLoop) endMergedDraft(ctx context.Context, watch *erow, merged string) string {
+	serverID, task := propRefID(watch.Props["server"]), propString(watch, "remoteTask")
+	server, tool, err := l.liveMCPTool(ctx, serverID, "workspace_close")
+	if err != nil || !closesOnlyIdle(server) {
+		return mergeKeptDraft
+	}
+	_, status, err := l.liveMCPTool(ctx, serverID, "workspace_status")
+	if err != nil {
+		return mergeKeptDraft
+	}
+	raw, _, ok := l.invokeRawMCPTool(ctx, server, status, map[string]any{})
+	if !ok {
+		return mergeKeptDraft
+	}
+	answer, _, _ := decodeWorkspaceResult(raw)
+	draft, _ := answer["checkpoint"].(map[string]any)
+	if draft["task"] != task {
+		return "" // It ended before.
+	}
+	pr, _ := draft["pullRequest"].(map[string]any)
+	published, _ := pr["commit"].(string)
+	if !l.mergeHas(ctx, server, merged, published) || !l.closeIdle(ctx, server, tool, task, intFrom(draft["revision"])) {
+		return mergeKeptDraft
+	}
+	if id := propRefID(watch.Props["task"]); id != "" {
+		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if err := l.ds.runRecordTx(recordCtx, l.actor, exemptConversation, func(t *txn) error {
+			_, err := t.patch(eref{Kind: vocabulary.KindLLMTask, ID: id}, substrate.PatchInput{Properties: map[string]any{"phase": draftMerged}})
+			return err
+		}); err != nil {
+			l.ds.svc.log.Warn("substrate: the end of a merged draft was not recorded", "watch", watch.ID, "error", err)
+		}
+	}
+	return mergeEndedDraft
+}
+
+// mergeHas says whether what was merged has the published commit. Somebody may
+// have added to the branch, as GitHub's button that updates it does.
+func (l *agentLoop) mergeHas(ctx context.Context, server *erow, merged, published string) bool {
+	if published == merged {
+		return true
+	}
+	client, err := l.githubReader(ctx, server)
+	return err == nil && client.Contains(ctx, merged, published)
 }

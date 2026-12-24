@@ -70,8 +70,8 @@ An app's token reaches the chat, these three routes and the change feed only
 under the scopes [app authorization](apps.md#talk-to-agents) describes, and
 the function call under a `call:` scope ([run functions](apps.md#run-functions)).
 
-An admin signed in as the person who opened a sandbox can end its idle,
-unpublished draft without sending a chat message.
+An admin signed in as the person who opened a sandbox can end its idle draft
+without sending a chat message.
 
 ```http
 POST /api/v1/substrate.reamde.dev/llm/task/{id}/close
@@ -86,7 +86,10 @@ access, then asks the worker to discard that exact draft revision only if
 idle. A running turn, unresolved approval, active watch, expired draft or
 stale version returns `409`. A changed binding or revoked access returns `403`.
 On success the response is `{"discarded":true}` and the task phase is
-`closed`. The conversation and saved results remain. Ending a sandbox
+`closed`. The worker keeps a published draft that holds anything its pull
+request lacks, and that answers `409` too. The conversation and saved results
+remain. A draft that [ended with its merge](agent-sandbox.md#when-the-pull-request-is-merged)
+has the phase `merged`. Ending a sandbox
 requires a worker advertising `idleOnly` on `workspace_close` and the
 agent's live access to `workspace_status`. The owner can also discard a
 helper's draft without giving that tool to the helper. An app cannot call

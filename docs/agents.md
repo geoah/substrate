@@ -3050,7 +3050,7 @@ two of them fail:
 | `ci_passed` | every check has finished and none failed. A check that GitHub adds later is told as well |
 | `review_activity` | an owner, member or collaborator of the repository, or an app, wrote a review or a comment |
 | `pr_conflict` | GitHub reports a conflict with the base branch. A base that only moved on is no news |
-| `pr_merged`, `pr_closed` | the pull request ended, and the watch with it |
+| `pr_merged`, `pr_closed` | the pull request ended, and the watch with it. A merge [ends the draft](agent-sandbox.md#when-the-pull-request-is-merged) too, and `next` says whether it did |
 | `poll_failed` | GitHub answered nothing for six hours, and the watch ended |
 | `access_lost` | the watch may no longer act for whoever asked, as when an app's token was revoked, and ended |
 

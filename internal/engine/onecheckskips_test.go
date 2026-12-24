@@ -29,6 +29,7 @@ var oneCheckSkips = map[string]string{
 
 	"agenttask.go:dispatchThreadTask":               "exempt (conversation): only the caller's own task checkpoints and artifacts in this thread",
 	"agentworkspaceclose.go:CloseAgentWorkspace":    "exempt (conversation): record a worker-confirmed closure of the original owner's draft at the reviewed task version",
+	"agentworkspaceclose.go:endMergedDraft":         "exempt (conversation): record that a merged pull request's draft ended, once its worker has confirmed it",
 	"agentenvironment.go:recordWorkspace":           "exempt (conversation): the workspace, task checkpoint and bounded tool output of a registered environment",
 	"actors.go:disableActor":                        "internal: an app's actor record disabled when its last token goes",
 	"devices.go:DeletePushDevice":                   "internal: a device the push relay refused, deleted only while it holds the key that send carried",

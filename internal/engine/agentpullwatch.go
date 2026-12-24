@@ -461,6 +461,8 @@ type pullMemory struct {
 type pullNews struct {
 	reasons []string
 	talk    []pullTalk
+	// draft is what the merge meant for the draft.
+	draft string
 }
 
 // read is what m becomes once the conversation has read s itself.
@@ -667,7 +669,10 @@ func pullNext(news pullNews, s pullSnapshot, done, last bool) string {
 		case pullChecksPassed:
 			say = append(say, "Every check has finished. Tell the owner if they wait for it.")
 		case pullMerged:
-			say = append(say, "Finish the plan's remaining steps and tell the owner. The draft ends by itself: do not discard it.")
+			say = append(say, "Finish the plan's remaining steps and tell the owner.")
+			if news.draft != "" {
+				say = append(say, news.draft)
+			}
 		case pullClosed:
 			say = append(say, "It was closed without being merged. Ask the owner before you open another.")
 		}
@@ -935,15 +940,7 @@ func (l *agentLoop) readPull(ctx context.Context, row *erow, includeReviews bool
 	if _, err := l.workerScope(ctx, srvRow); err != nil {
 		return nil, err
 	}
-	g := l.githubGrant(ctx, srvRow)
-	if g == nil {
-		return nil, errAccountUnavailable
-	}
-	stamp, err := g.stamp(ctx, l.ds)
-	if err != nil {
-		return nil, err
-	}
-	client, err := g.broker(ctx, l.ds, stamp)
+	client, err := l.githubReader(ctx, srvRow)
 	if err != nil {
 		return nil, err
 	}
@@ -982,6 +979,9 @@ func (ds *dataset) pollPullWatch(wctx, sysCtx context.Context, l *agentLoop, row
 	}
 	now := nowUTC()
 	m, news, done := pullMemoryOf(row).next(mode, s, now, last)
+	if s.merged {
+		news.draft = l.endMergedDraft(wctx, row, s.head)
+	}
 	summary := s.summary(m.conflict)
 	props := map[string]any{
 		"attempts":        intFrom(row.Props["attempts"]) + 1,

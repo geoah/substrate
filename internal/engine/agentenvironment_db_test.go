@@ -450,6 +450,11 @@ func TestEnvironmentTaskExecReceipts(t *testing.T) {
 			t.Fatalf("stale working copy: %v", task.Props)
 		}
 	}
+	scope, err := l.workerScope(ctx, row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draftID := workerTaskID(workerWorkspaceID(scope), "plan")
 	failedExec := findOpPhase("workspace_exec", "failed")
 	draftTask := findOpPhase("workspace_open", "checked")
 	if draftTask == nil || failedExec == nil || failedExec["artifact"] != "exec failed" || failedExec["exitCode"] != 2 || failedExec["goal"] != "Run a command in the workspace" {
@@ -475,6 +480,29 @@ func TestEnvironmentTaskExecReceipts(t *testing.T) {
 		}
 		if findOpPhase("workspace_open", c.phase) == nil {
 			t.Fatalf("after %s the draft is not %s: %+v", c.name, c.phase, tasks)
+		}
+		var said struct{ Revision int }
+		_ = json.Unmarshal([]byte(c.content), &said)
+		draft, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMTask, ID: draftID})
+		if err != nil || said.Revision > 0 && intFrom(draft.Props["revision"]) != said.Revision {
+			t.Fatalf("after %s the draft is at %v, %v", c.name, draft.Props["revision"], err)
+		}
+	}
+
+	// An answer that comes late does not bring back a draft that is gone.
+	for _, gone := range []string{draftClosed, draftMerged} {
+		ref := eref{Kind: vocabulary.KindLLMTask, ID: draftID}
+		if err := ds.runRecordTx(ctx, l.actor, exemptConversation, func(tx *txn) error {
+			_, err := tx.patch(ref, substrate.PatchInput{Properties: map[string]any{"phase": gone}})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.recordWorkspace(ctx, row, "workspace_exec", map[string]any{"task": "plan"}, `{"revision":11,"exitCode":0,"output":"late","phase":"edited"}`); err != nil {
+			t.Fatal(err)
+		}
+		if draft, err := ds.loadRowDB(ctx, ref); err != nil || propString(draft, "phase") != gone {
+			t.Fatalf("a %s draft is now %v, %v", gone, draft.Props["phase"], err)
 		}
 	}
 }

@@ -449,7 +449,7 @@ persisting it. A different task cannot replace a live draft.
 | `workspace_cancel` | Cancel a running background check or command on the task without discarding draft edits or closing the workspace. |
 | `workspace_ci` | Read GitHub check runs, commit statuses and PR state, plus the newest reviews and comments with `includeReviews: true`. A failed job of GitHub Actions comes with what its log says of why. A published PR is followed without it. Pass `watch: true` with `on` (`ci\|reviews\|all`) and `timeoutMinutes` to follow one again. |
 | `workspace_publish` | Review the base, context-bounded patch, title and body in chat. Approving creates a PR or pushes a follow-up commit to an open task PR, with the title as its message. With `retitle: true` the PR itself gets this title and body too. The conversation is told how the PR goes until it is merged or closed. |
-| `workspace_close` | Approve deletion of the private draft and artifacts. The remote branch and PR remain. |
+| `workspace_close` | Approve deletion of the private draft and artifacts. The remote branch and PR remain. The draft of a merged PR [ends without it](#when-the-pull-request-is-merged). |
 
 Use the current task id and revision on every operation that accesses a
 draft. Edits, checkpoints and check attempts advance the revision. A
@@ -598,6 +598,26 @@ publishing that revision again with `retitle: true` repeats the edit alone. The
 broker never updates a branch or a PR that has commits from
 outside the task, and never reopens a closed PR. Check GitHub for subsequent reviews, or read
 `workspace_ci` with `includeReviews: true`.
+
+#### When the pull request is merged
+
+The server sees the merge of a PR that it
+[follows](agents.md#following-a-pull-request). It then has the worker discard
+the draft, without an approval, and the conversation can open one for its next
+change. The agent must be allowed `workspace_status` and `workspace_close`, and
+the worker must offer `idleOnly` on the second.
+
+A draft stays while it may hold anything that was not merged:
+
+- it was edited or checked since its publication, or a command in it was
+  cancelled, ran out of time or kept its changes
+- something runs in it, or its last publication is not confirmed
+- the merge lacks its last publication, which arrived too late
+
+So does the draft of a PR that was closed without a merge, and one whose worker
+was away at that moment. Each ends at its deadline or with `workspace_close`.
+The message that tells the conversation of the merge says whether the draft
+ended.
 
 ### Limits
 
@@ -1259,7 +1279,8 @@ A published PR is followed until it is merged or closed
 ([Following a pull request](agents.md#following-a-pull-request)). The
 conversation is woken when a check fails, when every check has finished, on
 reviews and comments, on a merge conflict and at the end. The watch reads
-GitHub itself, so the draft may expire or close before the PR ends.
+GitHub itself, so the draft may expire or close before the PR ends. A merge
+[ends the draft](#when-the-pull-request-is-merged).
 
 A base that only moved on wakes nobody. A conflict does: refresh the draft
 onto the current base, resolve it, rerun the checks and obtain a fresh

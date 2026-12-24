@@ -210,7 +210,7 @@ func (s *workspaceStore) tools() []mcp.Tool {
 		add("workspace_publish", "Open or update the task pull request. Run workspace_check first. A draft whose check has not passed goes out only if the owner asks for that, and its body says what was not tested. Give the title the form that the repository's guide or latest commits have. On an open pull request, a new revision becomes a commit with the title as its message. Pass retitle=true to give the pull request itself this title and body too, also where it has the revision already. The server attaches the exact diff to the approval. Call it again to finish a publication that was cut off, in the same words or others. Nothing is made twice, and a pull request that the first try opened gets this title and body.", current+" title body", "retitle", false)
 		add("workspace_confirm", "Internal: record confirmed pull request commit after broker publication.", current+" pullRequest", "", false)
 	}
-	add("workspace_close", "Discard this task's private workspace, progress and artifacts. The remote pull request remains. Pass idleOnly=true to refuse if a command is running or publication has started.", current, "idleOnly", false)
+	add("workspace_close", "Discard this task's private workspace, progress and artifacts. The remote pull request remains. Pass idleOnly=true to refuse while a command runs, and for a draft that was published if the pull request lacks anything of it.", current, "idleOnly", false)
 	return out
 }
 
@@ -528,8 +528,8 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	case "workspace_cancel":
 		return s.cancelLocked(ctx, a.Scope, w, &locked)
 	case "workspace_close":
-		if a.IdleOnly && (w.retired != nil || w.publicationStarted()) {
-			return nil, errors.New("only idle, unpublished drafts can be discarded with idleOnly")
+		if a.IdleOnly && (w.retired != nil || w.publicationStarted() && !w.allPublished()) {
+			return nil, errors.New("idleOnly does not discard a draft whose pull request lacks something of it or is not confirmed")
 		}
 		if a.IdleOnly || w.Phase == cleanupPending || (s.config.Worktree != nil && !s.running(a.Scope)) {
 			if err := s.closeDraft(a.Scope, w, &locked); err != nil {

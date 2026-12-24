@@ -368,9 +368,9 @@ func TestSandboxChoiceLeavesNoWorkBehind(t *testing.T) {
 		t.Fatalf("beside drafts in both: %v", ids)
 	}
 	draft(res.Thread, "env-a", "closed", later)
-	draft(res.Thread, "env-b", "closed", later)
+	draft(res.Thread, "env-b", draftMerged, later)
 	if ids, _ := offered(res.Thread); !slices.Equal(ids, both) {
-		t.Fatalf("after both drafts closed: %v", ids)
+		t.Fatalf("after one draft closed and the other was merged: %v", ids)
 	}
 
 	// A call that waits for approval holds its sandbox the same way.

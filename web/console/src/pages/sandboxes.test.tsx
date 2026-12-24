@@ -158,6 +158,14 @@ it("shows the chat and outcome, loading only the requested result on expansion",
         operation: "workspace_open",
         goal: "Prepare the menu",
       }),
+      row("merged", {
+        agent,
+        thread: ref("thread", "child"),
+        workspace,
+        phase: "merged",
+        operation: "workspace_open",
+        goal: "Set the table",
+      }),
       row("checking", {
         agent,
         thread: ref("thread", "child"),
@@ -186,6 +194,7 @@ it("shows the chat and outcome, loading only the requested result on expansion",
   expect(screen.getByText("alpha")).toBeTruthy()
   expect(screen.getAllByText("Completed")).toHaveLength(2)
   expect(screen.getByText("Changes saved")).toBeTruthy()
+  expect(screen.getByText("Merged")).toBeTruthy()
   expect(screen.getByText("Checking")).toBeTruthy()
   expect(screen.getByText("Interrupted")).toBeTruthy()
   expect(screen.getByText("Run against repository")).toBeTruthy()
@@ -538,6 +547,11 @@ it("separates catalog management from activity and confirms the exact private wo
             ...draft.properties,
             expiresAt: "2000-01-01T00:00:00Z",
           },
+        },
+        {
+          ...draft,
+          id: "merged",
+          properties: { ...draft.properties, phase: "merged" },
         },
       ],
     },
