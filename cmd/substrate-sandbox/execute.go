@@ -28,6 +28,11 @@ type result struct {
 	changes []draftChange
 }
 
+// killed reports whether SIGKILL ended the command, as its limits of time and
+// memory do. A shell and timeout(1) answer 128+9 then, and a guest that ran the
+// command as its own child answers -1.
+func (r result) killed() bool { return r.ExitCode == 128+9 || r.ExitCode == -1 }
+
 // Drain even after the cap so a writer cannot block the guest on a full
 // pipe. os/exec serializes stdout and stderr when given the same writer.
 type capture struct {

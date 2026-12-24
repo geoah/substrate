@@ -225,11 +225,11 @@ func (c *Client) checkBase(ctx context.Context, sha string) error {
 	return nil
 }
 
-// checkTestedBase confirms that the base branch still has the commit that a
-// change was tested on. The branch may have moved on since. The pull request
+// checkBaseCommit confirms that the base branch still has the commit that a
+// change stands on. The branch may have moved on since. The pull request
 // starts at that commit. GitHub runs its checks on the merge, or shows the
 // conflict and runs none.
-func (c *Client) checkTestedBase(ctx context.Context, sha string) error {
+func (c *Client) checkBaseCommit(ctx context.Context, sha string) error {
 	head, err := c.branch(ctx, c.base)
 	if err != nil || head == sha {
 		return err
@@ -245,10 +245,10 @@ func (c *Client) requireAncestor(ctx context.Context, ancestor, target string) e
 	// The first page lists the changed files with their patches, which can be
 	// larger than an answer may be.
 	if err := c.request(ctx, "/compare/"+ancestor+"..."+target+"?per_page=1&page=2", nil, &cmp); err != nil {
-		return fmt.Errorf("cannot compare the GitHub base branch with the tested commit: %w", err)
+		return fmt.Errorf("cannot compare the GitHub base branch with the change's commit: %w", err)
 	}
 	if (cmp.Status != "ahead" && cmp.Status != "identical") || cmp.BehindBy != 0 {
-		return errors.New("GitHub base branch was rewritten and no longer has the tested commit. Apply the patch in a new task, run the check and request fresh approval")
+		return errors.New("GitHub base branch was rewritten and no longer has the change's commit. Apply the patch in a new task, run the check and request fresh approval")
 	}
 	return nil
 }

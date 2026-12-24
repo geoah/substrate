@@ -17,6 +17,7 @@ import { githubCloneUrl } from "@/lib/sandbox-catalog"
 import type { CodeToken } from "@/lib/shiki"
 import { cn } from "@/lib/utils"
 import {
+  checkWords,
   updateWords,
   type DiffFile,
   type DiffFileStatus,
@@ -439,6 +440,7 @@ function SplitHunkRows({
 }
 
 function ReviewCounts({ review }: { review: ParsedWorkspaceReview }) {
+  const check = checkWords(review)
   return (
     <>
       <span className="text-muted-foreground">
@@ -448,8 +450,7 @@ function ReviewCounts({ review }: { review: ParsedWorkspaceReview }) {
       <span className="font-mono text-destructive">
         -{review.totalDeletions}
       </span>
-      {review.verified === true && <Pill tone="ok">Checks verified</Pill>}
-      {review.verified === false && <Pill tone="warn">Unverified</Pill>}
+      {check && <Pill tone={review.verified ? "ok" : "warn"}>{check}</Pill>}
     </>
   )
 }

@@ -240,7 +240,7 @@ func (c *Client) publishTree(ctx context.Context, sha string, p publication, sub
 	if prior, err := c.findPull(ctx, p, title, body); err != nil || prior.Number != 0 {
 		return prior, err
 	}
-	if err := c.checkTestedBase(ctx, sha); err != nil {
+	if err := c.checkBaseCommit(ctx, sha); err != nil {
 		return PullRequest{}, err
 	}
 	head, err := c.branch(ctx, p.branch)
@@ -253,7 +253,7 @@ func (c *Client) publishTree(ctx context.Context, sha string, p publication, sub
 	if err := c.verifyHead(ctx, p, head); err != nil {
 		return PullRequest{}, err
 	}
-	if err := c.checkTestedBase(ctx, sha); err != nil {
+	if err := c.checkBaseCommit(ctx, sha); err != nil {
 		return PullRequest{}, err
 	}
 
@@ -359,7 +359,7 @@ func (c *Client) updateBranchTree(ctx context.Context, taskID, baseSHA, expected
 	}
 	// Reading back an already accepted update is safe whatever the base is.
 	// A new write must be against a commit that the base branch still has.
-	if err := c.checkTestedBase(ctx, baseSHA); err != nil {
+	if err := c.checkBaseCommit(ctx, baseSHA); err != nil {
 		return PullRequest{}, err
 	}
 	if update != nil {
@@ -395,7 +395,7 @@ func (c *Client) updateBranchTree(ctx context.Context, taskID, baseSHA, expected
 	if !commitID.MatchString(got.SHA) || !want.matches(got) {
 		return PullRequest{}, errors.New("GitHub created an unexpected commit")
 	}
-	if err := c.checkTestedBase(ctx, baseSHA); err != nil {
+	if err := c.checkBaseCommit(ctx, baseSHA); err != nil {
 		return PullRequest{}, err
 	}
 	var updated reference
@@ -488,7 +488,7 @@ func (c *Client) createBranch(ctx context.Context, p publication, subtreeSHA str
 	if !commitID.MatchString(got.SHA) || !p.matches(got) {
 		return "", errors.New("GitHub created an unexpected commit")
 	}
-	if err := c.checkTestedBase(ctx, p.parent); err != nil {
+	if err := c.checkBaseCommit(ctx, p.parent); err != nil {
 		return "", err
 	}
 	ref := map[string]string{"ref": "refs/heads/" + p.branch, "sha": got.SHA}

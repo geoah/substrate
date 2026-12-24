@@ -261,7 +261,7 @@ func TestFinishWorkspaceDeltaLargePayloadAndBaseAdvance(t *testing.T) {
 	args := map[string]any{"task": taskID, "revision": 3, "review": review, "title": "Fix app", "body": "Verified", "retitle": true, "githubAccount": stamp}
 	out, err := l.finishWorkspace(ctx, nil, server, tool, args, rpc.Result.Content[0].Text)
 	if err == nil || !strings.Contains(err.Error(), "base branch was rewritten") || branchHead != "" {
-		t.Fatalf("published onto a base branch without the tested commit: %q, %v", out, err)
+		t.Fatalf("published onto a base branch without the draft's commit: %q, %v", out, err)
 	}
 	// A base that only moved on needs no other test and no other approval.
 	compared = map[string]any{"status": "ahead", "behind_by": 0}

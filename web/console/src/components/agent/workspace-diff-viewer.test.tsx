@@ -150,6 +150,29 @@ describe("a proposed change", () => {
     expect(screen.getByRole("button", { name: "See the change" })).toBeTruthy()
   })
 
+  it.each([
+    ["true", "b".repeat(64), "Checks verified"],
+    ["false", "b".repeat(64), "Check failed"],
+    ["false", "", "Not checked"],
+  ])(
+    "says on the card and on the page what the check came to (verified %s, output %s)",
+    (verified, output, words) => {
+      const shown = change(
+        SAMPLE.replace("Verified true", `Verified ${verified}`).replace(
+          "b".repeat(64),
+          output
+        )
+      )
+      const check = /^(Checks verified|Check failed|Not checked)$/
+      render(
+        <WorkspaceChange change={shown} decided={false} onOpen={() => {}} />
+      )
+      expect(screen.getByText(check).textContent).toBe(words)
+      cleanup()
+      expect(openPage(shown).getByText(check).textContent).toBe(words)
+    }
+  )
+
   it("shows all of it on the page as plain text", () => {
     const page = openPage(
       change(SAMPLE, {

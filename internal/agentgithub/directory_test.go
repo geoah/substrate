@@ -194,6 +194,70 @@ func TestDirectoryPreflightAndFetch(t *testing.T) {
 	}
 }
 
+// A person may publish a change that its check has not passed. What the
+// proposal says of the check must be whole either way, before GitHub is asked.
+func TestAProposalSaysWhatItsCheckCameTo(t *testing.T) {
+	t.Parallel()
+	digest := strings.Repeat("5", 64)
+	for _, tt := range []struct {
+		name     string
+		verified bool
+		digest   string
+		ok       bool
+	}{
+		{"passed", true, digest, true},
+		{"failed", false, digest, true},
+		{"never finished", false, "", true},
+		{"passed without an output", true, "", false},
+		{"passed with half a digest", true, digest[:63], false},
+		{"passed with another hash", true, digest[:40], false},
+		{"failed with half a digest", false, digest[:63], false},
+		{"no digest at all", false, strings.Repeat("z", 64), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c, a := setup(t)
+			a.fault = func(*http.Request, string) (int, any) { return http.StatusTeapot, nil }
+			p := Patch{
+				Repository: repository, Base: "main", SHA: baseSHA, Task: taskID, Revision: 3, Verified: tt.verified, OutputDigest: tt.digest,
+				Original: Files{"pkg/run": a.files["pkg/run"]}, Files: Files{"pkg/run": {Data: []byte("changed")}},
+			}
+			review, err := p.Review()
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := p.Delta("pkg")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for way, publish := range map[string]func() error{
+				"directory": func() error {
+					_, err := c.PublishDirectory(t.Context(), "pkg", p, review, "change", "reviewed")
+					return err
+				},
+				"delta": func() error {
+					_, err := c.PublishDirectoryDelta(t.Context(), "pkg", d, review, "change", "reviewed")
+					return err
+				},
+				"follow-up": func() error {
+					_, err := c.UpdateDirectoryDelta(t.Context(), "pkg", d, headSHA, review, "change")
+					return err
+				},
+				"receipt": func() error { return c.VerifyPublishedDelta(t.Context(), "pkg", d, "", headSHA) },
+			} {
+				clear(a.counts)
+				err := publish()
+				if err == nil {
+					t.Fatalf("%s: published through a GitHub that refuses everything", way)
+				}
+				if refused := strings.Contains(err.Error(), "check digest"); refused == tt.ok || refused == (len(a.counts) > 0) {
+					t.Errorf("%s: %v after %d requests", way, err, len(a.counts))
+				}
+			}
+		})
+	}
+}
+
 func TestDeltaAndPublishDirectoryDelta(t *testing.T) {
 	t.Parallel()
 	const dir = "pkg"
@@ -1189,7 +1253,7 @@ func TestUpdateReviewedBaseAndReconcile(t *testing.T) {
 		t.Fatal("created a new PR from a base update")
 	}
 	if _, err = update(headSHA, review); err == nil || !strings.Contains(err.Error(), "base branch was rewritten") {
-		t.Fatalf("accepted a base branch without the tested commit: %v", err)
+		t.Fatalf("accepted a base branch without the change's commit: %v", err)
 	}
 	rewritten = false
 	if _, err = update(headSHA, review); err == nil {

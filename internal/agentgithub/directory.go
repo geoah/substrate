@@ -48,14 +48,25 @@ func ValidEditableScope(dir string) bool {
 	return norm == "" || ValidDirectory(norm)
 }
 
+// validCheck reports whether a proposal says plainly what its check came to: a
+// passed one names its output, a failed one does too, and one that no check
+// has finished on names none.
+func validCheck(verified bool, outputDigest string) bool {
+	if outputDigest == "" {
+		return !verified
+	}
+	raw, err := hex.DecodeString(outputDigest)
+	return err == nil && len(raw) == sha256.Size
+}
+
 // PublishDirectory binds a proposal to the approval shown in chat. Both
 // snapshots must cover exactly the granted subtree. Everything outside
 // that subtree is retained, including symlinks and submodules.
 func (c *Client) PublishDirectory(ctx context.Context, dir string, p Patch, review, title, body string) (PullRequest, error) {
-	if !ValidDirectory(dir) || p.Repository != c.repository || p.Base != c.base || !p.Verified || len(p.Original) == 0 || len(p.Files) == 0 || len(p.OutputDigest) != 64 {
-		return PullRequest{}, errors.New("invalid or unverified GitHub proposal")
+	if !ValidDirectory(dir) || p.Repository != c.repository || p.Base != c.base || len(p.Original) == 0 || len(p.Files) == 0 {
+		return PullRequest{}, errors.New("invalid GitHub proposal")
 	}
-	if _, err := hex.DecodeString(p.OutputDigest); err != nil {
+	if !validCheck(p.Verified, p.OutputDigest) {
 		return PullRequest{}, errors.New("invalid check digest")
 	}
 	relative := func(src Files) (Files, error) {
@@ -99,7 +110,7 @@ func (c *Client) PublishDirectoryDelta(ctx context.Context, dir string, d Delta,
 	return c.publishTree(ctx, d.SHA, p, subtreeSHA, specs, title, body)
 }
 
-// UpdateDirectoryDelta appends one commit from a verified Delta to the open PR.
+// UpdateDirectoryDelta appends one commit from a reviewed Delta to the open PR.
 func (c *Client) UpdateDirectoryDelta(ctx context.Context, dir string, d Delta, expectedHead, review, message string) (PullRequest, error) {
 	if err := c.validateUpdateInputs(d.Task, d.SHA, expectedHead, message); err != nil {
 		return PullRequest{}, err
@@ -149,12 +160,11 @@ func (c *Client) deltaPublication(ctx context.Context, dir string, d Delta, revi
 
 func (c *Client) prepareDeltaPublication(ctx context.Context, dir string, d Delta, review string) (normDir, rootAfter, baseTree, subtreeSHA string, specs []treeSpec, err error) {
 	normDir = NormalizeEditableScope(dir)
-	if !ValidEditableScope(normDir) || d.Repository != c.repository || d.Base != c.base || !d.Verified ||
-		len(d.OutputDigest) != 64 || !commitID.MatchString(d.OriginalTreeSHA) ||
+	if !ValidEditableScope(normDir) || d.Repository != c.repository || d.Base != c.base || !commitID.MatchString(d.OriginalTreeSHA) ||
 		(len(d.Changed) == 0 && len(d.Deleted) == 0) {
-		return "", "", "", "", nil, errors.New("invalid or unverified GitHub proposal")
+		return "", "", "", "", nil, errors.New("invalid GitHub proposal")
 	}
-	if _, err := hex.DecodeString(d.OutputDigest); err != nil {
+	if !validCheck(d.Verified, d.OutputDigest) {
 		return "", "", "", "", nil, errors.New("invalid check digest")
 	}
 	if expected, err := d.Review(); err != nil || review != expected {

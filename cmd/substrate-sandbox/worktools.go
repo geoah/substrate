@@ -207,7 +207,7 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	add("workspace_diff", diffDesc, current, diffOpts, true)
 	if s.config.AllowPullRequests {
 		add("workspace_ci", "Read GitHub check runs (and reviews/comments with includeReviews=true) for this task's published branch and commit. Do not poll it: the answer of workspace_publish says whether the pull request is followed for you until it is merged or closed. Pass watch=true to follow it again, with on=all (the default), reviews, or ci to wait for the checks alone. A base that only moved on needs nothing. A conflict does.", current, "includeReviews watch on timeoutMinutes", true)
-		add("workspace_publish", "Open or update the task pull request from a verified task. Give the title the form that the repository's guide or latest commits have. On an open pull request, a new revision becomes a commit with the title as its message. Pass retitle=true to give the pull request itself this title and body too, also where it has the revision already. The server attaches the exact diff to the approval. Call it again to finish a publication that was cut off, in the same words or others. Nothing is made twice, and a pull request that the first try opened gets this title and body.", current+" title body", "retitle", false)
+		add("workspace_publish", "Open or update the task pull request. Run workspace_check first. A draft whose check has not passed goes out only if the owner asks for that, and its body says what was not tested. Give the title the form that the repository's guide or latest commits have. On an open pull request, a new revision becomes a commit with the title as its message. Pass retitle=true to give the pull request itself this title and body too, also where it has the revision already. The server attaches the exact diff to the approval. Call it again to finish a publication that was cut off, in the same words or others. Nothing is made twice, and a pull request that the first try opened gets this title and body.", current+" title body", "retitle", false)
 		add("workspace_confirm", "Internal: record confirmed pull request commit after broker publication.", current+" pullRequest", "", false)
 	}
 	add("workspace_close", "Discard this task's private workspace, progress and artifacts. The remote pull request remains. Pass idleOnly=true to refuse if a command is running or publication has started.", current, "idleOnly", false)
@@ -308,7 +308,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		if s.running(a.Scope) {
 			if name == "workspace_open" || name == "workspace_check" || name == "workspace_exec" ||
 				name == "workspace_edit" || name == "workspace_checkpoint" || name == "workspace_publish" {
-				return nil, errors.New("check in progress. Read workspace_status or close to cancel")
+				return nil, errors.New("check in progress. Wait for it, or stop it with workspace_cancel")
 			}
 		} else if name == "workspace_open" || name == "workspace_check" || name == "workspace_exec" {
 			return nil, errors.New("another workspace check is running on this worker. Try again shortly")
@@ -520,7 +520,11 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		if err != nil {
 			return nil, err
 		}
-		return page(review, a.Offset)
+		out, err := page(review, a.Offset)
+		if err == nil && s.running(a.Scope) {
+			out["running"] = true // Its outcome changes what the review says.
+		}
+		return out, err
 	case "workspace_cancel":
 		return s.cancelLocked(ctx, a.Scope, w, &locked)
 	case "workspace_close":

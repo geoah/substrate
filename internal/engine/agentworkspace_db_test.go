@@ -120,6 +120,56 @@ func TestMCPWorkspaceApprovalBindsFullWorkerReview(t *testing.T) {
 	}
 }
 
+// A publication is not put to the person while something runs on its draft: the
+// worker would refuse the approved call, and the review is not final.
+func TestNoPublicationIsAskedForWhileItsDraftIsBusy(t *testing.T) {
+	ds, fake, _ := provisionMCPAgent(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	const review = "Verified false\nCheck output SHA-256 \n"
+	var busy atomic.Bool
+	busy.Store(true)
+	tool := func(name string, run func() any) mcp.Tool {
+		return mcp.Tool{Name: name, Input: map[string]any{"type": "object"}, Run: func(context.Context, mcp.API, json.RawMessage) (any, error) { return run(), nil }}
+	}
+	mountTestSandbox(t, ds,
+		tool("workspace_diff", func() any {
+			page := map[string]any{"chunk": review, "bytes": len(review)}
+			if busy.Load() {
+				page["running"] = true
+			}
+			return page
+		}),
+		tool("workspace_publish", func() any { return map[string]int{"number": 1} }))
+	publish := fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_publish", `{"task":"draft","revision":2,"title":"PR","body":"Not checked"}`}}}
+	fake.script("mcp", publish, fakeTurn{content: "It still runs."})
+	in := substrate.ChatInput{Message: "Open a PR"}
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, mcpTestPackage+"/helper", in, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cards := approvalsOf(t, ds, res.Thread); len(cards) != 0 {
+		t.Fatalf("asked %d times for a draft that is busy", len(cards))
+	}
+	told := fake.requestsOf("mcp")
+	if last := toolJSON(told[len(told)-1:]); !strings.Contains(last, "still running on this draft") || !strings.Contains(last, "workspace_cancel") {
+		t.Fatalf("the model was not told why: %.600s", last)
+	}
+
+	busy.Store(false)
+	fake.script("mcp", publish, fakeTurn{content: "Ready to review."})
+	in.Thread, in.Message = res.Thread, "Stop the check and open it"
+	if _, err = ds.ChatAgent(ctx, substrate.ActorPerson, mcpTestPackage+"/helper", in, nil); err != nil {
+		t.Fatal(err)
+	}
+	cards := approvalsOf(t, ds, res.Thread)
+	if len(cards) != 1 {
+		t.Fatalf("%d cards for a draft at rest", len(cards))
+	}
+	if args, _ := cards[0].Props["arguments"].(map[string]any); args["review"] != review {
+		t.Fatalf("the card shows %+v", args)
+	}
+}
+
 // Under a low cap on tool results the part of a guide that came along is named,
 // and the call keeps its own answer. Another server's guide is data like any.
 func TestAGuideGivesWayToTheResultCap(t *testing.T) {

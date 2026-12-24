@@ -433,6 +433,18 @@ export function updateWords({
   return { card, page: `${card}, which keeps its title and description.` }
 }
 
+/** What the repository's own check says of the revision that would go out, and
+ * null where the review does not say. A failed check left an output, and one
+ * that nobody ran to its end left none. */
+export function checkWords({
+  verified,
+  outputDigest,
+}: ParsedWorkspaceReview): string | null {
+  if (verified === null) return null
+  if (verified) return "Checks verified"
+  return outputDigest ? "Check failed" : "Not checked"
+}
+
 /** Null where the arguments hold no review, or one this parser cannot read:
  * the caller then shows them as they are. */
 export function proposedChange(
