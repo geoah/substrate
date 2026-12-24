@@ -288,6 +288,69 @@ func TestWorkspaceWatchSandboxBackgroundAndCallback(t *testing.T) {
 	})
 }
 
+// A command that failed says why at the end of its output. Its report holds
+// that end and names where more of it is.
+func TestABackgroundReportHoldsTheEndOfTheOutput(t *testing.T) {
+	ds, fake, _ := provisionMCPAgent(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	started := func(context.Context, mcp.API, json.RawMessage) (any, error) {
+		return map[string]any{"task": "draft", "revision": 2, "running": true}, nil
+	}
+	output := map[string]string{
+		"lastCheck": "first line\n" + strings.Repeat("noise\n", 4000) + "FAIL the reason\n",
+		"lastExec":  "short\n",
+	}
+	object := map[string]any{"type": "object"}
+	mountTestSandbox(t, ds,
+		mcp.Tool{Name: "workspace_check", Input: object, Run: started},
+		mcp.Tool{Name: "workspace_exec", Input: object, Run: started},
+		mcp.Tool{Name: "workspace_status", Hints: mcp.Hints{ReadOnly: true}, Input: object, Run: func(context.Context, mcp.API, json.RawMessage) (any, error) {
+			answer := map[string]any{"checkRunning": false, "checkpoint": map[string]any{"task": "draft", "revision": 2, "phase": "check failed"}}
+			for name, text := range output {
+				answer[name] = map[string]any{"exitCode": 1, "output": text, "truncated": name == "lastExec"}
+			}
+			return answer, nil
+		}},
+	)
+	report := func(tool string) map[string]any {
+		t.Helper()
+		fake.script("mcp",
+			fakeTurn{calls: []fakeCall{{"mcp_demo_" + tool, `{"task":"draft","revision":1,"command":"make","background":true}`}}},
+			fakeTurn{content: "Waiting for approval."},
+			fakeTurn{content: "It runs."},
+			fakeTurn{content: "It failed."},
+		)
+		res, err := ds.ChatAgent(ctx, substrate.ActorPerson, mcpTestPackage+"/helper", substrate.ChatInput{Message: "Run it"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := decideApproval(t, ds, substrate.ActorPerson, approvalsOf(t, ds, res.Thread)[0].ID, approvalApproved); err != nil {
+			t.Fatal(err)
+		}
+		waitForAssistantContent(t, ds, res.Thread, "It runs.")
+		for _, w := range activeWatchesOf(t, ds) {
+			if propString(w, "state") == watchStateActive {
+				pollWatch(t, ds, w.ID)
+			}
+		}
+		waitForAssistantContent(t, ds, res.Thread, "It failed.")
+		events := watchEventsOf(t, ds, res.Thread)
+		if len(events) != 1 {
+			t.Fatalf("%s: %d reports", tool, len(events))
+		}
+		return events[0]
+	}
+	long := report("workspace_check")
+	text, _ := long["output"].(string)
+	if long["truncated"] != true || !strings.HasPrefix(text, "first line\nnoise\n") || !strings.HasSuffix(text, "\nnoise\nFAIL the reason\n") ||
+		!strings.Contains(text, "\n[the middle of the output is left out here]\n") || long["next"] != "workspace_status has more of the output, in lastCheck." {
+		t.Errorf("the report of a long output: %.80q, truncated %v, next %v", text, long["truncated"], long["next"])
+	}
+	if short := report("workspace_exec"); short["output"] != "short\n" || short["truncated"] != true || short["next"] != nil {
+		t.Errorf("the report of a short output, which the worker cut: %+v", short)
+	}
+}
+
 func TestWorkspaceWatchGitHubCICoalescingAndReviews(t *testing.T) {
 	ds, fake, _ := provisionMCPAgent(t)
 	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)

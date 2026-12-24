@@ -810,14 +810,19 @@ container. The environment's `cpus`, `memory` and `pids` hold for it, and
 its own, as debuggers and tests of process sandboxes do. A whole test suite
 needs more than the default 15 minutes: raise `backgroundSeconds`.
 
+- `workspace_exec` runs its command in `bash`, or in `/bin/sh` where the image
+  has no `bash`. A step that fails does not end it, and its exit code is the
+  last step's. The check and the profile's own commands run in `/bin/sh` and
+  end at their first failure.
 - `workspace_exec` names the files that a command changed. With `keep: true`
-  it takes them into the draft if the command passed, all or none, by the
+  it takes them into the draft if the exit code is 0, all or none, by the
   rules of `workspace_edit`: text files up to 1 MiB, inside the editable
   scope and outside `.github`. This counts as one edit and clears the
   verification.
 - `workspace_check` runs in a new copy of the image, so nothing that an earlier
-  command left has a part in its result. A check that changes files of the
-  draft fails, because what passed is not what would be published.
+  command left has a part in its result. The copy is gone afterwards, with any
+  log that the check wrote, so print what a reader needs. A check that changes
+  files of the draft fails, because what passed is not what would be published.
 - An answer holds the first 8 KiB and the last 24 KiB of the output. The
   worker's own remarks begin with `[sandbox]`. A command can print such a line
   too, so go by the answer's `exitCode`, `phase` and `verified`.
@@ -1273,7 +1278,9 @@ The broker posts an HMAC-SHA256-signed completion callback (`X-Substrate-Watch-T
 and `X-Substrate-Watch-Signature`), while the background dispatcher also polls on
 exponential backoff if callbacks are unreachable. Settlement writes the final task
 history and delivers a `workspaceWatchCompleted` system message so the thread
-resumes automatically without polling `workspace_status`. Stopping a thread
+resumes automatically without polling `workspace_status`. The message holds the
+first 2 KiB and the last 4 KiB of the output, and `workspace_status` holds more
+of it. Stopping a thread
 cancels these watches and issues `workspace_cancel` to the broker.
 
 A published PR is followed until it is merged or closed

@@ -109,6 +109,12 @@ const guestStart = `code=0
 tail -c 2048 .git/substrate/start
 exit $code`
 
+// agentShell runs an agent's command $1 the way people run theirs: in bash
+// where the image has it, and on past a step that fails. The commands of the
+// profile, the check among them, end at their first failure.
+const agentShell = `if command -v bash >/dev/null; then exec bash -c "$1"; fi
+exec /bin/sh -c "$1"`
+
 type guestCall struct {
 	scope      string
 	draft      agentgithub.Delta
@@ -177,7 +183,11 @@ func (g *preparedGuests) command(ctx context.Context, c guestCall) (out result, 
 	if left < time.Second {
 		return result{}, errors.New("getting the sandbox ready took all the time of this call. Run it again with background=true")
 	}
-	code, err := g.shell(ctx, name, left, c.command, &said)
+	run := []string{agentShell, c.command}
+	if c.check {
+		run = run[1:]
+	}
+	code, err := g.shell(ctx, name, left, run[0], &said, run[1:]...)
 	if err != nil {
 		return result{}, err
 	}
