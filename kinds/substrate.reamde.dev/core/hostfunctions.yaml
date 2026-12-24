@@ -498,17 +498,18 @@ data:
   description: >-
     Track your own work on any topic in this conversation. For complex requests
     use plan before starting. Give a stable name, a short goal and the full
-    ordered steps. The goal stays fixed. Use a new name for a new goal. Update
-    the same plan as work progresses, including before waits and on completion.
-    A plan can also say what is completed, what comes next and its evidence,
-    and drops those an update omits. In a chat, work that outlasts a run goes
-    on by itself in a new one while a step is pending or working. Phase follows
-    the steps. Set phase to cancelled only to retire a plan. Use list to recover
-    work before resuming. Use skill with name set to the id of a relevant
-    owner skill from your instructions to read its procedure. Use save for
-    a separate checkpoint or text artifact, which keeps the fields an update
-    omits. No environment is needed. Keep text fields within 4096 bytes. Never
-    include credentials.
+    ordered steps. One request keeps one plan: what a review, a failed check
+    or a later message adds becomes its steps. Its goal stays fixed. Use a
+    new name only for a different request. Update the plan as work progresses,
+    before waits and on completion. It can also say what is completed, what
+    comes next and its evidence, and drops what an update omits. In a chat,
+    work that outlasts a run goes on by itself in a new one while a step is
+    pending or working. Phase follows the steps. Set phase to cancelled only
+    to retire a plan. Use list to recover work before resuming. Use skill
+    with name set to the id of a relevant owner skill from your instructions
+    to read its procedure. Use save for a separate checkpoint or text artifact,
+    which keeps fields an update omits. No environment is needed. Keep text
+    fields within 4096 bytes. Never include credentials.
   runtime: host
   arguments:
     - name: op

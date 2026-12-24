@@ -72,6 +72,7 @@ func (l *agentLoop) dispatchThreadTask(ctx context.Context, fn *vocabulary.Funct
 	if name == "" || len(name) > 96 {
 		return toolError("give the task a name of 1 to 96 bytes"), false
 	}
+	wasOpen := false
 	for k, v := range args {
 		if k == "steps" {
 			continue
@@ -121,9 +122,11 @@ func (l *agentLoop) dispatchThreadTask(ctx context.Context, fn *vocabulary.Funct
 		// retarget an existing plan. Keep the original for inspection.
 		if old != nil && old.DeletedAt == nil && op == "plan" {
 			if goal, ok := props["goal"].(string); ok && goal != propString(old, "goal") {
-				return errors.New("a plan keeps its original goal. For a new user request use a different plan name")
+				return errors.New("a plan keeps its original goal. Leave goal out to go on with the same request. " +
+					"Use another plan name for a different request. If the goal was wrong, cancel this plan first and then use another name")
 			}
 		}
+		wasOpen = old != nil && old.DeletedAt == nil && openPhase(propString(old, "phase"))
 		if old == nil || old.DeletedAt != nil {
 			goal, _ := props["goal"].(string)
 			if strings.TrimSpace(goal) == "" {
@@ -159,8 +162,39 @@ func (l *agentLoop) dispatchThreadTask(ctx context.Context, fn *vocabulary.Funct
 	if err != nil {
 		return toolError(err.Error()), false
 	}
-	return toolJSON(map[string]any{"saved": name, "id": id}), true
+	saved := map[string]any{"saved": name, "id": id}
+	// A save that only moves an open plan along says nothing of the others.
+	if op == "plan" && (!wasOpen || !openPhase(props["phase"])) {
+		if others := l.otherPlans(ctx, name); len(others) > 0 {
+			saved["unfinished"], saved["note"] = others, unfinishedPlans
+		}
+	}
+	return toolJSON(saved), true
 }
+
+const unfinishedPlans = "These other plans of this conversation are still open. Leave one that has work left or waits for somebody. " +
+	"Close one whose work is over or that another plan replaced: save it under its own name with all its steps (op list shows them) " +
+	"and phase " + threadTaskCanceled + ", or with every step done or skipped."
+
+// otherPlans names the thread's unfinished plans beside name. A plan the
+// agent leaves for another one would otherwise stay open before its person.
+func (l *agentLoop) otherPlans(ctx context.Context, name string) []string {
+	tasks, err := l.threadTasks(ctx)
+	if err != nil {
+		// The save has landed, and its answer says so all the same.
+		l.ds.svc.log.Warn("substrate: the other plans of a conversation were not read", "thread", l.threadID, "error", err)
+	}
+	var others []string
+	for _, task := range tasks {
+		if other, _ := task["name"].(string); other != name && task["operation"] == "plan" && openPhase(task["phase"]) {
+			others = append(others, other)
+		}
+	}
+	return others
+}
+
+// openPhase reports whether a plan in this phase is unfinished.
+func openPhase(phase any) bool { return phase == "active" || phase == "blocked" }
 
 const threadTaskCanceled = "cancelled" //nolint:misspell // Spelling in the existing threadtask phase enum.
 
@@ -172,7 +206,7 @@ func threadPlanPhase(args map[string]any) (string, error) {
 	}
 	steps, _ := args["steps"].([]any)
 	if len(steps) < 1 || len(steps) > 20 {
-		return "", errors.New("send all 1 to 20 plan steps")
+		return "", errors.New("send all 1 to 20 plan steps. When a plan outgrows them, fold finished steps into one")
 	}
 	var working, blocked, outstanding bool
 	for i, raw := range steps {
@@ -210,7 +244,7 @@ func threadPlanPhase(args map[string]any) (string, error) {
 		}
 	}
 	if data, err := json.Marshal(steps); err != nil || len(data) > 8192 {
-		return "", errors.New("keep plan steps within 8192 bytes")
+		return "", errors.New("keep plan steps within 8192 bytes. Shorten them or fold finished steps into one")
 	}
 	phase := "active"
 	switch {
@@ -315,7 +349,7 @@ func (l *agentLoop) currentPlans(ctx context.Context) ([]map[string]any, error) 
 	}
 	var plans []map[string]any
 	for _, task := range tasks {
-		if task["operation"] == "plan" && (task["phase"] == "active" || task["phase"] == "blocked") {
+		if task["operation"] == "plan" && openPhase(task["phase"]) {
 			plan := map[string]any{"name": task["name"], "goal": task["goal"], "phase": task["phase"], "steps": task["steps"]}
 			for _, k := range planRemarks {
 				if v, ok := task[k]; ok {
