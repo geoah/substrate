@@ -77,7 +77,8 @@ data:
   # Version 28 adds the openailive liveWire and seeds OpenAI's GPT-Live models.
   # Version 29 ships OpenAI's current models in place of GPT-5 and GPT-5 mini,
   # and prices a Sonnet 5.5 cache read at 0.10.
-  version: 29
+  # Version 30 ships Claude Opus 5.6 and Sonnet 5.6.
+  version: 30
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not

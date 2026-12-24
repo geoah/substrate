@@ -146,10 +146,11 @@ type Message struct {
 	// replaying it across runs.
 	Reasoning string
 	// ReasoningBlocks are an assistant turn's Result.ReasoningBlocks.
-	// Anthropic refuses a tool result whose assistant turn lost them, and
-	// OpenAI's reasoning is lost without them, so a loop passes them back on
-	// the next request of the same run. They are never stored and never
-	// replayed across runs.
+	// Older Claude models refuse a tool result whose assistant turn lost
+	// them, and OpenAI's reasoning is lost without them, so a loop passes
+	// them back on the next request of the same run. A model may refuse them
+	// once what came before them changed (ErrThinkingRefused). They are never
+	// stored and never replayed across runs.
 	ReasoningBlocks json.RawMessage
 }
 
@@ -257,6 +258,16 @@ var contextTooLongMarkers = []string{
 	"request too large",
 }
 
+// ErrThinkingRefused marks a provider error that says an earlier turn's signed
+// thinking no longer fits the request: the system prompt, the tools or an
+// earlier message changed after the model wrote it. The same request passes
+// without the thinking.
+var ErrThinkingRefused = errors.New("llm: signed thinking refused")
+
+// thinkingRefusedMarker is the sentence Anthropic documents for that refusal,
+// matched in lower case. It has no error code of its own.
+const thinkingRefusedMarker = "the block is bound to a different conversation"
+
 // rateLimitMarkers veto the classification: "too many tokens" and "request
 // too large" also appear in rate-limit refusals, and compacting a thread
 // because a minute's quota ran out would throw its history away for nothing.
@@ -268,10 +279,16 @@ var rateLimitStatus = regexp.MustCompile(`\b429\b`)
 
 // providerError is the error an adapter returns for a provider failure whose
 // text is already scrubbed of the row's key. It wraps ErrContextTooLong when
-// the text says the context overflowed, and is a plain error otherwise. The
-// text is passed in scrubbed, so nothing here can reach the key.
+// the text says the context overflowed, ErrThinkingRefused when it says signed
+// thinking was refused, and is a plain error otherwise. The text is passed in
+// scrubbed, so nothing here can reach the key.
 func providerError(scrubbed string) error {
 	lower := strings.ToLower(scrubbed)
+	if strings.Contains(lower, thinkingRefusedMarker) {
+		// Before the rate limit's status: it names the message, which may be
+		// the 429th.
+		return fmt.Errorf("%w: %s", ErrThinkingRefused, scrubbed)
+	}
 	if rateLimitStatus.MatchString(lower) {
 		return errors.New(scrubbed)
 	}

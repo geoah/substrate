@@ -629,6 +629,19 @@ func TestOnlyThePlanIsSavedAfterTheReply(t *testing.T) {
 	}
 }
 
+// The call for the plan can leave out results the run's last call still held,
+// so its provider may refuse the run's thinking there first.
+func TestThePlanIsSavedWithoutTheThinkingItsProviderRefuses(t *testing.T) {
+	t.Parallel()
+	ds, fake := openShopper(t)
+	fake.script("cbuyer", savesPlan("working", "pending"), thinks("rice", looksUp), thinks("done", says("Dinner is planned.")),
+		refusesThinking, savesPlan("done", "done"))
+	res := tells(t, ds, substrate.ChatInput{Message: "Plan dinner"})
+	if got := dinner(t, ds, res.Thread); got != "completed" || res.Reply != "Dinner is planned." {
+		t.Fatalf("the plan is %q after the reply %q", got, res.Reply)
+	}
+}
+
 // A person who stops the run meanwhile keeps the reply they read.
 func TestAStopWhileThePlanIsAskedForKeepsTheReply(t *testing.T) {
 	t.Parallel()

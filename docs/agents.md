@@ -1708,8 +1708,11 @@ streamed piece of reasoning to the last; a completion that streamed nothing
 for people reading the thread: no later request replays it, and compaction
 never reads it. The provider's signed thinking blocks are another matter:
 within one run, the loop passes them back unchanged on the assistant turn
-that called tools, as Anthropic requires, and then drops them; no row keeps
-them, so a later run replays its earlier tool calls without them.
+that called tools, and then drops them; no row keeps them, so a later run
+replays its earlier tool calls without them. A Claude model can refuse them
+once the run changed what came before them: it chose a sandbox, compacted or
+left out older results. The run then goes on without the thinking it had, and
+the refused call costs it no turn.
 
 ### A reply that was cut short
 
