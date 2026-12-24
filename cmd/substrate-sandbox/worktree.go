@@ -1004,6 +1004,7 @@ func editTarget(root *os.Root, name string) (fs.FileInfo, error) {
 // saved task unverified.
 func (s *workspaceStore) beginEdit(scope string, w *workspace, names ...string) error {
 	w.invalidate()
+	w.SameUntil = 0 // A command that keeps changes brings them with no new revision.
 	if w.EditedPaths == nil {
 		w.EditedPaths = make(map[string]bool)
 	}

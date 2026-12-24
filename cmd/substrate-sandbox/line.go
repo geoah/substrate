@@ -76,7 +76,7 @@ func (s *workspaceStore) enqueueLocked(ctx context.Context, job *pendingCheck, w
 	w.Queued = &queuedRun{Check: !job.isExec, Phase: w.Phase}
 	w.NotRun = nil
 	w.Phase = job.phase()
-	w.Revision++
+	w.step()
 	if err := s.save(job.scope, w); err != nil {
 		return nil, err
 	}

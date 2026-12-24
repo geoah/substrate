@@ -472,7 +472,8 @@ func TestEnvironmentTaskExecReceipts(t *testing.T) {
 		{"a command after it", "workspace_exec", `{"revision":9,"exitCode":0,"output":"ok"}`, "published"},
 		{"an edit after it", "workspace_exec", `{"revision":10,"exitCode":0,"output":"formatted","phase":"edited"}`, "edited"},
 	} {
-		if err := l.recordWorkspace(ctx, row, c.op, map[string]any{"task": "plan"}, c.content); err != nil {
+		// The answer says where the draft is. A call may name an earlier revision.
+		if err := l.recordWorkspace(ctx, row, c.op, map[string]any{"task": "plan", "revision": 1}, c.content); err != nil {
 			t.Fatal(err)
 		}
 		if tasks, err = l.threadTasks(ctx); err != nil {

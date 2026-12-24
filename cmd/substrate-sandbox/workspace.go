@@ -296,7 +296,27 @@ type workspace struct {
 	ConfirmedIntent   string `json:"confirmedIntent,omitempty"`
 	PublishedRevision int    `json:"publishedRevision,omitempty"`
 	PublishedHead     string `json:"publishedHead,omitempty"`
-	retired           *retiredTemplate
+
+	// The files are the same from the revision SameSince to SameUntil. That is
+	// an earlier one than the draft's after anything that is not a step.
+	SameSince int `json:"sameSince,omitempty"`
+	SameUntil int `json:"sameUntil,omitempty"`
+
+	retired *retiredTemplate
+}
+
+// step gives a draft its next revision without a change to its files.
+func (w *workspace) step() {
+	if w.SameUntil != w.Revision {
+		w.SameSince = w.Revision
+	}
+	w.Revision++
+	w.SameUntil = w.Revision
+}
+
+// sameSince tells whether the files are the same as at an earlier revision.
+func (w *workspace) sameSince(revision int) bool {
+	return w.SameUntil == w.Revision && w.SameSince <= revision && revision < w.Revision
 }
 
 // A catalog opt-in may be revoked. It cannot prolong pre-existing drafts
@@ -903,7 +923,7 @@ func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *wo
 		return s.enqueueLocked(ctx, job, w)
 	}
 	w.begin(job)
-	w.Revision++
+	w.step()
 	if err := s.save(a.Scope, w); err != nil {
 		return nil, err
 	}
@@ -1006,7 +1026,7 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 		return s.enqueueLocked(ctx, job, w)
 	}
 	w.begin(job)
-	w.Revision++
+	w.step()
 	if !a.Background && s.config.Worktree == nil {
 		w.Phase = prevPhase
 	}

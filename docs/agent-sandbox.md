@@ -476,8 +476,13 @@ persisting it. A different task cannot replace a live draft.
 | `workspace_close` | Approve deletion of the private draft and artifacts. In **Auto** a draft that holds nothing [ends without a card](#register-an-environment). The remote branch and PR remain. The draft of a merged PR [ends without it](#when-the-pull-request-is-merged). |
 
 Use the current task id and revision on every operation that accesses a
-draft. Edits, checkpoints and check attempts advance the revision. A
-failed or interrupted check requires fresh verification. When a check
+draft. Edits, commands, checkpoints and check attempts advance the revision. A
+read, a search, an edit, a command, a check or a checkpoint may also name an
+earlier one, as long as no file of the draft changed since. It then works on the
+present revision, and an answer with a revision names that. The diff, a
+publication, `workspace_cancel` and `workspace_close` take the current one alone,
+and so does every call in an `agentSubstrate` template.
+A failed or interrupted check requires fresh verification. When a check
 fails, read its output, make a targeted edit and repeat the check.
 Approval cards for publishing use the worker's context-bounded patch, including
 file modes and quoted source lines. The worker recomputes it and refuses

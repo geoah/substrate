@@ -256,6 +256,19 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	return out
 }
 
+// exact tells whether a call has to name the present revision: the one that a
+// person reviews and that is published, the run to cancel, or the state of the
+// draft to throw away. The server reads the review with workspace_diff. Where an
+// actor holds the draft, a call that is repeated after its answer was lost must
+// not run again.
+func (s *workspaceStore) exact(name string) bool {
+	switch name {
+	case "workspace_diff", "workspace_publish", "workspace_confirm", "workspace_cancel", "workspace_close":
+		return true
+	}
+	return s.config.Actor != nil
+}
+
 func outlasts(what string) string {
 	return "Any other " + what + " that takes longer than a call can wait goes on in the background by itself, and the answer says so."
 }
@@ -495,7 +508,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	case "workspace_open":
 		return s.openLocked(ctx, a, w, &locked)
 	}
-	if w == nil || a.Task != w.Task || a.Revision != w.Revision {
+	if w == nil || a.Task != w.Task || a.Revision != w.Revision && (s.exact(name) || !w.sameSince(a.Revision)) {
 		return nil, staleError(w, a.Task, a.Revision)
 	}
 	switch name {
@@ -764,6 +777,8 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			s.renewDraft(w)
 		}
 		w.Completed, w.Next, w.Evidence = a.Completed, a.Next, a.Evidence
+		w.step()
+		return w.checkpoint, s.save(a.Scope, w)
 	case "workspace_check":
 		return s.checkLocked(ctx, a, w, &locked)
 	case "workspace_exec":
