@@ -59,6 +59,50 @@ func TestRepositoryInspectShowsArchiveAndPendingTake(t *testing.T) {
 	}
 }
 
+// An archive the verify could not hold to the table fails the command even
+// with no finding.
+func TestRepositoryVerifyFailsOnAnUnverifiedArchive(t *testing.T) {
+	const name = "verify.example.com"
+	h := newHarness(t)
+	root, key := t.TempDir(), testenv.MintCredentialKey()
+	t.Setenv(dataRootEnv, root)
+	t.Setenv(credentialKeyEnv, key)
+	t.Setenv("SUBSTRATE_ARCHIVE", "")
+	e := testenv.Start(t, testenv.WithUser(name, "correct-horse-battery-staple"),
+		testenv.WithDataRoot(root), testenv.WithCredentialKey(key))
+	ds, err := e.Service.Dataset(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := ds.Repository().ID
+	e.Stop() // The stop's last pass publishes the archive.
+
+	args := []string{"repository", "verify", name, "--dsn", e.DSN}
+	out, _ := h.mustRun(args...)
+	if !strings.Contains(out, "  verified in ") || strings.Contains(out, "NOT VERIFIED") {
+		t.Fatalf("published archive: %s", out)
+	}
+
+	db, err := sql.Open("pgx", e.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	// With no record of the archive, no pass has published a copy.
+	if _, err := db.ExecContext(t.Context(), "DELETE FROM archive_records WHERE repository = $1", id); err != nil {
+		t.Fatal(err)
+	}
+	for format, want := range map[string]string{"text": "NOT VERIFIED", "json": `"archiveUnverified"`} {
+		out, _, err := h.run(append(args, "-o", format)...)
+		if err == nil || !strings.Contains(err.Error(), "the archive is not verified") {
+			t.Fatalf("%s: error %v, output %s", format, err, out)
+		}
+		if !strings.Contains(out, want) || strings.Contains(out, "  verified in ") {
+			t.Fatalf("%s: %s", format, out)
+		}
+	}
+}
+
 func TestUserQuarantineRequiresTheWriter(t *testing.T) {
 	h := newHarness(t)
 	root, key := t.TempDir(), testenv.MintCredentialKey()

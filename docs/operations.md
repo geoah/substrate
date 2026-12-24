@@ -3877,8 +3877,9 @@ the exec path needs nothing open at all.
   as `NOT VERIFIED` (`archiveUnverified` in `-o json`), and that is a
   finding for a store that cannot be read, a manifest gone from a store a
   pass published to, and history in an earlier changelog dialect than the
-  table's; an archive no pass has published to yet is said and is no
-  finding. Before the archive, it
+  table's; an archive no pass has published to yet, or one whose pieces a
+  compaction rewrote lines of and the next pass has still to write again, is
+  said and is no finding. Before the archive, it
   holds the side stores to the fold: every blob whose manifest says `stored`
   is read out of the blob store and hashed against its digest, every secret
   reference a live record holds (by the repository's own declarations, as a
@@ -3892,11 +3893,15 @@ the exec path needs nothing open at all.
   every finding by seq, piece, digest or ref, never repairs the repository it
   judges (and applies no migration: see
   [upgrading the binary](#upgrading-the-binary)), and exits nonzero on any
-  finding. `--recanonicalize` also recomputes every row's checksum from its
-  stored columns, which reads and canonicalizes every payload the table holds
-  and takes hours on a long history; only it finds a row edited in place with
-  its checksum left alone. A verify runs no conversion, so it may meet a
-  history the boot has not converted yet (an upgrade stopped before the
+  finding. It also exits nonzero whenever the archive is `NOT VERIFIED`, with
+  or without a finding, so a script may trust the exit code: `ok` in `-o json`
+  speaks for the findings alone. Where there is no finding, run it again once
+  an archive pass has published. With the archive off there is nothing to
+  hold, and that alone does not fail it. `--recanonicalize` also recomputes
+  every row's checksum from its stored columns, which reads and canonicalizes
+  every payload the table holds and takes hours on a long history; only it
+  finds a row edited in place with its checksum left alone. A verify runs no
+  conversion, so it may meet a history the boot has not converted yet (an upgrade stopped before the
   conversion committed, or a repository the start set aside at it): that is
   a finding of its own, and each row is held to the frame its line was
   written in, so a whole row from before the conversion is no mismatch. On a long
@@ -3904,7 +3909,7 @@ the exec path needs nothing open at all.
   `-o json` prints the report: `repository`, `entries`, `head`, `headHash`,
   `archive`, `archiveHead`, `archivePieces`, `sealedRows`, `sealedOpened`,
   `sealedOrphans`, `secretRefs`, `blobs`, `blobBytes`, `recanonicalized`,
-  `findings`, `truncated`, `ok` and `took`. It is safe beside a running
+  `archiveUnverified`, `findings`, `truncated`, `ok` and `took`. It is safe beside a running
   server; a finding about a blob can be an upload the sweep just collected,
   so run it twice before believing one. Run it on every restored copy and
   before and after a Postgres major upgrade. It proves the history is

@@ -507,9 +507,12 @@ published manifest and what passes wrote since; damage it finds is
 reported whatever the passes did. Those listings grow with the archive. If
 a pass overtook every reading, it reports `not verified: a pass of the
 server beside it published under each of … readings`, which is a finding:
-run it again, and if that recurs, run it with the server stopped. An archive behind the table
-is not a finding: it is copied after the commits, and right after an upgrade
-from a release before the archive its first passes are still running. Once
+run it again, and if that recurs, run it with the server stopped. It exits
+nonzero whenever it says the archive is `NOT VERIFIED`, a finding or not:
+where no pass has published yet, or a compaction rewrote lines a pass has
+still to write again, wait for the next pass and run it again. An archive
+behind the table is not a finding: it is copied after the commits, and right
+after an upgrade from a release before the archive its first passes are still running. Once
 they finish, each repository's `archive:` line in `repository inspect` says
 `0 behind the head`; check that before the next backup counts on the
 archive.
