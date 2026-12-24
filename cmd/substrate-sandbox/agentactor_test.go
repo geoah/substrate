@@ -230,3 +230,53 @@ func noValue(t *testing.T, dir, value string) {
 		t.Fatal(err)
 	}
 }
+
+// Secrets that were opened for other commands than the environment has by now
+// do not reach these.
+func TestAgentRefusesSecretsForOtherWork(t *testing.T) {
+	t.Parallel()
+	f := newAgentFixture(t, newAgentDocker(t))
+	e := demoEnvironment()
+	secret := variablesHeader(t, machine.Variable{Name: "API_TOKEN", Value: "invented-secret-value", Secret: true})
+	f.put("demo", e, machine.VariablesHeader, secret)
+	f.until("demo", machine.StateReady)
+	draft := f.must("demo", "workspace_open", workspaceArgs{Goal: "g", Criteria: "c"})
+	run := func(headers ...string) error {
+		t.Helper()
+		status := f.must("demo", "workspace_status", workspaceArgs{})
+		_, err := f.tool("demo", "workspace_exec", workspaceArgs{
+			Task: draft["task"].(string), Revision: int(status["checkpoint"].(map[string]any)["revision"].(float64)), Command: "echo ran",
+		}, append(headers, machine.VariablesHeader, secret)...)
+		return err
+	}
+	before := e.Work()
+	if err := run(machine.WorkHeader, before); err != nil {
+		t.Fatal(err)
+	}
+	// Words for the assistant are no other work.
+	e.Guidance = "Run make twice."
+	f.put("demo", e, machine.VariablesHeader, secret)
+	f.until("demo", machine.StateReady)
+	if err := run(machine.WorkHeader, before); err != nil {
+		t.Errorf("after another guidance: %v", err)
+	}
+	seen := filepath.Join(t.TempDir(), "seen")
+	e.Start = `test -z "$API_TOKEN" || touch ` + seen
+	f.put("demo", e)
+	f.until("demo", machine.StateReady)
+	if err := run(machine.WorkHeader, before); err == nil || !strings.Contains(err.Error(), "changed just now") {
+		t.Errorf("a call for the commands of before: %v", err)
+	}
+	if _, err := os.Stat(seen); !os.IsNotExist(err) {
+		t.Errorf("the new start command had the secret: %v", err)
+	}
+	if err := run(machine.WorkHeader, e.Work()); err != nil {
+		t.Errorf("a call for the commands of now: %v", err)
+	}
+	if err := run(); err != nil { // an older server
+		t.Errorf("a call that names no work: %v", err)
+	}
+	if _, err := os.Stat(seen); err != nil {
+		t.Errorf("the start command did not run: %v", err)
+	}
+}

@@ -1536,6 +1536,9 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 		if accepted, err = t.stampVariablesBinding(sp, row, accepted, deleted); err != nil {
 			return nil, err
 		}
+		if accepted, err = t.unbindProposed(before, row, accepted, deleted); err != nil {
+			return nil, err
+		}
 		if accepted, err = t.stampNeeds(row, accepted, deleted); err != nil {
 			return nil, err
 		}

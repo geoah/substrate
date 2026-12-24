@@ -49,6 +49,29 @@ type testMachine struct {
 	tools    []mcp.Tool
 	states   map[string]machine.State // of single environments, in place of state
 	refusal  string                   // of every PUT
+	reaches  func(arrival)            // when a PUT, a preparation or a tools/call has arrived, and is not taken up yet
+	prepares []preparedWith
+}
+
+// preparedWith is what the machine had when it was asked to prepare anew, and
+// the checkout token that came with that.
+type preparedWith struct {
+	setup, token string
+	variables    []machine.Variable
+}
+
+// arrival is the method of a request. It is no string, as the linter takes a
+// call of any func(string) for a call of all of them.
+type arrival string
+
+// arrives tells the test that a request is there.
+func (m *testMachine) arrives(method string) {
+	m.mu.Lock()
+	reaches := m.reaches
+	m.mu.Unlock()
+	if reaches != nil {
+		reaches(arrival(method))
+	}
 }
 
 func startTestMachine(t *testing.T) *testMachine {
@@ -81,6 +104,7 @@ func startTestMachine(t *testing.T) *testMachine {
 		if err := json.NewDecoder(r.Body).Decode(&env); err != nil {
 			t.Error(err)
 		}
+		m.arrives(r.Method)
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if m.refusal != "" {
@@ -100,9 +124,19 @@ func startTestMachine(t *testing.T) *testMachine {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /v1/environments/{id}/prepare", func(w http.ResponseWriter, r *http.Request) {
+		m.arrives(r.Method)
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		m.prepared++
+		id := r.PathValue("id")
+		if values := r.Header.Values(machine.VariablesHeader); len(values) > 0 {
+			m.headers[id] = values
+		}
+		with := preparedWith{setup: m.envs[id].Setup, token: r.Header.Get("X-Substrate-Checkout-Token")}
+		if values := m.headers[id]; len(values) == 1 {
+			with.variables, _ = machine.DecodeVariables(values[0])
+		}
+		m.prepares = append(m.prepares, with)
 		answer(w, m.status(r.PathValue("id")))
 	})
 	mux.HandleFunc("POST /v1/environments/{id}/mcp", func(w http.ResponseWriter, r *http.Request) {
@@ -123,8 +157,14 @@ func startTestMachine(t *testing.T) *testMachine {
 		if err != nil {
 			t.Error(err)
 		}
-		var rpc struct{ Params struct{ Name string } }
+		var rpc struct {
+			Method string
+			Params struct{ Name string }
+		}
 		_ = json.Unmarshal(body, &rpc)
+		if rpc.Method == "tools/call" {
+			m.arrives(rpc.Method)
+		}
 		m.set(func() { m.sent[rpc.Params.Name] = r.Header.Clone() })
 		status, out := mcp.NewToolServer("sandbox", "1", tools).Handle(r.Context(), nil, body, r.Header.Get("MCP-Protocol-Version"))
 		w.Header().Set("Content-Type", "application/json")

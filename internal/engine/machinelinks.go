@@ -259,6 +259,7 @@ type machineWorker struct {
 	waiting machine.Link // accepted, and not yet taken up
 	away    time.Time    // since when there is no link, zero while there is one
 	seen    time.Time    // when the machine answered last
+	asked   map[string][]chan prepareAnswer
 
 	// What only the worker's own goroutine uses.
 	sent       map[string]string // what each environment was put as on this link
@@ -500,6 +501,11 @@ func (w *machineWorker) open(ctx context.Context, asked *[]chan struct{}) (machi
 		return nil, errMachineAway
 	}
 	if propString(row, "connect") == connectSSH {
+		// The record can name another machine by now, and its link would serve
+		// under this one's name.
+		if machineReach(row) != w.reach {
+			return nil, errMachineAway
+		}
 		return w.dial(ctx, row)
 	}
 	grace := time.NewTimer(w.links.times.grace)
@@ -582,6 +588,9 @@ func (w *machineWorker) serve(ctx context.Context, link machine.Link, answer fun
 	defer func() {
 		for _, c := range retries {
 			close(c)
+		}
+		for _, waiting := range w.takeAsked() {
+			answerAsked(waiting, machine.Status{}, errMachineAway)
 		}
 	}()
 	for {
@@ -832,16 +841,67 @@ func machineEnvironment(provider, repo, env *erow) machine.Environment {
 		}
 		out.Guidance, out.Instructions = strings.Join(guidance, "\n\n"), propString(repo, "instructions")
 	}
-	if as, ok := provider.Props["agentSubstrate"].(map[string]any); ok && out.Runtime == machine.RuntimeAgentSubstrate {
-		out.AgentSubstrate = &machine.AgentSubstrate{Context: sshText(as, "context"), Space: sshText(as, "space"), Registry: sshText(as, "registry"), Workers: sshText(as, "workers")}
+	if out.Runtime == machine.RuntimeAgentSubstrate {
+		out.AgentSubstrate = agentCluster(provider)
 	}
 	return out
+}
+
+// sameMachineAndRepository tells whether an environment that was read again is
+// there, and still names the records that were read in between.
+func sameMachineAndRepository(before, now *erow) bool {
+	return now != nil && now.DeletedAt == nil && now.Props["enabled"] == true &&
+		jsonEqual(now.Props["environmentProvider"], before.Props["environmentProvider"]) && jsonEqual(now.Props["codeRepository"], before.Props["codeRepository"])
+}
+
+// machineWork reads what an environment's commands are and run in, and only
+// then the environment again. A request takes the secrets back in the write that
+// changes a command, so the ones that the environment still has are for this
+// work.
+func (ds *dataset) machineWork(ctx context.Context, before *erow) (env *erow, work string, err error) {
+	provider, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironmentProvider, ID: propRefID(before.Props["environmentProvider"])})
+	if err != nil {
+		return nil, "", err
+	}
+	repo, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMCodeRepository, ID: propRefID(before.Props["codeRepository"])})
+	if err != nil {
+		return nil, "", err
+	}
+	if env, err = ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: before.ID}); err != nil {
+		return nil, "", err
+	}
+	if provider == nil || !sameMachineAndRepository(before, env) {
+		return nil, "", errVariablesDestination
+	}
+	return env, machineEnvironment(provider, repo, env).Work(), nil
+}
+
+// agentCluster is the cluster that a machine's agent uses for Agent Substrate,
+// nil where its owner said nothing of it.
+func agentCluster(provider *erow) *machine.AgentSubstrate {
+	as, ok := provider.Props["agentSubstrate"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	return &machine.AgentSubstrate{Context: sshText(as, "context"), Space: sshText(as, "space"), Registry: sshText(as, "registry"), Workers: sshText(as, "workers")}
 }
 
 // settleEnvironments makes the machine's environments what the records say,
 // and the records what the machine says of them. It reports whether something
 // is being prepared.
-func (w *machineWorker) settleEnvironments(ctx context.Context, client machine.Client, info machine.Info) (bool, error) {
+func (w *machineWorker) settleEnvironments(ctx context.Context, client machine.Client, info machine.Info) (watch bool, err error) {
+	// Taken before the records are read, so that each is prepared with what its
+	// owner saved before.
+	asked := w.takeAsked()
+	defer func() {
+		why := errMachineAway
+		if err == nil {
+			why = errEnvironmentMoved
+		}
+		for _, waiting := range asked {
+			answerAsked(waiting, machine.Status{}, why)
+		}
+	}()
 	provider, err := w.ds.loadRowDB(ctx, w.ref())
 	if err != nil {
 		return false, err
@@ -861,7 +921,6 @@ func (w *machineWorker) settleEnvironments(ctx context.Context, client machine.C
 	if err != nil {
 		return false, err
 	}
-	watch := false
 	kept := map[string]bool{}
 	for _, env := range envs {
 		if propRefID(env.Props["environmentProvider"]) != w.id {
@@ -878,7 +937,9 @@ func (w *machineWorker) settleEnvironments(ctx context.Context, client machine.C
 			}
 			continue
 		}
-		again, err := w.settleEnvironment(ctx, client, info, provider, env, status, known)
+		waiting := asked[env.ID]
+		delete(asked, env.ID)
+		again, err := w.settleEnvironment(ctx, client, info, provider, env, status, known, waiting)
 		if err != nil {
 			return false, err
 		}
@@ -1010,14 +1071,36 @@ func (w *machineWorker) environments(ctx context.Context, client machine.Client)
 	return have, nil
 }
 
-func (w *machineWorker) settleEnvironment(ctx context.Context, client machine.Client, info machine.Info, provider, env *erow, status machine.Status, known bool) (bool, error) {
-	headers, secrets, missing, err := w.ds.machineHeaders(ctx, env)
-	if err != nil {
-		return false, w.noteEnvironment(ctx, env, machine.Status{State: machine.StateFailed, Detail: err.Error()}, nil)
-	}
+// settleEnvironment does it for one, and prepares it anew for each of asked.
+func (w *machineWorker) settleEnvironment(ctx context.Context, client machine.Client, info machine.Info, provider, env *erow, status machine.Status, known bool, asked []chan prepareAnswer) (bool, error) {
+	became, why := machine.Status{}, errMachineAway
+	defer func() { answerAsked(asked, became, why) }()
+	listed := env
 	repo, err := w.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMCodeRepository, ID: propRefID(env.Props["codeRepository"])})
 	if err != nil {
 		return false, err
+	}
+	// Read after its repository's commands: those that took its secrets back
+	// must not get them.
+	if env, err = w.ds.loadRowDB(ctx, env.ref()); err != nil {
+		return false, err
+	}
+	if !sameMachineAndRepository(listed, env) {
+		why = errEnvironmentMoved
+		return false, nil // That write wakes this worker again.
+	}
+	headers, secrets, missing, err := w.ds.machineHeaders(ctx, env)
+	if err != nil {
+		why = err
+		return false, w.noteEnvironment(ctx, env, machine.Status{State: machine.StateFailed, Detail: err.Error()}, nil)
+	}
+	// The secrets were checked against the machine and cluster of now.
+	at := propString(env, "runtime")
+	if now, err := w.ds.loadRowDB(ctx, w.ref()); err != nil {
+		return false, err
+	} else if now == nil || pinOfMachine(now, at) != pinOfMachine(provider, at) {
+		why = errEnvironmentMoved
+		return false, nil // That write wakes this worker again as well.
 	}
 	want := machineEnvironment(provider, repo, env)
 	revision := want.Revision()
@@ -1037,6 +1120,7 @@ func (w *machineWorker) settleEnvironment(ctx context.Context, client machine.Cl
 				if failed.Detail, err = w.refusal(ctx, env, want, refused); err != nil {
 					return false, err
 				}
+				why = fmt.Errorf("%w: %s", substrate.ErrValidation, scrubSecretStrings(failed.Detail, secrets))
 			} else if _, err := w.ask(ctx, client); err != nil {
 				return false, err
 			} else {
@@ -1046,7 +1130,27 @@ func (w *machineWorker) settleEnvironment(ctx context.Context, client machine.Cl
 		}
 		w.sent[env.ID] = sent
 	}
+	if len(asked) > 0 {
+		// The machine has the commands and the variables that were just read. An
+		// agent uses a checkout token once, so it gets that again.
+		again := headers.Clone()
+		again.Del(machine.VariablesHeader)
+		pctx, cancel := context.WithTimeout(ctx, w.links.times.ask)
+		prepared, err := client.Prepare(pctx, env.ID, again)
+		cancel()
+		var refused *machine.Error
+		switch {
+		case err == nil:
+			status, why = prepared, nil
+		case errors.As(err, &refused) && refused.Status == http.StatusNotFound:
+			why = fmt.Errorf("%w: the machine does not have this environment yet", substrate.ErrUnavailable)
+		case refused != nil:
+			why = fmt.Errorf("%w: %s", substrate.ErrValidation, scrubSecretStrings(refused.Message, secrets))
+		}
+	}
 	status.Detail = strings.TrimSpace(missing + " " + status.Detail)
+	became = status
+	became.Detail = scrubSecretStrings(status.Detail, secrets)
 	if err := w.noteEnvironment(ctx, env, status, secrets); err != nil {
 		return false, err
 	}
@@ -1255,15 +1359,20 @@ func (ds *dataset) machinePinOn(ctx context.Context, q dbx, env *erow) (string, 
 	if err != nil || !isMachine(row) {
 		return "", err
 	}
-	return pinOfMachine(row), nil
+	return pinOfMachine(row, propString(env, "runtime")), nil
 }
 
 // pinOfMachine says which machine a provider is, by what proves it: the user
 // and the confirmed host key, or the token of its agent. It stays the same when
 // the machine connects again. The address is not in it: another one takes the
-// confirmation of the host key back.
-func pinOfMachine(provider *erow) string {
+// confirmation of the host key back. For Agent Substrate the cluster that the
+// owner named is in it, as the commands run there.
+func pinOfMachine(provider *erow, runtime string) string {
 	ssh := machineSSH(provider.Props["ssh"])
-	raw, _ := json.Marshal([]any{provider.ID, provider.Props["connect"], sshText(ssh, "user"), sshText(ssh, "hostKey"), provider.Props["tokenHash"]})
+	pin := []any{provider.ID, provider.Props["connect"], sshText(ssh, "user"), sshText(ssh, "hostKey"), provider.Props["tokenHash"]}
+	if c := agentCluster(provider); runtime == string(machine.RuntimeAgentSubstrate) && c != nil && *c != (machine.AgentSubstrate{}) {
+		pin = append(pin, c.Context, c.Space, c.Registry, c.Workers)
+	}
+	raw, _ := json.Marshal(pin)
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }

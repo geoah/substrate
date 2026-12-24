@@ -33,3 +33,35 @@ func TestARevisionFollowsTheContent(t *testing.T) {
 		t.Fatal("another package is another revision")
 	}
 }
+
+func TestWorkIsWhatCommandsSee(t *testing.T) {
+	one := machine.Environment{Runtime: machine.RuntimeDocker, Repository: "acme/tools", Base: "main", Directory: "."}
+	for name, change := range map[string]func(*machine.Environment){
+		"the guidance":     func(e *machine.Environment) { e.Guidance = "Run make." },
+		"the instructions": func(e *machine.Environment) { e.Instructions = "Keep it short." },
+		"no packages":      func(e *machine.Environment) { e.Packages = []string{} },
+	} {
+		other := one
+		if change(&other); other.Work() != one.Work() {
+			t.Errorf("%s is other work", name)
+		}
+	}
+	for name, change := range map[string]func(*machine.Environment){
+		"the runtime":    func(e *machine.Environment) { e.Runtime = machine.RuntimeHost },
+		"the repository": func(e *machine.Environment) { e.Repository = "acme/theirs" },
+		"the branch":     func(e *machine.Environment) { e.Base = "theirs" },
+		"the folder":     func(e *machine.Environment) { e.Directory = "theirs" },
+		"the image":      func(e *machine.Environment) { e.Image = "theirs" },
+		"the packages":   func(e *machine.Environment) { e.Packages = []string{"theirs"} },
+		"the network":    func(e *machine.Environment) { e.Network = true },
+		"the setup":      func(e *machine.Environment) { e.Setup = "make theirs" },
+		"the start":      func(e *machine.Environment) { e.Start = "make theirs" },
+		"the check":      func(e *machine.Environment) { e.Check = "make theirs" },
+		"the cluster":    func(e *machine.Environment) { e.AgentSubstrate = &machine.AgentSubstrate{Context: "theirs"} },
+	} {
+		other := one
+		if change(&other); other.Work() == one.Work() {
+			t.Errorf("%s is the same work", name)
+		}
+	}
+}

@@ -123,9 +123,9 @@ func (t *txn) guardMachineHand(sp *applySpec, prop func(string) any, is bool) er
 	if !is && !isMachine(was) {
 		return nil
 	}
-	for _, name := range []string{"connect", "ssh", "enabled"} {
+	for _, name := range []string{"connect", "ssh", "agentSubstrate", "enabled"} {
 		if !jsonEqual(prop(name), was.Props[name]) {
-			return fmt.Errorf("%w: only a person says which machine this is and turns it on, not a request or a program", substrate.ErrForbidden)
+			return fmt.Errorf("%w: only a person says which machine or cluster this is and turns it on, not a request or a program", substrate.ErrForbidden)
 		}
 	}
 	return nil
@@ -426,28 +426,74 @@ func (t *txn) guardMachineCheckout(sp *applySpec, prop func(string) any, server 
 	return nil
 }
 
-// unbindMachine keeps the secrets of a machine's environments from the one
-// that is there now, until a person saves them again. The variables' are bound
-// to the machine's pin: with the first machine back they are good again.
-func (t *txn) unbindMachine(provider string) error {
-	envs, err := t.machineEnvironments("environmentProvider", provider)
+// unbindMachine keeps the secrets of a machine's environments from the machine
+// or cluster that is there now, until a person saves them again. The variables'
+// are bound to the machine's pin: with the first one back they are good again.
+// A checkout token goes to the machine alone, whatever its cluster is.
+func (t *txn) unbindMachine(before, row *erow) error {
+	envs, err := t.machineEnvironments("environmentProvider", row.ID)
 	if err != nil {
 		return err
 	}
+	another := pinOfMachine(before, "") != pinOfMachine(row, "")
 	for _, env := range envs {
-		if !holdsSecret(env, "checkoutToken") && !hasSecretVariables(env) {
+		runtime := propString(env, "runtime")
+		if !holdsSecret(env, "checkoutToken") && !hasSecretVariables(env) || !another && pinOfMachine(before, runtime) == pinOfMachine(row, runtime) {
 			continue
 		}
-		delete(env.Props, "checkoutBinding")
-		needs, err := t.ds.environmentNeeds(t.ctx, t.tx, env)
-		if err != nil {
+		note := map[string]any{}
+		if another {
+			delete(env.Props, "checkoutBinding")
+			note["checkoutBinding"] = nil
+		}
+		if note["needs"], err = t.ds.environmentNeeds(t.ctx, t.tx, env); err != nil {
 			return err
 		}
-		if err := t.noteMachine(env, map[string]any{"checkoutBinding": nil, "needs": needs}); err != nil {
+		if err := t.noteMachine(env, note); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// ranBy is what a repository's record says that runs in its environments, with
+// their variables.
+func ranBy(repo *erow) [3]string {
+	if repo == nil {
+		return [3]string{}
+	}
+	return [3]string{propString(repo, "setupCommand"), propString(repo, "startCommand"), propString(repo, "checkCommand")}
+}
+
+// ranIn is what an environment on a machine says of what its commands run in.
+func ranIn(env *erow) []any {
+	return []any{propString(env, "runtime"), propString(env, "image"), anyStrings(env.Props["packages"]), env.Props["network"] == true}
+}
+
+// unbindProposed takes back what binds the secrets of an environment on a
+// machine when a request changes what its commands run in, which was chosen by
+// whoever proposed it. No command gets the checkout token, but on the machine
+// itself one can reach the agent that holds it.
+func (t *txn) unbindProposed(before, row *erow, accepted []string, deleted map[string]bool) ([]string, error) {
+	if before == nil || t.choosesSecrets() || jsonEqual(ranIn(before), ranIn(row)) {
+		return accepted, nil
+	}
+	provider, err := t.loadRow(eref{Kind: vocabulary.KindLLMEnvironmentProvider, ID: propRefID(row.Props["environmentProvider"])}, false)
+	if err != nil || !isMachine(provider) {
+		return accepted, err
+	}
+	bindings := []string{propVariablesBinding}
+	if host := string(machine.RuntimeHost); propString(row, "runtime") == host && propString(before, "runtime") != host {
+		bindings = append(bindings, "checkoutBinding")
+	}
+	for _, name := range bindings {
+		if row.Props[name] != nil {
+			delete(row.Props, name)
+			deleted[name] = true
+			accepted = append(accepted, name)
+		}
+	}
+	return accepted, nil
 }
 
 const (
@@ -457,8 +503,8 @@ const (
 
 // What an environment's statusDetail says for each of its needs.
 const (
-	saveVariablesAgain = "The secrets of its variables were saved for another machine or repository and were not sent. Save its variables again."
-	saveTokenAgain     = "The token for its repository was saved for another machine or repository and was not sent. Save the token again."
+	saveVariablesAgain = "The secrets of its variables were not sent. They were saved for another machine or repository, before the machine was confirmed, or before a request changed what runs with them. Save its variables again."
+	saveTokenAgain     = "The token for its repository was not sent. It was saved for another machine or repository, before the machine was confirmed, or before a request changed the branch, the folder or where commands run. Save the token again."
 )
 
 // environmentNeeds is what a person has to save again before commands run in
@@ -723,17 +769,23 @@ func (t *txn) settleMachineRecords(kind string, before, row *erow) error {
 	if err != nil {
 		return err
 	}
-	// Another branch or folder keeps the secrets only where a person's own hand
-	// chose it: in an accepted request it is the proposer's code that gets them.
+	// Another branch or folder and other commands keep the secrets only where a
+	// person's own hand chose them: in an accepted request it is the proposer's
+	// code that gets them. No command gets the checkout token.
 	keeps := t.choosesSecrets()
-	var changed []*erow
+	proposed := !keeps && ranBy(before) != ranBy(row)
+	var changed, unbound []*erow
 	for _, env := range envs {
 		provider, err := t.loadRow(eref{Kind: vocabulary.KindLLMEnvironmentProvider, ID: propRefID(env.Props["environmentProvider"])}, false)
 		if err != nil {
 			return err
 		}
-		if isMachine(provider) && anotherCheckout(env.Props, row.Props) {
+		switch {
+		case !isMachine(provider):
+		case anotherCheckout(env.Props, row.Props):
 			changed = append(changed, env)
+		case proposed && env.Props[propVariablesBinding] != nil:
+			unbound = append(unbound, env)
 		}
 	}
 	if err := t.guardOpenDrafts(changed, row.Props); err != nil {
@@ -750,6 +802,11 @@ func (t *txn) settleMachineRecords(kind string, before, row *erow) error {
 			change["checkoutBinding"], change[propVariablesBinding] = nil, nil
 		}
 		if err := t.noteMachine(env, change); err != nil {
+			return fmt.Errorf("environment %s: %w", env.ID, err)
+		}
+	}
+	for _, env := range unbound {
+		if err := t.noteMachine(env, map[string]any{propVariablesBinding: nil}); err != nil {
 			return fmt.Errorf("environment %s: %w", env.ID, err)
 		}
 	}
@@ -849,8 +906,8 @@ func (t *txn) settleMachine(before, row *erow) error {
 	if row.DeletedAt != nil || !isMachine(row) {
 		return nil
 	}
-	if before != nil && pinOfMachine(before) != pinOfMachine(row) {
-		if err := t.unbindMachine(row.ID); err != nil {
+	if before != nil {
+		if err := t.unbindMachine(before, row); err != nil {
 			return err
 		}
 	}

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -190,6 +191,9 @@ func workerHandler(token, image string, run runner, extra ...mcp.Tool) http.Hand
 // maxHeaders holds an environment's variables, which come as base64.
 const maxHeaders = 64 << 10
 
+// errWorkChanged refuses secrets that came for other work than the store has.
+var errWorkChanged = errors.New("The environment was changed just now, so nothing of this call ran. Call again in a moment.") //nolint:staticcheck,revive // ST1005: words for the assistant.
+
 func toolHandler(token string, tools []mcp.Tool, catalog *workspaceStore) http.Handler {
 	expected := sha256.Sum256([]byte("Bearer " + token))
 	busy := make(chan struct{}, 1)
@@ -236,6 +240,12 @@ func toolHandler(token string, tools []mcp.Tool, catalog *workspaceStore) http.H
 		}
 	}
 	server := mcp.NewToolServer("substrate-sandbox", "4", tools)
+	// It refuses in the tool's own answer, which the assistant reads.
+	changed := slices.Clone(tools)
+	for i := range changed {
+		changed[i].Run = func(context.Context, mcp.API, json.RawMessage) (any, error) { return nil, errWorkChanged }
+	}
+	refusing := mcp.NewToolServer("substrate-sandbox", "4", changed)
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -256,6 +266,7 @@ func toolHandler(token string, tools []mcp.Tool, catalog *workspaceStore) http.H
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 135*time.Second)
 		defer cancel()
+		answers := server
 		if values := r.Header.Values(checkoutHeader); len(values) != 0 {
 			// The worker may have been reconfigured since the broker's last
 			// discovery. Match the approved checkout before using the token.
@@ -280,8 +291,11 @@ func toolHandler(token string, tools []mcp.Tool, catalog *workspaceStore) http.H
 				return
 			}
 			ctx = withVariables(ctx, newVariables(list))
+			if work := r.Header.Values(machine.WorkHeader); len(work) != 0 && (len(work) != 1 || work[0] != catalog.config.work) {
+				answers = refusing
+			}
 		}
-		status, response := server.Handle(ctx, nil, body, r.Header.Get("MCP-Protocol-Version"))
+		status, response := answers.Handle(ctx, nil, body, r.Header.Get("MCP-Protocol-Version"))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		if len(response) > 0 {

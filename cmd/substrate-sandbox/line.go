@@ -24,6 +24,7 @@ const (
 	lineCanceled  = "It was taken out of the line with workspace_cancel."
 	lineRestarted = "The program that runs the commands stopped while it waited in line."
 	lineClosed    = "Its draft was closed while it waited in line."
+	lineChanged   = "The environment's commands were changed while it waited in line, and the secret variables of its call are not for the new ones."
 )
 
 // errNotDue holds until the line is looked at with the new settings.
@@ -80,7 +81,7 @@ func (s *workspaceStore) enqueueLocked(ctx context.Context, job *pendingCheck, w
 		return nil, err
 	}
 	job.ctx, job.waiting = context.WithoutCancel(ctx), true
-	job.task, job.revision, job.until = w.Task, w.Revision, s.now().Add(linePatience)
+	job.task, job.revision, job.until, job.work = w.Task, w.Revision, s.now().Add(linePatience), s.config.work
 	if w.ExpiresAt.Before(job.until) {
 		job.until = w.ExpiresAt
 	}
@@ -295,7 +296,8 @@ func (s *workspaceStore) takeLine() []*pendingCheck {
 }
 
 // adoptLine lets the runs that waited in the store before this one go on
-// waiting here, where the new settings hold.
+// waiting here, where the new settings hold. One that brought secrets ends, if
+// what gets them is not what they were opened for.
 func (s *workspaceStore) adoptLine(jobs []*pendingCheck) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -303,8 +305,11 @@ func (s *workspaceStore) adoptLine(jobs []*pendingCheck) {
 		job.adopted, job.blocked = true, errNotDue
 		s.addJobLocked(job)
 		s.line = append(s.line, &waiter{job})
+		if job.work != s.config.work && variablesFrom(job.ctx).secret() {
+			s.dropLocked(job, lineChanged)
+		}
 	}
-	if len(jobs) > 0 {
+	if len(s.line) > 0 {
 		s.followLocked()
 	}
 }

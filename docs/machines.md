@@ -245,27 +245,50 @@ Secrets and the token go only to the machine and the repository for which you
 saved them. An environment says **Needs you** after you
 
 - trusted another key of the machine, or changed its user,
-- made a new command for it, or
-- entered another address in the repository.
+- made a new command for it,
+- entered another address in the repository,
+- entered other settings for Agent Substrate, which asks for the variables
+  alone and only where commands run there, or
+- approved [a change that somebody else
+  proposed](#a-change-that-somebody-else-proposed).
+
+It says so too if you saved the secrets before you confirmed the key of the
+machine for the first time. The server cannot know that you meant this one.
 
 Choose **Save variables again** or **Save token again** on its page. The values
 stay the same. A token that you typed in there has to be entered once more. The
 page of the machine lists all its environments that need this.
 
 Until then the secrets are not sent. If one of the variables is a secret, no
-command runs. A private repository opens no draft. What is in the open drafts can
-still be read and edited.
+command runs, and what is in the drafts can still be read and edited. If the
+token is missing, no new chat can use the environment, and open chats cannot
+read or change their drafts. The drafts stay on the machine.
 
-Another branch or folder of the same repository keeps the secrets if you enter
-it yourself. If your assistant proposed it and you approved, save them again.
+#### A change that somebody else proposed
+
+Whoever chooses the commands of an environment decides what happens to its
+secrets. What you enter yourself keeps them. After a change that your assistant
+proposed and you approved, look at the new settings and save the secrets again:
+
+| What changed | What to save again |
+| --- | --- |
+| The setup, the start command or the check of the repository | Variables |
+| The image, the packages or the network of the environment | Variables |
+| The branch or the folder of the repository | Variables and token |
+| Where commands run, now directly on the machine | Token |
+
+Only you can change the variables themselves, move an environment with a secret
+variable to another place for its commands, or say which machine or cluster it
+is.
 
 ## Change something later
 
 You can change most settings while drafts are open. The environment prepares
 itself again, and the drafts go on with the new settings, also with commands
 that wait in line. Such a command keeps the variables that it was accepted with,
-until it has run or its chat cancels it. Build output in the drafts is made
-anew. After a change of the setup, the check, the start command, the image or
+until it has run or its chat cancels it. If one of them is a secret, it does not
+run after a change of what commands run or run in, and the chat is told to start
+it again. Build output in the drafts is made anew. After a change of the setup, the check, the start command, the image or
 the packages, a draft has to pass its check again.
 
 These changes end the work that is open. Publish or close the drafts first, and
@@ -312,7 +335,7 @@ machine is back. You can deny it at any time.
 | **Waiting** | Its machine is not connected yet, or the preparation has not begun. | Look at the machine. |
 | **Preparing** | It gets the code and its tools ready. | Wait. The page says what it does. |
 | **Ready** | Agents can work there. | Nothing. If a later preparation failed, the page says so, and work goes on in the one before it. |
-| **Needs you** | Its secrets were saved for another machine or repository. | [Save them again](#when-you-have-to-save-secrets-again). |
+| **Needs you** | Its secrets were saved for another machine or repository, or before a change that somebody else proposed. | [Save them again](#when-you-have-to-save-secrets-again). |
 | **Failed** | It could not be prepared. | Read the reason and the end of what the setup printed. Fix that, then choose **Prepare again**. Drafts that are open go on in the last preparation that worked, if there is one, and the page says so. |
 | **Not reachable** | Its machine does not answer. | It comes back with the machine. Drafts stay. |
 | **Paused** | You paused it. | **Resume** it. |

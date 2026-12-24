@@ -55,6 +55,11 @@ func variablesFrom(ctx context.Context) *variables {
 	return v
 }
 
+// secret tells whether one of them is a secret.
+func (v *variables) secret() bool {
+	return v != nil && slices.ContainsFunc(v.list, func(one machine.Variable) bool { return one.Secret })
+}
+
 // env lists the variables for a program that is to have them.
 func (v *variables) env() []string {
 	if v == nil {

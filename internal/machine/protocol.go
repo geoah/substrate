@@ -31,7 +31,9 @@ const Protocol = 1
 // PUT and PathPrepare take VariablesHeader for the setup command. PUT without
 // it says that there are none, and PathPrepare without it keeps the last ones.
 // Both take the two headers of a checkout credential, with which the agent
-// reads a private repository once.
+// reads a private repository once. The server sends PathPrepare no variables,
+// only that credential, right after the PUT whose commands it is for. An agent
+// takes the variables there all the same, as older servers send them.
 const (
 	// PathInfo answers GET with an Info.
 	PathInfo = "/v1/info"
@@ -141,6 +143,21 @@ func (e Environment) Revision() string {
 	return hex.EncodeToString(sum[:])
 }
 
+// Work names what a command of the environment runs and runs in, which decides
+// who gets its secrets. It names these fields alone, as a server and an agent of
+// different versions have to come to the same.
+func (e Environment) Work() string {
+	raw, err := json.Marshal([]any{
+		e.Runtime, e.Repository, e.Base, e.Directory, e.Image, append([]string{}, e.Packages...), e.Network,
+		e.Setup, e.Start, e.Check, e.AgentSubstrate,
+	})
+	if err != nil {
+		panic(err) // Strings and lists of them always encode.
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
 // State is where an environment's preparation stands.
 type State string
 
@@ -205,6 +222,11 @@ const (
 	// VariablesHeader carries an environment's variables on a call that runs
 	// commands: the standard base64 of a JSON list of Variable.
 	VariablesHeader = "X-Substrate-Variables"
+	// WorkHeader is the Environment.Work that the secrets in VariablesHeader
+	// were opened for. An agent whose environment has other work does not run
+	// the call. An older agent ignores it, and an older server sends none, which
+	// refuses nothing.
+	WorkHeader = "X-Substrate-Work"
 	// VariablesKey, true in the input schema of a tool, says that its worker
 	// takes VariablesHeader there. No other tool or worker is sent it.
 	VariablesKey = "x-substrate-variables"

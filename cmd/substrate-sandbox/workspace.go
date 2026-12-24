@@ -46,7 +46,9 @@ type project struct {
 	allowCheckoutToken bool
 	// checkedWith, where it is set, names what a check stands for. A draft that
 	// passed another one is not verified.
-	checkedWith         string
+	checkedWith string
+	// work is the machine.Environment.Work that commands get here.
+	work                string
 	Actor               *actorConfig    `json:"agentSubstrate,omitempty"`
 	Worktree            *worktreeConfig `json:"worktree,omitempty"`
 	Directory           string          `json:"directory"`
@@ -1074,8 +1076,9 @@ type pendingCheck struct {
 	task     string
 	revision int
 	until    time.Time
-	blocked  error // why its sandbox cannot take it yet
-	adopted  bool  // the settings changed while it waited
+	blocked  error  // why its sandbox cannot take it yet
+	adopted  bool   // the settings changed while it waited
+	work     string // what the environment's commands were at the call
 }
 
 // phase is a draft's for as long as it is busy with the run.

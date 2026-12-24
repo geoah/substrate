@@ -26,8 +26,8 @@ const (
 
 var (
 	errVariablesConversation = errors.New("open this sandbox in the conversation first: its commands have environment variables")
-	errVariablesReview       = errors.New("this did not run, because the secrets of the environment's variables were saved for another machine, worker or repository. Ask the owner to open the environment and save its variables again. Reading and editing the draft still work")
-	errTokenReview           = errors.New("the token for the repository of this environment was saved for another machine or repository, or cannot be used. Ask the owner to open the environment and save the token again")
+	errVariablesReview       = errors.New("this did not run, because the secrets of the environment's variables were saved for another machine, worker or repository, before the machine was confirmed, or before a request changed what runs with them. Ask the owner to open the environment and save its variables again. Reading and editing the draft still work")
+	errTokenReview           = errors.New("the token for the repository of this environment cannot be used, or was saved for another machine or repository, before the machine was confirmed, or before a request changed the branch, the folder or where commands run. Ask the owner to open the environment and save the token again")
 	errVariablesUnusable     = errors.New("the environment's variables cannot be used")
 	errVariablesDestination  = errors.New("review the sandbox's connection before its environment variables are sent there")
 	errVariablesWorker       = errors.New("this sandbox has environment variables, and its worker does not take them yet. Tell the owner to update the worker and then to refresh its connection")
@@ -256,6 +256,12 @@ func (l *agentLoop) configureVariables(ctx context.Context, server *erow, tool *
 	if l.in.environment != env.ID {
 		return errVariablesConversation
 	}
+	work := ""
+	if machine.IsURL(propString(server, "url")) {
+		if env, work, err = l.ds.machineWork(ctx, env); err != nil {
+			return errVariablesDestination
+		}
+	}
 	// On a machine the owner has one thing to do, which a check of the
 	// destination does not name.
 	if slices.Contains(anyStrings(env.Props["needs"]), needsVariables) {
@@ -291,6 +297,9 @@ func (l *agentLoop) configureVariables(ctx context.Context, server *erow, tool *
 		cfg.ToolHeaders[tool.remoteName] = map[string]string{}
 	}
 	cfg.ToolHeaders[tool.remoteName][machine.VariablesHeader] = header
+	if work != "" && slices.ContainsFunc(variables, func(v machine.Variable) bool { return v.Secret }) {
+		cfg.ToolHeaders[tool.remoteName][machine.WorkHeader] = work
+	}
 	cfg.Secrets = append(cfg.Secrets, header)
 	for _, v := range variables {
 		cfg.Secrets = append(cfg.Secrets, v.SecretTexts()...)

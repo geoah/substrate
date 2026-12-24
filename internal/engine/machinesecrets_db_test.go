@@ -191,18 +191,7 @@ func TestAMachinesSecretsStayWithIt(t *testing.T) {
 	mustPatchInternal(t, ds, vocabulary.KindLLMCodeRepository, "recipes", map[string]any{"base": "next", "directory": "soups"})
 	waitFor(t, "the new base", func() bool { env, _ := m.has("kitchen"); return env.Base == "next" && env.Directory == "soups" })
 	holds("the secrets with the new base", codeToken, all(kettleSecret))
-	accept := func(id, kind, target string, props map[string]any) error {
-		t.Helper()
-		if _, err := ds.Put(t.Context(), substrate.AgentActor("bundles.example.com", "demo", "helper"), substrate.PutInput{Kind: vocabulary.KindRecordPatchRequest, ID: id, Properties: map[string]any{
-			"target": vocabulary.RecordPath(kind, target), "diff": map[string]any{"properties": props},
-		}}); err != nil {
-			t.Fatal(err)
-		}
-		request := rowNow(t, ds, vocabulary.KindRecordPatchRequest, id)
-		_, err := ds.Patch(t.Context(), substrate.ActorPerson, vocabulary.KindRecordPatchRequest, id, substrate.PatchInput{Properties: map[string]any{"decision": "accepted"}, IfVersion: &request.Version})
-		return err
-	}
-	if err := accept("branch", vocabulary.KindLLMCodeRepository, "recipes", map[string]any{"base": "theirs"}); err != nil {
+	if err := acceptProposal(t, ds, "branch", vocabulary.KindLLMCodeRepository, "recipes", map[string]any{"base": "theirs"}); err != nil {
 		t.Fatal(err)
 	}
 	holds("a proposed base", "", []machine.Variable{plain}, again, tokenAgain)
@@ -210,7 +199,7 @@ func TestAMachinesSecretsStayWithIt(t *testing.T) {
 	for id, props := range map[string]map[string]any{
 		"variables": {"variables": secrets()["variables"]}, "token": {"checkoutTokenFrom": secretPath("code")},
 	} {
-		t.Logf("a request with the same %s: %v", id, accept(id, vocabulary.KindLLMEnvironment, "kitchen", props))
+		t.Logf("a request with the same %s: %v", id, acceptProposal(t, ds, id, vocabulary.KindLLMEnvironment, "kitchen", props))
 		for name, h := range map[string]struct {
 			ctx   context.Context
 			actor substrate.Actor
@@ -424,6 +413,8 @@ func TestOnlyAPersonSaysWhichMachineItIs(t *testing.T) {
 		"changes the port":      {"builder", ssh(map[string]any{"port": 2222.0})},
 		"changes the SSH key":   {"builder", ssh(map[string]any{"key": secretPath("other-key")})},
 		"enables a machine":     {"second", map[string]any{"enabled": true}},
+		"changes the registry":  {"builder", map[string]any{"agentSubstrate": map[string]any{"registry": "registry.example.test/theirs"}}},
+		"changes the cluster":   {"builder", map[string]any{"agentSubstrate": map[string]any{"context": "theirs"}}},
 	}
 	for name, h := range map[string]struct {
 		ctx   context.Context

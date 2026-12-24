@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/geoah/substrate/internal/agentgithub"
+	"github.com/geoah/substrate/internal/machine"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
@@ -296,6 +297,14 @@ func (l *agentLoop) executionServer(ctx context.Context, row *erow, ag *vocabula
 		if s.machine, err = l.ds.machinePin(ctx, env); err != nil {
 			return s, err
 		}
+		if s.machine != "" {
+			repo, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMCodeRepository, ID: propRefID(env.Props["codeRepository"])})
+			if err != nil {
+				return s, err
+			}
+			ran := ranBy(repo)
+			s.start, s.check = ran[1], ran[2]
+		}
 		if l.in.environment == env.ID && l.in.environmentBinding != "" && l.in.environmentBinding != sandboxDestination(env, row, s.machine) {
 			return s, nil
 		}
@@ -346,6 +355,7 @@ func (l *agentLoop) reviewedServer(ctx context.Context, s agentMCPServer, catalo
 		return s, err
 	}
 	s.requiresGrant, s.environment, s.machine, s.grant = held.requiresGrant, held.environment, held.machine, held.grant
+	s.start, s.check = held.start, held.check
 	s.entries, s.within = declared, &held
 	return s, nil
 }
@@ -718,6 +728,8 @@ func changedDestination(bound string, env, provider *erow, onMachine string) err
 		return fmt.Errorf("the environment %q moved to another machine, so this conversation cannot go on. Start a new conversation", name)
 	case onMachine != "" && pin != onMachine && propString(provider, "connect") == connectSSH && sshText(machineSSH(provider.Props["ssh"]), "hostKey") == "":
 		return fmt.Errorf("the machine %q has another address, and the owner has to confirm its key under Sandboxes. If it is the same machine with the same user, this conversation then goes on, and what was asked for can be proposed again. Otherwise start a new conversation", rowLabel(provider))
+	case onMachine != "" && pin != onMachine && propString(env, "runtime") == string(machine.RuntimeAgentSubstrate):
+		return fmt.Errorf("the machine of this conversation changed: %q has a new install command, address, host key, user or cluster since then. Start a new conversation. The draft's files stay where they are", rowLabel(provider))
 	case onMachine != "" && pin != onMachine:
 		return fmt.Errorf("the machine of this conversation changed: %q has a new install command, address, host key or user since then. Start a new conversation. The draft's files stay on the machine", rowLabel(provider))
 	case onMachine != "" && runtime != propString(env, "runtime"):

@@ -844,7 +844,7 @@ const VARIABLES = [
   { name: "SHOP_KEY", from: SHOP_KEY },
 ]
 const NOT_SENT =
-  "The secrets of its variables were saved for another machine or repository and were not sent. Save its variables again."
+  "The secrets of its variables were not sent. They were saved for another machine or repository, before the machine was confirmed, or before a request changed what runs with them. Save its variables again."
 
 it("does not call an environment ready that needs its owner, and saves the same variables again", async () => {
   const rows = [

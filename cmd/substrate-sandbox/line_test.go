@@ -754,41 +754,64 @@ func TestAgentKeepsTheLine(t *testing.T) {
 }
 
 // A run in line has the variables of its call, also after a change, and its
-// output is kept clean of them.
+// output is kept clean of them. Secrets reach no other commands than they were
+// opened for.
 func TestARunInLineKeepsItsVariables(t *testing.T) {
 	t.Parallel()
-	f := newAgentFixture(t, newAgentDocker(t))
-	e := demoEnvironment()
-	e.CPUs = 4
-	before := variablesHeader(t, machine.Variable{Name: "WIDGET", Value: "a-widget-from-before", Secret: true})
-	after := variablesHeader(t, machine.Variable{Name: "WIDGET", Value: "a-new-widget", Secret: true})
-	f.put("demo", e, machine.VariablesHeader, before)
-	f.until("demo", machine.StateReady)
-	start := func(i int, command string) map[string]any {
-		draft := f.must("demo", "workspace_open", workspaceArgs{Scope: scopeOf(i), Goal: "g", Criteria: "c"})
-		out, err := f.tool("demo", "workspace_exec", workspaceArgs{Scope: scopeOf(i), Task: draft["task"].(string), Revision: 1, Background: true, Command: command}, machine.VariablesHeader, before)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return out
-	}
-	busy := newBlocker(t)
-	start(0, busy.command("true"))
-	busy.runs()
-	if out := start(1, `echo "${#WIDGET} $WIDGET"; cat cache/setup`); out["waiting"] == nil {
-		t.Fatalf("without a place the answer is %v", out)
-	}
-	e.Setup = "mkdir -p cache && echo second > cache/setup"
-	f.put("demo", e, machine.VariablesHeader, after)
-	busy.end()
-	var status map[string]any
-	waitFor(t, func() bool {
-		status = f.must("demo", "workspace_status", workspaceArgs{Scope: scopeOf(1)})
-		return status["checkRunning"] == false
-	})
-	last, _ := status["lastExec"].(map[string]any)
-	if output, _ := last["output"].(string); !strings.HasPrefix(output, "20 ") || strings.Contains(output, "widget") || !strings.HasSuffix(output, "second\n") {
-		t.Fatalf("the run in line left %v", last)
+	setup := func(e *machine.Environment) { e.Setup = "mkdir -p cache && echo second > cache/setup" }
+	for name, c := range map[string]struct {
+		secret bool
+		change func(*machine.Environment)
+		want   string // how the output ends, nothing for a run that did not start
+	}{
+		"a secret and another setup":      {true, setup, ""},
+		"a secret and another start":      {true, func(e *machine.Environment) { e.Start = "true" }, ""},
+		"a secret and another size":       {true, func(e *machine.Environment) { e.CPUs = 3 }, "first\n"},
+		"a plain value and another setup": {false, setup, "second\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newAgentFixture(t, newAgentDocker(t))
+			e := demoEnvironment()
+			e.CPUs = 4
+			before := variablesHeader(t, machine.Variable{Name: "WIDGET", Value: "a-widget-from-before", Secret: c.secret})
+			after := variablesHeader(t, machine.Variable{Name: "WIDGET", Value: "a-new-widget", Secret: c.secret})
+			f.put("demo", e, machine.VariablesHeader, before)
+			f.until("demo", machine.StateReady)
+			start := func(i int, command string) map[string]any {
+				draft := f.must("demo", "workspace_open", workspaceArgs{Scope: scopeOf(i), Goal: "g", Criteria: "c"})
+				out, err := f.tool("demo", "workspace_exec", workspaceArgs{Scope: scopeOf(i), Task: draft["task"].(string), Revision: 1, Background: true, Command: command}, machine.VariablesHeader, before)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return out
+			}
+			busy := newBlocker(t)
+			start(0, busy.command("true"))
+			busy.runs()
+			if out := start(1, `echo "${#WIDGET} $WIDGET"; cat cache/setup`); out["waiting"] == nil {
+				t.Fatalf("without a place the answer is %v", out)
+			}
+			c.change(&e)
+			f.put("demo", e, machine.VariablesHeader, after)
+			busy.end()
+			var status map[string]any
+			waitFor(t, func() bool {
+				status = f.must("demo", "workspace_status", workspaceArgs{Scope: scopeOf(1)})
+				return status["checkRunning"] == false
+			})
+			last, _ := status["lastExec"].(map[string]any)
+			output, _ := last["output"].(string)
+			if c.want == "" {
+				if last["notRun"] != true || !strings.Contains(output, lineChanged) {
+					t.Fatalf("the run in line left %v", last)
+				}
+				return
+			}
+			if !strings.HasPrefix(output, "20 ") || strings.Contains(output, "widget") == c.secret || !strings.HasSuffix(output, c.want) {
+				t.Fatalf("the run in line left %v", last)
+			}
+		})
 	}
 }
 

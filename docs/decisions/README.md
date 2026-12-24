@@ -509,3 +509,4 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0366](0366-in-agent-substrate-a-prepared-image-becomes-a-template-and-each-draft-an-actor.md) | In Agent Substrate, a prepared image becomes a template and each draft an actor | accepted |
 | [0367](0367-the-agent-of-a-machine-comes-from-its-server.md) | The agent of a machine comes from its server | accepted |
 | [0368](0368-the-end-of-a-pull-request-brings-the-logs-of-its-failed-jobs.md) | The end of a pull request brings the logs of its failed jobs | accepted |
+| [0370](0370-a-proposed-command-takes-an-environments-secrets-back.md) | A proposed command takes an environment's secrets back | accepted |

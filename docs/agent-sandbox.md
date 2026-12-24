@@ -1027,7 +1027,8 @@ A check or a command in the background that finds no room waits in line. It
 starts by itself, first come, first served, and the conversation is told when it
 ends. Its answer and `workspace_status` say that it waits and how many are
 before it, and until it starts it counts as no attempt. `workspace_cancel` takes
-it out of the line. After an hour in line, or when the worker restarts, the
+it out of the line. After an hour in line, when the worker restarts, or when a
+machine's environment gets other commands than its secrets were for, the
 conversation is told that it did not run, and the draft is as before. In the
 foreground a check waits up to 40 seconds, and a command is refused at once. A
 binding has at most four in line, and refuses what comes then.
@@ -1110,8 +1111,8 @@ plain value or one of your saved secrets. Only a person can set them:
 
 The next command has a changed value. A command that waits in line keeps the
 values that it was accepted with, and `workspace_cancel` takes it out of the
-line. An environment takes up to 64 variables,
-32 KiB in all. `PATH` can be set. These cannot, because the sandbox or its shell
+line. On a machine it does not run with a secret value after a change of what
+commands run or run in. An environment takes up to 64 variables, 32 KiB in all. `PATH` can be set. These cannot, because the sandbox or its shell
 sets them: `HOME`, `PWD`, `OLDPWD`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `_`,
 `IFS`, `OPTIND`, `PPID`, `UID`, `EUID`, `SHELLOPTS`, `BASHOPTS`, `BASH_VERSINFO`
 and names that begin with `SUBSTRATE_`.

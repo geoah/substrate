@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/geoah/substrate/internal/agentgithub"
@@ -69,13 +69,17 @@ func (ds *dataset) NewMachineToken(ctx context.Context, actor substrate.Actor, p
 		if !isMachine(live) || propString(live, "connect") != connectAgent {
 			return fmt.Errorf("%w: only a machine with an installed agent connects with a token", substrate.ErrValidation)
 		}
+		before := live.clone()
 		if err := t.noteMachine(live, map[string]any{
 			"tokenHash": machine.TokenHash(token), "status": machineWaiting,
 			"statusDetail": nil, "machine": nil, "lastSeen": nil,
 		}); err != nil {
 			return err
 		}
-		return t.unbindMachine(live.ID)
+		if live, err = t.loadRow(row.ref(), false); err != nil {
+			return err
+		}
+		return t.unbindMachine(before, live)
 	})
 	if err != nil {
 		return "", err
@@ -212,34 +216,72 @@ func (ds *dataset) PrepareEnvironment(ctx context.Context, actor substrate.Actor
 	if env.Props["enabled"] != true {
 		return nil, fmt.Errorf("%w: resume the environment first", substrate.ErrValidation)
 	}
-	link, err := ds.machineLink(ctx, id)
-	if err != nil {
+	if _, err := ds.machineLink(ctx, id); err != nil {
 		return nil, err
 	}
-	headers, secrets, missing, err := ds.machineHeaders(ctx, env)
-	if err != nil {
-		return nil, err
+	status := machine.Status{}
+	err = errMachineAway
+	if worker := ds.machines.worker(provider); worker != nil {
+		status, err = worker.prepare(ctx, id)
 	}
-	pctx, cancel := context.WithTimeout(ctx, ds.machines.times.ask)
-	defer cancel()
-	status, err := (machine.Client{Link: link}).Prepare(pctx, id, headers)
-	var refused *machine.Error
-	if errors.As(err, &refused) && refused.Status == http.StatusNotFound {
-		return nil, fmt.Errorf("%w: the machine does not have this environment yet", substrate.ErrUnavailable)
-	}
-	if refused != nil {
-		return nil, fmt.Errorf("%w: %s", substrate.ErrValidation, scrubSecretStrings(refused.Message, secrets))
-	}
-	if err != nil {
+	if errors.Is(err, errMachineAway) {
 		return nil, noLinkError{"the machine does not answer"}
 	}
-	if worker := ds.machines.worker(provider); worker != nil {
-		worker.wake() // it writes what the machine says next
+	if err != nil {
+		return nil, err
 	}
 	return &substrate.EnvironmentStatus{
-		Environment: id, Status: string(status.State), StatusDetail: ownersText(strings.TrimSpace(missing+" "+scrubSecretStrings(status.Detail, secrets)), 2000),
-		StatusAt: timeOf(env, "statusAt"),
+		Environment: id, Status: string(status.State), StatusDetail: ownersText(status.Detail, 2000), StatusAt: timeOf(env, "statusAt"),
 	}, nil
+}
+
+var errEnvironmentMoved = fmt.Errorf("%w: the environment changed meanwhile, try again", substrate.ErrConflict)
+
+// prepareAnswer is what became of an owner's word to prepare an environment.
+type prepareAnswer struct {
+	status machine.Status
+	err    error
+}
+
+// prepare has the worker prepare an environment anew in its next pass, and
+// returns what the machine says of it. Only the worker sends secrets for a
+// preparation: it alone knows which commands the machine has.
+func (w *machineWorker) prepare(ctx context.Context, id string) (machine.Status, error) {
+	ctx, cancel := context.WithTimeout(ctx, machineConnectWait)
+	defer cancel()
+	answer := make(chan prepareAnswer, 1)
+	w.mu.Lock()
+	if w.asked == nil {
+		w.asked = map[string][]chan prepareAnswer{}
+	}
+	w.asked[id] = append(w.asked[id], answer)
+	w.mu.Unlock()
+	w.wake()
+	select {
+	case got := <-answer:
+		return got.status, got.err
+	case <-w.done:
+	case <-ctx.Done():
+		w.mu.Lock()
+		w.asked[id] = slices.DeleteFunc(w.asked[id], func(c chan prepareAnswer) bool { return c == answer })
+		w.mu.Unlock()
+	}
+	return machine.Status{}, errMachineAway
+}
+
+// takeAsked are the environments that an owner asked to prepare, each once.
+func (w *machineWorker) takeAsked() map[string][]chan prepareAnswer {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	asked := w.asked
+	w.asked = map[string][]chan prepareAnswer{}
+	return asked
+}
+
+func answerAsked(waiting []chan prepareAnswer, status machine.Status, err error) {
+	for _, c := range waiting {
+		c <- prepareAnswer{status, err}
+	}
 }
 
 // noLinkError says why a machine cannot be used now, in words that an agent

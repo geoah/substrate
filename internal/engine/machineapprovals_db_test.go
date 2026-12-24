@@ -161,6 +161,9 @@ func TestACardSaysWhatBecameOfItsMachine(t *testing.T) {
 		"other variables": {func(t *testing.T, ds *dataset) {
 			mustPatchInternal(t, ds, vocabulary.KindLLMEnvironment, "kitchen", map[string]any{"variables": []any{kitchenMode}})
 		}, `something about this environment changed since this was asked`},
+		"another start command": {func(t *testing.T, ds *dataset) {
+			mustPatchInternal(t, ds, vocabulary.KindLLMCodeRepository, "recipes", map[string]any{"startCommand": "make oven"})
+		}, `something about this environment changed since this was asked`},
 		"no longer allowed": {func(t *testing.T, ds *dataset) {
 			if _, err := ds.Delete(t.Context(), substrate.ActorPerson, vocabulary.KindLLMGrant, "cook", substrate.DeleteInput{}); err != nil {
 				t.Fatal(err)

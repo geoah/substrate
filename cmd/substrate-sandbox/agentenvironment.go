@@ -867,7 +867,7 @@ func (h *hosted) project(ctx context.Context, saved savedEnvironment) project {
 	}
 	return project{
 		Profile:  &repositoryProfile{Base: e.Base, Scope: cmp.Or(directory, "."), Instructions: e.Instructions, Setup: e.Guidance, Check: check},
-		identity: checkout, binding: checkout, checkedWith: checkedWith(e, saved.Image), threadIdle: true, draftLifetime: hostedDraftHours * time.Hour, allowCheckoutToken: true,
+		identity: checkout, binding: checkout, work: e.Work(), checkedWith: checkedWith(e, saved.Image), threadIdle: true, draftLifetime: hostedDraftHours * time.Hour, allowCheckoutToken: true,
 		Directory: h.tasks(), Repository: e.Repository, Base: e.Base, SourceDirectory: cmp.Or(directory, "."),
 		Check: check, AllowExec: true, AllowPullRequests: true,
 		Worktree: worktree,

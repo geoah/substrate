@@ -559,6 +559,7 @@ type agentMCPServer struct {
 	requiresGrant      bool
 	environment, grant *erow
 	machine            string // which machine the environment is on (machinePin)
+	start, check       string // the repository's commands on a machine
 	row                *erow
 	prefix             string
 	policy             map[string]any
@@ -663,7 +664,15 @@ func (s agentMCPServer) targetDigest(rt mcp.RemoteTool, effect, approval string)
 		if s.environment != nil {
 			version = s.environment.Version
 			if s.machine != "" {
-				version = []any{s.machine, machineEnvironmentDigest(s.environment)}
+				on := []any{s.machine, machineEnvironmentDigest(s.environment)}
+				// They run with the approved call, and are no argument of it.
+				if s.start != "" {
+					on = append(on, "startCommand", s.start)
+				}
+				if s.check != "" && rt.Name == "workspace_check" {
+					on = append(on, "checkCommand", s.check)
+				}
+				version = on
 			}
 		}
 		raw, _ = json.Marshal([]any{raw, version, s.grant.ID, s.grant.Version, s.automatic(rt.Name)})
