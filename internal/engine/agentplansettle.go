@@ -8,6 +8,11 @@ package engine
 // an idle conversation that it only answers is no such news: its person would
 // pay for the call after every word on something else.
 //
+// A step the run itself saved as `working` is behind too: the reply was the
+// work, and a run that ended works on nothing. One that an earlier run left so
+// is not, for the same price, and `waiting`, `blocked` and `pending` can be true
+// after a reply.
+//
 // The call and its answer are no part of the conversation: the reply stays its
 // last word, and a later run is shown the plan as it stands (showPlans).
 
@@ -29,12 +34,24 @@ import (
 // summarizer's.
 const planAllowance = time.Minute
 
-const planAfterReply = "Your reply has reached the person, who follows this work in the plan %q. You did or were told more since you last saved a plan. " +
+// planAfterReply asks for a plan, by its name, why it is asked for and what
+// holds where there is nothing to change.
+const planAfterReply = "Your reply has reached the person, who follows this work in the plan %q. %s " +
 	"Save that one once more now, under the same name and with every step as it stands: `done` with its evidence, `skipped` where it is no longer needed, " +
-	"`waiting` or `blocked` where something else has to happen first. Where nothing changed, save it as it is. " +
+	"`waiting` or `blocked` where something else has to happen first. %s " +
 	"Make this one call, which is allowed whatever you were told of your tools, and no other. Nobody reads what you write beside it."
 
-// markPlan keeps planBehind after a batch of calls, told saying that the run
+// planQuestion asks for a plan the work moved on from, or, with working, for
+// one whose last save says that the run still works on a step.
+func planQuestion(plan string, working bool) string {
+	if working {
+		return fmt.Sprintf(planAfterReply, plan, "You saved it with a step at `working`, and with your reply this run has ended.",
+			"No step is `working` any more.")
+	}
+	return fmt.Sprintf(planAfterReply, plan, "You did or were told more since you last saved a plan.", "Where nothing changed, save it as it is.")
+}
+
+// markPlan keeps planBehind and plansSaved after a batch of calls, told saying that the run
 // was told something beside their answers. A save knows nothing of what the
 // rest of its batch answered, and one that failed had something to say.
 func (l *agentLoop) markPlan(batch []*toolRun, told bool) {
@@ -45,6 +62,8 @@ func (l *agentLoop) markPlan(batch []*toolRun, told bool) {
 			told = true
 		case c.args["op"] == "plan":
 			saved = true
+			name, _ := c.args["name"].(string)
+			l.plansSaved = append(l.plansSaved, strings.TrimSpace(name))
 		}
 	}
 	l.planBehind = told || l.planBehind && !saved
@@ -53,9 +72,9 @@ func (l *agentLoop) markPlan(batch []*toolRun, told bool) {
 // savePlanAtSettle asks for the plan the run's work has left behind, where
 // messages end with the run's reply. The thread settles whatever comes of it.
 func (l *agentLoop) savePlanAtSettle(ctx context.Context, messages []llm.Message) {
-	plan, err := l.planLeftBehind(ctx)
+	plan, working, err := l.planLeftBehind(ctx)
 	if err == nil && plan != "" {
-		err = l.askForPlanAgain(ctx, plan, append(messages, llm.Message{Role: llm.RoleUser, Content: fmt.Sprintf(planAfterReply, plan)}))
+		err = l.askForPlanAgain(ctx, plan, append(messages, llm.Message{Role: llm.RoleUser, Content: planQuestion(plan, working)}))
 	}
 	if err != nil && l.stopRequested() == "" {
 		l.ds.svc.log.Warn("substrate: a plan was not saved after the reply", "thread", l.threadID, "error", err)
@@ -107,22 +126,40 @@ func (l *agentLoop) askForPlanAgain(ctx context.Context, plan string, messages [
 }
 
 // planLeftBehind is the name of the newest plan that is not finished, where
-// the run left it behind and no other run is about to start, or "".
-func (l *agentLoop) planLeftBehind(ctx context.Context) (string, error) {
+// the run left it behind, or else, with working, of the newest one the run
+// saved with a step it works on. It is "" for none, and where another run is
+// about to start.
+func (l *agentLoop) planLeftBehind(ctx context.Context) (name string, working bool, err error) {
 	// A review that holds every write would ask the person for this one too.
-	if !l.planBehind || l.in.mode != agentModeChat || l.in.autonomy == autonomyPlan ||
+	if !l.planBehind && len(l.plansSaved) == 0 || l.in.mode != agentModeChat || l.in.autonomy == autonomyPlan ||
 		needsReview(l.in.autonomy, false, false) || l.waitsInQueue() {
-		return "", nil
+		return "", false, nil
 	}
 	plans, err := l.currentPlans(ctx)
-	if err != nil || len(plans) == 0 {
-		return "", err
+	if err != nil {
+		return "", false, err
+	}
+	working = !l.planBehind
+	at := slices.IndexFunc(plans, func(plan map[string]any) bool {
+		name, _ = plan["name"].(string)
+		return !working || slices.Contains(l.plansSaved, name) && worksOnStep(plan["steps"])
+	})
+	if at < 0 {
+		return "", false, nil
 	}
 	if soon, err := l.wakesSoon(ctx); err != nil || soon {
-		return "", err
+		return "", false, err
 	}
-	name, _ := plans[0]["name"].(string)
-	return name, nil
+	return name, working, nil
+}
+
+// worksOnStep reports whether one of a plan's steps is `working`.
+func worksOnStep(steps any) bool {
+	list, _ := steps.([]any)
+	return slices.ContainsFunc(list, func(raw any) bool {
+		step, _ := raw.(map[string]any)
+		return step["status"] == "working"
+	})
 }
 
 // wakesSoon reports whether something starts the thread's next run before

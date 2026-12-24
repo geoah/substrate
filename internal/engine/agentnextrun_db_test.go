@@ -416,7 +416,7 @@ func TestAnEarlierRequestsPlanDoesNotKeepWorkGoing(t *testing.T) {
 	t.Parallel()
 	ds, fake := openPlannerDataset(t, map[string]any{"maxTurns": 3})
 	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
-	fake.script("cbuyer", savesPlan("working", "pending"), fakeTurn{content: "Shall I go on?"})
+	fake.script("cbuyer", savesPlan("waiting", "pending"), fakeTurn{content: "Shall I go on?"})
 	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, planner, substrate.ChatInput{Message: "Plan dinner"}, nil)
 	if err != nil || res.Status != threadOK || res.Continues {
 		t.Fatalf("the first run = %+v, %v", res, err)

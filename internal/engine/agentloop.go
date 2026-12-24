@@ -908,6 +908,8 @@ type agentLoop struct {
 	// planBehind says that the run did or was told something since it last
 	// saved a plan (agentplansettle.go).
 	planBehind bool
+	// plansSaved are the names of the plans the run saved.
+	plansSaved []string
 	// leaseAt is the lease this run last wrote on the thread row.
 	leaseAt time.Time
 	// spend is the root run's spend (spend.go), set on the root loop alone:

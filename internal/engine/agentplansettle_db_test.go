@@ -40,6 +40,9 @@ func openShopper(t *testing.T) (*dataset, *fakeLLM) {
 // looksUp is a model turn that works.
 var looksUp = fakeTurn{calls: []fakeCall{{"query", `{"first":1}`}}}
 
+// wineWaits saves another plan than dinner's, which waits.
+var wineWaits = fakeTurn{calls: []fakeCall{{"threadtask", `{"op":"plan","name":"wine","goal":"Buy wine","steps":[{"label":"Buy","status":"waiting"}]}`}}}
+
 // says is a model turn that replies.
 func says(reply string) fakeTurn { return fakeTurn{content: reply} }
 
@@ -73,11 +76,10 @@ func TestAPlanLeftBehindIsSavedAfterTheReply(t *testing.T) {
 	ds, fake := openShopper(t)
 	log := logRequests(ds)
 	// An older plan that waits is not the one this work moved.
-	wine := fakeTurn{calls: []fakeCall{{"threadtask", `{"op":"plan","name":"wine","goal":"Buy wine","steps":[{"label":"Buy","status":"waiting"}]}`}}}
 	reply := fakeTurn{content: "Dinner is planned.", reasoning: "Rice will do.", signature: "signed"}
 	save := savesPlan("done", "done")
 	save.content, save.promptTokens = "The plan is saved.", 700
-	fake.script("cbuyer", wine, savesPlan("working", "pending"), looksUp, reply, save)
+	fake.script("cbuyer", wineWaits, savesPlan("working", "pending"), looksUp, reply, save)
 	events := newEventLog()
 	res, err := ds.ChatAgent(t.Context(), substrate.ActorPerson, planner, substrate.ChatInput{Message: "Plan dinner"}, events.emit)
 	if err != nil {
@@ -147,20 +149,25 @@ func TestAPlanLeftBehindIsSavedAfterTheReply(t *testing.T) {
 // would have to approve the save.
 func TestAPlanThatNeedsNoSaveIsNotAskedFor(t *testing.T) {
 	t.Parallel()
-	open := savesPlan("working", "waiting")
+	open, waits := savesPlan("working", "waiting"), savesPlan("waiting", "pending")
 	reply := says("Dinner is planned.")
+	// A run that was asked for its plan, and still says that it works on it.
+	left := []fakeTurn{open, reply, open}
 	for name, tc := range map[string]struct {
 		first, second []fakeTurn
 		autonomy      string
 		phase         string
 	}{
-		"saved after the work":          {first: []fakeTurn{looksUp, open, reply}, phase: "active"},
+		"saved after the work":          {first: []fakeTurn{looksUp, waits, reply}, phase: "active"},
 		"finished before the work":      {first: []fakeTurn{savesPlan("done"), looksUp, reply}, phase: "completed"},
 		"no plan":                       {first: []fakeTurn{looksUp, reply}},
-		"only its own list read":        {first: []fakeTurn{open, readsPlans, reply}, phase: "active"},
-		"a question about it":           {first: []fakeTurn{open, reply}, second: []fakeTurn{reply}, phase: "active"},
-		"a chat that only plans":        {first: []fakeTurn{open, reply}, second: []fakeTurn{looksUp, reply}, autonomy: "plan", phase: "active"},
-		"a chat that holds every write": {first: []fakeTurn{open, reply}, second: []fakeTurn{looksUp, reply}, autonomy: "read", phase: "active"},
+		"only its own list read":        {first: []fakeTurn{waits, readsPlans, reply}, phase: "active"},
+		"a step that is blocked":        {first: []fakeTurn{savesPlan("done", "blocked"), reply}, phase: "blocked"},
+		"a question to its person":      {first: []fakeTurn{{calls: []fakeCall{{"ask", askArgs}}}, open, reply}, phase: "active"},
+		"another plan saved":            {first: left, second: []fakeTurn{wineWaits, reply}, phase: "active"},
+		"a question about it":           {first: left, second: []fakeTurn{reply}, phase: "active"},
+		"a chat that only plans":        {first: left, second: []fakeTurn{looksUp, reply}, autonomy: "plan", phase: "active"},
+		"a chat that holds every write": {first: left, second: []fakeTurn{looksUp, reply}, autonomy: "read", phase: "active"},
 		"a reply cut short":             {first: []fakeTurn{open, looksUp, {content: "Dinner is", finish: "length"}}, phase: "active"},
 		"no reply":                      {first: []fakeTurn{open, looksUp, {}}, phase: "active"},
 	} {
@@ -183,7 +190,7 @@ func TestAPlanThatNeedsNoSaveIsNotAskedFor(t *testing.T) {
 	t.Run("a chat that holds every call", func(t *testing.T) {
 		t.Parallel()
 		ds, fake := openShopper(t)
-		fake.script("cbuyer", open, reply, looksUp, says("May I look?"))
+		fake.script("cbuyer", append(left, looksUp, says("May I look?"))...)
 		thread := tells(t, ds, substrate.ChatInput{Message: "Plan dinner"}).Thread
 		tells(t, ds, substrate.ChatInput{Thread: thread, Message: "And?", Autonomy: autonomyAsk})
 		fake.script("cbuyer", reply)
@@ -191,7 +198,7 @@ func TestAPlanThatNeedsNoSaveIsNotAskedFor(t *testing.T) {
 			t.Fatal(err)
 		}
 		settledOn(t, ds, thread, threadOK, reply.content)
-		if got := dinner(t, ds, thread); got != "active" || len(fake.requestsOf("cbuyer")) != 5 {
+		if got := dinner(t, ds, thread); got != "active" || len(fake.requestsOf("cbuyer")) != 6 {
 			t.Fatalf("the plan is %q after %d model calls", got, len(fake.requestsOf("cbuyer")))
 		}
 	})
@@ -207,6 +214,45 @@ func TestAPlanThatNeedsNoSaveIsNotAskedFor(t *testing.T) {
 			t.Fatalf("the plan is %q after %d model calls", got, len(fake.requestsOf("cbuyer")))
 		}
 	})
+}
+
+// The reply finishes the step that a run saved as the one it works on, and it
+// is asked for that plan once, whatever comes of it.
+func TestAStepTheReplyFinishedIsAskedFor(t *testing.T) {
+	t.Parallel()
+	open := savesPlan("done", "working")
+	for name, tc := range map[string]struct {
+		script []fakeTurn
+		answer fakeTurn
+		phase  string
+	}{
+		"the save its last act":   {[]fakeTurn{looksUp, open}, savesPlan("done", "done"), "completed"},
+		"another plan saved last": {[]fakeTurn{open, wineWaits}, savesPlan("done", "done"), "completed"},
+		"the same save again":     {[]fakeTurn{open}, open, "active"},
+		"a save that is refused":  {[]fakeTurn{open}, fakeTurn{calls: []fakeCall{{"threadtask", `{"op":"plan","name":"dinner","steps":[]}`}}}, "active"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ds, fake := openShopper(t)
+			fake.script("cbuyer", append(tc.script, says("Dinner is planned."), tc.answer)...)
+			res := tells(t, ds, substrate.ChatInput{Message: "Plan dinner"})
+			reqs := fake.requestsOf("cbuyer")
+			if got := dinner(t, ds, res.Thread); got != tc.phase || len(reqs) != len(tc.script)+2 || res.Status != threadOK || res.Reply != "Dinner is planned." {
+				t.Fatalf("the plan is %q after %d model calls and the run %+v", got, len(reqs), res)
+			}
+			asked := lastSent(reqs[len(reqs)-1])
+			for _, want := range []string{`in the plan \"dinner\"`, "You saved it with a step at `working`", "No step is `working` any more."} {
+				if !strings.Contains(asked, want) {
+					t.Errorf("the question lacks %q: %s", want, asked)
+				}
+			}
+			for _, not := range []string{"were told more", "save it as it is"} {
+				if strings.Contains(asked, not) {
+					t.Errorf("the question says %q: %s", not, asked)
+				}
+			}
+		})
+	}
 }
 
 // A save knows nothing of what is answered beside it, and reading the plan or
@@ -311,7 +357,7 @@ func TestAResumedRunIsAskedForThePlan(t *testing.T) {
 	}
 	t.Run("a job that ended", func(t *testing.T) {
 		t.Parallel()
-		ds, fake, thread := start(t, savesPlan("working"), says("It runs."))
+		ds, fake, thread := start(t, savesPlan("waiting"), says("It runs."))
 		goesOn(t, ds, fake, thread, "It is done.", true)
 	})
 	for name, tc := range map[string]struct {
@@ -325,20 +371,20 @@ func TestAResumedRunIsAskedForThePlan(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			ds, fake, thread := start(t, savesPlan("working"), says("It runs."))
+			ds, fake, thread := start(t, savesPlan("waiting"), says("It runs."))
 			watch(t, ds, thread, tc.kind, tc.state)
 			goesOn(t, ds, fake, thread, "It is done.", tc.asked)
 		})
 	}
 	t.Run("another chat's check", func(t *testing.T) {
 		t.Parallel()
-		ds, fake, thread := start(t, savesPlan("working"), says("It runs."), says("Hello."))
+		ds, fake, thread := start(t, savesPlan("waiting"), says("It runs."), says("Hello."))
 		watch(t, ds, tells(t, ds, substrate.ChatInput{Message: "Hello"}).Thread, watchKindSandboxCheck, watchStateActive)
 		goesOn(t, ds, fake, thread, "It is done.", true)
 	})
 	t.Run("a job that works", func(t *testing.T) {
 		t.Parallel()
-		ds, fake, thread := start(t, savesPlan("working"), says("Both run."))
+		ds, fake, thread := start(t, savesPlan("waiting"), says("Both run."))
 		other := &agentJob{thread: thread, callID: "other", done: make(chan struct{})}
 		ds.jobs.add(other)
 		goesOn(t, ds, fake, thread, "One is done.", false)
