@@ -159,16 +159,20 @@ type agent struct {
 	// tools, which ask for one.
 	bearer    string
 	images    *machineImages
+	network   *machineNetwork
 	preparing chan struct{} // the one preparation that runs at a time
 
 	docker dockerCLI
 	every  time.Duration                  // between two looks at an environment
 	remote func(repository string) string // where a repository is fetched from
 	tune   func(*workspaceStore)          // a test's hold on each new store
+	tools  clusterTools
 
 	mu           sync.Mutex
 	environments map[string]*hosted
 	turns        map[string]*sync.Mutex
+	clusters     map[string]*clusterFacts // by the name of a kubeconfig's context
+	space        string                   // the agent's own atespace, once it has a name
 	work         sync.WaitGroup
 	size         struct {
 		sync.Mutex
@@ -206,9 +210,12 @@ func newAgent(state string) (*agent, error) {
 	a := &agent{
 		dir: dir, lock: lock, bearer: rand.Text() + rand.Text(), docker: runDocker, every: time.Minute, remote: checkoutURL,
 		environments: map[string]*hosted{}, turns: map[string]*sync.Mutex{},
+		clusters: map[string]*clusterFacts{}, tools: defaultClusterTools(),
 	}
 	a.ctx, a.stop = context.WithCancel(context.Background())
-	a.images = &machineImages{recipe: defaultRecipe(), owner: digest([]byte(dir))[:12], docker: func() dockerCLI { return a.docker }, turn: make(chan struct{}, 1)}
+	owner, docker := digest([]byte(dir))[:12], func() dockerCLI { return a.docker }
+	a.network = &machineNetwork{owner: owner, docker: docker, route: routePacketSize}
+	a.images = &machineImages{recipe: defaultRecipe(), owner: owner, docker: docker, bridge: a.network.name, turn: make(chan struct{}, 1)}
 	a.preparing = make(chan struct{}, 1)
 	return a, nil
 }
@@ -325,6 +332,9 @@ func (a *agent) remove(ctx context.Context, h *hosted, onlyEmpty bool) (drafts i
 // tidyImages removes the images that the agent made for environments that are
 // gone or changed. The default one stays while an environment names none.
 func (a *agent) tidyImages(ctx context.Context) {
+	if !slices.ContainsFunc(a.all(), func(h *hosted) bool { return !onHost(h.want()) }) {
+		defer a.network.remove(ctx)
+	}
 	current := defaultImagePrefix + a.images.recipe[:32]
 	a.images.tidy(ctx, func(tag, id string) bool {
 		return slices.ContainsFunc(a.all(), func(h *hosted) bool {
@@ -361,17 +371,23 @@ func environmentFolder(id string) string {
 }
 
 // limits are the processors and the memory of a command. An environment
-// never gets more than there is, and half of it where it does not say.
+// never gets more than there is, and half of it where it does not say. In
+// Agent Substrate that is what one worker has.
 func (a *agent) limits(ctx context.Context, e machine.Environment) (cpus, memory string) {
 	processors, total := machineSize()
 	if onHost(e) {
-		return sharedLimits(e, processors, total)
+		return sharedLimits(e, float64(processors), total)
+	}
+	if inCluster(e) {
+		if n, size := a.clusterSize(ctx, e); n != 0 {
+			return sharedLimits(e, n, size)
+		}
 	}
 	if n, size := a.dockerSize(ctx); n != 0 {
 		// Docker may run in a virtual machine that is smaller.
 		processors, total = n, size
 	}
-	return sharedLimits(e, processors, total)
+	return sharedLimits(e, float64(processors), total)
 }
 
 // dockerSize is what Docker answered last. All environments share one question
@@ -393,8 +409,8 @@ func (a *agent) dockerSize(ctx context.Context) (processors int, memory uint64) 
 	return a.size.processors, a.size.memory
 }
 
-func sharedLimits(e machine.Environment, processors int, total uint64) (cpus, memory string) {
-	all, mib := float64(max(processors, 1)), int(total>>20)
+func sharedLimits(e machine.Environment, all float64, total uint64) (cpus, memory string) {
+	mib := int(total >> 20)
 	share := max(all/2, min(all, 2))
 	if e.CPUs > 0 {
 		share = min(e.CPUs, all)

@@ -187,6 +187,9 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	options, network := "", "offline"
 	if s.config.Worktree != nil && s.config.Worktree.CommandNetwork {
 		network = "with network access"
+		if s.config.Worktree.Runtime == runtimeActor {
+			network = "with public HTTP and HTTPS sites alone, for programs that use the proxy in HTTPS_PROXY"
+		}
 	}
 	description := "Run the configured check " + network + ". Copy command and image from status. Read status after interruption. Each attempt invalidates earlier verification."
 	onHost := s.config.Worktree != nil && s.config.Worktree.Runtime == runtimeHost

@@ -277,6 +277,8 @@ func (d *fakeDocker) names() []string {
 type guestFixture struct {
 	*worktreeFixture
 	docker     *fakeDocker                    // nil runs the real one
+	cluster    *fakeCluster                   // where commands run in actors
+	guest      string                         // the program for real actors
 	login      func(context.Context) []string // of the user, where commands run on the machine
 	free       atomic.Uint64
 	dockerFree atomic.Uint64 // on the disk where Docker keeps its containers
@@ -334,7 +336,13 @@ func (f *guestFixture) restart() {
 	f.t.Helper()
 	f.worktreeFixture.restart()
 	if g := f.store.guests; g != nil {
-		if f.docker != nil {
+		if a, ok := g.rooms.(*actorRooms); ok {
+			if f.cluster != nil {
+				f.cluster.serve(a)
+			} else {
+				a.program = func() (string, error) { return f.guest, nil }
+			}
+		} else if f.docker != nil {
 			g.rooms.(*dockerRooms).docker = f.docker.docker
 		}
 		if h, ok := g.rooms.(*hostRooms); ok {

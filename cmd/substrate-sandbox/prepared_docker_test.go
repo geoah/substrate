@@ -92,7 +92,7 @@ echo mine > ~/mine`)
 	if w, err := f.store.load(scope); err != nil || w.LastCheck == nil || w.LastCheck.Output != "built\nM  src/app.go\nM  src/check.sh\n" {
 		t.Fatalf("the check answered %+v, %v", w.LastCheck, err)
 	}
-	if !g.rooms.resume(t.Context(), name, g.images[0].id) {
+	if there, _ := g.rooms.resume(t.Context(), name, g.images[0].id); !there {
 		t.Fatal("the container does not start again")
 	}
 	var heard excerpt

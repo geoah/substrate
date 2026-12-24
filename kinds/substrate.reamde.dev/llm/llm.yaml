@@ -85,7 +85,9 @@ data:
   # to the server, with work in Docker, in Agent Substrate or directly on one.
   # Version 32 keeps which connection an environment's variables were saved for.
   # Version 33 names the environment variables on an approval of a sandbox call.
-  version: 33
+  # Version 35 names the registry and the workers of a machine that runs commands
+  # in Agent Substrate, in place of a template.
+  version: 35
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not

@@ -241,17 +241,17 @@ func (h *hostRooms) activate(name string) error {
 	return nil
 }
 
-func (h *hostRooms) resume(ctx context.Context, name, image string) bool {
+func (h *hostRooms) resume(ctx context.Context, name, image string) (bool, error) {
 	var record hostRoomRecord
 	if readRecord(filepath.Join(h.roomDir(name), hostRoomFile), &record) != nil || record.Image != image {
-		return false
+		return false, nil
 	}
 	h.kill(ctx, name)
 	if h.activate(name) != nil {
-		return false
+		return false, nil
 	}
 	h.begin(ctx, time.Duration(h.config.backgroundTimeout())*time.Second+10*time.Minute)
-	return true
+	return true, nil
 }
 
 // exec runs a command in a session of its own, and in a scope with the

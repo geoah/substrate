@@ -505,4 +505,5 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0362](0362-a-server-describes-an-environment-and-the-agent-on-a-machine-makes-it.md) | A server describes an environment, and the agent on a machine makes it | accepted |
 | [0363](0363-on-a-machine-of-the-owners-commands-run-as-its-user-and-the-machine-is-the-boundary.md) | On a machine of the owner's, commands run as its user and the machine is the boundary | accepted |
 | [0364](0364-a-machine-is-reached-over-one-http-2-connection-on-a-websocket-or-ssh.md) | A machine is reached over one HTTP/2 connection, on a WebSocket or SSH | accepted |
+| [0366](0366-in-agent-substrate-a-prepared-image-becomes-a-template-and-each-draft-an-actor.md) | In Agent Substrate, a prepared image becomes a template and each draft an actor | accepted |
 | [0367](0367-the-agent-of-a-machine-comes-from-its-server.md) | The agent of a machine comes from its server | accepted |

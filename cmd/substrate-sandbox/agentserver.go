@@ -242,10 +242,11 @@ func (h *hosted) serveTools(w http.ResponseWriter, r *http.Request) {
 func (a *agent) runtimes(ctx context.Context) map[machine.Runtime]machine.RuntimeState {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	docker := dockerState(ctx, a.docker)
 	out := map[machine.Runtime]machine.RuntimeState{
-		machine.RuntimeDocker:         dockerState(ctx, a.docker),
+		machine.RuntimeDocker:         docker,
 		machine.RuntimeHost:           {Available: true},
-		machine.RuntimeAgentSubstrate: {Detail: "This version of the agent cannot use Agent Substrate."},
+		machine.RuntimeAgentSubstrate: a.clusterRuntime(ctx, docker),
 	}
 	if err := (&worktreeConfig{Runtime: runtimeHost, Prepare: &preparation{}}).validateRuntime(); err != nil {
 		out[machine.RuntimeHost] = machine.RuntimeState{Detail: err.Error()}

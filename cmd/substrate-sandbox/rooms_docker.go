@@ -56,7 +56,10 @@ type dockerRooms struct {
 func (d *dockerRooms) create(ctx context.Context, r roomRequest) error {
 	cfg, network := d.config, "none"
 	if r.network {
-		network = cfg.Prepare.network()
+		var err error
+		if network, err = cfg.network(ctx); err != nil {
+			return err
+		}
 	}
 	args := []string{
 		"run", "--detach", "--pull=never", "--name=" + r.name,
@@ -88,14 +91,14 @@ var proxyVariables = []string{
 	"http_proxy", "https_proxy", "all_proxy", "no_proxy", "ftp_proxy",
 }
 
-func (d *dockerRooms) resume(ctx context.Context, name, image string) bool {
+func (d *dockerRooms) resume(ctx context.Context, name, image string) (bool, error) {
 	var out bytes.Buffer
 	if d.docker(ctx, nil, nil, &out, io.Discard, "container", "inspect", `--format={{index .Config.Labels "`+guestImageLabel+`"}}`, name) != nil ||
 		strings.TrimSpace(out.String()) != image {
-		return false
+		return false, nil
 	}
 	d.kill(ctx, name) // What an earlier command started must not go on.
-	return d.docker(ctx, nil, nil, io.Discard, io.Discard, "start", name) == nil
+	return d.docker(ctx, nil, nil, io.Discard, io.Discard, "start", name) == nil, nil
 }
 
 func (d *dockerRooms) exec(ctx context.Context, name string, c roomCommand) error {

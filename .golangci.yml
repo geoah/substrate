@@ -221,8 +221,13 @@ linters:
           - gosec
       # The programs and options here are fixed, and the worker names the rooms.
       # G702 fires non-deterministically, as above.
-      - path: ^cmd/substrate-sandbox/rooms_host(_user)?\.go$
+      - path: ^cmd/substrate-sandbox/(rooms_host(_user)?|rooms_actor)\.go$
         text: "G702"
+        linters:
+          - gosec
+      # The addresses are those of the worker's own tunnels, on this machine.
+      - path: ^cmd/substrate-sandbox/rooms_actor\.go$
+        text: "G704"
         linters:
           - gosec
 formatters:

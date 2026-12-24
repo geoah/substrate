@@ -28,6 +28,7 @@ const (
 	tasksFolder       = "tasks"
 	hostedDraftHours  = 14 * 24
 	hostedPIDs        = 2048
+	settlePatience    = 30 * time.Second
 	maxPreparationLog = 16 << 10
 	maxPackages       = 100
 
@@ -49,7 +50,7 @@ var (
 
 // validateEnvironment says in words for the owner what is wrong.
 func validateEnvironment(e machine.Environment) error {
-	if e.Runtime != machine.RuntimeDocker && e.Runtime != machine.RuntimeHost {
+	if e.Runtime != machine.RuntimeDocker && e.Runtime != machine.RuntimeHost && !inCluster(e) {
 		return fmt.Errorf("this agent cannot run commands with %q. Update it", e.Runtime)
 	}
 	if err := agentgithub.ValidateProject(e.Repository, e.Base); err != nil {
@@ -81,6 +82,13 @@ func validateEnvironment(e machine.Environment) error {
 	}
 	if !(e.CPUs >= 0) || e.MemoryGiB < 0 {
 		return errors.New("processors and memory cannot be negative")
+	}
+	if s := e.AgentSubstrate; s != nil && inCluster(e) {
+		// The agent finds what the owner did not name.
+		c := &actorCluster{Context: s.Context, Space: cmp.Or(s.Space, "own"), Registry: cmp.Or(s.Registry, noRegistry), Workers: s.Workers}
+		if err := c.validate(); err != nil {
+			return err
+		}
 	}
 	return setupOf(e).validate(e.Directory)
 }
@@ -168,7 +176,7 @@ type hosted struct {
 	changing atomic.Bool
 
 	fetched time.Time // by run alone, as is the next
-	size    string    // of a command in the store
+	size    string    // sizeOf, as the store has it
 
 	mu          sync.Mutex // guards the rest
 	saved       savedEnvironment
@@ -277,6 +285,9 @@ func (h *hosted) outOfReach(ctx context.Context) string {
 	}
 	if state := dockerState(ctx, h.agent.docker); !state.Available {
 		return state.Detail
+	}
+	if e := h.want(); inCluster(e) {
+		return h.agent.clusterFault(ctx, e)
 	}
 	return ""
 }
@@ -553,6 +564,11 @@ func (h *hosted) bring(ctx context.Context, saved savedEnvironment, renew bool) 
 		g.making, g.failed = h.now(), preparationFailure{}
 		g.mu.Unlock()
 	}
+	if inCluster(saved.Environment) {
+		if why := h.agent.clusterFault(ctx, saved.Environment); why != "" {
+			return why, ""
+		}
+	}
 	of, there := h.agent.images.key(saved.Environment), saved.Image == hostImage
 	if !onHost(saved.Environment) {
 		there = !renew && h.agent.images.has(ctx, saved.Image)
@@ -574,11 +590,16 @@ func (h *hosted) bring(ctx context.Context, saved savedEnvironment, renew bool) 
 		if onHost(saved.Environment) {
 			take(hostImage)
 		} else {
-			if h.store != nil && h.store.guests.short(prepareFloor) {
+			if h.store != nil && h.store.guests.short(floorOf(string(saved.Environment.Runtime))) {
 				return h.reason(errDisk), ""
 			}
 			if state := dockerState(ctx, h.agent.docker); !state.Available {
 				return state.Detail, ""
+			}
+			if inCluster(saved.Environment) {
+				if why := registryFault(ctx, h.agent.clusterFor(ctx, saved.Environment).Registry); why != "" {
+					return why, ""
+				}
 			}
 			said, lerr := h.agent.images.load(ctx, saved.Environment, h.say, take)
 			if h.agent.images.untidy.Load() {
@@ -604,6 +625,11 @@ func (h *hosted) bring(ctx context.Context, saved savedEnvironment, renew bool) 
 		}
 		if imageID.MatchString(before) && before != saved.Image {
 			h.agent.tidyImages(h.agent.ctx)
+		}
+	}
+	if inCluster(saved.Environment) {
+		if err := h.agent.enterSpace(ctx, saved.Environment); err != nil {
+			return h.reason(err), ""
 		}
 	}
 	return h.prepare(ctx, renew), ""
@@ -659,7 +685,7 @@ func (h *hosted) prepare(ctx context.Context, renew bool) string {
 		g.failed = preparationFailure{}
 	}
 	g.mu.Unlock()
-	err = g.update(withSetupVariables(ctx, variables), false)
+	err = g.update(withVariables(ctx, newVariables(variables)), false)
 	g.mu.Lock()
 	g.renew = false
 	recorded := err != nil && g.failed.reason == err.Error()
@@ -674,22 +700,18 @@ func (h *hosted) prepare(ctx context.Context, renew bool) string {
 	return ""
 }
 
-// withSetupVariables gives the setup command the environment's variables.
-func withSetupVariables(ctx context.Context, _ []machine.Variable) context.Context { return ctx }
-
 // reason puts an error into words for the owner.
 func (h *hosted) reason(err error) string {
 	text := err.Error()
 	switch text {
 	case errDisk.Error():
-		floor := prepareFloor
-		if onHost(h.want()) {
-			floor = hostFloor
-		}
-		return fmt.Sprintf("The machine's disk is nearly full. A preparation needs %d GiB of free space.", floor>>30)
+		return fmt.Sprintf("The machine's disk is nearly full. A preparation needs %d GiB of free space.", floorOf(string(h.want().Runtime))>>30)
 	case errSandbox.Error():
-		if onHost(h.want()) {
+		switch h.want().Runtime {
+		case machine.RuntimeHost:
 			return "The agent could not prepare the checkout. Its messages are in its log on the machine."
+		case machine.RuntimeAgentSubstrate:
+			return "Docker or Agent Substrate could not do its part. Its messages are in the agent's log on the machine."
 		}
 		return "Docker could not do its part. Its messages are in the agent's log on the machine."
 	case context.DeadlineExceeded.Error():
@@ -714,31 +736,39 @@ func (h *hosted) setupFailure(reason, said string) (detail, log string) {
 // project is the environment as the worker knows a catalog's.
 func (h *hosted) project(ctx context.Context, saved savedEnvironment) project {
 	e := saved.Environment
-	cpus, memory, _ := strings.Cut(h.sizeOf(ctx, e), " ")
+	cpus, memory := h.agent.limits(ctx, e)
 	checkout := checkoutOf(saved.ID, e)
 	directory := agentgithub.NormalizeEditableScope(e.Directory)
 	check := e.Check
 	if strings.TrimSpace(check) == "" {
 		check = noCheck
 	}
+	worktree := &worktreeConfig{
+		Prepare: setupOf(e), Runtime: string(e.Runtime), Mirror: filepath.Join(h.dir, "mirror.git"), FetchBeforeOpen: true,
+		RemoteURL: h.agent.remote(e.Repository), BrokerPublish: true, CommandNetwork: e.Network, Bridge: h.agent.network.name,
+		CPUs: cpus, Memory: memory, PIDsLimit: hostedPIDs, BackgroundSeconds: maxWorktreeBackgroundSeconds,
+	}
+	if inCluster(e) {
+		worktree.Cluster = h.agent.clusterFor(ctx, e)
+	}
 	return project{
 		Profile:  &repositoryProfile{Base: e.Base, Scope: cmp.Or(directory, "."), Instructions: e.Instructions, Setup: e.Guidance, Check: check},
 		identity: checkout, binding: checkout, checkedWith: checkedWith(e, saved.Image), threadIdle: true, draftLifetime: hostedDraftHours * time.Hour, allowCheckoutToken: true,
 		Directory: h.tasks(), Repository: e.Repository, Base: e.Base, SourceDirectory: cmp.Or(directory, "."),
 		Check: check, AllowExec: true, AllowPullRequests: true,
-		Worktree: &worktreeConfig{
-			Prepare: setupOf(e), Runtime: string(e.Runtime), Mirror: filepath.Join(h.dir, "mirror.git"), FetchBeforeOpen: true,
-			RemoteURL: h.agent.remote(e.Repository), BrokerPublish: true, CommandNetwork: e.Network,
-			CPUs: cpus, Memory: memory, PIDsLimit: hostedPIDs, BackgroundSeconds: maxWorktreeBackgroundSeconds,
-		},
+		Worktree: worktree,
 	}
 }
 
 func (h *hosted) tasks() string { return filepath.Join(h.dir, tasksFolder) }
 
-// sizeOf is what one command gets, processors and memory.
+// sizeOf names what the machine adds to an environment: the processors and the
+// memory of one command, and the registry that the agent found.
 func (h *hosted) sizeOf(ctx context.Context, e machine.Environment) string {
 	cpus, memory := h.agent.limits(ctx, e)
+	if inCluster(e) {
+		return cpus + " " + memory + " " + h.agent.clusterFor(ctx, e).Registry
+	}
 	return cpus + " " + memory
 }
 
@@ -800,8 +830,9 @@ func (h *hosted) exchange(ctx context.Context, saved savedEnvironment) error {
 	replaces := h.store != nil
 	if replaces {
 		h.store.settle()
-		if h.store.config.Worktree.Runtime != next.config.Worktree.Runtime {
-			// What the other runtime kept is of no use any more.
+		if before := h.store.config.Worktree; before.elsewhere(next.config.Worktree) {
+			// What the other place kept is of no use any more.
+			defer h.agent.leaveSpace(ctx, before.Cluster)
 			if err := clearRooms(ctx, h.store.guests.rooms); err != nil {
 				slog.Error("cannot remove what an environment had before", "environment", h.id, "error", err)
 			}
@@ -821,6 +852,15 @@ func (h *hosted) exchange(ctx context.Context, saved savedEnvironment) error {
 		next.guests.adopt(ctx)
 	}
 	return nil
+}
+
+// elsewhere tells whether what one of the two keeps is out of the other's
+// sight.
+func (c *worktreeConfig) elsewhere(next *worktreeConfig) bool {
+	if c.Runtime != next.Runtime {
+		return true
+	}
+	return c.Cluster != nil && (c.Cluster.Context != next.Cluster.Context || c.Cluster.Space != next.Cluster.Space)
 }
 
 // quiet takes the gate's write lock if nothing uses the store.
@@ -894,8 +934,12 @@ func (h *hosted) end() {
 }
 
 // settle ends the work on files that goes on in the background where the
-// machine is the sandbox.
+// machine is the sandbox, and waits for actors that come to rest.
 func (s *workspaceStore) settle() {
+	if a, ok := s.guests.rooms.(*actorRooms); ok {
+		a.settle(settlePatience)
+		return
+	}
 	h, ok := s.guests.rooms.(*hostRooms)
 	if !ok {
 		return
@@ -1010,15 +1054,27 @@ func openDrafts(dir string, now time.Time) (int, error) {
 	return n, nil
 }
 
-// clear removes the environment's containers and images. Without Docker there
-// are none.
+// clear removes the environment's containers, actors and images. Without Docker
+// there are none.
 func (h *hosted) clear(ctx context.Context) error {
-	if h.store != nil && h.store.config.Worktree.Runtime == runtimeHost {
+	want, had := h.want(), ""
+	if h.store != nil {
+		had = h.store.config.Worktree.Runtime
+	}
+	switch {
+	case had == runtimeHost || had == runtimeActor:
 		if err := clearRooms(ctx, h.store.guests.rooms); err != nil {
 			return err
 		}
+		h.agent.leaveSpace(ctx, h.store.config.Worktree.Cluster)
+	case h.store == nil && inCluster(want):
+		c := h.agent.clusterFor(ctx, want)
+		if err := clearRooms(ctx, newActorRooms(guestsID(h.tasks()), &worktreeConfig{Cluster: c})); err != nil {
+			return err
+		}
+		h.agent.leaveSpace(ctx, c)
 	}
-	if onHost(h.want()) {
+	if onHost(want) {
 		h.clearDocker(ctx)
 		return nil
 	}

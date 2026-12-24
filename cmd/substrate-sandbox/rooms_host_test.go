@@ -160,7 +160,7 @@ func TestHostCommandLimits(t *testing.T) {
 	cp := f.ready(scope)
 	f.must(scope, &cp, "true")
 	h, name := f.store.guests.rooms.(*hostRooms), f.store.guests.name(scope)
-	if !h.resume(t.Context(), name, f.store.guests.images[0].id) {
+	if there, _ := h.resume(t.Context(), name, f.store.guests.images[0].id); !there {
 		t.Fatal("the room does not start again")
 	}
 	defer h.kill(t.Context(), name)
@@ -209,7 +209,7 @@ func TestHostSandboxAfterARestart(t *testing.T) {
 	cp := f.edit(scope, f.ready(scope), "src/app.go", "package src // next\n")
 	f.must(scope, &cp, "echo built > cache/output")
 	old, name := f.store.guests.rooms.(*hostRooms), f.store.guests.name(scope)
-	if !old.resume(t.Context(), name, f.store.guests.images[0].id) {
+	if there, _ := old.resume(t.Context(), name, f.store.guests.images[0].id); !there {
 		t.Fatal("the room does not start again")
 	}
 	var said excerpt

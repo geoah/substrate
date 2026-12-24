@@ -115,11 +115,17 @@ type Environment struct {
 	AgentSubstrate *AgentSubstrate `json:"agentSubstrate,omitempty"`
 }
 
-// AgentSubstrate names the cluster and template for RuntimeAgentSubstrate.
+// AgentSubstrate names the cluster for RuntimeAgentSubstrate. Every field is
+// optional, and so is the whole: the agent takes the machine's current
+// kubeconfig context, an atespace of its own, the registry that the cluster
+// names and any worker. It makes the templates in Space itself, from images that
+// it puts into Registry. Workers picks worker pools by their labels, as
+// name=value pairs with commas between them.
 type AgentSubstrate struct {
 	Context  string `json:"context,omitempty"`
 	Space    string `json:"space,omitempty"`
-	Template string `json:"template,omitempty"`
+	Registry string `json:"registry,omitempty"`
+	Workers  string `json:"workers,omitempty"`
 }
 
 // Revision names an environment by its content, so that a PUT of what an agent

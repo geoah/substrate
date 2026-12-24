@@ -17,7 +17,7 @@ func TestDockerRoomCarriesVariables(t *testing.T) {
 	cp := f.ready(scope)
 	f.must(scope, &cp, "true")
 	rooms, name := f.store.guests.rooms.(*dockerRooms), f.store.guests.name(scope)
-	if !rooms.resume(t.Context(), name, f.store.guests.images[0].id) {
+	if there, _ := rooms.resume(t.Context(), name, f.store.guests.images[0].id); !there {
 		t.Fatal("the room does not start again")
 	}
 	const secret = "one line\nand 'another' $HOME"

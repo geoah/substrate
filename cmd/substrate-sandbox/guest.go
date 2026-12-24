@@ -264,7 +264,11 @@ func (g *preparedGuests) place(ctx context.Context, name string, image preparedI
 	if !c.check {
 		scope = c.scope
 		// A command may have left a checkout that Git cannot repair.
-		if g.rooms.resume(ctx, name, image.id) && g.sync(ctx, name, pack, draft, c.draft.SHA) == nil {
+		there, err := g.rooms.resume(ctx, name, image.id)
+		if err != nil {
+			return "", false, err
+		}
+		if there && g.sync(ctx, name, pack, draft, c.draft.SHA) == nil {
 			return draft, true, nil
 		}
 	}

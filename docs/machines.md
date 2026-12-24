@@ -189,12 +189,22 @@ catalog of its own works as before:
   Without Docker commands can
   [run directly on the machine](#work-directly-on-the-machine).
 - 12 GiB of free disk space for each preparation with Docker, which keeps two
-  images for an environment. Without it, 3 GiB.
+  images for an environment. Agent Substrate needs 8 GiB, and work directly on
+  the machine 3 GiB.
 - A way out to GitHub, to the registry of your images and to whatever a setup
   command downloads. Nothing has to come in but what the server uses.
 
 The server shows for each machine what the agent found: its processors, memory
-and free space, whether it can run containers, and why not if it cannot.
+and free space, which runtimes it has, and why not where one is missing.
+
+### Networks with smaller packets
+
+In many clouds, and behind a tunnel, packets are smaller than the 1500 bytes
+that Docker's own network has. Downloads in containers then hang. The agent
+looks for that and leaves Docker's settings alone: it makes a network of its
+own with the right size, `substrate-<agent>-mtu<size>`, and starts every
+container there that has network. It removes that network with the last
+environment that needs it.
 
 ## Start the agent
 
@@ -218,7 +228,7 @@ interrupted.
 | Setting | What the agent does with it |
 | --- | --- |
 | Repository, base branch, directory | Keeps a mirror of the repository. Drafts begin from the base branch and change files in the directory. |
-| Runtime | Runs commands in containers with `docker`, or directly on the machine with `host`. |
+| Runtime | Runs commands in containers with `docker`, in [Agent Substrate](#work-in-agent-substrate) with `agentsubstrate`, or directly on the machine with `host`. |
 | Image | Containers start from this image, or from [the default one](#the-default-image) if there is none. |
 | System packages | Installs them with the package manager of the image or of the machine. An image also gets Git if it has none. |
 | Setup command | Runs once in a checkout of the base branch, with network access. Its result is what every command starts from. |
@@ -226,7 +236,7 @@ interrupted.
 | Start command | Runs before every command, for example to start a database. |
 | Check command | Has to pass before a draft counts as checked. |
 | Network | Lets commands in containers reach the network. Off unless you turn it on. |
-| Processors and memory | The most that one command gets. Half of the machine unless you say otherwise, and never more than there is. |
+| Processors and memory | The most that one command gets. Half of the machine unless you say otherwise, and never more than there is. In Agent Substrate a worker counts in place of the machine. |
 
 In a container, commands run as a user without rights. They see the checkout
 and nothing of the machine. Drafts live for 14 days after the last work on them,
@@ -309,7 +319,7 @@ memory and gets them from the server again after a restart.
 
 Docker holds the rest, if it is used. The default image is named
 `substrate-default`, images with your packages `substrate-base`, prepared ones
-`substrate-prepared`, and containers begin with `substrate-`.
+`substrate-prepared`, and containers and the agent's network begin with `substrate-`.
 
 ## Remove it
 
@@ -321,7 +331,8 @@ Docker holds the rest, if it is used. The default image is named
 
 If you deleted the folder first, the images stay. List them with
 `docker image ls` and remove those named `substrate-default`, `substrate-base`
-and `substrate-prepared`. Images that the agent downloaded, such as `ubuntu`,
+and `substrate-prepared`. `docker network ls` shows a network of the agent if
+there is one. Images that the agent downloaded, such as `ubuntu`,
 stay in any case, as others may use them.
 
 ## Work directly on the machine
@@ -410,7 +421,129 @@ small repository and a home folder of its own. Two variables make it stricter:
 | `SUBSTRATE_TEST_HOST_SCOPE=1` | Fails where systemd cannot hold a command to its limits. |
 | `SUBSTRATE_TEST_HOST_PACKAGE=ripgrep:rg` | Installs this package for real and looks for its program. It changes the machine and the user's `~/.bashrc`. |
 
-### Run the agent's test
+## Work in Agent Substrate
+
+An environment with the runtime `agentsubstrate` runs its commands in actors
+of an [Agent Substrate](https://github.com/agent-substrate/substrate) cluster,
+version 1.0. The machine prepares the environment in Docker as for the runtime
+`docker`, puts the result into a registry and registers it as an actor template.
+Each draft gets an actor of that template, which rests between two commands and
+takes no memory then.
+
+An actor starts with the whole checkout, its tools and its build caches. It
+keeps its files when it rests, and nothing that ran. A check gets a new actor.
+
+### What it needs
+
+- A machine with Linux and Docker, and the processor architecture of the
+  cluster's workers.
+- `kubectl-ate` in the agent's `PATH`, with a kubeconfig that reaches the
+  cluster.
+- A registry that the machine can push to with `docker push` and that the
+  cluster reads under the same name.
+- A worker pool with room for one command at a time in every environment that
+  is busy at once. An actor takes 256 MiB more than the environment's memory.
+- 8 GiB of free disk space on the machine for each preparation. If the registry
+  and the cluster are on the same machine, an image is there three times.
+
+Where Agent Substrate is set up on the machine itself, choose the runtime and
+leave the rest empty. The agent finds it:
+
+| Setting | If it is empty |
+| --- | --- |
+| Context | The current context of the kubeconfig. |
+| Space | An atespace of the agent's own. It makes one with a random name and removes it with the last environment. |
+| Registry | The one that the cluster names in its ConfigMap `kube-public/local-registry-hosting`, as `kind` clusters do. Reading it takes `kubectl`. Otherwise name one: `<host>[:<port>][/<path>]`, for example `registry.example.com/sandboxes`. Docker Hub does not work. |
+| Workers | Any worker pool. Name labels, for example `workload=sandbox`, if other work has a pool in the same cluster. |
+
+If you name an atespace, it has to be for this machine alone. The agent removes
+templates and actors there that it does not need any more, and knows its own by
+the path of its state folder. It makes the atespace if there is none, and leaves
+it when it goes.
+
+An environment that says nothing of its size gets half of the largest worker.
+One that asks for more than a worker has gets the whole worker.
+
+The machine's page says what is missing, and an environment says what it lacks.
+
+### Network
+
+**Without network**, an actor reaches nothing. Agent Substrate denies all of it.
+
+**With network**, commands reach public sites over HTTP and HTTPS, and nothing
+else. They find a proxy in `HTTP_PROXY`, `HTTPS_PROXY` and
+`NODE_USE_ENV_PROXY`. The machine makes each connection for it, and refuses
+its own addresses and every one that is not public: the cluster, the local
+network and the metadata address of a cloud. Public addresses of other nodes of
+the cluster can be reached. curl, Git over HTTPS, Go, npm, pip and most package
+managers use the proxy by themselves. A program that ignores these variables is
+offline. So are SSH, UDP and name lookups.
+
+An egress policy of Agent Substrate cannot do this. Its policies go by host
+name, and one that allows every name also opens the services of the cluster.
+
+The setup runs in Docker with Docker's network, whatever this setting says.
+
+### What is different from Docker
+
+- **Memory.** When less than 128 MiB is left, the guest ends the command, and
+  the draft goes on with its files. If a command takes the rest faster than
+  that, Agent Substrate ends the actor. The next command then starts in a new
+  one, without build output and without what earlier commands installed. The
+  draft itself is safe in both cases.
+- **`/tmp` is on disk** and is kept like all other files.
+- **There is no limit to the number of processes** but the memory.
+- **System calls take longer**, as the workers run gVisor. Git needs a few
+  seconds for each command in a checkout of many thousand files.
+- **A full cluster makes commands wait** up to two minutes, and then says so.
+  The draft and what it built stay.
+- **A pause writes what changed.** After a command that wrote gigabytes, the next
+  one waits some seconds for that.
+
+### Space in the registry and the cluster
+
+The agent asks the registry to delete an image that nothing uses any more. The
+image `registry:3` allows that as it comes. The layers go when the registry
+collects its garbage, which you have to schedule. A registry that wants a
+sign-in for a deletion keeps the images, so give it a rule of its own that
+removes old ones.
+
+The nodes of the cluster keep the images that they started. Agent Substrate
+removes the oldest when a node's disk is 85% full, unless its
+`--image-cache-max-bytes` says less.
+
+### Remove it from the cluster
+
+Remove the environments first. If the machine is gone already, delete what it
+left. The file `atespace` in the agent's state folder has the name:
+
+```sh
+kubectl ate get actors --atespace <name>
+kubectl ate delete actor <actor> --atespace <name>
+kubectl ate delete actor-template <template> --atespace <name>
+kubectl ate delete atespace <name>
+```
+
+If it is the cluster that is gone, an environment cannot be removed, as the
+agent has nobody to ask. Give it another runtime first.
+
+### Run the test against a cluster
+
+`TestActorSandboxCluster` prepares a small repository, works on a draft of it
+and removes everything again:
+
+```sh
+SUBSTRATE_TEST_PREPARED_IMAGE=sha256:… SUBSTRATE_TEST_ACTOR_SPACE=sandbox-test \
+SUBSTRATE_TEST_ACTOR_REGISTRY=registry.example.com/sandbox-test \
+  go test -count=1 -v -run '^TestActorSandboxCluster$' ./cmd/substrate-sandbox
+```
+
+The image is the ID of a local one with Git and a user 65532 that owns an empty
+`/workspace`. `SUBSTRATE_TEST_ACTOR_WORKERS` picks worker pools by their labels.
+With `SUBSTRATE_TEST_ACTOR_NETWORK=1` it also tries public sites, for which the
+image needs curl.
+
+## Run the agent's test
 
 The tests of the agent run without Docker. One walks through the whole life of
 an environment, and does the same on a real Docker daemon if you ask for it. It

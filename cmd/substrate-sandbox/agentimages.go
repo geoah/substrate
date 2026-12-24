@@ -33,8 +33,9 @@ type machineImages struct {
 	owner  string // names this agent's containers and tags
 	recipe string // names the default image
 	docker func() dockerCLI
-	turn   chan struct{} // held by one at a time, as two environments can want the same
-	untidy atomic.Bool   // an image may be there that no environment uses
+	bridge func(ctx context.Context) (string, error) // names the network to build in
+	turn   chan struct{}                             // held by one at a time, as two environments can want the same
+	untidy atomic.Bool                               // an image may be there that no environment uses
 }
 
 // imageNeeds names what an image lacks for a sandbox. It runs as the sandbox's
@@ -268,6 +269,10 @@ func (m *machineImages) lacks(ctx context.Context, id string) (string, error) {
 // nothing of a repository. If it fails the error is its exitCode.
 func (m *machineImages) make(ctx context.Context, from, tag, script string, args, changes []string) (id string, said *excerpt, err error) {
 	container := "substrate-base-" + m.owner
+	network, err := m.bridge(ctx)
+	if err != nil {
+		return "", &excerpt{}, err
+	}
 	remove := func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
@@ -289,7 +294,7 @@ func (m *machineImages) make(ctx context.Context, from, tag, script string, args
 		return errSandbox
 	}
 	run := []string{
-		"run", "--pull=never", "--name=" + container, "--label=" + baseAgentLabel + "=" + m.owner, "--network=bridge", "--no-healthcheck",
+		"run", "--pull=never", "--name=" + container, "--label=" + baseAgentLabel + "=" + m.owner, "--network=" + network, "--no-healthcheck",
 		"--security-opt=no-new-privileges", "--user=0:0", "--workdir=/", "--log-driver=none", "--entrypoint=/bin/sh", from, "-c", script, "sandbox",
 	}
 	if err := m.docker()(ctx, nil, nil, said, said, append(run, args...)...); err != nil {

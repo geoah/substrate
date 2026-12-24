@@ -21,8 +21,9 @@ type rooms interface {
 	// preparation, and starts it.
 	create(ctx context.Context, r roomRequest) error
 	// resume starts a room again, if there is one of this image, with nothing
-	// of an earlier command running in it.
-	resume(ctx context.Context, name, image string) bool
+	// of an earlier command running in it. After an error the room and its files
+	// are still there, and cannot be used now.
+	resume(ctx context.Context, name, image string) (bool, error)
 	// exec runs a command in a room that is started. Its error has an ExitCode
 	// method if the command ran and failed.
 	exec(ctx context.Context, name string, c roomCommand) error
@@ -72,18 +73,25 @@ type room struct {
 const (
 	runtimeDocker = string(machine.RuntimeDocker)
 	runtimeHost   = string(machine.RuntimeHost)
+	runtimeActor  = string(machine.RuntimeAgentSubstrate)
 )
 
 // newRooms is the one place that picks a runtime. The id names what belongs to
 // this worker, and dir is its own folder.
 func newRooms(id, dir string, cfg *worktreeConfig) rooms {
-	if cfg.Runtime == runtimeHost {
+	switch cfg.Runtime {
+	case runtimeHost:
 		return newHostRooms(dir, cfg)
+	case runtimeActor:
+		return newActorRooms(id, cfg)
 	}
 	return &dockerRooms{docker: runDocker, id: id, config: cfg}
 }
 
 func (c *worktreeConfig) validateRuntime() error {
+	if c.Cluster != nil && c.Runtime != runtimeActor {
+		return errors.New("cluster belongs to the runtime agentsubstrate")
+	}
 	switch c.Runtime {
 	case "", runtimeDocker:
 		if c.Prepare != nil && len(c.Prepare.Packages) > 0 {
@@ -93,6 +101,11 @@ func (c *worktreeConfig) validateRuntime() error {
 		if c.Actor != nil || c.Prepare == nil || c.Prepare.Network != "" {
 			return errors.New("the runtime host needs prepare, and has no network of its own")
 		}
+	case runtimeActor:
+		if c.Actor != nil || c.Prepare == nil || len(c.Prepare.Packages) > 0 {
+			return errors.New("the runtime agentsubstrate needs prepare, and packages belong in the image")
+		}
+		return c.Cluster.validate()
 	default:
 		return fmt.Errorf("unknown runtime %q", c.Runtime)
 	}

@@ -108,6 +108,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == guestArgument {
+		if err := runRoomGuest(os.Args[2:]); err != nil {
+			slog.Error("the sandbox's guest stopped", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	var handler http.Handler
 	if path := os.Getenv("SUBSTRATE_SANDBOX_CATALOG"); path != "" {
 		var err error

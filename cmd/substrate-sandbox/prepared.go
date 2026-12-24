@@ -56,6 +56,8 @@ const (
 	// The same as prepareFloor for a machine that is itself the sandbox. Its
 	// images are checkouts, without an operating system.
 	hostFloor = 3 << 30
+	// The same for a cluster. An image leaves Docker once the registry has it.
+	actorFloor = 8 << 30
 
 	guestIdle   = 24 * time.Hour
 	maxGuests   = 4
@@ -116,13 +118,6 @@ func (p *preparation) limit() time.Duration {
 	return defaultPrepareMinutes * time.Minute
 }
 
-func (p *preparation) network() string {
-	if p.Network != "" {
-		return p.Network
-	}
-	return "bridge"
-}
-
 func (p *preparation) excludes(name string) bool {
 	return slices.ContainsFunc(p.Exclude, func(dir string) bool { return name == dir || strings.HasPrefix(name, dir+"/") })
 }
@@ -180,17 +175,24 @@ func guestsID(dir string) string { return digest([]byte(filepath.Clean(dir)))[:1
 
 func newPreparedGuests(s *workspaceStore) *preparedGuests {
 	id := guestsID(s.config.Directory)
-	floor := uint64(prepareFloor)
-	if s.config.Worktree.Runtime == runtimeHost {
-		floor = hostFloor
-	}
 	return &preparedGuests{
-		store: s, rooms: newRooms(id, s.config.Directory, s.config.Worktree), free: freeBytes, look: 5 * time.Second, floor: floor,
+		store: s, rooms: newRooms(id, s.config.Directory, s.config.Worktree), free: freeBytes, look: 5 * time.Second, floor: floorOf(s.config.Worktree.Runtime),
 		id: id, turns: preparationTurn,
 		soon: make(chan struct{}, 1),
 		run:  make(chan struct{}, 1),
 		used: map[string]time.Time{},
 	}
+}
+
+// floorOf is the free disk space that a preparation needs.
+func floorOf(runtime string) uint64 {
+	switch runtime {
+	case runtimeHost:
+		return hostFloor
+	case runtimeActor:
+		return actorFloor
+	}
+	return prepareFloor
 }
 
 func freeBytes(dir string) (uint64, error) {
@@ -250,6 +252,10 @@ func (g *preparedGuests) key(ctx context.Context, commit string) (string, error)
 	from := []any{guestInit, g.store.image, p.Command, p.Exclude, string(inputs)}
 	if len(p.Packages) > 0 {
 		from = append(from, p.Packages)
+	}
+	if c := g.store.config.Worktree; c.Runtime == runtimeActor {
+		// A template holds an actor's size, and nothing changes a template.
+		from = append(from, []string{c.cpus(), c.memory(), c.Cluster.Workers})
 	}
 	raw, err := json.Marshal(from)
 	if err != nil {

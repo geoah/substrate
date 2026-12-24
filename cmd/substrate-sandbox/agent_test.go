@@ -106,6 +106,7 @@ func (d *agentDocker) docker(ctx context.Context, env []string, stdin io.Reader,
 				fmt.Fprintln(stdout, d.refs[ref], ref)
 			}
 		}
+	case args[0] == "network" && args[1] == "ls":
 	case args[0] == "tag":
 		d.refs[last] = args[1]
 	case args[0] == "image" && args[1] == "rm" && d.refs[last] != "":
@@ -170,11 +171,17 @@ type agentFixture struct {
 	recipe string
 	free   atomic.Uint64
 	home   string // of the user whose commands run on the machine
-	agent  *agent
-	http   http.Handler
+	// cluster, where it is set, is the Agent Substrate that the machine reaches.
+	cluster *fakeCluster
+	// networks, where it is set, is Docker with networks, and route the packet
+	// size of the machine's way out.
+	networks *networks
+	route    int
+	agent    *agent
+	http     http.Handler
 }
 
-func newAgentFixture(t *testing.T, docker *agentDocker) *agentFixture {
+func newAgentFixture(t *testing.T, docker *agentDocker, change ...func(*agentFixture)) *agentFixture {
 	t.Helper()
 	f := &agentFixture{t: t, repo: newWorktreeFixture(t, true, "."), docker: docker, state: filepath.Join(t.TempDir(), "agent"), patience: 3 * time.Minute}
 	f.home = t.TempDir()
@@ -183,6 +190,9 @@ func newAgentFixture(t *testing.T, docker *agentDocker) *agentFixture {
 	}
 	f.free.Store(100 << 30)
 	f.repo.commit(map[string]string{".gitignore": "/cache/\n", "src/check.sh": "cat cache/setup && test -s src/app.go\n"})
+	for _, c := range change {
+		c(f)
+	}
 	f.start()
 	t.Cleanup(func() { f.agent.close() })
 	return f
@@ -200,9 +210,21 @@ func (f *agentFixture) start() {
 		a.every = 20 * time.Millisecond
 		a.docker = f.docker.docker
 	}
+	if f.networks != nil {
+		a.docker = f.networks.docker
+	}
 	if f.agentDocker != nil {
 		a.docker = f.agentDocker
 	}
+	a.network.route = func() int { return f.route }
+	a.tools.system = "linux"
+	a.tools.ate = func(*actorCluster) ateCLI {
+		if f.cluster != nil {
+			return f.cluster.ate
+		}
+		return func(context.Context, io.Reader, ...string) ([]byte, error) { return nil, exec.ErrNotFound }
+	}
+	a.tools.registry = func(context.Context, *actorCluster) string { return f.cluster.registry }
 	a.images.recipe = cmp.Or(f.recipe, a.images.recipe)
 	a.tune = func(s *workspaceStore) {
 		s.guests.free = func(dir string) (uint64, error) {
@@ -216,6 +238,8 @@ func (f *agentFixture) start() {
 			if f.docker != nil {
 				r.docker = f.docker.docker
 			}
+		case *actorRooms:
+			f.cluster.serve(r)
 		case *hostRooms:
 			r.login = func(context.Context) []string { return []string{"HOME=" + f.home, "PATH=" + os.Getenv("PATH")} }
 		}
@@ -293,11 +317,11 @@ func (f *agentFixture) until(id string, state machine.State) (st machine.Status)
 }
 
 // tool calls a tool of an environment and answers with its result.
-func (f *agentFixture) tool(id, name string, args workspaceArgs) (map[string]any, error) {
+func (f *agentFixture) tool(id, name string, args workspaceArgs, headers ...string) (map[string]any, error) {
 	f.t.Helper()
 	args.Scope = cmpScope(args.Scope)
 	code, text := f.do(http.MethodPost, machine.PathEnvironments+"/"+id+machine.PathMCP,
-		map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
+		map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}}, headers...)
 	if code != http.StatusOK {
 		return nil, fmt.Errorf("%d %s", code, strings.TrimSpace(text))
 	}
@@ -480,7 +504,7 @@ func TestAgentHostEnvironmentLife(t *testing.T) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if slices.ContainsFunc(d.calls, func(args []string) bool {
-		return args[0] != "version" && args[0] != "ps" && args[0] != "info" && (args[0] != "image" || args[1] != "ls")
+		return args[0] != "version" && args[0] != "ps" && args[0] != "info" && args[1] != "ls"
 	}) {
 		t.Fatalf("an environment on the machine asked Docker for %q", d.calls)
 	}
@@ -1037,7 +1061,7 @@ func TestAgentInfo(t *testing.T) {
 	f.decode(text, &info)
 	if code != http.StatusOK || info.Protocol != machine.Protocol || info.Version == "" || info.CPUs < 1 || info.MemoryBytes == 0 || info.DiskFreeBytes == 0 ||
 		info.Runtimes[machine.RuntimeDocker] != (machine.RuntimeState{Available: true, Version: "29.0.0"}) ||
-		!info.Runtimes[machine.RuntimeHost].Available || info.Runtimes[machine.RuntimeAgentSubstrate].Available {
+		!info.Runtimes[machine.RuntimeHost].Available || info.Runtimes[machine.RuntimeAgentSubstrate].Detail != "Agent Substrate's command line tool, kubectl-ate, is not installed on this machine." {
 		t.Fatalf("Info is %d %s", code, text)
 	}
 	for said, want := range map[string]string{
@@ -1065,7 +1089,7 @@ func TestSharedLimits(t *testing.T) {
 	for _, c := range []struct {
 		cpus      float64
 		memory    int
-		has       int
+		has       float64
 		total     uint64
 		wantCPUs  string
 		wantBytes string
@@ -1075,6 +1099,7 @@ func TestSharedLimits(t *testing.T) {
 		{0, 0, 1, 2 << 30, "1", "1536m"},
 		{2.5, 6, 8, 32 << 30, "2.5", "6144m"},
 		{64, 512, 8, 32 << 30, "8", "32768m"},
+		{0, 0, 0.5, 2 << 30, "0.5", "1536m"},
 	} {
 		cpus, memory := sharedLimits(machine.Environment{CPUs: c.cpus, MemoryGiB: c.memory}, c.has, c.total)
 		if cpus != c.wantCPUs || memory != c.wantBytes {
