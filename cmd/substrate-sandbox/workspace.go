@@ -131,6 +131,25 @@ var (
 	errStale      = errors.New("task missing, expired or changed. Read workspace_status before continuing")
 )
 
+// revisionError refuses a call for a draft that is still there at another
+// revision. It is an errStale to errors.Is.
+type revisionError struct{ current int }
+
+func (e revisionError) Error() string {
+	return fmt.Sprintf("the draft is at revision %d now. Read workspace_status to see what changed, then call again with revision %d", e.current, e.current)
+}
+
+func (revisionError) Is(target error) bool { return target == errStale }
+
+// staleError says why w is not the draft of task at revision. Only the
+// draft's own task is told its revision.
+func staleError(w *workspace, task string, revision int) error {
+	if w != nil && w.Task == task && w.Revision != revision {
+		return revisionError{w.Revision}
+	}
+	return errStale
+}
+
 func openWorkspaces(path, image string) (*workspaceStore, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // G304: operator-supplied configuration path.
 	if err != nil {
@@ -927,7 +946,7 @@ func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *wo
 		return nil, errStale
 	}
 	if loadErr != nil || current == nil || current.Task != w.Task || current.Revision != w.Revision || current.Project != w.Project {
-		return nil, errStale
+		return nil, staleError(current, w.Task, w.Revision)
 	}
 	current.CheckedDelta = w.CheckedDelta
 	return s.finishCheck(a.Scope, current, out, build)
@@ -1033,7 +1052,7 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 		return nil, errStale
 	}
 	if loadErr != nil || current == nil || current.Task != w.Task || current.Revision != w.Revision || current.Project != w.Project {
-		return nil, errStale
+		return nil, staleError(current, w.Task, w.Revision)
 	}
 	return s.finishExec(ctx, a.Scope, current, out, prevPhase, a.Keep)
 }

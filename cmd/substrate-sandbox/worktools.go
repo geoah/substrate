@@ -456,7 +456,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		return s.openLocked(ctx, a, w, &locked)
 	}
 	if w == nil || a.Task != w.Task || a.Revision != w.Revision {
-		return nil, errStale
+		return nil, staleError(w, a.Task, a.Revision)
 	}
 	switch name {
 	case "workspace_read":
