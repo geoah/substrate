@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -70,6 +71,64 @@ func (t *txn) guardWorkerApproval(row *erow) error {
 	return nil
 }
 
+// The shipped agents that share a draft's work with the agent that calls them.
+const (
+	helperAgent   = vocabulary.PackageAssistant + "/helper"
+	reviewerAgent = vocabulary.PackageAssistant + "/reviewer"
+)
+
+// reviewerTools are what a review may do to a draft, which is its caller's.
+var reviewerTools = []string{"workspace_status", "workspace_diff", "workspace_read", "workspace_search"}
+
+var errNoCaller = errors.New("a review reads the draft of the agent that asked for it, and no agent did")
+
+// caller is the thread that called this run's, and the agent there. What the
+// engine stored says so where the run was not started by a call: an approval
+// runs a call in a loop of its own, and a thread can go on by itself.
+func (l *agentLoop) caller(ctx context.Context) (thread, agent string, err error) {
+	thread = l.in.parent
+	if thread == "" {
+		own, err := l.ds.loadRowDB(ctx, eref{Kind: typeThread, ID: cmp.Or(l.threadID, l.in.threadID)})
+		if err != nil {
+			return "", "", err
+		}
+		if own != nil {
+			thread = propRefID(own.Props[threadRelPare])
+		}
+	}
+	if thread == "" {
+		return "", "", errNoCaller
+	}
+	row, err := l.ds.loadRowDB(ctx, eref{Kind: typeThread, ID: thread})
+	if err != nil {
+		return "", "", err
+	}
+	if row == nil || row.DeletedAt != nil {
+		return "", "", errNoCaller
+	}
+	return thread, propRefID(row.Props["agent"]), nil
+}
+
+// draftOwner is the thread and the agent whose draft this run works on: its
+// conversation's. A helper can be called more than once in one turn, so each
+// of its threads has a draft of its own. A reviewer has none and reads its
+// caller's.
+func (l *agentLoop) draftOwner(ctx context.Context) (thread, agent string, err error) {
+	thread, agent = l.threadID, l.ag.Identity()
+	if agent == reviewerAgent {
+		if thread, agent, err = l.caller(ctx); err != nil {
+			return "", "", err
+		}
+	}
+	if agent != helperAgent {
+		return l.rootThread(), agent, nil
+	}
+	if thread == "" {
+		return "", "", errors.New("a helper needs its own thread")
+	}
+	return thread, agent, nil
+}
+
 // Only a signed-in person's conversation has persistent worker state. Use
 // the same identity on a direct call, approval settlement and resumption.
 // Never forward names, credentials or the underlying thread identifier.
@@ -84,22 +143,20 @@ func (l *agentLoop) workerScope(ctx context.Context, row *erow) (string, error) 
 	if err := l.ds.heldReads(ctx, kinds...); err != nil {
 		return "", err
 	}
-	// The same helper may be called more than once in a single turn.
-	// Keep pre-existing scopes for other agents and isolate helper drafts.
-	owner := l.rootThread()
-	if l.ag.Identity() == vocabulary.PackageAssistant+"/helper" {
-		if l.threadID == "" {
-			return "", errors.New("a helper needs its own thread")
-		}
-		owner = l.threadID
+	thread, agent, err := l.draftOwner(ctx)
+	if err != nil {
+		return "", err
 	}
-	data, _ := json.Marshal([]any{l.ds.info.ID, l.ds.turnPerson(ctx), owner, l.ag.Identity(), mcpConnectionDigest(row)})
+	data, _ := json.Marshal([]any{l.ds.info.ID, l.ds.turnPerson(ctx), thread, agent, mcpConnectionDigest(row)})
 	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
 
 func (l *agentLoop) workerArgs(ctx context.Context, row *erow, name string, args map[string]any) (map[string]any, error) {
 	if propString(row, "preset") != "sandbox" || name == "run_script" || name == "sandbox_info" {
 		return args, nil
+	}
+	if l.ag.Identity() == reviewerAgent && !slices.Contains(reviewerTools, name) {
+		return nil, errors.New("a review only reads the draft")
 	}
 	scope, err := l.workerScope(ctx, row)
 	if err != nil {

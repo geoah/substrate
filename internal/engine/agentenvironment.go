@@ -243,7 +243,10 @@ func (l *agentLoop) connectionEnvironment(ctx context.Context, id string, catalo
 // Backend-specific credentials and instance handles never enter the model.
 func (l *agentLoop) executionServer(ctx context.Context, row *erow, ag *vocabulary.Agent, catalog *connectionCatalog) (agentMCPServer, error) {
 	s := mcpServerForAgent(row, ag)
-	if ag.Identity() == vocabulary.PackageAssistant+"/helper" && (row.ID != l.in.environment || propString(row, "preset") != "sandbox" || row.Props["requireGrant"] != true) {
+	if ag.Identity() == reviewerAgent {
+		return l.reviewedServer(ctx, s, catalog)
+	}
+	if ag.Identity() == helperAgent && (row.ID != l.in.environment || propString(row, "preset") != "sandbox" || row.Props["requireGrant"] != true) {
 		s.requiresGrant = true
 		s.entries = nil
 		return s, nil
@@ -300,6 +303,35 @@ func (l *agentLoop) executionServer(ctx context.Context, row *erow, ag *vocabula
 	return s, nil
 }
 
+// reviewedServer is a connection as a review has it: what its caller holds
+// there, on the caller's terms and for as long, cut to what the reviewer
+// declares. All it sees of a draft its caller could have told it.
+func (l *agentLoop) reviewedServer(ctx context.Context, s agentMCPServer, catalog *connectionCatalog) (agentMCPServer, error) {
+	declared := s.entries
+	s.requiresGrant, s.entries = true, nil
+	if len(declared) == 0 {
+		return s, nil
+	}
+	_, id, err := l.caller(ctx)
+	if errors.Is(err, errNoCaller) || id == reviewerAgent {
+		return s, nil
+	}
+	if err != nil {
+		return s, err
+	}
+	caller, err := l.ds.registry().ResolveAgent(id)
+	if err != nil {
+		return s, err
+	}
+	held, err := l.executionServer(ctx, s.row, caller, catalog)
+	if err != nil {
+		return s, err
+	}
+	s.requiresGrant, s.environment, s.grant = held.requiresGrant, held.environment, held.grant
+	s.entries, s.within = declared, &held
+	return s, nil
+}
+
 func (l *agentLoop) readConnectionGrants(ctx context.Context, kinds []string, catalog *connectionCatalog) ([]*erow, error) {
 	// Environment access requires one more kind than an ordinary connection.
 	environment := slices.Contains(kinds, vocabulary.KindLLMEnvironment)
@@ -326,6 +358,9 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 	case "run_script", "workspace_run", "workspace_status", "workspace_open", "workspace_edit", "workspace_checkpoint", "workspace_check", "workspace_exec", "workspace_publish", "workspace_close":
 	default:
 		return nil
+	}
+	if l.ag.Identity() == reviewerAgent {
+		return nil // its reads are no part of what happened to the draft
 	}
 	scope, err := l.workerScope(ctx, row)
 	if err != nil {
