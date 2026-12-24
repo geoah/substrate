@@ -39,8 +39,8 @@ import { formatQuantityText } from "@/lib/units"
 /** How a row is edited: on its own line, from a list that drops under it,
  * or in a panel that takes the row's full width. */
 export function editStyle(field: FormField): "line" | "pop" | "panel" {
-  // A file is uploaded from a panel, never typed as its digest on the line.
-  if (field.spec.kind === "blobref" && !field.spec.repeated) return "panel"
+  // Files are uploaded from a panel, never typed as digests on the line.
+  if (field.spec.kind === "blobref") return "panel"
   switch (field.control) {
     case "text":
     case "number":
@@ -241,6 +241,7 @@ export function repeatedLayout(
   values: readonly unknown[]
 ): "chips" | "lines" {
   if (item.kind === "reference" || item.kind === "url") return "lines"
+  if (item.kind === "blobref") return "lines"
   if (item.kind === "markdown" || item.kind === "text") return "lines"
   if (item.values?.length) return "chips"
   if (item.kind === "email" || item.kind === "phone") return "chips"

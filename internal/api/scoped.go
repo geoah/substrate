@@ -31,10 +31,10 @@ import (
 // those verbs carry and reads the change feed, its history included, held
 // to the same rows (scopedagents.go). Under `webhook:` it lists that
 // trigger's parked deliveries; a grant that writes a kind declaring a
-// blob-ref property stores blobs (docs/plans/app-setup.md), one that reads
-// such a kind reads the blobs its records name (scopedreads.go), and under
-// `call:` it runs the functions whose reach its scopes cover (scopedcall.go,
-// decision 0219). A kind the grant cannot read is answered exactly as a kind
+// blob-ref or a markdown property stores blobs (docs/plans/app-setup.md), one
+// that reads such a kind reads the blobs its records name (scopedreads.go),
+// and under `call:` it runs the functions whose reach its scopes cover
+// (scopedcall.go, decision 0219). A kind the grant cannot read is answered exactly as a kind
 // the repository never declared, so a refusal does not tell an app which
 // kinds exist. Every record handed back, a write's answer included, is cut
 // to what the grant reads, and a trigger never carries its webhook key.
@@ -1670,8 +1670,9 @@ func (s *scopedDataset) TriggerWorkspaceWatch(context.Context, string, string, s
 	return errScope("workspace watches")
 }
 
-// PutBlob stores bytes for a grant that writes a kind declaring a blob-ref
-// property, which is where such a write finds them (docs/plans/app-setup.md).
+// PutBlob stores bytes for a grant that writes a kind declaring a blob-ref or
+// a markdown property, which is where such a write names them
+// (docs/plans/app-setup.md, decision 0369).
 // The answer is the digest and size of what the app sent and the name and
 // media type it sent: a blob that already held those bytes keeps what its
 // first upload said, and that is not the app's to read.
@@ -1689,8 +1690,8 @@ func (s *scopedDataset) PutBlob(ctx context.Context, actor substrate.Actor, up s
 	}, nil
 }
 
-// admitBlobs is the blob rule: the grant writes a kind that declares a
-// blob-ref property. The PUT asks it before it reads a body, so a token the
+// admitBlobs is the blob rule: the grant writes a kind whose records can name
+// a blob (namesBlobs). The PUT asks it before it reads a body, so a token the
 // rule refuses never holds an upload slot.
 func (s *scopedDataset) admitBlobs(ctx context.Context) error {
 	reg, err := s.kinds(ctx)
@@ -1698,7 +1699,7 @@ func (s *scopedDataset) admitBlobs(ctx context.Context) error {
 		return err
 	}
 	for id, k := range reg {
-		if s.grant.Writes(scopeKindOf(id, k)) && declaresBlobRef(k) {
+		if s.grant.Writes(scopeKindOf(id, k)) && namesBlobs(k) {
 			return nil
 		}
 	}

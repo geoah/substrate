@@ -5,7 +5,14 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { putBlob } from "./blobs"
+import {
+  BLOB_ADDRESS,
+  heldBlobInfo,
+  holdBlob,
+  putBlob,
+  releaseHeldBlobs,
+  restoreHeldBlobs,
+} from "./blobs"
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -47,5 +54,22 @@ describe("putBlob", () => {
     await expect(putBlob("not empty", { name: "note.inkd" })).rejects.toThrow(
       "The upload arrived with 0 of its 9 bytes, so nothing was saved."
     )
+  })
+})
+
+describe("the bytes a text names", () => {
+  it("are stored again before the write, and let go after it", async () => {
+    const digest = `blob-sha256-${"c".repeat(64)}`
+    holdBlob(digest, "fox", { name: "fox.png" }, 0)
+    const bodies = server((sent) => sent.byteLength)
+    const written = {
+      card: { notes: `One.\n\n![A fox](${BLOB_ADDRESS}${digest})` },
+    }
+    await restoreHeldBlobs({ card: { notes: "nothing" } }, 60_000)
+    expect(bodies).toHaveLength(0)
+    await restoreHeldBlobs(written, 60_000)
+    expect(bodies).toHaveLength(1)
+    releaseHeldBlobs(written)
+    expect(heldBlobInfo(digest)).toBeUndefined()
   })
 })

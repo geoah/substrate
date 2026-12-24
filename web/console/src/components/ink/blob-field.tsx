@@ -6,6 +6,7 @@ import { useRef, useState } from "react"
 import { FileIcon, PenLineIcon, UploadIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { StoredFile, Thumbnail } from "@/components/media/picture"
 import { heldBlobInfo, holdBlob, isBlobDigest, putBlob } from "@/lib/api/blobs"
 import type { BlobInfo } from "@/lib/api/types"
 import {
@@ -130,6 +131,7 @@ export function BlobField({
   // A field mounted again (the sheet's panel reopened) has no upload of its
   // own to read; the bytes the form holds still know the name.
   const shown = stored && stored.digest === value ? stored : heldBlobInfo(value)
+  const icon = <FileIcon className="size-4 shrink-0 text-muted-foreground" />
   return (
     <div id={id} className="flex flex-col gap-1.5" data-slot="blob-field">
       <div
@@ -138,20 +140,23 @@ export function BlobField({
           invalid && "border-destructive"
         )}
       >
-        <FileIcon className="size-4 shrink-0 text-muted-foreground" />
         {shown ? (
-          <span className="min-w-0 truncate">
-            {shown.name ?? "file"}{" "}
-            <span className="text-muted-foreground">
-              {byteSize(shown.size)}
+          <>
+            <Thumbnail blob={shown} fallback={icon} />
+            <span className="min-w-0 truncate">
+              {shown.name ?? "file"}{" "}
+              <span className="text-muted-foreground">
+                {byteSize(shown.size)}
+              </span>
             </span>
-          </span>
+          </>
         ) : isBlobDigest(value) ? (
-          <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
-            {value}
-          </span>
+          <StoredFile digest={value} />
         ) : (
-          <span className="text-muted-foreground">No file yet</span>
+          <>
+            {icon}
+            <span className="text-muted-foreground">No file yet</span>
+          </>
         )}
       </div>
       <div className="flex flex-wrap gap-1.5">

@@ -3,8 +3,10 @@ import { Fragment } from "react"
 import { ExternalLink } from "@/components/external-link"
 import { CopyButton } from "@/components/identity/copy-button"
 import { RecordRef } from "@/components/identity/record-ref"
+import { StoredFile, StoredPicture } from "@/components/media/picture"
 import type { AgentMention } from "@/lib/api/agents"
 import { chatBlocks, type Block, type Inline } from "@/lib/chat-text"
+import { BLOB_KIND } from "@/lib/core-kinds"
 
 /** The `kind/id` paths of the mentions the engine found no record for. */
 function missingPaths(mentions: AgentMention[] | undefined): Set<string> {
@@ -49,7 +51,11 @@ function Runs({ runs, missing }: { runs: Inline[]; missing: Set<string> }) {
             if (missing.has(`${run.kind}/${run.id}`)) {
               return <Fragment key={i}>{run.text}</Fragment>
             }
+            if (run.kind === BLOB_KIND)
+              return <StoredFile key={i} digest={run.id} name={run.text} />
             return <RecordRef key={i} kind={run.kind} id={run.id} />
+          case "picture":
+            return <StoredPicture key={i} digest={run.digest} alt={run.alt} />
           case "link":
             // A page outside the console: a new tab in a browser, the system
             // browser in the Apple shell, marked as one. Nofollow, because

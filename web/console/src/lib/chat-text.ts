@@ -1,5 +1,6 @@
 /** Chat Markdown and record references. Model-authored HTML stays text. */
 
+import { BLOB_KIND } from "@/lib/core-kinds"
 import { splitRecordPath } from "@/lib/record-path"
 
 export type Inline =
@@ -7,6 +8,8 @@ export type Inline =
   | { type: "strong" | "emphasis" | "strike"; runs: Inline[] }
   | { type: "code"; text: string }
   | { type: "record"; kind: string; id: string; text: string }
+  /** A stored picture, named by its record's address (decision record 0369). */
+  | { type: "picture"; digest: string; alt: string }
   /** A web page: `href` is always an `http:` or `https:` URL. */
   | { type: "link"; href: string; text: string }
 
@@ -273,6 +276,17 @@ export function inlineRuns(line: string): Inline[] {
         flush(i)
         current().push(linkRun(match[1], match[1]))
         i = plain = autolink.lastIndex
+        continue
+      }
+    } else if (c === "!" && line[i + 1] === "[") {
+      const close = pairs.get(i + 1)
+      const link =
+        close === undefined ? undefined : linkAt(line, i + 1, close, work)
+      if (link?.run.type === "record" && link.run.kind === BLOB_KIND) {
+        flush(i)
+        const alt = unescape(line.slice(i + 2, close))
+        current().push({ type: "picture", digest: link.run.id, alt })
+        i = plain = link.end
         continue
       }
     } else if (c === "[") {

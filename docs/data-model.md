@@ -740,7 +740,27 @@ another name are the same blob, still carrying the first name. A name is a
 filename, never a path; one with a separator in it is refused. The read hands
 both back, as `Content-Type` and a `Content-Disposition` filename.
 
-**Your own property types.** A custom property type is a **refinement** of a
+### Pictures and files in text
+
+A `markdown` value names a stored blob by its record's address: a picture as
+`![The harbour at dusk](substrate://substrate.reamde.dev/core/blob/blob-sha256-…)`
+and any other file as `[ferry-tickets.pdf](…)` with the same address
+([0369](decisions/0369-text-names-a-stored-file-by-its-blob-address-and-that-keeps-the-file.md)).
+The address names no server and no repository, so the text works unchanged
+after an export, an import, an `apply` or a rename, and a Markdown reader that
+does not know it shows the description or the file's name.
+
+The server counts the address as a use of the blob, as it does a `blobref`:
+the blob is kept, an app that reads the record reads the blob
+([apps](apps.md#use-the-token)), and
+`{"referencing": {"ref": "substrate.reamde.dev/core/blob/<digest>"}}` lists
+the records whose text names it. It looks for the address alone, so one inside
+a code block counts too. A `blobref` that names an unknown blob is refused; a
+text that does is stored.
+
+### Your own property types
+
+A custom property type is a **refinement** of a
 base type plus validations, declared as a `propertytype` manifest and local to
 its package: a kind resolves the name inside its own package and nowhere else.
 A library package would define one for ISBNs like this:

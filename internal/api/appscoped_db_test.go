@@ -790,10 +790,43 @@ func TestAnAppReadsABlobARecordItReadsNamesAndNoOther(t *testing.T) {
 	wantStatus(t, get(appScopedToken(t, e.dbEnv, "read:"+e.scan), appDeliveryDigest(scan), nil), http.StatusOK)
 	// A glob never reaches the internal kind, so its blob stays hidden under one.
 	wantStatus(t, get(appScopedToken(t, e.dbEnv, "read:"+e.repository+"/vault/*"), appDeliveryDigest(scan), nil), http.StatusForbidden)
-	// A token reading no kind with a blob-ref reaches no blob at all.
-	none := get(appScopedToken(t, e.dbEnv, "read:"+taskKind), appDeliveryDigest(photo), nil)
+	// A token reading no kind that can name a blob reaches no blob at all.
+	none := get(appScopedToken(t, e.dbEnv, "read:"+e.watch), appDeliveryDigest(photo), nil)
 	wantStatus(t, none, http.StatusForbidden)
 	if wa := none.Header().Get("WWW-Authenticate"); !strings.Contains(wa, `error="insufficient_scope"`) {
 		t.Fatalf("WWW-Authenticate = %q", wa)
 	}
+}
+
+func TestAnAppReadsABlobTextItReadsNamesAndNoOther(t *testing.T) {
+	t.Parallel()
+	e := newAppDeliveryEnv(t, false)
+	pages := e.ds.Repository().Authority + "/pages"
+	text := func(name string) map[string]any {
+		return vocabulary.KindManifest(pages, map[string]any{"singular": name}, map[string]any{"properties": map[string]any{
+			"card": map[string]any{"type": "object", "fields": map[string]any{"text": map[string]any{"type": "markdown"}}},
+		}})
+	}
+	if _, err := e.ds.ApplyVocabularyDocuments(context.Background(), substrate.ActorPerson, []map[string]any{
+		vocabulary.PackageManifest(pages, 1), text("page"), text("diary"),
+	}); err != nil {
+		t.Fatalf("declare the pages: %v", err)
+	}
+	shown, private := []byte("on the page"), []byte("in the diary")
+	for _, data := range [][]byte{shown, private} {
+		wantStatus(t, appScopedDo(t, e.dbEnv, http.MethodPut, "/api/v1/blobs", e.token, data, "image/png"), http.StatusCreated)
+	}
+	picture := func(data []byte) map[string]any {
+		return map[string]any{"card": map[string]any{"text": "![x](substrate://" + kindBlob + "/" + appDeliveryDigest(data) + ")"}}
+	}
+	e.put(t, pages+"/page", "p1", picture(shown))
+	e.put(t, pages+"/diary", "d1", picture(private))
+
+	app := appScopedToken(t, e.dbEnv, "read:"+pages+"/page")
+	wantStatus(t, appScopedDo(t, e.dbEnv, http.MethodGet, "/api/v1/blobs/"+appDeliveryDigest(shown), app, nil, ""), http.StatusOK)
+	wantStatus(t, appScopedDo(t, e.dbEnv, http.MethodGet, "/api/v1/blobs/"+appDeliveryDigest(private), app, nil, ""), http.StatusNotFound)
+	// Reading the text does not store pictures for it; writing it does.
+	wantStatus(t, appScopedDo(t, e.dbEnv, http.MethodPut, "/api/v1/blobs", app, []byte("new"), "image/png"), http.StatusForbidden)
+	writer := appScopedToken(t, e.dbEnv, "write:"+pages+"/page")
+	wantStatus(t, appScopedDo(t, e.dbEnv, http.MethodPut, "/api/v1/blobs", writer, []byte("new"), "image/png"), http.StatusCreated)
 }

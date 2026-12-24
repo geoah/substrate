@@ -58,6 +58,7 @@ import {
 } from "@/lib/record-form"
 import { humanizeName, movesFrom } from "@/lib/record-schema"
 import { stateWord } from "@/lib/state-words"
+import { pickerOpen, uploadsSettled, uploadsUnfinished } from "@/lib/uploads"
 import { cn } from "@/lib/utils"
 
 export interface InlineEditorProps {
@@ -76,7 +77,8 @@ export function InlineEditor(props: InlineEditorProps) {
   const control = props.row.field.control
   if (control === "state") return <StateMoves {...props} />
   if (control === "select") return <EnumPicker {...props} />
-  if (control === "list") return <ListEditor {...props} />
+  if (control === "list" && props.row.field.spec.kind !== "blobref")
+    return <ListEditor {...props} />
   // A finger gets the platform's own date control, the better keyboard there.
   if (control === "datetime" && !prefersNativeDate()) {
     return <DateEditor {...props} />
@@ -148,9 +150,19 @@ function MarkdownRowEditor(props: InlineEditorProps) {
   const draft = useRef(initial)
   const done = useRef(false)
   const box = useRef<HTMLDivElement>(null)
+  const cancelled = useRef(false)
 
-  function commit() {
+  async function commit(leaving = false) {
     if (done.current) return
+    // The files on their way into the text belong to this save.
+    if (uploadsUnfinished()) {
+      done.current = true
+      const unfinished = await uploadsSettled()
+      if (cancelled.current) return
+      done.current = false
+      if (unfinished) return onError(unfinished)
+      if (leaving && box.current?.contains(document.activeElement)) return
+    }
     if (draft.current === initial) return cancel()
     done.current = true
     void save(draft.current).finally(() => {
@@ -159,6 +171,7 @@ function MarkdownRowEditor(props: InlineEditorProps) {
   }
   function cancel() {
     done.current = true
+    cancelled.current = true
     onError(undefined)
     onDone()
   }
@@ -170,7 +183,7 @@ function MarkdownRowEditor(props: InlineEditorProps) {
         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
           e.preventDefault()
           e.stopPropagation()
-          commit()
+          void commit()
         }
       }}
       onKeyDown={(e) => {
@@ -181,8 +194,8 @@ function MarkdownRowEditor(props: InlineEditorProps) {
         }
       }}
       onBlur={(e) => {
-        if (box.current?.contains(e.relatedTarget)) return
-        commit()
+        if (box.current?.contains(e.relatedTarget) || pickerOpen()) return
+        void commit(true)
       }}
     >
       <div className="min-w-0 flex-1">
@@ -563,7 +576,10 @@ function PanelEditor(props: InlineEditorProps) {
   // A save with nothing changed closes: the seeded draft is the stored value
   // as the control shows it, which may round what is stored.
   const commit = () => {
-    if (value === initial) {
+    const unfinished = uploadsUnfinished()
+    if (unfinished) {
+      onError(unfinished)
+    } else if (value === initial) {
       onError(undefined)
       onDone()
     } else void save(value)

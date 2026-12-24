@@ -57,8 +57,9 @@ func (t *txn) validateReferences(ty *vocabulary.Kind, props map[string]any) erro
 	return nil
 }
 
-// declaresReference reports whether a KIND has a reference site anywhere: one
-// walk over its properties, each to the depth holdsReference reaches. A kind
+// declaresReference reports whether a KIND has a site the refs index is
+// derived from anywhere (a reference, or text that may name blobs): one walk
+// over its properties, each to the depth derivesRefs reaches. A kind
 // that has none derives no rows from any value, which is what lets the write
 // path skip the index entirely.
 func declaresReference(ty *vocabulary.Kind) bool {
@@ -66,7 +67,7 @@ func declaresReference(ty *vocabulary.Kind) bool {
 		return false
 	}
 	for _, name := range ty.PropOrder {
-		if holdsReference(ty.Props[name]) {
+		if derivesRefs(ty.Props[name]) {
 			return true
 		}
 	}

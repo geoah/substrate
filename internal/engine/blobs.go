@@ -648,7 +648,8 @@ func (ds *dataset) resolveBlobRefs(ctx context.Context, x dbx, types []*vocabula
 // having its tail never looked at.
 const blobSweepBatch = 1000
 
-// blobGCPass collects blobs no live record references. Candidates are the LIVE
+// blobGCPass collects blobs no live record references, by a blob-ref or from
+// its text. Candidates are the LIVE
 // MANIFESTS: a `stored` blob and a `pending` manifest that never received
 // bytes are both collectable once their last blob-ref goes, and every blob has
 // a manifest whichever store its bytes sit in. Under the exclusive per-digest
@@ -849,8 +850,11 @@ func (ds *dataset) blobOrphanSweep(ctx context.Context, store blobbytes.Store) e
 }
 
 // blobReferenced reports whether any live record references this digest through
-// a blob-ref property (scalar or repeated), across every declared type. It is
-// the in-transaction re-check GC runs under the per-digest lock.
+// a blob-ref property (scalar or repeated), across every declared type, or
+// points at it from the refs index, which holds the blobs `markdown` text
+// names (textblobs.go). It is the in-transaction re-check GC runs under the
+// per-digest lock. A write whose text names the digest takes no digest lock:
+// both transactions hold the changelog lock, so one sees the other's commit.
 //
 // That transaction holds the changelog lock too, and a kind that declares a
 // blob-ref may hold every message an agent wrote. So the check seeks
@@ -890,6 +894,12 @@ func (t *txn) blobReferenced(digest string) (bool, error) {
 	if referenced {
 		return true, nil
 	}
+	if err := t.row(`SELECT EXISTS (`+pointedBlobsSQL+` AND r.dst = $2)`, kindBlob, digest).Scan(&referenced); err != nil {
+		return false, err
+	}
+	if referenced {
+		return true, nil
+	}
 	// A parked webhook delivery names the blobs its multipart parts spooled,
 	// and nothing else does until a retry lands them in a record; the parked
 	// row keeps them alive for that retry.
@@ -903,6 +913,13 @@ func (t *txn) blobReferenced(digest string) (bool, error) {
 	}
 	return true, nil
 }
+
+// pointedBlobsSQL lists the blobs ($1 is their kind) a live record points at
+// from the refs index: those its `markdown` text names (textblobs.go), and
+// those a reference property names.
+const pointedBlobsSQL = `SELECT r.dst FROM refs r
+	JOIN records x ON x.kind = r.src_kind AND x.id = r.src
+	WHERE r.dst_kind = $1 AND x.deleted_at IS NULL`
 
 // The digests parked webhook payloads name: a multipart file part's bytes
 // through request.parts[].blob, an inline part's value through
@@ -932,8 +949,9 @@ const (
 	     LIMIT 1`
 )
 
-// referencedDigests gathers every blob digest named by a live record through a
-// blob-ref property, across every declared type.
+// referencedDigests gathers every blob digest blobReferenced would answer for:
+// named by a live record through a blob-ref property, across every declared
+// type, pointed at from the refs index, or named by a parked delivery.
 func (ds *dataset) referencedDigests(ctx context.Context) (map[string]bool, error) {
 	out := map[string]bool{}
 	for _, ty := range ds.registry().Kinds() {
@@ -948,46 +966,41 @@ func (ds *dataset) referencedDigests(ctx context.Context) (map[string]bool, erro
 				q = `SELECT DISTINCT jsonb_array_elements_text(props -> $1) FROM records
 				     WHERE kind = $2 AND deleted_at IS NULL AND jsonb_typeof(props -> $1) = 'array'`
 			}
-			rows, err := ds.db.QueryContext(ctx, q, name, ty.Identity)
-			if err != nil {
+			if err := ds.addDigests(ctx, out, q, name, ty.Identity); err != nil {
 				return nil, err
 			}
-			for rows.Next() {
-				var d sql.NullString
-				if err := rows.Scan(&d); err != nil {
-					_ = rows.Close()
-					return nil, err
-				}
-				if d.Valid && d.String != "" {
-					out[d.String] = true
-				}
-			}
-			if err := rows.Err(); err != nil {
-				_ = rows.Close()
-				return nil, err
-			}
-			_ = rows.Close()
 		}
 	}
-	// Plus the blobs parked webhook deliveries still name (blobReferenced).
-	rows, err := ds.db.QueryContext(ctx, parkedBlobsSQL)
-	if err != nil {
-		return nil, err
+	// Plus the blobs text names and the ones parked webhook deliveries still
+	// name (blobReferenced).
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{{pointedBlobsSQL, []any{kindBlob}}, {parkedBlobsSQL, nil}} {
+		if err := ds.addDigests(ctx, out, q.sql, q.args...); err != nil {
+			return nil, err
+		}
 	}
-	defer rows.Close()
+	return out, nil
+}
+
+// addDigests adds the digests a one-column query answers to out.
+func (ds *dataset) addDigests(ctx context.Context, out map[string]bool, query string, args ...any) error {
+	rows, err := ds.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var d sql.NullString
 		if err := rows.Scan(&d); err != nil {
-			return nil, err
+			return err
 		}
 		if d.Valid && d.String != "" {
 			out[d.String] = true
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return rows.Err()
 }
 
 // blobManifests reads the live manifests of the digests for the read-time

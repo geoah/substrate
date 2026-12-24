@@ -31,6 +31,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { kindsQueryOptions } from "@/lib/api/kinds"
 import { createRecord, patchRecord } from "@/lib/api/records"
+import { refuseUnfinishedUploads } from "@/lib/uploads"
 import type { SubstrateRecord, KindInfo } from "@/lib/api/types"
 import {
   buildFormFields,
@@ -138,7 +139,8 @@ export function RecordConfigForm({
   // of the typed values stays in the mutation cache.
   const mutation = useSecretMutation({
     mutationKey: ["record-config", type.identity],
-    mutationFn: (properties: Record<string, unknown>) => {
+    mutationFn: async (properties: Record<string, unknown>) => {
+      refuseUnfinishedUploads()
       return record
         ? patchRecord(authority, pkg, type.name, record.id, { properties })
         : createRecord(authority, pkg, type.name, { properties })

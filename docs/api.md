@@ -1276,7 +1276,7 @@ them:
 | `records` | `stable` | [The records route](#the-records-route), `GET` and `POST /api/v1/records`, the record path with its four verbs, and its `pin` and `release` (revision 4 adds them, and `marks` in place of `propertyMeta`) and `forget` (revision 7 adds it, and the record's `erasure`, `kept` among its fields, on a permanent delete's reply; revision 8 adds `me` in a filter on a reference to an actor; revision 9 adds the `referencedBy` filter arm). |
 | `errors` | `stable` | The [error](#errors) shape and its closed code set. It holds no route: every route answers with it. |
 | `changefeed` | `stable` | `GET /api/v1/changes`, and the `watch=1` tail of the records route ([the changelog and watch](changelog.md)). |
-| `blobs` | `stable` | [Blob](#blobs) upload and read. |
+| `blobs` | `stable` | [Blob](#blobs) upload and read. Revision 2 counts a blob that `markdown` text names as in use: it is kept, an app's token reads it, and [`referencing`](#who-points-at-a-record-referencing) lists the records that name it. |
 | `triggers` | `stable` | A trigger's status, `run`, `wake` and `replay`, its parked deliveries, and the [webhook](#webhooks) door. |
 | `functions` | `stable` | The function call ([functions](functions.md)). |
 | `bundles` | `stable` | Bundle status and `bind`, and the catalog with its one `add` ([bundles](bundles.md)). |
@@ -2962,8 +2962,15 @@ repository answers)
 `If-None-Match` names that `ETag` answers `304` with no body, and the server
 reads no bytes for it. A `PUT` body has 10 minutes to arrive, and one that
 has not answers `400`. A `GET` response has 10 minutes to be read. An app's
-token stores a blob only when it writes a kind that declares a `blobref`
-property, and never reads one ([apps](apps.md#use-the-token)).
+token stores a blob only when it writes a kind that declares a `blobref` or
+a `markdown` property, and reads one only when a record it reads names it
+([apps](apps.md#use-the-token)).
+
+**A blob is kept while a record names it**, by a `blobref` property or by its
+address in a `markdown` value
+([pictures and files in text](data-model.md#pictures-and-files-in-text)). One that no
+live record names is deleted at a sweep once its upload is a minute old, so
+write the record right after the upload.
 
 **A read hashes what it serves.** The server reads the whole blob and checks
 its SHA-256 and its size against the digest and the manifest before it sends

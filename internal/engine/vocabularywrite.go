@@ -3527,10 +3527,10 @@ func (ds *dataset) parkedViews(current, candidate *vocabulary.Registry, touched 
 // leaf compared equal across those, so no kind was re-projected and tombstoned
 // records kept rows at addresses the declaration no longer describes.
 //
-// A node holding no reference anywhere below it is skipped whole, because
-// deriveRefs does not walk it either (holdsReference).
+// A node with no site anywhere below it is skipped whole, because deriveRefs
+// does not walk it either (derivesRefs).
 func appendReferenceShape(b *strings.Builder, path string, p *vocabulary.Property) {
-	if !holdsReference(p) {
+	if !derivesRefs(p) {
 		return
 	}
 	fmt.Fprintf(b, "%s|%s|%v|%v|%s;", path, p.Datatype, p.Repeated, p.Keyed,

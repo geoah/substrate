@@ -5,8 +5,8 @@
 /** The per-kind column factory. ONE grid covers every kind, so the columns
  * come from the declaration: the title first (glyph, title, the Open button),
  * then the states, the stamps the kind's temporal trait binds, its references,
- * its enums and the rest of its short values; paragraphs and blobs never earn
- * a column. The last change closes the row. Headers speak everyday labels
+ * its enums, its files (small pictures, a name for any other) and the rest of
+ * its short values; paragraphs never earn a column. The last change closes the row. Headers speak everyday labels
  * (the property key in technical mode) with the declared description one
  * hover away. */
 
@@ -17,6 +17,8 @@ import type { DataTableColumn } from "@/components/data-table/data-table"
 import { GridColumnHeader } from "@/components/data-table/data-grid-header"
 import { EmptyValue } from "@/components/identity/empty-value"
 import { EnumTag } from "@/components/identity/enum-tag"
+import { BlobCell } from "@/components/media/blob-list"
+import { readBlobInfo } from "@/lib/api/blobs"
 import { propertyIcon } from "@/components/data-table/property-icon"
 import {
   INDENT_PX,
@@ -351,6 +353,10 @@ function propertyCell(
         <QuantityValue value={first} className="truncate" />
       </FirstOf>
     )
+  }
+  if (prop.kind === "blobref" && !prop.keyed) {
+    const blobs = values.map(readBlobInfo).filter((b) => b !== undefined)
+    if (blobs.length === values.length) return <BlobCell blobs={blobs} />
   }
   if (prop.keyed) {
     const text = cellValue(ctx.units, value)

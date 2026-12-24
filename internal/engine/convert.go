@@ -218,7 +218,7 @@ func (p *conversionPlan) classifyKind(curT, candT *vocabulary.Kind) {
 		}
 		if nullable(curT, curP) {
 			p.nulls = append(p.nulls, propertyNull{
-				kind: candT, prop: pname, secret: curP.Secret(), state: curP.IsState(), reference: holdsReference(curP),
+				kind: candT, prop: pname, secret: curP.Secret(), state: curP.IsState(), reference: derivesRefs(curP),
 			})
 		}
 	}

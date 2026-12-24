@@ -712,7 +712,8 @@ door and that trigger's parked list
   of every trigger the token receives, and a condition or an order on
   `source` answers `403`;
 - `PUT /api/v1/blobs` (and `…/blobs/{digest}`) stores bytes when the token
-  writes at least one kind that declares a `blobref` property, and answers
+  writes at least one kind that declares a `blobref` or a `markdown`
+  property, and answers
   `403` otherwise. The answer carries the digest and size of the bytes sent
   and the name and media type the request gave, never what an earlier
   upload of the same bytes said. An app's uploads wait for two slots of
@@ -724,8 +725,9 @@ door and that trigger's parked list
   are stored once by their digest, so the name is whoever uploaded them
   first;
 - `GET /api/v1/blobs/{digest}` reads a blob when a live record of a kind
-  the token reads names it through a `blobref` property. A token reading no
-  such kind answers `403`; one that does is answered, for a blob no record
+  the token reads names it, through a `blobref` property or by its address
+  in a `markdown` value. A token reading no kind that declares either
+  answers `403`; one that does is answered, for a blob no record
   it reads names, exactly what a blob nobody stored answers (`404`), so the
   read says nothing about blobs it cannot reach. The answer carries the
   blob's name and media type only when the token reads the blob manifests,
