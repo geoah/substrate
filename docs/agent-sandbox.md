@@ -968,7 +968,10 @@ it a private directory, mirror and endpoint.
 }
 ```
 
-Replace the example image ID. Create a private directory (mode 0700) and
+Replace the example image ID. An environment whose commands run on the
+[machine itself](machines.md#work-directly-on-the-machine) says
+`"runtime": "host"` in place of `image`, and its repository profiles need a
+[`prepare`](#prepare-a-sandbox-with-a-repositorys-tools) block. Create a private directory (mode 0700) and
 a separate bare Git repository for each binding. Keep secrets outside both.
 Use a distinct random bearer token of at least 32 characters per endpoint.
 For private repositories, choose one [checkout credential](#private-checkout-access).

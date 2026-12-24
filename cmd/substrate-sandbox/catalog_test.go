@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -129,6 +130,61 @@ func testCatalog(f *worktreeFixture) workspaceCatalog {
 		Environments: map[string]workerEnvironment{"go": {Realm: "personal", Image: f.image, Repositories: []string{"team/project"}}},
 		Repositories: map[string]repositoryProfile{"team/project": {Realm: "personal", Base: "main", Scope: ".", Instructions: "Read guide", Setup: "Vendored", Check: "go test ./...", Review: "Inspect output", Environments: []string{"go"}}},
 		Bindings:     map[string]workerBinding{"demo": {Repository: "team/project", Environment: "go", Directory: f.stateDir, Mirror: f.mirror, TokenFile: filepath.Join(f.dir, "token"), Exec: true}},
+	}
+}
+
+// An environment whose commands run on the machine has no image, and its
+// commands get their variables as those in a container do.
+func TestCatalogRunsOnTheMachine(t *testing.T) {
+	t.Parallel()
+	f, home := newHostFixture(t, preparation{Command: "true"})
+	entry := func(change func(*workerEnvironment, *repositoryProfile)) workspaceCatalog {
+		c := testCatalog(f.worktreeFixture)
+		e, p := c.Environments["go"], c.Repositories["team/project"]
+		e.Runtime, e.Image, p.Check, p.Prepare = runtimeHost, "", "true", &preparation{Command: preparedTools}
+		if change != nil {
+			change(&e, &p)
+		}
+		c.Environments["go"], c.Repositories["team/project"] = e, p
+		return c
+	}
+	for name, one := range map[string]struct {
+		change func(*workerEnvironment, *repositoryProfile)
+		want   string
+	}{
+		"an image too":         {func(e *workerEnvironment, _ *repositoryProfile) { e.Image = "sha256:" + strings.Repeat("a", 64) }, "leave out image"},
+		"no image with Docker": {func(e *workerEnvironment, _ *repositoryProfile) { e.Runtime = "" }, "the ID of its image"},
+		"no preparation":       {func(_ *workerEnvironment, p *repositoryProfile) { p.Prepare = nil }, "needs prepare"},
+		"another runtime": {func(e *workerEnvironment, _ *repositoryProfile) {
+			e.Runtime, e.Image = "other", "sha256:"+strings.Repeat("a", 64)
+		}, "unknown runtime"},
+	} {
+		cfg, image, err := entry(one.change).resolve("personal", "demo")
+		if err == nil {
+			_, err = configuredStore(cfg, image)
+		}
+		if err == nil || !strings.Contains(err.Error(), one.want) {
+			t.Errorf("%s: %v, want it to say %q", name, err, one.want)
+		}
+	}
+
+	cfg, image, err := entry(nil).resolve("personal", "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.image = image
+	f.configure(func(p *project) {
+		*p = cfg
+		p.Worktree.RemoteURL = f.remote
+	})
+	call := variablesWorker(f)
+	f.store.config.binding = cfg.binding
+	cp := f.ready(strings.Repeat("a", 64))
+	code, text := call("workspace_exec", workspaceArgs{
+		Task: cp.Task, Revision: cp.Revision, Command: `echo "$HOME, $MODE, $WORD"; cat cache/tools`,
+	}, encoded(t, testVariables()))
+	if want := home + `, it's a test, [WORD]\\nready\\n`; code != http.StatusOK || !strings.Contains(text, want) {
+		t.Fatalf("the command answered %d %s, want %s", code, text, want)
 	}
 }
 

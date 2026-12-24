@@ -41,14 +41,17 @@ type repositoryProfile struct {
 }
 
 type workerEnvironment struct {
-	Actor             *actorConfig `json:"agentSubstrate,omitempty"`
-	Realm             string       `json:"realm"`
-	Image             string       `json:"image"`
-	Repositories      []string     `json:"repositories"`
-	CPUs              string       `json:"cpus,omitempty"`
-	Memory            string       `json:"memory,omitempty"`
-	PIDs              int          `json:"pids,omitempty"`
-	BackgroundSeconds int          `json:"backgroundSeconds,omitempty"`
+	Actor *actorConfig `json:"agentSubstrate,omitempty"`
+	Realm string       `json:"realm"`
+	// Runtime is where commands run, as in worktreeConfig. On the machine
+	// itself there is no image.
+	Runtime           string   `json:"runtime,omitempty"`
+	Image             string   `json:"image,omitempty"`
+	Repositories      []string `json:"repositories"`
+	CPUs              string   `json:"cpus,omitempty"`
+	Memory            string   `json:"memory,omitempty"`
+	PIDs              int      `json:"pids,omitempty"`
+	BackgroundSeconds int      `json:"backgroundSeconds,omitempty"`
 }
 
 type workerBinding struct {
@@ -75,11 +78,20 @@ func (c workspaceCatalog) resolve(realm, name string) (project, string, error) {
 		!slices.Contains(e.Repositories, b.Repository) || !slices.Contains(p.Environments, b.Environment) {
 		return project{}, "", errors.New("repository, environment and worker must authorize the same binding")
 	}
+	image := e.Image
+	if e.Runtime == runtimeHost {
+		if image != "" {
+			return project{}, "", errors.New("the runtime host runs commands on the machine itself, so leave out image")
+		}
+		image = hostImage
+	} else if !imageID.MatchString(image) {
+		return project{}, "", errors.New("an environment needs the ID of its image, sha256 and 64 digits, or the runtime host")
+	}
 	if agentgithub.ValidateProject(b.Repository, p.Base) != nil || !agentgithub.ValidEditableScope(p.Scope) ||
 		p.MaxExecutions < 0 || !bounded(p.Check, 4096) || !bounded(p.Setup, 2048) || !bounded(p.Review, 2048) || !bounded(p.Instructions, 4096) ||
-		!imageID.MatchString(e.Image) || (e.Actor != nil && e.Image != e.Actor.Image) || !filepath.IsAbs(b.Directory) || !filepath.IsAbs(b.Mirror) ||
+		(e.Actor != nil && e.Image != e.Actor.Image) || !filepath.IsAbs(b.Directory) || !filepath.IsAbs(b.Mirror) ||
 		!filepath.IsAbs(b.TokenFile) || (b.FetchTokenFile != "" && !filepath.IsAbs(b.FetchTokenFile)) {
-		return project{}, "", errors.New("invalid repository profile, image or binding path")
+		return project{}, "", errors.New("invalid repository profile, Agent Substrate image or binding path")
 	}
 	if b.AllowCheckoutToken && b.FetchTokenFile != "" {
 		return project{}, "", errors.New("choose one source of checkout credentials")
@@ -109,11 +121,11 @@ func (c workspaceCatalog) resolve(realm, name string) (project, string, error) {
 		Directory: b.Directory, Repository: b.Repository,
 		Base: p.Base, SourceDirectory: p.Scope, Check: p.Check, AllowExec: b.Exec, AllowPullRequests: b.Publish,
 		TokenFile: b.FetchTokenFile, Worktree: &worktreeConfig{
-			Actor: e.Actor, Prepare: p.Prepare, Mirror: b.Mirror, FetchBeforeOpen: true,
+			Actor: e.Actor, Prepare: p.Prepare, Runtime: e.Runtime, Mirror: b.Mirror, FetchBeforeOpen: true,
 			RemoteURL: checkoutURL(b.Repository), BrokerPublish: true,
 			CPUs: e.CPUs, Memory: e.Memory, PIDsLimit: e.PIDs, BackgroundSeconds: e.BackgroundSeconds,
 		},
-	}, e.Image, nil
+	}, image, nil
 }
 
 func checkoutURL(repository string) string {
