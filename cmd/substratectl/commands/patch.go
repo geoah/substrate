@@ -16,6 +16,7 @@ func (a *app) patchCommand() *cobra.Command {
 		labels     []string
 		properties []string
 		raw        string
+		output     string
 	)
 	cmd := &cobra.Command{
 		Use:   "patch <kind> <id>",
@@ -26,14 +27,25 @@ func (a *app) patchCommand() *cobra.Command {
 A state is a property, so --state and --prop write to the same block; --state is
 how you say that the value you are writing is a declared move, and the engine
 checks the transition against the state machine either way. Maps merge
-key-wise; a raw -p patch may use null values to delete keys.`,
+key-wise; a raw -p patch may use null values to delete keys.
+
+-o yaml or -o json reads the record back after the patch and prints it as
+` + "`substratectl get`" + ` does, in place of the "patched" line.`,
 		Example: `  substratectl patch geoah.example.com/tasks/task t9 --state status=done
   substratectl patch geoah.example.com/tasks/task t9 --prop description="rack layout"
+  substratectl patch geoah.example.com/tasks/task t9 --state status=done -o yaml
   substratectl patch geoah.example.com/people/person 9f2k --label owner/pinned=true
   substratectl patch geoah.example.com/tasks/task t9 -p '{"properties":{"description":null}}'`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
+			// Refused before anything is sent: a typo must not leave a patch
+			// behind an error.
+			switch output {
+			case "", "json", "yaml":
+			default:
+				return fmt.Errorf("unknown output format %q: use yaml or json", output)
+			}
 			col, err := a.resolveCollection(ctx, args[0])
 			if err != nil {
 				return err
@@ -90,6 +102,14 @@ key-wise; a raw -p patch may use null values to delete keys.`,
 			if err != nil {
 				return err
 			}
+			if output != "" {
+				// The patch reply lacks what a single read adds
+				// (status.properties), so get's document takes a read.
+				if err := a.getOne(ctx, cl, col, e.ID, output); err != nil {
+					return fmt.Errorf("%s patched (version %d), but showing it failed: %w", col.ref(e.ID), e.Version, err)
+				}
+				return nil
+			}
 			fmt.Fprintf(a.out, "%s patched (version %d)\n", col.ref(e.ID), e.Version)
 			// Where the record stands afterwards, which is the answer a transition
 			// was asking for. Which properties are states is the declaration's to
@@ -106,6 +126,7 @@ key-wise; a raw -p patch may use null values to delete keys.`,
 	cmd.Flags().StringArrayVar(&labels, "label", nil, "label key=value (repeatable)")
 	cmd.Flags().StringArrayVar(&properties, "prop", nil, "property key=value (repeatable)")
 	cmd.Flags().StringVarP(&raw, "patch", "p", "", "raw JSON PatchInput, merged under the flags")
+	cmd.Flags().StringVarP(&output, "output", "o", "", "print the record after the patch: yaml|json")
 	return cmd
 }
 
