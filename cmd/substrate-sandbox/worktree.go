@@ -45,10 +45,11 @@ var dockerMemoryPattern = regexp.MustCompile(`^[1-9][0-9]*[mMgG]$`)
 // per-conversation detached worktrees. Only the broker accesses its Git
 // metadata and credentials. Check containers mount the worktree read-only with
 // .git shadowed, or hold a copy with a repository of its own where the profile
-// prepares an image.
+// prepares an image. Runtime names what those copies run in, Docker unless set.
 type worktreeConfig struct {
 	Actor             *actorConfig `json:"agentSubstrate,omitempty"`
 	Prepare           *preparation `json:"prepare,omitempty"`
+	Runtime           string       `json:"runtime,omitempty"`
 	Mirror            string       `json:"mirror"`
 	RemoteURL         string       `json:"remoteUrl,omitempty"`
 	FetchBeforeOpen   bool         `json:"fetchBeforeOpen,omitempty"`
@@ -104,6 +105,9 @@ func (c *worktreeConfig) validate(p project, image string) error {
 			!c.FetchBeforeOpen || c.RemoteURL == "" || !c.BrokerPublish || a.Image != image {
 			return errors.New("configure a disposable Agent Substrate template with live fetch, broker publishing and no baked checkout")
 		}
+	}
+	if err := validRuntime(c.Runtime); err != nil {
+		return err
 	}
 	if c.Prepare != nil {
 		if c.Actor != nil {

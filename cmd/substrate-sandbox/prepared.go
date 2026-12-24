@@ -1,15 +1,13 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
+	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -50,20 +48,11 @@ const (
 	// is stopped. A resting container has to go for the former already.
 	prepareFloor = 12 << 30
 	guestFloor   = 1 << 30
-	// Docker keeps containers here when it uses containerd's image store.
-	containerdRoot = "/var/lib/containerd"
 
 	guestIdle   = 24 * time.Hour
 	maxGuests   = 4
 	maxPrepared = 2
 	runPrefix   = "run-"
-
-	guestWorkerLabel    = "dev.reamde.substrate.worker"
-	guestScopeLabel     = "dev.reamde.substrate.scope"
-	guestImageLabel     = "dev.reamde.substrate.image"
-	preparedKeyLabel    = "dev.reamde.substrate.key"
-	preparedCommitLabel = "dev.reamde.substrate.commit"
-	preparedAtLabel     = "dev.reamde.substrate.prepared-at"
 
 	// The scopes of containers that belong to no draft.
 	prepareScope = "prepare"
@@ -124,18 +113,6 @@ func (p *preparation) excludes(name string) bool {
 	return slices.ContainsFunc(p.Exclude, func(dir string) bool { return name == dir || strings.HasPrefix(name, dir+"/") })
 }
 
-// dockerCLI runs one docker command. The error carries the exit code of a
-// command that ran and failed.
-type dockerCLI func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, args ...string) error
-
-func runDocker(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, args ...string) error {
-	cmd := exec.CommandContext(ctx, "docker", args...) //nolint:gosec // G204: fixed binary, and the worker chooses every option.
-	cmd.Env = dockerEnv()
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
-	cmd.WaitDelay = time.Second
-	return cmd.Run()
-}
-
 type preparedImage struct {
 	id     string
 	key    string
@@ -158,22 +135,21 @@ func (f preparationFailure) retryAt() time.Time {
 
 // preparedGuests keeps a repository's prepared image and runs the commands of
 // its drafts in copies of it. A draft keeps its copy between commands, so that
-// build output is used again. Docker holds the images and the copies, and
+// build output is used again. The runtime holds the images and the copies, and
 // nothing here needs saving.
 type preparedGuests struct {
-	store  *workspaceStore
-	docker dockerCLI
-	free   func(dir string) (uint64, error)
-	look   time.Duration // between two looks at the free disk space
-	id     string        // names this worker's images and containers
-	soon   chan struct{}
+	store *workspaceStore
+	rooms rooms
+	free  func(dir string) (uint64, error)
+	look  time.Duration // between two looks at the free disk space
+	id    string        // names this worker's images and rooms
+	soon  chan struct{}
 
 	// run holds one token while a command uses a container, and while
 	// containers or images are removed.
 	run chan struct{}
 
 	mu     sync.Mutex      // guards the rest
-	root   string          // Docker's own folder, once it was asked
 	images []preparedImage // newest first
 	making time.Time
 	failed preparationFailure
@@ -181,9 +157,10 @@ type preparedGuests struct {
 }
 
 func newPreparedGuests(s *workspaceStore) *preparedGuests {
+	id := digest([]byte(filepath.Clean(s.config.Directory)))[:12]
 	return &preparedGuests{
-		store: s, docker: runDocker, free: freeBytes, look: 5 * time.Second,
-		id:   digest([]byte(filepath.Clean(s.config.Directory)))[:12],
+		store: s, rooms: newRooms(id, s.config.Worktree), free: freeBytes, look: 5 * time.Second,
+		id:   id,
 		soon: make(chan struct{}, 1),
 		run:  make(chan struct{}, 1),
 		used: map[string]time.Time{},
@@ -199,16 +176,12 @@ func freeBytes(dir string) (uint64, error) {
 }
 
 // short tells whether less than floor is free, on the disk with the drafts or
-// on the one with Docker's containers. A worker that runs in a container, or
-// whose Docker runs in a virtual machine, sees the first alone.
+// on those with the runtime's files as far as the worker can see them.
 func (g *preparedGuests) short(floor uint64) bool {
-	g.mu.Lock()
-	root := g.root
-	g.mu.Unlock()
 	if free, err := g.free(g.store.config.Directory); err != nil || free < floor {
 		return true
 	}
-	for _, dir := range []string{root, containerdRoot} {
+	for _, dir := range g.rooms.folders() {
 		if free, err := g.free(dir); err == nil && free < floor {
 			return true
 		}
@@ -295,9 +268,9 @@ func (g *preparedGuests) adopt(ctx context.Context) {
 	for _, dir := range leftover {
 		_ = os.RemoveAll(dir)
 	}
-	guests, err := g.list(ctx)
+	guests, err := g.rooms.list(ctx)
 	for _, c := range guests {
-		g.remove(ctx, c.name)
+		g.rooms.remove(ctx, c.name)
 	}
 	if err == nil {
 		err = g.load(ctx)
@@ -307,35 +280,16 @@ func (g *preparedGuests) adopt(ctx context.Context) {
 	}
 }
 
-// load reads the prepared images from Docker, and where it keeps its files.
+// load reads the prepared images from the runtime.
 func (g *preparedGuests) load(ctx context.Context) error {
-	var out, dir bytes.Buffer
-	if err := g.docker(ctx, nil, &out, io.Discard, "image", "ls", "--quiet", "--no-trunc", "--filter=label="+guestWorkerLabel+"="+g.id); err != nil {
-		return errSandbox
-	}
-	g.mu.Lock()
-	root := g.root
-	g.mu.Unlock()
-	if root == "" && g.docker(ctx, nil, &dir, io.Discard, "info", "--format={{.DockerRootDir}}") == nil {
-		root = strings.TrimSpace(dir.String())
-	}
-	var images []preparedImage
-	for _, id := range slices.Compact(slices.Sorted(strings.FieldsSeq(out.String()))) {
-		var raw bytes.Buffer
-		var labels map[string]string
-		if g.docker(ctx, nil, &raw, io.Discard, "image", "inspect", "--format={{json .Config.Labels}}", id) != nil || json.Unmarshal(raw.Bytes(), &labels) != nil {
-			continue
-		}
-		at, err := time.Parse(time.RFC3339, labels[preparedAtLabel])
-		if err != nil || !imageID.MatchString(id) || !commitPattern.MatchString(labels[preparedCommitLabel]) {
-			continue
-		}
-		images = append(images, preparedImage{id: id, key: labels[preparedKeyLabel], commit: labels[preparedCommitLabel], at: at})
+	images, err := g.rooms.images(ctx)
+	if err != nil {
+		return err
 	}
 	slices.SortStableFunc(images, func(a, b preparedImage) int { return b.at.Compare(a.at) })
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.images, g.root = images, root
+	g.images = images
 	return nil
 }
 
@@ -418,9 +372,9 @@ func (g *preparedGuests) prepare(ctx context.Context, base, key string) (err err
 		return err
 	}
 	name := g.name(prepareScope)
-	g.remove(ctx, name)
-	defer g.cleanup(ctx, name, g.remove)
-	if err := g.create(ctx, name, prepareScope, s.image, p.network(), life); err != nil {
+	g.rooms.remove(ctx, name)
+	defer g.cleanup(ctx, name, g.rooms.remove)
+	if err := g.rooms.create(ctx, roomRequest{name: name, scope: prepareScope, image: s.image, network: true, life: life}); err != nil {
 		return err
 	}
 	if err := g.script(ctx, name, nil, nil, guestInit, append([]string{checkoutURL(s.config.Repository)}, p.Exclude...)...); err != nil {
@@ -441,18 +395,8 @@ func (g *preparedGuests) prepare(ctx context.Context, base, key string) (err err
 	if err := g.sync(ctx, name, "", base, base); err != nil {
 		return err
 	}
-	at := s.now()
-	var id bytes.Buffer
-	err = g.docker(ctx, nil, &id, io.Discard, "commit",
-		"--change=LABEL "+preparedKeyLabel+"="+key,
-		"--change=LABEL "+preparedCommitLabel+"="+base,
-		"--change=LABEL "+preparedAtLabel+"="+at.Format(time.RFC3339),
-		name, "substrate-prepared:"+g.id+"-"+at.Format("20060102150405"))
-	if ctx.Err() != nil {
-		return context.Cause(ctx)
-	}
-	if err != nil || !imageID.MatchString(strings.TrimSpace(id.String())) {
-		return errSandbox
+	if _, err := g.rooms.commit(ctx, name, preparedImage{key: key, commit: base, at: s.now()}); err != nil {
+		return err
 	}
 	slog.Info("sandbox prepared", "repository", s.config.Repository, "commit", base, "took", time.Since(began).Round(time.Second), "said", said.last(1<<10))
 	return nil
@@ -545,7 +489,7 @@ func (g *preparedGuests) tidy(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	drafts := g.store.draftBases()
-	guests, err := g.list(ctx)
+	guests, err := g.rooms.list(ctx)
 	if err != nil {
 		return
 	}
@@ -556,6 +500,7 @@ func (g *preparedGuests) tidy(ctx context.Context) {
 			delete(g.used, scope)
 		}
 	}
+	used := maps.Clone(g.used)
 	g.mu.Unlock()
 
 	// The newest image serves the drafts to come. One older image stays while
@@ -574,24 +519,24 @@ func (g *preparedGuests) tidy(ctx context.Context) {
 			staying[image.id] = true
 		}
 	}
-	slices.SortStableFunc(guests, func(a, b guestContainer) int { return b.used.Compare(a.used) })
+	slices.SortStableFunc(guests, func(a, b room) int { return used[b.scope].Compare(used[a.scope]) })
 	kept, now, full := 0, g.store.now(), g.short(prepareFloor)
 	for _, c := range guests {
 		if c.scope == prepareScope {
 			continue
 		}
-		if drafts[c.scope] != "" && !full && now.Sub(c.used) < guestIdle && kept < maxGuests && staying[c.image] {
+		if drafts[c.scope] != "" && !full && now.Sub(used[c.scope]) < guestIdle && kept < maxGuests && staying[c.image] {
 			kept++
 			continue
 		}
-		g.remove(ctx, c.name)
+		g.rooms.remove(ctx, c.name)
 	}
 	if len(staying) == len(images) {
 		return
 	}
 	for _, image := range images {
 		if !staying[image.id] {
-			_ = g.docker(ctx, nil, io.Discard, io.Discard, "image", "rm", image.id)
+			g.rooms.removeImage(ctx, image.id)
 		}
 	}
 	_ = g.load(ctx)

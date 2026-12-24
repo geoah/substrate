@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -22,7 +23,7 @@ func TestPreparedSandboxDocker(t *testing.T) {
 	docker := func(args ...string) string {
 		t.Helper()
 		var out, said bytes.Buffer
-		if err := runDocker(t.Context(), nil, &out, &said, args...); err != nil {
+		if err := runDocker(t.Context(), nil, nil, &out, &said, args...); err != nil {
 			t.Fatalf("docker %s: %v: %s", strings.Join(args, " "), err, said.String())
 		}
 		return strings.TrimSpace(out.String())
@@ -43,13 +44,13 @@ sleep 300 &`,
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		for _, name := range []string{g.name(strings.Repeat("a", 64)), g.name(prepareScope), g.name(checkScope)} {
-			g.remove(ctx, name)
+			g.rooms.remove(ctx, name)
 		}
 		if err := g.load(ctx); err != nil {
 			t.Error(err)
 		}
 		for _, i := range g.images {
-			if err := runDocker(ctx, nil, io.Discard, io.Discard, "image", "rm", i.id); err != nil {
+			if err := runDocker(ctx, nil, nil, io.Discard, io.Discard, "image", "rm", i.id); err != nil {
 				t.Errorf("image %s stays: %v", i.id, err)
 			}
 		}
@@ -91,6 +92,19 @@ echo mine > ~/mine`)
 	if w, err := f.store.load(scope); err != nil || w.LastCheck == nil || w.LastCheck.Output != "built\nM  src/app.go\nM  src/check.sh\n" {
 		t.Fatalf("the check answered %+v, %v", w.LastCheck, err)
 	}
+	if !g.rooms.resume(t.Context(), name, g.images[0].id) {
+		t.Fatal("the container does not start again")
+	}
+	var heard excerpt
+	err := g.rooms.exec(t.Context(), name, roomCommand{
+		env: []string{"API_TOKEN=two\nlines", "HOME=/tmp"}, limit: time.Minute, stdout: &heard, stderr: &heard,
+		argv: []string{"/bin/sh", "-c", `echo "$API_TOKEN $HOME $1"; env | grep -c SUBSTRATE_; exit 7`, "sandbox", "word"},
+	})
+	var exit interface{ ExitCode() int }
+	if got, _ := heard.text(); got != "two\nlines /tmp word\n0\n" || !errors.As(err, &exit) || exit.ExitCode() != 7 {
+		t.Fatalf("a command with variables answered %q, %v", got, err)
+	}
+	g.rooms.kill(t.Context(), name)
 	if names := docker("ps", "--all", "--filter=label="+guestWorkerLabel+"="+g.id, "--format={{.Names}}"); names != name {
 		t.Fatalf("the check left %q", names)
 	}
@@ -116,7 +130,7 @@ echo mine > ~/mine`)
 	job := f.store.pending
 	f.store.mu.Unlock()
 	waitFor(t, func() bool {
-		return runDocker(t.Context(), nil, io.Discard, io.Discard, "exec", name, "/bin/sh", "-c", "test -e ~/up") == nil
+		return runDocker(t.Context(), nil, nil, io.Discard, io.Discard, "exec", name, "/bin/sh", "-c", "test -e ~/up") == nil
 	})
 	if _, err := f.call(scope, "workspace_cancel", workspaceArgs{Task: cp.Task, Revision: cp.Revision}); err != nil {
 		t.Fatal(err)

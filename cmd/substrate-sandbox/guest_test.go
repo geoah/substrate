@@ -88,7 +88,7 @@ func flagValues(args []string, flag string) []string {
 	return out
 }
 
-func (d *fakeDocker) docker(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, args ...string) error {
+func (d *fakeDocker) docker(ctx context.Context, env []string, stdin io.Reader, stdout, stderr io.Writer, args ...string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -102,7 +102,7 @@ func (d *fakeDocker) docker(ctx context.Context, stdin io.Reader, stdout, stderr
 		}
 	}
 	if args[0] == "exec" {
-		return d.exec(ctx, stdin, stdout, stderr, args[1:])
+		return d.exec(ctx, env, stdin, stdout, stderr, args[1:])
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -199,9 +199,19 @@ func (d *fakeDocker) docker(ctx context.Context, stdin io.Reader, stdout, stderr
 	return fakeExit(1)
 }
 
-func (d *fakeDocker) exec(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, args []string) error {
+func (d *fakeDocker) exec(ctx context.Context, env []string, stdin io.Reader, stdout, stderr io.Writer, args []string) error {
 	if args[0] == "--interactive" {
 		args = args[1:]
+	}
+	var given []string
+	for strings.HasPrefix(args[0], "--env=") {
+		name := strings.TrimPrefix(args[0], "--env=")
+		i := slices.IndexFunc(env, func(pair string) bool { return strings.HasPrefix(pair, name+"=") })
+		if i < 0 {
+			d.t.Errorf("the docker program does not have %s", name)
+			return fakeExit(125)
+		}
+		given, args = append(given, env[i]), args[1:]
 	}
 	d.mu.Lock()
 	c := d.containers[args[0]]
@@ -229,6 +239,7 @@ func (d *fakeDocker) exec(ctx context.Context, stdin io.Reader, stdout, stderr i
 		"HOME=" + filepath.Join(c.dir, "home"), "PATH=" + os.Getenv("PATH"), "TMPDIR=" + os.TempDir(),
 		"LANG=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
 	}
+	cmd.Env = append(cmd.Env, given...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	// The end of a container ends all that runs in it. A busy machine has the
 	// time to read the rest of the output, and a program that ends while
@@ -323,7 +334,7 @@ func (f *guestFixture) restart() {
 	f.worktreeFixture.restart()
 	if g := f.store.guests; g != nil {
 		if f.docker != nil {
-			g.docker = f.docker.docker
+			g.rooms.(*dockerRooms).docker = f.docker.docker
 		}
 		g.look, g.free = 10*time.Millisecond, func(dir string) (uint64, error) {
 			switch dir {
