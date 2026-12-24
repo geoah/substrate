@@ -33,6 +33,7 @@ import {
   APPROVAL_NAME,
   approvalViewOf,
   isOpenApproval,
+  variablesSentence,
   type ApprovalState,
 } from "@/lib/api/approvals"
 import {
@@ -186,6 +187,7 @@ export const ApprovalCard = memo(function ApprovalCard({
       ))}
     </dl>
   )
+  const variables = variablesSentence(view.mcp)
   const failure = view.state === "failed" && view.error && (
     <p className="text-[12.5px] [overflow-wrap:anywhere] text-destructive">
       {view.error}
@@ -244,6 +246,9 @@ export const ApprovalCard = memo(function ApprovalCard({
                 </p>
               ))}
               {!pending && argumentsList}
+              {!pending && variables && (
+                <p className="[overflow-wrap:anywhere]">{variables}</p>
+              )}
               {failure}
             </details>
           </>
@@ -279,6 +284,9 @@ export const ApprovalCard = memo(function ApprovalCard({
         />
       )}
       {(!action || pending) && argumentsList}
+      {(!action || pending) && variables && (
+        <p className="text-[13px] [overflow-wrap:anywhere]">{variables}</p>
+      )}
       {!action && failure}
       {pending && <ApprovalDecision view={view} change={change} />}
     </div>

@@ -29,7 +29,8 @@ data:
   # Version 15 holds the read budget for a reviewed query.
   # Version 16 binds desktop cleanup to the original worker independently of grants.
   # Version 17 binds a reviewed call to the function declaration.
-  version: 17
+  # Version 18 names the environment variables that go with a sandbox call.
+  version: 18
   purpose: internal
   names:
     singular: approval
@@ -125,6 +126,16 @@ data:
           type: string
           description: fingerprint of the worker connection for stopping the
             approved desktop after access changes
+        variables:
+          type: string
+          repeated: true
+          description: the names of the sandbox's environment variables with
+            a plain value that go with the call
+        secretVariables:
+          type: string
+          repeated: true
+          description: the names of the sandbox's environment variables with
+            a secret value that go with the call, never a value
     tool:
       type: string
       required: true

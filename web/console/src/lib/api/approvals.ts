@@ -45,7 +45,15 @@ export interface ApprovalView {
   /** The function the call would run, by identity. */
   function: string
   /** Remote calls name the server record and tool separately from the alias. */
-  mcp?: { server: string; tool: string; sandbox?: boolean }
+  mcp?: {
+    server: string
+    tool: string
+    sandbox?: boolean
+    /** The sandbox's environment variables that go with the call, by name:
+     * those with a plain value and those with a secret one. */
+    variables: string[]
+    secretVariables: string[]
+  }
   /** The thread whose agent asked, when it is not the conversation. */
   requestedIn?: string
   thread?: string
@@ -111,6 +119,32 @@ function referentId(value: unknown, kind: string): string {
   return path.slice(path.lastIndexOf("/") + 1)
 }
 
+function names(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === "string")
+    : []
+}
+
+const wordList = new Intl.ListFormat("en-GB", { type: "conjunction" })
+
+/** Which environment variables go with a sandbox call, or "" for none. A
+ * publication runs no command: its secrets go along to be looked for. */
+export function variablesSentence(mcp: ApprovalView["mcp"]): string {
+  if (!mcp) return ""
+  const { variables, secretVariables } = mcp
+  const secrets =
+    secretVariables.length > 0
+      ? `the ${secretVariables.length > 1 ? "secrets" : "secret"} ${wordList.format(secretVariables)}`
+      : ""
+  if (mcp.tool === "workspace_publish")
+    return secrets
+      ? `The sandbox gets ${secrets}, to keep ${secretVariables.length > 1 ? "their values" : "its value"} out of the pull request.`
+      : ""
+  const plain = wordList.format(variables)
+  if (plain && secrets) return `Runs with ${plain}, and with ${secrets}.`
+  return plain || secrets ? `Runs with ${plain || secrets}.` : ""
+}
+
 export function approvalViewOf(record: SubstrateRecord): ApprovalView {
   const p = record.properties
   const state = STATES.includes(p.state as ApprovalState)
@@ -137,7 +171,15 @@ export function approvalViewOf(record: SubstrateRecord): ApprovalView {
     agent: referentId(p.agent, `${CORE_PACKAGE}/agent`),
     function: referentId(p.function, `${CORE_PACKAGE}/function`),
     ...(server && typeof mcp?.tool === "string"
-      ? { mcp: { server, tool: mcp.tool, sandbox: mcp.sandbox === true } }
+      ? {
+          mcp: {
+            server,
+            tool: mcp.tool,
+            sandbox: mcp.sandbox === true,
+            variables: names(mcp.variables),
+            secretVariables: names(mcp.secretVariables),
+          },
+        }
       : {}),
     ...(requestedIn ? { requestedIn } : {}),
     ...(thread ? { thread } : {}),

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/geoah/substrate/internal/agentgithub"
+	"github.com/geoah/substrate/internal/llm"
 	"github.com/geoah/substrate/internal/machine"
 	"github.com/geoah/substrate/internal/mcp"
 	"github.com/geoah/substrate/internal/substrate"
@@ -227,6 +228,47 @@ func TestEnvironmentVariables(t *testing.T) {
 		_, err := l.preparePublication(ctx, server, map[string]any{"task": "t", "revision": 1, "title": "Words", "body": tc.body})
 		if tc.refusal == "" && err != nil || tc.refusal != "" && (err == nil || !strings.Contains(err.Error(), tc.refusal) || strings.Contains(err.Error(), "spoon")) {
 			t.Errorf("%s: err = %v", tc.name, err)
+		}
+	}
+
+	// The owner sees the names, and approves the call with these variables.
+	l.actor, l.in.tally = substrate.Actor(ag.Actor()), &agentTally{effects: map[string]int{}}
+	for _, name := range []string{"workspace_exec", "workspace_status"} {
+		_, tool, err := l.liveMCPTool(ctx, "demo", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, ok := l.dispatchMCPApproval(ctx, &toolRun{call: llm.ToolCall{ID: "c1", Name: name}}, tool, map[string]any{})
+		var asked struct{ Approval string }
+		if err := json.Unmarshal([]byte(out), &asked); !ok || err != nil || strings.Contains(out, "spoon") {
+			t.Fatalf("asking for %s answered %s", name, out)
+		}
+		card, err := ds.Get(ctx, vocabulary.KindLLMApproval, asked.Approval)
+		if err != nil || strings.Contains(toolJSON(card), "spoon") {
+			t.Fatalf("the card of %s cannot be read or shows the secret: %v", name, err)
+		}
+		held, _ := card.Properties["mcp"].(map[string]any)
+		if name == "workspace_status" {
+			if held["variables"] != nil || held["secretVariables"] != nil || strings.Contains(out, "variables") {
+				t.Fatalf("the card of %s names variables: %v", name, held)
+			}
+			continue
+		}
+		if !jsonEqual(held["variables"], []any{"MODE"}) || !jsonEqual(held["secretVariables"], []any{"KETTLE"}) || !strings.Contains(out, "names of the sandbox's environment variables") {
+			t.Fatalf("the card of %s names %v, and the agent hears %s", name, held, out)
+		}
+		if out, ok := l.runApprovedMCPCall(ctx, held, map[string]any{}); !ok {
+			t.Fatalf("the approved call answered %s", out)
+		}
+		if err := save(ctx, substrate.ActorPerson, kettle, map[string]any{"name": "MODE", "from": "kettle"}); err != nil {
+			t.Fatal(err)
+		}
+		clear(sent)
+		if out, ok := l.runApprovedMCPCall(ctx, held, map[string]any{}); ok || len(sent) != 0 || !strings.Contains(out, "Request a new approval") {
+			t.Fatalf("other variables than the approved ones sent %v and answered %s", sent, out)
+		}
+		if err := save(ctx, substrate.ActorPerson, mode, kettle); err != nil {
+			t.Fatal(err)
 		}
 	}
 

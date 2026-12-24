@@ -83,7 +83,8 @@ data:
   # commands, and adds machines, reached over SSH or by an agent that connects
   # to the server, with work in Docker, in Agent Substrate or directly on one.
   # Version 32 keeps which connection an environment's variables were saved for.
-  version: 32
+  # Version 33 names the environment variables on an approval of a sandbox call.
+  version: 33
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not

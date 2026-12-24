@@ -1367,7 +1367,9 @@ and an agent's call of it, from any agent and in any thread, lands an
 `llm/approval` instead of running. The record freezes the asking `agent`, the
 `function`, the `tool` name, the call's id and its `arguments`. Its `thread`
 is the conversation the owner is in: the root of a sub-agent chain, with the
-sub-agent's own thread in `requestedIn`. The tool answers the model at once
+sub-agent's own thread in `requestedIn`. For a sandbox call, `mcp.variables` and
+`mcp.secretVariables` name the environment variables that go with it, those with
+a plain value and those with a secret one, never a value. The tool answers the model at once
 with `{approval, status: "waiting for the owner's approval"}`, and the turn
 goes on or ends.
 

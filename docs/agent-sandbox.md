@@ -1073,6 +1073,10 @@ value is not published. A path that the repository already has can stay.
 one away.** The worker finds a value that is printed as it is, not one that a
 command encodes first. Use secrets with the least access that does the job.
 
+The approval card of a command, a check or a publication names the variables that
+go with it, the secret ones apart. If the environment changes before you approve,
+the call does not run and the agent has to ask again.
+
 After a secret gets a new value, a file that a command wrote earlier may still
 hold the old one, and an open sandbox then shows it. Revoke the old value where
 it came from.

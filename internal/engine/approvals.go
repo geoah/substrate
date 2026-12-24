@@ -227,6 +227,18 @@ func (l *agentLoop) dispatchMCPApproval(ctx context.Context, c *toolRun, tool *r
 	if tool.desktopConnection != "" {
 		target["desktopConnection"] = tool.desktopConnection
 	}
+	seen := "exactly these arguments"
+	// targetDigest holds the environment's version, so other variables than
+	// these need a new approval.
+	if len(tool.plainVariables) > 0 {
+		target["variables"] = stringsToAny(tool.plainVariables)
+	}
+	if len(tool.secretVariables) > 0 {
+		target["secretVariables"] = stringsToAny(tool.secretVariables)
+	}
+	if len(tool.plainVariables)+len(tool.secretVariables) > 0 {
+		seen += " and the names of the sandbox's environment variables"
+	}
 	props := map[string]any{
 		msgRelThread: l.rootThread(),
 		"agent":      l.ag.Identity(),
@@ -254,7 +266,7 @@ func (l *agentLoop) dispatchMCPApproval(ctx context.Context, c *toolRun, tool *r
 		"approval": id,
 		"status":   "waiting for the owner's approval",
 		"note": "This call does not run until the owner approves it in the conversation, where they see " +
-			"exactly these arguments. Do not call it again or ask the owner in words: tell them it is " +
+			seen + ". Do not call it again or ask the owner in words: tell them it is " +
 			"waiting for their approval. The outcome arrives later as an approvalDecided message.",
 	}), true
 }

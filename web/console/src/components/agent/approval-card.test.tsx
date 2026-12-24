@@ -787,6 +787,56 @@ it("shows a PR link on decided sandbox workspace_publish and Background pill on 
   expect(screen.queryByText(/without changing check verification/)).toBeNull()
 })
 
+it.each([
+  [
+    "workspace_exec",
+    { variables: ["NODE_ENV"], secretVariables: ["NPM_TOKEN"] },
+    "Runs with NODE_ENV, and with the secret NPM_TOKEN.",
+  ],
+  ["workspace_check", { variables: ["A", "B", "C"] }, "Runs with A, B and C."],
+  [
+    "workspace_exec",
+    { secretVariables: ["A", "B"] },
+    "Runs with the secrets A and B.",
+  ],
+  [
+    "workspace_publish",
+    { variables: ["NODE_ENV"], secretVariables: ["NPM_TOKEN"] },
+    "The sandbox gets the secret NPM_TOKEN, to keep its value out of the pull request.",
+  ],
+])("names the variables that go with %s", async (tool, names, words) => {
+  const call = {
+    function: undefined,
+    mcp: {
+      server: { ref: "substrate.reamde.dev/llm/mcpserver/worker-1" },
+      sandbox: true,
+      tool,
+      ...names,
+    },
+    arguments: { task: "t1", command: "npm publish --dry-run" },
+  }
+  serve(approval("pending", call))
+  renderCard()
+  const line = await screen.findByText(words)
+  expect(line.closest("details")).toBeNull()
+
+  cleanup()
+  serve(approval("done", call))
+  renderCard()
+  expect((await screen.findByText(words)).closest("details")).toBeTruthy()
+
+  cleanup()
+  serve(
+    approval("pending", {
+      ...call,
+      mcp: { ...call.mcp, variables: undefined, secretVariables: undefined },
+    })
+  )
+  renderCard()
+  await screen.findByText("Waiting for your approval")
+  expect(screen.queryByText(/Runs with|The sandbox gets/)).toBeNull()
+})
+
 describe("the page of a proposed change", () => {
   /** The chat is one step after another page, as it is in a browser. */
   beforeEach(() => {

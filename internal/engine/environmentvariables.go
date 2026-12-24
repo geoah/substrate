@@ -127,6 +127,23 @@ func variableNames(env *erow) []string {
 	return names
 }
 
+// variablesByKind lists the names of the variables with a plain value and of
+// those with a secret one.
+func variablesByKind(env *erow) (plain, secret []string) {
+	if env == nil {
+		return nil, nil
+	}
+	for _, row := range objectRows(env.Props[propEnvironmentVariables]) {
+		name, _ := row["name"].(string)
+		if row["from"] != nil {
+			secret = append(secret, name)
+		} else {
+			plain = append(plain, name)
+		}
+	}
+	return plain, secret
+}
+
 // variablesBlock tells a model which variables its commands have.
 func variablesBlock(env *erow) string {
 	names := variableNames(env)

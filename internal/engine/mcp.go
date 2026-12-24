@@ -58,6 +58,8 @@ type resolvedMCPTool struct {
 	desktopConnection string
 	remoteName        string
 	takesVariables    bool // its worker takes the environment's variables with a call
+	plainVariables    []string
+	secretVariables   []string
 	description       string
 	inputSchema       map[string]any
 	effect            string
@@ -592,6 +594,7 @@ func (s agentMCPServer) resolve(rt mcp.RemoteTool) *resolvedMCPTool {
 		if tool.takesVariables = rt.InputSchema[machine.VariablesKey] == true; tool.takesVariables {
 			tool.inputSchema = maps.Clone(tool.inputSchema)
 			delete(tool.inputSchema, machine.VariablesKey)
+			tool.plainVariables, tool.secretVariables = variablesByKind(s.environment)
 		}
 		if tool.sandbox && rt.Name == "desktop_start" {
 			tool.desktopConnection = fmt.Sprintf("%x", mcpConnectionDigest(s.row))
