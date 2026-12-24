@@ -971,6 +971,37 @@ func TestSandboxWatchWebhookSemaphoreIsolation(t *testing.T) {
 	})
 }
 
+// A sandbox calling back for the first time gets through while thousands of
+// addresses, each naming a repository of its own, spend their pace, and an
+// address that spent its own stays refused.
+func TestASandboxWatchFloodNeitherRefusesANewCallerNorFreesASpentOne(t *testing.T) {
+	clock := &testClock{t: time.Unix(1_700_000_000, 0).UTC()}
+	_, h := newSandboxWatchHandler(clock.now)
+	send := func(ip, repo string) int {
+		body := []byte(`{"phase":"checked"}`)
+		ts, sig := signSandboxWatch("secret-a-0123456789abcdef01234567", clock.now().Unix(), body)
+		req := httptest.NewRequest(http.MethodPost, "/webhooks/sandbox/"+repo+"/watch000000000000000000000a", bytes.NewReader(body))
+		req.RemoteAddr = ip + ":1234"
+		req.Header.Set("X-Substrate-Watch-Timestamp", ts)
+		req.Header.Set("X-Substrate-Watch-Signature", sig)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for i := range sandboxWatchRateBurst {
+		send("203.0.113.66", fmt.Sprintf("spent%d.example.com", i))
+	}
+	for i := range 10_000 {
+		send(fmt.Sprintf("198.18.%d.%d", i/250, i%250), fmt.Sprintf("flood%d.example.com", i))
+	}
+	if got := send("203.0.113.66", "spent99.example.com"); got != http.StatusTooManyRequests {
+		t.Errorf("the spent address answered %d after the flood, want 429", got)
+	}
+	if got := send("198.51.100.7", "repo-a.example.com"); got != http.StatusAccepted {
+		t.Errorf("a first callback during the flood answered %d, want 202", got)
+	}
+}
+
 func TestSandboxWatchWebhookRateLimit(t *testing.T) {
 	clock := &testClock{t: time.Unix(1_700_000_000, 0).UTC()}
 	_, h := newSandboxWatchHandler(clock.now)

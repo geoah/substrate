@@ -6,11 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"mime"
 	"mime/multipart"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -200,151 +198,6 @@ const (
 // sandboxWatchDeadline bounds reading a small (<=8 KiB) sandbox watch callback body.
 var sandboxWatchDeadline = 5 * time.Second
 
-// watchRateLimiter is a self-contained bounded token bucket for sandbox watch
-// webhooks so per-IP/per-repository throttling stays isolated from auth rate limits.
-type watchRateLimiter struct {
-	interval  time.Duration
-	allowance float64
-	now       func() time.Time
-
-	mu           sync.Mutex
-	buckets      map[string]*watchBucket
-	overflow     *watchBucket
-	nextSweep    time.Time
-	hasNextSweep bool
-}
-
-type watchBucket struct {
-	units float64
-	seen  time.Time
-}
-
-func newWatchRateLimiter(interval time.Duration, allowance float64, now func() time.Time) *watchRateLimiter {
-	return &watchRateLimiter{
-		interval:  interval,
-		allowance: allowance,
-		now:       now,
-		buckets:   map[string]*watchBucket{},
-	}
-}
-
-func (l *watchRateLimiter) unitsAt(b *watchBucket, now time.Time) float64 {
-	if b == nil {
-		return l.allowance
-	}
-	if elapsed := now.Sub(b.seen); elapsed > 0 && l.interval > 0 {
-		return math.Min(l.allowance, b.units+l.allowance*elapsed.Seconds()/l.interval.Seconds())
-	}
-	return b.units
-}
-
-func (l *watchRateLimiter) waitFor(cost int, units float64) time.Duration {
-	if short := float64(cost) - units; short > 1e-9 {
-		return time.Duration(short / l.allowance * float64(l.interval))
-	}
-	return 0
-}
-
-func (l *watchRateLimiter) sweepLocked(now time.Time) {
-	if len(l.buckets) < maxLimiterEntries {
-		l.hasNextSweep = false
-		return
-	}
-	if l.hasNextSweep && now.Before(l.nextSweep) {
-		return
-	}
-	var minFull time.Time
-	haveMin := false
-	for k, b := range l.buckets {
-		units := l.unitsAt(b, now)
-		if units >= l.allowance-1e-9 {
-			delete(l.buckets, k)
-			continue
-		}
-		if l.interval > 0 {
-			rem := l.allowance - units
-			fullAt := now.Add(time.Duration(math.Ceil(rem / l.allowance * float64(l.interval))))
-			if !haveMin || fullAt.Before(minFull) {
-				minFull = fullAt
-				haveMin = true
-			}
-		}
-	}
-	if haveMin {
-		l.nextSweep = minFull
-		l.hasNextSweep = true
-	} else {
-		l.hasNextSweep = false
-	}
-}
-
-func (l *watchRateLimiter) checkLocked(cost int, now time.Time, keys ...string) time.Duration {
-	var wait time.Duration
-	unseen := 0
-	for i, key := range keys {
-		if slices.Contains(keys[:i], key) {
-			continue
-		}
-		var units float64
-		if b, ok := l.buckets[key]; ok {
-			units = l.unitsAt(b, now)
-		} else {
-			unseen++
-			units = l.allowance
-		}
-		if w := l.waitFor(cost, units); w > wait {
-			wait = w
-		}
-	}
-	if wait > 0 {
-		return wait
-	}
-	if unseen > 0 && len(l.buckets)+unseen > maxLimiterEntries {
-		l.sweepLocked(now)
-		if len(l.buckets)+unseen > maxLimiterEntries {
-			if w := l.waitFor(cost, l.unitsAt(l.overflow, now)); w > 0 {
-				return w
-			}
-		}
-	}
-	return 0
-}
-
-func (l *watchRateLimiter) allow(cost int, keys ...string) (bool, time.Duration) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := l.now()
-	if wait := l.checkLocked(cost, now, keys...); wait > 0 {
-		return false, wait
-	}
-	chargedOverflow := false
-	for i, key := range keys {
-		if slices.Contains(keys[:i], key) {
-			continue
-		}
-		if b, ok := l.buckets[key]; ok {
-			b.units = l.unitsAt(b, now) - float64(cost)
-			b.seen = now
-			continue
-		}
-		if len(l.buckets) < maxLimiterEntries {
-			l.buckets[key] = &watchBucket{units: l.allowance - float64(cost), seen: now}
-			continue
-		}
-		if !chargedOverflow {
-			units := l.unitsAt(l.overflow, now) - float64(cost)
-			if l.overflow == nil {
-				l.overflow = &watchBucket{units: units, seen: now}
-			} else {
-				l.overflow.units = units
-				l.overflow.seen = now
-			}
-			chargedOverflow = true
-		}
-	}
-	return true, 0
-}
-
 // repoSlots bounds in-flight sandbox watch callbacks per repository and globally
 // so one repository cannot starve another repository's watches or regular webhooks.
 type repoSlots struct {
@@ -440,7 +293,7 @@ func (h *handler) refuseSandboxWatchUnread(w http.ResponseWriter, repository str
 func (h *handler) postSandboxWatchWebhook(w http.ResponseWriter, r *http.Request) {
 	clear := bodyDeadline(w, sandboxWatchDeadline)
 	named, watchID := pathParam(r, "repository"), pathParam(r, "watch")
-	if ok, wait := h.sandboxWatchRate.allow(1, "ip|"+sourceOf(r), "repo|"+limiterWebhookRepository(named)); !ok {
+	if ok, wait := h.sandboxWatchRate.allow(1, watchKey+"ip|"+sourceOf(r), watchKey+"repo|"+limiterWebhookRepository(named)); !ok {
 		w.Header().Set("Connection", "close")
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(wait)))
 		writeError(w, http.StatusTooManyRequests, codeRateLimited, "too many requests")

@@ -64,11 +64,25 @@ func (p *personRate) allow(person string) (bool, time.Duration) {
 	return true, 0
 }
 
-// ownTokenRequest reports whether r manages the person's tokens with a token
-// of the person's own, not an app's: the routes under /tokens.
-func ownTokenRequest(ctx context.Context, r *http.Request) bool {
-	return (r.URL.Path == "/tokens" || strings.HasPrefix(r.URL.Path, "/tokens/")) &&
-		!substrate.IsAppActor(ActorFrom(ctx))
+// tokenRequest is what a request does with its person's tokens.
+type tokenRequest int
+
+const (
+	notTokens tokenRequest = iota
+	mintsToken
+	endsToken // lists them, or revokes one
+)
+
+// tokensOf reads what r does with the person's tokens, with a token of the
+// person's own, not an app's: the routes under /tokens.
+func tokensOf(ctx context.Context, r *http.Request) tokenRequest {
+	switch {
+	case r.URL.Path != "/tokens" && !strings.HasPrefix(r.URL.Path, "/tokens/"), substrate.IsAppActor(ActorFrom(ctx)):
+		return notTokens
+	case r.Method == http.MethodGet, r.Method == http.MethodDelete:
+		return endsToken
+	}
+	return mintsToken
 }
 
 type pacedCtx struct{}
@@ -82,19 +96,24 @@ func withPaced(ctx context.Context) context.Context {
 
 // paced answers the request a 429 when the person it acts for has sent their
 // rate's worth, and reports whether it did. ctx is the request's, after its
-// token was read. A request of the person's own to manage their tokens
-// (ownTokens) is paced by a bucket of its own, the same size, which no
-// app's token reaches: an app that spent its person's requests cannot keep
-// its person from revoking it.
-func (h *handler) paced(ctx context.Context, w http.ResponseWriter, repository string, ownTokens bool) bool {
+// token was read. A request of the person's own to manage their tokens is
+// paced by a bucket of its own, the same size, which no scoped app reaches.
+// An app the person gave full access does reach it, so to list and revoke
+// tokens each token keeps a small allowance beside it: no app can keep its
+// person from revoking it.
+func (h *handler) paced(ctx context.Context, w http.ResponseWriter, repository string, does tokenRequest) bool {
 	if charged, _ := ctx.Value(pacedCtx{}).(bool); charged {
 		return false
 	}
 	rate := h.personRate
-	if ownTokens {
+	if does != notTokens {
 		rate = h.ownTokenRate
 	}
 	ok, wait := rate.allow(substrate.PersonOf(ctx, repository))
+	if !ok && does == endsToken {
+		tok, _ := ctx.Value(ctxKeyToken).(substrate.TokenInfo)
+		ok, wait = h.revokeRate.allow(1, revokeKey+tok.ID)
+	}
 	if ok {
 		return false
 	}

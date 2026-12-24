@@ -151,7 +151,7 @@ var errLookupPaced = errors.New("this address sent too many bad tokens")
 // and only a bad credential spends it.
 func (h *handler) lookUpToken(r *http.Request, secret string) (ds substrate.Dataset, tok substrate.TokenInfo, err error) {
 	if h.authPeerLimits {
-		key := bearerPeerKey + peerIP(r)
+		key := bearerPeerKey + sourceOf(r)
 		if !h.bearerRate.reserve(costRequest, key) {
 			return nil, substrate.TokenInfo{}, errLookupPaced
 		}
@@ -389,7 +389,7 @@ func (h *handler) completeDoorCheck(w http.ResponseWriter, r *http.Request, ctx 
 		}})
 		return false
 	}
-	if h.paced(ctx, w, DatasetFrom(ctx).Repository().ID, ownTokenRequest(ctx, r)) {
+	if h.paced(ctx, w, DatasetFrom(ctx).Repository().ID, tokensOf(ctx, r)) {
 		return false
 	}
 	return true

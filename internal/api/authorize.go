@@ -322,9 +322,9 @@ func writeAuthorizePage(w http.ResponseWriter, status int, msg string) {
 	_ = authorizePage.Execute(w, msg)
 }
 
-// sourceOf is who a parked request is charged to: the peer's IPv4 address,
-// or the /64 an IPv6 peer sits in, since one host holds a whole /64 and
-// would otherwise be as many sources as it has addresses.
+// sourceOf is who a request is charged to before its token is read: the
+// peer's IPv4 address, or the /64 an IPv6 peer sits in, since one host holds
+// a whole /64 and would otherwise be as many sources as it has addresses.
 func sourceOf(r *http.Request) string {
 	ip := peerIP(r)
 	addr, err := netip.ParseAddr(ip)

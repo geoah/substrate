@@ -234,6 +234,38 @@ func TestALoginFloodNeitherResetsAThrottledNameNorLocksOutANewcomer(t *testing.T
 	}
 }
 
+// One host holds a whole IPv6 /64, so its addresses are one caller at the
+// sign-in door and at the bearer lookup, and the next network is another.
+func TestAnIPv6NetworkIsOneCallerAtSignIn(t *testing.T) {
+	t.Parallel()
+	svc := &guardLoginSvc{stubService: &stubService{}}
+	env := newStubEnvOn(t, svc, func(c *Config) { c.AuthPeerLimits = true })
+	login := func(client string, n int) int {
+		return env.doFrom(t, client, http.MethodPost, loginPath, "", loginBody(fmt.Sprintf("user%d.example.com", n), "wrong", "000000")).Code
+	}
+	for i := range authPeerBurst + 1 {
+		want := http.StatusUnauthorized
+		if i == authPeerBurst {
+			want = http.StatusTooManyRequests
+		}
+		if got := login(fmt.Sprintf("[2001:db8:0:1::%x]:4321", i+1), i); got != want {
+			t.Fatalf("sign-in %d from the network answered %d, want %d", i, got, want)
+		}
+	}
+	if got := login("[2001:db8:0:2::1]:4321", 100); got != http.StatusUnauthorized {
+		t.Errorf("the next network answered %d, want it to reach the service", got)
+	}
+	for i := range bearerPeerBurst + 1 {
+		want := http.StatusUnauthorized
+		if i == bearerPeerBurst {
+			want = http.StatusTooManyRequests
+		}
+		if got := env.doFrom(t, fmt.Sprintf("[2001:db8:0:1::%x]:4321", i+1), http.MethodGet, pacedPath, "invalid", nil).Code; got != want {
+			t.Fatalf("bad token %d from the network answered %d, want %d", i, got, want)
+		}
+	}
+}
+
 // The global bucket still BOUNDS a distributed spray: a run across many valid
 // usernames from many peers is capped substrate-wide, so the cap survives the
 // decoupling that let honest concurrency through.

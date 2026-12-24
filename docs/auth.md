@@ -857,7 +857,9 @@ addresses never refill a spent bucket early.
 
 By default the client address is the transport peer. A server can
 [trust specific proxies](operations.md#client-addresses-and-authentication-limits)
-to supply it. Independently, `SUBSTRATE_AUTH_PEER_LIMITS=true` adds two
+to supply it. An IPv6 client counts by its network, the /64, because one host
+can use every address in it. Independently, `SUBSTRATE_AUTH_PEER_LIMITS=true`
+adds two
 continuously refilling buckets for each client address.
 
 - Registration, login and credential checks share eight attempts across

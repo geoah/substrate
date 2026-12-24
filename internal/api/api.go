@@ -178,6 +178,9 @@ type handler struct {
 	// token of their own to manage their tokens, which no app's reaches.
 	personRate   *personRate
 	ownTokenRate *personRate
+	// revokeRate is what each token keeps for listing and revoking tokens
+	// when ownTokenRate is spent.
+	revokeRate *rateLimiter
 
 	inviteCode         string
 	registrationClosed bool
@@ -230,7 +233,7 @@ type handler struct {
 	mcp               *mcp.Server
 	router            http.Handler
 	voiceTickets      *voiceTicketStore
-	sandboxWatchRate  *watchRateLimiter
+	sandboxWatchRate  *rateLimiter
 	sandboxWatchSlots *repoSlots
 }
 
@@ -253,6 +256,7 @@ func New(cfg Config) http.Handler {
 		authRate:          newRateLimiter(interval, now),
 		personRate:        newPersonRate(cfg.RequestsPerPerson, cfg.RequestBurstPerPerson, now),
 		ownTokenRate:      newPersonRate(cfg.RequestsPerPerson, cfg.RequestBurstPerPerson, now),
+		revokeRate:        newRateLimiter(revokeInterval, now),
 		catalog:           cfg.Catalog,
 		consoleURL:        strings.TrimRight(cfg.ConsoleURL, "/"),
 		draining:          cfg.Draining,
@@ -268,7 +272,7 @@ func New(cfg Config) http.Handler {
 		setUpEnded:        cfg.setUpEnded,
 		checkTurns:        newCheckTurns(maxCheckPlans),
 		voiceTickets:      newVoiceTicketStore(now),
-		sandboxWatchRate:  newWatchRateLimiter(sandboxWatchRateInterval, sandboxWatchRateBurst, now),
+		sandboxWatchRate:  newRateLimiter(sandboxWatchRateInterval, now),
 		sandboxWatchSlots: newRepoSlots(maxSandboxWatchPerRepo, maxSandboxWatchGlobal),
 
 		authPeerLimits:     cfg.AuthPeerLimits,

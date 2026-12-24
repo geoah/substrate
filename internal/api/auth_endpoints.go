@@ -169,7 +169,7 @@ func namesAPerson(w http.ResponseWriter, identity, door string) bool {
 // honest user losing their own allowance.
 func (h *handler) authGate(w http.ResponseWriter, r *http.Request, repository string, cost int) bool {
 	name := limiterRepository(repository)
-	ip := peerIP(r)
+	ip := sourceOf(r)
 	keys := []string{ip + "|" + name, "user|" + name, globalKey}
 	if h.authPeerLimits {
 		keys = append(keys, authPeerKey+ip)

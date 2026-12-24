@@ -60,7 +60,16 @@ const (
 	authPeerBurst   = globalBurst / 4
 	bearerPeerKey   = "bearer-peer|"
 	bearerPeerBurst = 64
+	// A sandbox's callbacks are paced per source and per repository named.
+	watchKey = "watch|"
+	// What a token may list and revoke of its person's tokens once the
+	// person's own requests for that are spent (personrate.go).
+	revokeKey   = "revoke|"
+	revokeBurst = 20
 )
+
+// revokeInterval is what revokeBurst refills in.
+const revokeInterval = 10 * time.Second
 
 // allowanceFor is a key's bucket ceiling and per-interval refill.
 func allowanceFor(key string) float64 {
@@ -71,12 +80,13 @@ func allowanceFor(key string) float64 {
 		return authAllowance * authPeerBurst
 	case strings.HasPrefix(key, bearerPeerKey):
 		return authAllowance * bearerPeerBurst
+	case strings.HasPrefix(key, watchKey):
+		return sandboxWatchRateBurst
+	case strings.HasPrefix(key, revokeKey):
+		return revokeBurst
 	}
 	return authAllowance
 }
-
-// maxLimiterEntries bounds the sandbox watch limiter's map (webhooks.go).
-const maxLimiterEntries = 4096
 
 // The rate limiter's table: a key has one cell in every row, at places a
 // seeded hash of the key picks. 1 MiB in all, whoever calls.
