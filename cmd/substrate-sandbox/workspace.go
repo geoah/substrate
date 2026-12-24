@@ -402,7 +402,9 @@ func (s *workspaceStore) loadUnlockedCheck(scope string) (*workspace, bool, erro
 		}
 		return nil, false, errors.New("workspace settings changed. Restore the original project configuration or expire its snapshot")
 	}
-	if w.Verified && w.CheckedWith != s.config.checkedWith {
+	// A publication on its way is confirmed against the draft as it was
+	// approved, and the old check counts until then.
+	if w.Verified && w.PublishIntent == "" && w.CheckedWith != s.config.checkedWith {
 		w.invalidate()
 		if w.Phase == "verified" {
 			w.Phase = "edited"

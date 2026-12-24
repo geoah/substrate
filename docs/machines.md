@@ -47,14 +47,22 @@ instead. It also takes one from the variable `SUBSTRATE_AGENT_TOKEN`.
 | Service | `~/.config/systemd/user/substrate-agent.service` | `/etc/systemd/system/substrate-agent.service` |
 | The agent runs as | you | a new user, `substrate-agent`, in the group `docker` if there is one |
 
-For an ordinary user it also turns on lingering, so that the service starts
-with the machine and does not end when you sign out. Where the machine does not
-allow that, the script prints the command for it.
+It also turns on lingering for the agent's user. Then the service of an ordinary
+user starts with the machine and does not end when you sign out, and commands
+that run directly on the machine have [their limits](#limits). Where the machine
+does not allow an ordinary user to do that, the script prints the command for it.
 
-Only the user of the agent can read the token. On a machine that you use
-yourself, take root: the agent is then another user than you. If that user may
-use Docker, this is no protection, as the right to use Docker is worth as much
-as root.
+**Take an ordinary user**, best one that you made for this. Take root on a
+machine that you use yourself and where you make no other user: the agent is
+then another user than you. If that user may use Docker, this is no protection,
+as the right to use Docker is worth as much as root.
+
+For environments that [run directly on the
+machine](#work-directly-on-the-machine), the user of a root installation has two
+gaps. It has no `sudo`, so you install system packages yourself. And it sees
+nothing that you installed in your own home folder, such as `mise` or `rustup`.
+
+Only the user of the agent can read the token.
 
 Without systemd nothing can start the agent, so the script prints the command
 that does. After a restart of the machine you have to run it again.
@@ -211,7 +219,7 @@ interrupted.
 | --- | --- |
 | Repository, base branch, directory | Keeps a mirror of the repository. Drafts begin from the base branch and change files in the directory. |
 | Runtime | Runs commands in containers with `docker`, or directly on the machine with `host`. |
-| Image | Containers start from this image, `debian:13-slim` if there is none. |
+| Image | Containers start from this image, or from [the default one](#the-default-image) if there is none. |
 | System packages | Installs them with the package manager of the image or of the machine. An image also gets Git if it has none. |
 | Setup command | Runs once in a checkout of the base branch, with network access. Its result is what every command starts from. |
 | Files to watch | Runs the setup again when one of them changes on the base branch. It also runs again once a day while the branch moves. |
@@ -231,6 +239,38 @@ command, start command, image or package a draft has to pass its check again.
 The agent refuses another repository, base branch or directory while drafts are
 open, since they would be lost.
 
+## The default image
+
+An environment that names no image gets one that the agent builds on the machine
+the first time it is needed. That takes some minutes and 1 GB of disk space, and
+all environments of the machine share the result.
+
+It is Ubuntu 24.04 with Git, a C and C++ compiler, `make`, `pkg-config`, Python 3
+with `venv` and `pip`, `curl`, `jq`, `ripgrep`, `zip`, `zstd`, and
+[mise](https://mise.jdx.dev). Commands run as the user `sandbox` with a home
+folder of its own.
+
+- **Languages and tools** such as Go, Node or another Python come from mise. If
+  the repository says in a `mise.toml` or `.tool-versions` what it needs, use
+  `mise install` as the setup command. Every later command finds those tools.
+  When `mise.toml`, `.mise.toml`, `mise.lock` or `.tool-versions` changes on the
+  base branch, at the top or in the environment's directory, the setup runs
+  again without a word from you. If your setup reads a tool's version from
+  another file, add that file to the ones to watch.
+  The repository's mise files are trusted without a question, as its setup
+  command and its code run in the same container anyway.
+- **A draft that changes a version itself** has the new one only if the
+  environment's network is on. Then its commands can run `mise install`. With
+  the network off they have what the setup installed, and the new version comes
+  once the change is on the base branch.
+- **System packages** go into the setting of that name, with their Ubuntu names.
+  There is no `sudo`, since no command in a container can become root.
+
+Containers have to reach Ubuntu's package servers and GitHub while the image is
+built. A new version of the agent can bring another default image. It builds that
+one when it starts, prepares the environments from it, and removes the old one
+when none uses it any more.
+
 ## Read what an environment says
 
 An environment is **preparing**, **ready** or **failed**. While it prepares,
@@ -242,6 +282,7 @@ at once when you change a setting or a variable, or ask for it.
 
 | It says | What to do |
 | --- | --- |
+| The image could not be built | Do what it says about the network or the disk. The agent tries again by itself. |
 | The system package … cannot be installed | Look up the name for the distribution of the image. The same tool has different names in Debian, Alpine and Fedora. |
 | The repository cannot be read | Read what follows: a wrong branch or directory, no way to GitHub, or no access. For a private repository choose the GitHub account or token that may read it. |
 | The machine's disk is nearly full | Free some space. `docker system df` shows what Docker holds. |
@@ -266,9 +307,9 @@ lock                                 held while the agent runs
 No file holds the value of a variable or a token. The agent keeps those in
 memory and gets them from the server again after a restart.
 
-Docker holds the rest, if it is used. Images made from your packages are named
-`substrate-base`, prepared ones `substrate-prepared`, and containers begin with
-`substrate-`.
+Docker holds the rest, if it is used. The default image is named
+`substrate-default`, images with your packages `substrate-base`, prepared ones
+`substrate-prepared`, and containers begin with `substrate-`.
 
 ## Remove it
 
@@ -279,9 +320,9 @@ Docker holds the rest, if it is used. Images made from your packages are named
 3. Delete its state folder.
 
 If you deleted the folder first, the images stay. List them with
-`docker image ls` and remove those named `substrate-base` and
-`substrate-prepared`. Images that the agent downloaded, such as
-`debian:13-slim`, stay in any case, as others may use them.
+`docker image ls` and remove those named `substrate-default`, `substrate-base`
+and `substrate-prepared`. Images that the agent downloaded, such as `ubuntu`,
+stay in any case, as others may use them.
 
 ## Work directly on the machine
 
@@ -318,16 +359,18 @@ hand to somebody who works for you, with nothing else on it that matters.
 
 On Linux with systemd each command runs in a scope of the user's own systemd,
 which holds it to the environment's memory and processors and finds every
-process that it left. The user needs a running user session for that. For an
-agent that runs without anybody signed in, turn that on once:
+process that it left. The user needs lingering for that, or somebody has to be
+signed in as that user. The install command turns lingering on where it may. By
+hand it is:
 
 ```sh
 sudo loginctl enable-linger "$USER"
 ```
 
-Elsewhere, on a Mac for example, a command has its time limit alone. The agent
-ends the processes of its session and those that still carry its mark. A process
-that hides from both, or one that a command started as root, can stay.
+Without it, and elsewhere, on a Mac for example, a command has its time limit
+alone. The agent ends the processes of its session and those that still carry
+its mark. A process that hides from both, or one that a command started as root,
+can stay.
 
 ### Packages
 
@@ -336,6 +379,17 @@ machine's own package manager: `apt-get`, `dnf`, `yum`, `zypper`, `pacman`,
 `apk` or Homebrew. What is there already is left alone. All but Homebrew need
 `sudo` without a password. Where the user has none, the preparation stops and
 names the command for you to run. Run it once and prepare again.
+
+A new machine has less than [the default image](#the-default-image), and `mise`
+is not on it either. Node from `mise`, for example, needs `libatomic1` on Ubuntu
+and Debian, and many builds need `build-essential`. Add those to the packages,
+and install `mise` in the setup command:
+
+```sh
+command -v mise || curl -fsSL https://mise.run | sh
+export PATH="$HOME/.local/bin:$PATH"
+mise trust && mise install
+```
 
 ### Space
 
@@ -360,7 +414,7 @@ small repository and a home folder of its own. Two variables make it stricter:
 
 The tests of the agent run without Docker. One walks through the whole life of
 an environment, and does the same on a real Docker daemon if you ask for it. It
-downloads the default image and a package:
+builds the default image and installs a package and a tool:
 
 ```sh
 SUBSTRATE_TEST_AGENT_DOCKER=1 go test -count=1 -v -run '^TestAgentDocker$' ./cmd/substrate-sandbox

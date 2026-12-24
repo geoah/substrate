@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -24,6 +25,7 @@ import (
 
 const (
 	environmentFile   = "environment.json"
+	tasksFolder       = "tasks"
 	hostedDraftHours  = 14 * 24
 	hostedPIDs        = 2048
 	maxPreparationLog = 16 << 10
@@ -93,11 +95,25 @@ func setupOf(e machine.Environment) *preparation {
 	if strings.TrimSpace(p.Start) == "" {
 		p.Start = ""
 	}
+	if e.Image == "" {
+		p.Watched = toolFiles(e.Directory)
+	}
 	if onHost(e) {
 		// Docker has them in the image already.
 		p.Packages = wantedPackages(e)
 	}
 	return p
+}
+
+// toolFiles say which tools mise installs. Without a watch on them commands
+// could lack a version that the base branch asks for since today.
+func toolFiles(directory string) (files []string) {
+	for _, dir := range slices.Compact([]string{".", cmp.Or(agentgithub.NormalizeEditableScope(directory), ".")}) {
+		for _, name := range []string{"mise.toml", ".mise.toml", "mise.lock", ".tool-versions"} {
+			files = append(files, path.Join(dir, name))
+		}
+	}
+	return files
 }
 
 func onHost(e machine.Environment) bool { return e.Runtime == machine.RuntimeHost }
@@ -156,6 +172,7 @@ type hosted struct {
 
 	mu          sync.Mutex // guards the rest
 	saved       savedEnvironment
+	unsaved     bool   // its file does not hold saved
 	served      string // the settings that the store has
 	inUse       string // the image that the store has
 	asked, done int    // preparations that the server asked for by hand
@@ -205,7 +222,19 @@ func (h *hosted) save() error {
 	return h.saveLocked()
 }
 
+// saveAgain saves what could not be saved before. Drafts must not begin in an
+// environment without its file, as the next start could not serve them.
+func (h *hosted) saveAgain() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.unsaved {
+		return nil
+	}
+	return h.saveLocked()
+}
+
 func (h *hosted) saveLocked() error {
+	h.unsaved = true
 	raw, err := json.MarshalIndent(h.saved, "", "  ")
 	if err != nil {
 		return err
@@ -223,6 +252,7 @@ func (h *hosted) saveLocked() error {
 		slog.Error("cannot save an environment", "environment", h.id, "error", err)
 		return errors.New("The agent cannot write to its folder on this machine.") //nolint:staticcheck,revive // ST1005: words for the owner.
 	}
+	h.unsaved = false
 	return nil
 }
 
@@ -285,11 +315,14 @@ func (h *hosted) change(e machine.Environment, g given) {
 	}
 	names := g.names()
 	same := work(h.saved.Environment) == work(e)
-	if h.saved.Environment.Revision() != e.Revision() || !slices.Equal(names, h.saved.Variables) {
+	if unsaved := h.unsaved; unsaved || h.saved.Environment.Revision() != e.Revision() || !slices.Equal(names, h.saved.Variables) {
 		h.saved.Environment, h.saved.Variables = e, names
 		if err := h.saveLocked(); err != nil {
 			h.failed, h.log = h.failure(err.Error()), ""
 			return
+		}
+		if unsaved {
+			h.failed = preparationFailure{}
 		}
 	}
 	if !same {
@@ -364,6 +397,7 @@ func (h *hosted) now() time.Time { return time.Now().UTC() }
 // after each change and each fetch, and once a minute.
 func (h *hosted) run() {
 	if h.store != nil {
+		h.reach()
 		h.store.guests.adopt(h.ctx)
 	}
 	if h.resumed && onHost(h.want()) {
@@ -380,6 +414,26 @@ func (h *hosted) run() {
 		case <-h.ctx.Done():
 		case <-h.kick:
 		case <-fetched:
+		case <-time.After(h.agent.every):
+		}
+	}
+}
+
+// reach waits until the environment's runtime answers, and says what it waits
+// for.
+func (h *hosted) reach() {
+	for {
+		why := h.outOfReach(h.ctx)
+		if why == "" || h.ctx.Err() != nil {
+			return
+		}
+		h.mu.Lock()
+		h.outage = true
+		h.mu.Unlock()
+		h.fail(why, "")
+		select {
+		case <-h.ctx.Done():
+		case <-h.kick:
 		case <-time.After(h.agent.every):
 		}
 	}
@@ -405,29 +459,32 @@ func (h *hosted) attend() {
 	if waits && !h.readable(ctx) {
 		return
 	}
-	reason, log := h.bring(ctx, saved, renew)
+	reason, log, why := "", "", ""
+	if err := h.saveAgain(); err != nil {
+		reason = err.Error()
+	} else {
+		reason, log = h.bring(ctx, saved, renew)
+	}
+	if reason != "" && ctx.Err() == nil {
+		why = h.outOfReach(ctx)
+	}
 	h.mu.Lock()
 	h.attempt = nil
 	stopped := ctx.Err() != nil
-	if !stopped {
+	// Docker may work again at any moment. What was asked for by hand waits
+	// for that.
+	h.outage = why != "" && !stopped
+	if !stopped && !h.outage {
 		h.done = asked
 	}
 	if reason == "" && !stopped {
 		h.failed, h.log = preparationFailure{}, ""
 	}
-	h.outage = false
 	h.mu.Unlock()
 	if reason == "" || stopped {
 		return
 	}
-	if why := h.outOfReach(h.ctx); why != "" {
-		// It may work again at any moment.
-		reason = why
-		h.mu.Lock()
-		h.outage = true
-		h.mu.Unlock()
-	}
-	h.fail(reason, log)
+	h.fail(cmp.Or(why, reason), log)
 }
 
 // readable tells whether a repository that could not be read is there now, as
@@ -520,6 +577,9 @@ func (h *hosted) bring(ctx context.Context, saved savedEnvironment, renew bool) 
 			if h.store != nil && h.store.guests.short(prepareFloor) {
 				return h.reason(errDisk), ""
 			}
+			if state := dockerState(ctx, h.agent.docker); !state.Available {
+				return state.Detail, ""
+			}
 			said, lerr := h.agent.images.load(ctx, saved.Environment, h.say, take)
 			if h.agent.images.untidy.Load() {
 				h.agent.tidyImages(h.agent.ctx)
@@ -571,9 +631,12 @@ func (h *hosted) prepare(ctx context.Context, renew bool) string {
 			h.mu.Unlock()
 			return ""
 		}
-		if _, err = s.resolveMirrorBaseSHA(ctx); err != nil {
-			slog.Warn("a repository cannot be read", "environment", h.id, "error", ferr)
-			return h.unread(ferr)
+		// What an earlier fetch brought serves as well.
+		if ferr != nil {
+			if _, err := s.resolveMirrorBaseSHA(ctx); err != nil {
+				slog.Warn("a repository cannot be read", "environment", h.id, "error", ferr)
+				return h.unread(ferr)
+			}
 		}
 	}
 	if fault := h.sourceFault(ctx); fault != "" {
@@ -671,7 +734,7 @@ func (h *hosted) project(ctx context.Context, saved savedEnvironment) project {
 	}
 }
 
-func (h *hosted) tasks() string { return filepath.Join(h.dir, "tasks") }
+func (h *hosted) tasks() string { return filepath.Join(h.dir, tasksFolder) }
 
 // sizeOf is what one command gets, processors and memory.
 func (h *hosted) sizeOf(ctx context.Context, e machine.Environment) string {
@@ -903,10 +966,11 @@ func (h *hosted) remove(ctx context.Context, onlyEmpty bool) (drafts int, err er
 		_ = h.store.disk.Close()
 		h.store = nil
 	}
-	// Without its file the next start removes the rest.
-	err = os.Remove(filepath.Join(h.dir, environmentFile))
-	if errors.Is(err, os.ErrNotExist) {
-		err = nil
+	// The next start removes a folder without its file, but only one that has
+	// no drafts either. So they go first.
+	err = os.RemoveAll(h.tasks())
+	if err == nil {
+		err = os.RemoveAll(filepath.Join(h.dir, environmentFile))
 	}
 	if err = errors.Join(err, os.RemoveAll(h.dir)); err != nil {
 		slog.Error("cannot remove an environment's files", "environment", h.id, "error", err)
@@ -958,8 +1022,10 @@ func (h *hosted) clear(ctx context.Context) error {
 		h.clearDocker(ctx)
 		return nil
 	}
-	if dockerMissing(ctx, h.agent.docker) {
+	if state := dockerState(ctx, h.agent.docker); state.Detail == noDocker {
 		return nil
+	} else if !state.Available {
+		return errors.New(state.Detail)
 	}
 	return clearRooms(ctx, h.dockerRooms())
 }
@@ -1008,7 +1074,7 @@ func clearRooms(ctx context.Context, r rooms) error {
 // made.
 func (h *hosted) status(ctx context.Context) machine.Status {
 	h.mu.Lock()
-	step, failed, log, gone, outage := h.step, h.failed, h.log, h.gone, h.outage
+	step, failed, log, gone, outage, environment := h.step, h.failed, h.log, h.gone, h.outage, h.saved.Environment
 	if drafts, err := openDrafts(h.tasks(), h.now()); err == nil {
 		h.drafts = drafts
 	}
@@ -1045,7 +1111,7 @@ func (h *hosted) status(ctx context.Context) machine.Status {
 	if st.State == machine.StateFailed {
 		return st
 	}
-	if !making.IsZero() && s.image != noImage {
+	if !making.IsZero() && s.image != noImage && strings.TrimSpace(environment.Setup) != "" {
 		st.Detail = fmt.Sprintf("The setup has been running since %s. It may take %d minutes.", making.Format("15:04 MST"), int(g.profile().limit().Minutes()))
 	}
 	if waits {

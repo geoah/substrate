@@ -18,10 +18,10 @@ import (
 )
 
 const (
-	// defaultImage is what an environment is prepared from that names none.
-	defaultImage = "debian:13-slim"
-
-	imageLimit      = 45 * time.Minute
+	imageLimit = 45 * time.Minute
+	// dockerPatience is how long Docker has for a short answer. One that hangs
+	// takes calls and never answers them.
+	dockerPatience  = 10 * time.Second
 	baseImagePrefix = "substrate-base:"
 	baseAgentLabel  = "dev.reamde.substrate.agent"
 )
@@ -31,6 +31,7 @@ const (
 // every sandbox needs.
 type machineImages struct {
 	owner  string // names this agent's containers and tags
+	recipe string // names the default image
 	docker func() dockerCLI
 	turn   chan struct{} // held by one at a time, as two environments can want the same
 	untidy atomic.Bool   // an image may be there that no environment uses
@@ -105,14 +106,23 @@ func (m *machineImages) key(e machine.Environment) string {
 	if onHost(e) {
 		return hostImage
 	}
-	raw, _ := json.Marshal([]any{cmp.Or(e.Image, defaultImage), wantedPackages(e), imageBuild})
+	from := e.Image
+	if from == "" {
+		from = m.recipe
+	}
+	raw, _ := json.Marshal([]any{from, wantedPackages(e), imageBuild})
 	return digest(raw)
 }
 
 // has tells whether Docker holds the image.
 func (m *machineImages) has(ctx context.Context, id string) bool {
+	if id == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, dockerPatience)
+	defer cancel()
 	found, err := m.inspect(ctx, id)
-	return id != "" && err == nil && found == id
+	return err == nil && found == id
 }
 
 func (m *machineImages) inspect(ctx context.Context, name string) (string, error) {
@@ -171,8 +181,10 @@ func (m *machineImages) pull(ctx context.Context, name string) (id, log string, 
 	return "", "", fmt.Errorf("the container image %s is not on this machine", name)
 }
 
+// diskFull knows the words of the system and those of APT.
 func diskFull(said *excerpt) bool {
-	return strings.Contains(strings.ToLower(said.last(excerptTail)), "no space left on device")
+	text := strings.ToLower(said.last(excerptTail))
+	return strings.Contains(text, "no space left on device") || strings.Contains(text, "enough free space in")
 }
 
 // load gets the environment's image and hands over its ID, or answers with the
@@ -201,9 +213,14 @@ func (m *machineImages) load(ctx context.Context, e machine.Environment, say fun
 }
 
 func (m *machineImages) get(ctx context.Context, e machine.Environment, say func(string)) (id, log string, err error) {
-	name, packages := cmp.Or(e.Image, defaultImage), wantedPackages(e)
-	say("Downloading the container image " + name + ".")
-	base, log, err := m.pull(ctx, name)
+	name, packages := cmp.Or(e.Image, defaultName), wantedPackages(e)
+	var base string
+	if e.Image == "" {
+		base, log, err = m.loadDefault(ctx, say)
+	} else {
+		say("Downloading the container image " + name + ".")
+		base, log, err = m.pull(ctx, name)
+	}
 	if err != nil {
 		return "", log, err
 	}
@@ -249,7 +266,7 @@ func (m *machineImages) lacks(ctx context.Context, id string) (string, error) {
 // another one, with the settings that the first has for its environment. The
 // script needs Docker's usual capabilities for a package manager, and sees
 // nothing of a repository. If it fails the error is its exitCode.
-func (m *machineImages) make(ctx context.Context, from, tag, script string, args []string) (id string, said *excerpt, err error) {
+func (m *machineImages) make(ctx context.Context, from, tag, script string, args, changes []string) (id string, said *excerpt, err error) {
 	container := "substrate-base-" + m.owner
 	remove := func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -279,7 +296,11 @@ func (m *machineImages) make(ctx context.Context, from, tag, script string, args
 		return "", said, failed(err)
 	}
 	commit := []string{"commit"}
-	for _, change := range []string{"USER 65532:65532", "WORKDIR /workspace", "ENTRYPOINT []", `CMD ["/bin/sh"]`} {
+	for _, name := range proxyVariables {
+		// The script may use the proxy. The image must not hold its password.
+		commit = append(commit, "--change=ENV "+name+"=")
+	}
+	for _, change := range slices.Concat(changes, []string{"USER 65532:65532", "WORKDIR /workspace", "ENTRYPOINT []", `CMD ["/bin/sh"]`}) {
 		commit = append(commit, "--change="+change)
 	}
 	var out bytes.Buffer
@@ -297,7 +318,7 @@ func (m *machineImages) make(ctx context.Context, from, tag, script string, args
 
 // build adds system packages, and what a sandbox needs, to an image.
 func (m *machineImages) build(ctx context.Context, name, base, tag string, packages []string) (id, log string, err error) {
-	id, said, err := m.make(ctx, base, tag, imageBuild, packages)
+	id, said, err := m.make(ctx, base, tag, imageBuild, packages, nil)
 	log = said.last(maxPreparationLog)
 	var exit exitCode
 	if errors.As(err, &exit) {
@@ -364,7 +385,7 @@ func (m *machineImages) removeUnused(ctx context.Context, uses func(tag, id stri
 	defer cancel()
 	var out bytes.Buffer
 	if m.docker()(ctx, nil, nil, &out, io.Discard, "image", "ls", "--no-trunc", "--format={{.ID}} {{.Repository}}:{{.Tag}}",
-		"--filter=reference="+baseImagePrefix+"*-"+m.owner) != nil {
+		"--filter=reference="+defaultImagePrefix+"*-"+m.owner, "--filter=reference="+baseImagePrefix+"*-"+m.owner) != nil {
 		return
 	}
 	for line := range strings.Lines(out.String()) {
@@ -380,14 +401,12 @@ func lastLine(text string) string {
 	return strings.TrimSpace(text[strings.LastIndexByte(text, '\n')+1:])
 }
 
-// dockerMissing tells whether there is no docker program at all.
-func dockerMissing(ctx context.Context, docker dockerCLI) bool {
-	return errors.Is(docker(ctx, nil, nil, io.Discard, io.Discard, "version"), exec.ErrNotFound)
-}
+// noDocker is the state of a machine without the docker program.
+const noDocker = "Docker is not installed on this machine."
 
 // dockerState tells whether Docker works for this user, and what to do if not.
 func dockerState(ctx context.Context, docker dockerCLI) machine.RuntimeState {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, dockerPatience)
 	defer cancel()
 	var out, said excerpt
 	err := docker(ctx, nil, nil, &out, &said, "version", "--format={{.Server.Version}}")
@@ -398,7 +417,7 @@ func dockerState(ctx context.Context, docker dockerCLI) machine.RuntimeState {
 	low := strings.ToLower(text)
 	switch {
 	case errors.Is(err, exec.ErrNotFound):
-		return machine.RuntimeState{Detail: "Docker is not installed on this machine."}
+		return machine.RuntimeState{Detail: noDocker}
 	case strings.Contains(low, "permission denied"):
 		return machine.RuntimeState{Detail: "Docker is installed, but this user may not use it. Add it to the docker group."}
 	case ctx.Err() != nil:

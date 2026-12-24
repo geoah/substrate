@@ -114,11 +114,15 @@ type agentHome struct {
 
 var agentStandIns = map[string]string{
 	"uname": `case $1 in -s) echo Linux ;; -m) echo "${MACHINE:-aarch64}" ;; esac`,
-	"id":    `case $1 in -u) echo 1000 ;; *) echo ana ;; esac`,
+	"id":    `case $1 in -u) echo "${AS:-1000}" ;; *) echo ana ;; esac`,
 	"git":   `echo "git version ${GIT:-2.39.5}"`,
 	// The server's answer, from a file: https://…/agent/linux-arm64/… .
 	"curl":      `for url; do :; done; cat "$SERVED/${url#*/agent/}"`,
-	"loginctl":  `:`,
+	"loginctl":  `echo "loginctl $*" >>"$HOME/said"`,
+	"useradd":   `echo "useradd $*" >>"$HOME/said"`,
+	"usermod":   `:`,
+	"userdel":   `echo "userdel $*" >>"$HOME/said"`,
+	"chown":     `:`,
 	"systemctl": `echo "$*" >>"$HOME/systemctl"; case $* in *ExecMainStatus*) echo "ExecMainStatus=${EXIT:-0}" ;; *is-active*) [ "${EXIT:-0}" = 0 ] ;; esac`,
 }
 
@@ -222,6 +226,33 @@ func TestTheScriptInstallsUpdatesAndRemovesTheAgent(t *testing.T) {
 	a.says(t, false, "There is no such agent here", a.script, nil, "--uninstall")
 	if _, err := os.Stat(folder + "@second/bin/substrate-sandbox"); err != nil {
 		t.Errorf("the second agent went with the first: %v", err)
+	}
+}
+
+// Root installs for a user that never signs in. The limits of commands that run
+// directly on the machine come from that user's own systemd.
+func TestTheScriptGivesTheUserOfRootASystemdOfItsOwn(t *testing.T) {
+	a := newAgentHome(t)
+	for _, place := range []string{"/var/lib/", "/usr/local/bin/", "/etc/systemd/", "/run/systemd/", "/run/user/"} {
+		a.script = strings.ReplaceAll(a.script, place, a.home+place)
+	}
+	a.script = strings.ReplaceAll(a.script, "program=/usr/local/bin", "program="+a.home+"/usr/local/bin")
+	if err := os.MkdirAll(filepath.Join(a.home, "run/systemd/system"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	a.says(t, true, "The agent runs", a.script, []string{"AS=0"}, "--token", "sbm_a.b.made-up")
+	a.says(t, true, "removed", a.script, []string{"AS=0"}, "--uninstall")
+	said, err := os.ReadFile(filepath.Join(a.home, "said"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := 0
+	for _, want := range []string{"loginctl enable-linger substrate-agent", "loginctl disable-linger substrate-agent", "loginctl terminate-user substrate-agent", "userdel substrate-agent"} {
+		i := strings.Index(string(said)[at:], want+"\n")
+		if i < 0 {
+			t.Fatalf("%q does not come in its turn in:\n%s", want, said)
+		}
+		at += i
 	}
 }
 

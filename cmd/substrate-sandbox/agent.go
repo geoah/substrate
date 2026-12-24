@@ -208,7 +208,7 @@ func newAgent(state string) (*agent, error) {
 		environments: map[string]*hosted{}, turns: map[string]*sync.Mutex{},
 	}
 	a.ctx, a.stop = context.WithCancel(context.Background())
-	a.images = &machineImages{owner: digest([]byte(dir))[:12], docker: func() dockerCLI { return a.docker }, turn: make(chan struct{}, 1)}
+	a.images = &machineImages{recipe: defaultRecipe(), owner: digest([]byte(dir))[:12], docker: func() dockerCLI { return a.docker }, turn: make(chan struct{}, 1)}
 	a.preparing = make(chan struct{}, 1)
 	return a, nil
 }
@@ -225,6 +225,10 @@ func (a *agent) start() {
 		dir := filepath.Join(a.dir, entry.Name())
 		raw, err := os.ReadFile(filepath.Join(dir, environmentFile))
 		if errors.Is(err, fs.ErrNotExist) {
+			if n, err := openDrafts(filepath.Join(dir, tasksFolder), time.Now()); err != nil || n > 0 {
+				slog.Error("an environment has drafts but no settings, the server has to send it again", "folder", entry.Name(), "drafts", n)
+				continue
+			}
 			// Its removal was cut off.
 			_ = os.RemoveAll(dir)
 			continue
@@ -319,10 +323,14 @@ func (a *agent) remove(ctx context.Context, h *hosted, onlyEmpty bool) (drafts i
 }
 
 // tidyImages removes the images that the agent made for environments that are
-// gone or changed.
+// gone or changed. The default one stays while an environment names none.
 func (a *agent) tidyImages(ctx context.Context) {
-	a.images.tidy(ctx, func(_, id string) bool {
-		return slices.ContainsFunc(a.all(), func(h *hosted) bool { return h.uses(id) })
+	current := defaultImagePrefix + a.images.recipe[:32]
+	a.images.tidy(ctx, func(tag, id string) bool {
+		return slices.ContainsFunc(a.all(), func(h *hosted) bool {
+			e := h.want()
+			return h.uses(id) || tag == current && !onHost(e) && e.Image == ""
+		})
 	})
 }
 
@@ -372,7 +380,7 @@ func (a *agent) dockerSize(ctx context.Context) (processors int, memory uint64) 
 	a.size.Lock()
 	defer a.size.Unlock()
 	if time.Since(a.size.asked) >= time.Minute {
-		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, dockerPatience)
 		defer cancel()
 		n, size, err := dockerSize(ctx, a.docker)
 		if err == nil {

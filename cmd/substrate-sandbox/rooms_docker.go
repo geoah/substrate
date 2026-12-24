@@ -66,9 +66,8 @@ func (d *dockerRooms) create(ctx context.Context, r roomRequest) error {
 		"--cpus=" + cfg.cpus(), "--memory=" + cfg.memory(), "--memory-swap=" + cfg.memory(), "--pids-limit=" + strconv.Itoa(cfg.pidsLimit()),
 		"--shm-size=" + cfg.memory(), "--log-driver=none", "--workdir=/workspace",
 	}
-	// Docker can inject proxy credentials from its client configuration.
-	for _, proxy := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "FTP_PROXY"} {
-		args = append(args, "--env="+proxy+"=", "--env="+strings.ToLower(proxy)+"=")
+	for _, name := range proxyVariables {
+		args = append(args, "--env="+name+"=")
 	}
 	args = append(args, "--entrypoint=/bin/sleep", r.image, strconv.Itoa(int(r.life.Seconds())))
 	var said excerpt
@@ -80,6 +79,13 @@ func (d *dockerRooms) create(ctx context.Context, r roomRequest) error {
 		return errSandbox
 	}
 	return nil
+}
+
+// proxyVariables are the ones that Docker sets in every container from its
+// client configuration, with the password if one is in it.
+var proxyVariables = []string{
+	"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "FTP_PROXY",
+	"http_proxy", "https_proxy", "all_proxy", "no_proxy", "ftp_proxy",
 }
 
 func (d *dockerRooms) resume(ctx context.Context, name, image string) bool {

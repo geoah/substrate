@@ -307,7 +307,12 @@ END
 # reach_systemd says whether systemd runs services for this user.
 reach_systemd() {
   if ! has systemctl || [ ! -d /run/systemd/system ]; then return 1; fi
-  [ -z "$root" ] || return 0
+  if [ "$root" ]; then
+    # Commands that run directly on the machine have their limits from the
+    # user's own systemd, and a user without sessions has that with this alone.
+    loginctl enable-linger "$owner" >/dev/null 2>&1 || :
+    return 0
+  fi
   # The services of a user end with their last session, unless this is on.
   loginctl enable-linger </dev/null >/dev/null 2>&1 || :
   i=0
@@ -456,6 +461,17 @@ forget_user() {
   for p in /var/lib/substrate-agent/server /var/lib/substrate-agent@*/server; do
     [ ! -e "$p" ] || return 0
   done
+  if has loginctl; then
+    # A user whose own systemd still runs cannot be removed.
+    run=/run/user/$(id -u "$owner" 2>/dev/null || echo none)
+    loginctl disable-linger "$owner" >/dev/null 2>&1 || :
+    loginctl terminate-user "$owner" >/dev/null 2>&1 || :
+    i=0
+    while [ -d "$run" ] && [ "$i" -lt 20 ]; do
+      sleep 1
+      i=$((i + 1))
+    done
+  fi
   rm -rf "${home:?}"
   rmdir "${home%/*}" 2>/dev/null || :
   if has userdel; then userdel "$owner" >/dev/null 2>&1 || :; else deluser "$owner" >/dev/null 2>&1 || :; fi

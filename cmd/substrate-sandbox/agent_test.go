@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -33,22 +34,33 @@ type agentDocker struct {
 	refs  map[string]string
 	lacks string // what the images from the registry need for a sandbox
 	down  atomic.Bool
+	hangs atomic.Bool                   // it takes calls and never answers
+	fails *failedBuild                  // of the default image, held by mu
 	hold  atomic.Pointer[chan struct{}] // a preparation waits for it to close
+}
+
+type failedBuild struct {
+	said string
+	exit fakeExit
 }
 
 func newAgentDocker(t *testing.T) *agentDocker {
 	id := "sha256:" + strings.Repeat("d", 64)
-	return &agentDocker{fakeDocker: newFakeDocker(t, id), refs: map[string]string{defaultImage: id}}
+	return &agentDocker{fakeDocker: newFakeDocker(t, id), refs: map[string]string{defaultFrom: id, "registry.example.com/tools:1": id}}
 }
 
 func (d *agentDocker) docker(ctx context.Context, env []string, stdin io.Reader, stdout, stderr io.Writer, args ...string) error {
+	if d.hangs.Load() {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if d.down.Load() {
 		fmt.Fprintln(stderr, "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?")
 		return fakeExit(1)
 	}
 	last := args[len(args)-1]
 	if args[0] == "exec" {
-		if hold := d.hold.Load(); hold != nil && strings.Contains(last, "setup") {
+		if hold := d.hold.Load(); hold != nil && (strings.Contains(last, "setup") || last == "true") {
 			select {
 			case <-*hold:
 			case <-ctx.Done():
@@ -107,6 +119,14 @@ func (d *agentDocker) docker(ctx context.Context, env []string, stdin io.Reader,
 			lacks = ""
 		}
 		fmt.Fprintln(stdout, "needs:"+lacks)
+	case args[0] == "run" && slices.Contains(args, defaultBuild):
+		at := slices.Index(args, defaultBuild)
+		if d.fails != nil {
+			fmt.Fprintln(stderr, d.fails.said)
+			err = d.fails.exit
+			break
+		}
+		d.containers[flagValues(args, "--name")[0]] = &fakeGuest{dir: d.copy(d.images[args[at-2]]), labels: map[string]string{"built": "default"}}
 	case args[0] == "run" && slices.Contains(args, imageBuild):
 		at := slices.Index(args, imageBuild)
 		for _, name := range args[at+2:] {
@@ -118,7 +138,7 @@ func (d *agentDocker) docker(ctx context.Context, env []string, stdin io.Reader,
 		if err == nil {
 			d.containers[flagValues(args, "--name")[0]] = &fakeGuest{dir: d.copy(d.images[args[at-2]]), labels: map[string]string{"built": strings.Join(args[at+2:], " ")}}
 		}
-	case args[0] == "commit" && strings.HasPrefix(last, baseImagePrefix):
+	case args[0] == "commit" && (strings.HasPrefix(last, baseImagePrefix) || strings.HasPrefix(last, defaultImagePrefix)):
 		c := d.containers[args[len(args)-2]]
 		id := fmt.Sprintf("sha256:%064x", 1<<20+d.made)
 		d.images[id] = &fakeGuest{dir: d.copy(c), labels: maps.Clone(c.labels)}
@@ -146,10 +166,12 @@ type agentFixture struct {
 	agentDocker dockerCLI
 	// patience is how long until waits.
 	patience time.Duration
-	free     atomic.Uint64
-	home     string // of the user whose commands run on the machine
-	agent    *agent
-	http     http.Handler
+	// recipe, where it is set, is the one of another version of the agent.
+	recipe string
+	free   atomic.Uint64
+	home   string // of the user whose commands run on the machine
+	agent  *agent
+	http   http.Handler
 }
 
 func newAgentFixture(t *testing.T, docker *agentDocker) *agentFixture {
@@ -181,6 +203,7 @@ func (f *agentFixture) start() {
 	if f.agentDocker != nil {
 		a.docker = f.agentDocker
 	}
+	a.images.recipe = cmp.Or(f.recipe, a.images.recipe)
 	a.tune = func(s *workspaceStore) {
 		s.guests.free = func(dir string) (uint64, error) {
 			if dir == containerdRoot || dir == fakeDockerRoot {
@@ -517,6 +540,7 @@ func TestAgentPutChangesOnlyWhatDiffers(t *testing.T) {
 	d := newAgentDocker(t)
 	f := newAgentFixture(t, d)
 	e := demoEnvironment()
+	e.Image = "registry.example.com/tools:1"
 	f.put("demo", e)
 	first := f.until("demo", machine.StateReady)
 	if st := f.put("demo", e); st.State != machine.StateReady || !st.PreparedAt.Equal(*first.PreparedAt) {
@@ -566,7 +590,7 @@ func TestAgentPackages(t *testing.T) {
 	e.Packages = []string{"make", "no-such-tool", "gcc"}
 	f.put("demo", e)
 	st := f.until("demo", machine.StateFailed)
-	if !strings.HasPrefix(st.Detail, "The system package no-such-tool cannot be installed. Check its name for "+defaultImage+". The agent tries again after ") || !strings.Contains(st.Log, "no-such-tool") {
+	if !strings.HasPrefix(st.Detail, "The system package no-such-tool cannot be installed. Check its name for Ubuntu 24.04. The agent tries again after ") || !strings.Contains(st.Log, "no-such-tool") {
 		t.Fatalf("a wrong package gives %+v", st)
 	}
 	// Reading and editing work, and a command says why it cannot.
@@ -598,6 +622,106 @@ func TestAgentPackages(t *testing.T) {
 	}
 	if d.images[image] != nil {
 		t.Fatal("an image stays that nothing uses")
+	}
+}
+
+// Environments that name no image share one, which is built once.
+func TestAgentDefaultImage(t *testing.T) {
+	t.Parallel()
+	d := newAgentDocker(t)
+	f := newAgentFixture(t, d)
+	builds := func(script string) (n int) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		for _, args := range d.calls {
+			if args[0] == "run" && slices.Contains(args, script) {
+				n++
+			}
+		}
+		return n
+	}
+	d.fails = &failedBuild{"curl: (6) Could not resolve host: github.com", 96}
+	e := demoEnvironment()
+	f.put("one", e)
+	for name, c := range map[string]struct {
+		fails failedBuild
+		want  string
+	}{
+		"no network":        {failedBuild{"curl: (6) Could not resolve host: github.com", 96}, "The image could not be built, as mise cannot be downloaded."},
+		"no mirror":         {failedBuild{"E: Failed to fetch", 90}, "The image could not be built, as its system packages cannot be downloaded."},
+		"other file":        {failedBuild{"", 97}, "The image could not be built: the download of mise is not the file that was expected."},
+		"no space for APT":  {failedBuild{"E: You don't have enough free space in /var/cache/apt/archives/.", 95}, "The machine's disk is nearly full."},
+		"no space for curl": {failedBuild{"curl: (23) Failure writing output to destination", 99}, "The machine's disk is nearly full."},
+		"no space":          {failedBuild{"cannot copy: No space left on device", 95}, "The machine's disk is nearly full."},
+	} {
+		d.mu.Lock()
+		d.fails = &c.fails
+		d.mu.Unlock()
+		if code, text := f.do(http.MethodPost, machine.PathEnvironments+"/one"+machine.PathPrepare, nil); code != http.StatusOK {
+			t.Fatalf("prepare answered %d %s", code, text)
+		}
+		if st := f.until("one", machine.StateFailed); !strings.HasPrefix(st.Detail, c.want) {
+			t.Errorf("%s gives %q", name, st.Detail)
+		}
+	}
+	d.mu.Lock()
+	d.fails = nil
+	d.mu.Unlock()
+	failed := builds(defaultBuild)
+
+	// Three are set up at the same time, two of them with packages.
+	e.CPUs = 1
+	with := e
+	with.Packages = []string{"make"}
+	f.put("one", e)
+	f.put("two", with)
+	f.put("three", with)
+	for _, id := range []string{"one", "two", "three"} {
+		f.until(id, machine.StateReady)
+	}
+	d.mu.Lock()
+	for _, args := range d.calls {
+		if args[0] != "commit" {
+			continue
+		}
+		for _, name := range proxyVariables {
+			if strings.Contains(args[len(args)-1], "-base:") || strings.Contains(args[len(args)-1], "-default:") {
+				if !slices.Contains(args, "--change=ENV "+name+"=") {
+					t.Errorf("an image keeps the container's %s: %q", name, args)
+				}
+			}
+		}
+	}
+	d.mu.Unlock()
+	if n, m := builds(defaultBuild)-failed, builds(imageBuild); n != 1 || m != 1 {
+		t.Errorf("the image was built %d times and its packages %d times", n, m)
+	}
+	tag := defaultImagePrefix + defaultRecipe()[:32] + "-" + f.agent.images.owner
+	d.mu.Lock()
+	if d.refs[tag] != f.agent.get("one").saved.Image {
+		t.Errorf("an environment without an image has %s", f.agent.get("one").saved.Image)
+	}
+	// One of an earlier recipe, and one that another agent uses too.
+	d.refs[defaultImagePrefix+"old-"+f.agent.images.owner] = d.refs[tag]
+	other := defaultImagePrefix + defaultRecipe()[:32] + "-other"
+	d.refs[other] = d.refs[tag]
+	d.mu.Unlock()
+	for _, id := range []string{"one", "two", "three"} {
+		if code, text := f.do(http.MethodDelete, machine.PathEnvironments+"/"+id, nil); code != http.StatusNoContent {
+			t.Fatalf("DELETE answered %d %s", code, text)
+		}
+	}
+	d.mu.Lock()
+	if left := slices.Sorted(maps.Keys(d.refs)); len(left) != 3 || !slices.Contains(left, other) {
+		t.Errorf("Docker has the images %q", left)
+	}
+	d.mu.Unlock()
+
+	// What the other agent built serves this one.
+	f.put("four", e)
+	f.until("four", machine.StateReady)
+	if n := builds(defaultBuild) - failed; n != 1 {
+		t.Errorf("an image that is there was built %d times", n)
 	}
 }
 
@@ -706,6 +830,42 @@ func TestAgentPreparationStops(t *testing.T) {
 	}
 	if names := d.names(); len(names) != 0 || len(d.images) != 1 {
 		t.Fatalf("Docker holds %v and %d images", names, len(d.images))
+	}
+}
+
+// A new version of the agent brings another default image.
+func TestAgentMovesToAnotherDefaultImage(t *testing.T) {
+	t.Parallel()
+	d := newAgentDocker(t)
+	f := newAgentFixture(t, d)
+	f.agent.close()
+	f.recipe = strings.Repeat("e", 64)
+	f.start()
+	f.put("demo", demoEnvironment())
+	f.until("demo", machine.StateReady)
+	f.open("demo")
+	tags := func() (all []string) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		for ref := range d.refs {
+			if strings.HasPrefix(ref, defaultImagePrefix) {
+				all = append(all, strings.TrimPrefix(ref, defaultImagePrefix))
+			}
+		}
+		return all
+	}
+	if got := tags(); len(got) != 1 || !strings.HasPrefix(got[0], f.recipe[:32]) {
+		t.Fatalf("Docker has the default images %q", got)
+	}
+	f.agent.close()
+	f.recipe = ""
+	f.start()
+	waitFor(t, func() bool {
+		got := tags()
+		return len(got) == 1 && strings.HasPrefix(got[0], defaultRecipe()[:32])
+	})
+	if st := f.until("demo", machine.StateReady); st.Drafts != 1 {
+		t.Errorf("the environment is %+v", st)
 	}
 }
 
@@ -987,7 +1147,7 @@ func TestAgentArguments(t *testing.T) {
 }
 
 // TestAgentDocker walks through an environment's life on a real Docker daemon,
-// with the default image, packages from its distribution and network.
+// with the default image, a package on top of it, a tool from mise and network.
 func TestAgentDocker(t *testing.T) {
 	if os.Getenv("SUBSTRATE_TEST_AGENT_DOCKER") == "" {
 		t.Skip("set SUBSTRATE_TEST_AGENT_DOCKER to use the local Docker daemon and its network")
@@ -1000,19 +1160,26 @@ func TestAgentDocker(t *testing.T) {
 		}
 		return out.String()
 	}
-	containers := []string{"ps", "--all", "--quiet", "--filter=label=" + guestWorkerLabel}
-	before := list(containers...)
+	// Other agents on this machine have containers too.
+	tasks := filepath.Join(f.agent.dir, environmentFolder("demo"), tasksFolder)
+	left := func() string {
+		return list("ps", "--all", "--quiet", "--filter=label="+guestWorkerLabel+"="+guestsID(tasks)) +
+			list("ps", "--all", "--quiet", "--filter=label="+baseAgentLabel+"="+f.agent.images.owner)
+	}
 	e := demoEnvironment()
-	e.Packages = []string{"jq", "no-such-package-here"}
+	e.Packages = []string{"tree", "no-such-package-here"}
 	f.put("demo", e)
 	if st := f.until("demo", machine.StateFailed); !strings.Contains(st.Detail, "The system package no-such-package-here cannot be installed") {
 		t.Fatalf("a wrong package gives %+v", st)
 	}
-	e.Packages, e.Setup = []string{"jq"}, e.Setup+` && mkdir -p ~/bin && printf '#!/bin/sh\necho tool\n' > ~/bin/tool && chmod +x ~/bin/tool`
+	e.Packages = []string{"tree"}
+	e.Setup += ` && printf '[tools]\nshfmt = "3.12.0"\n' > cache/mise.toml && cd cache && mise install`
 	began := time.Now()
-	walk(t, f, e, `test "$(id -u)" = 65532 && ~/bin/tool && echo '{"a":1}' | jq .a && ! ls /sys/class/net | grep -q eth`)
+	walk(t, f, e, `test "$(id -u):$(id -g)" = 65532:65532 && tree --version && (cd cache && shfmt --version) &&
+		cc --version && python3 -m venv ~/venv && ~/venv/bin/pip --version && echo '{"a":1}' | jq .a && rg --version &&
+		! ls /sys/class/net | grep -q eth`)
 	t.Logf("the walk took %s", time.Since(began).Round(time.Second))
-	if after := list(containers...); after != before {
+	if after := left(); after != "" {
 		t.Errorf("containers stay:\n%s", after)
 	}
 }

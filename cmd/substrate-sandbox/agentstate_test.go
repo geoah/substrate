@@ -12,9 +12,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/geoah/substrate/internal/agentgithub"
 	"github.com/geoah/substrate/internal/machine"
 )
 
@@ -246,7 +248,7 @@ func TestAgentAnotherCheckProvesAnew(t *testing.T) {
 	} {
 		d := newAgentDocker(t)
 		other := "sha256:" + strings.Repeat("e", 64)
-		d.images[other], d.refs["registry.example.com/tools:1"] = d.images[d.refs[defaultImage]], other
+		d.images[other], d.refs["registry.example.com/tools:1"] = d.images[d.refs[defaultFrom]], other
 		f := newAgentFixture(t, d)
 		e := demoEnvironment()
 		e.Check = "true"
@@ -275,6 +277,41 @@ func TestAgentAnotherCheckProvesAnew(t *testing.T) {
 		if verified() {
 			t.Errorf("after another %s the draft is still verified", name)
 		}
+	}
+}
+
+// The settings change while the server publishes a draft.
+func TestAgentAnotherCheckLeavesAPublicationAlone(t *testing.T) {
+	t.Parallel()
+	f := newAgentFixture(t, newAgentDocker(t))
+	e := demoEnvironment()
+	f.put("demo", e)
+	f.until("demo", machine.StateReady)
+	args := workspaceArgs{Task: f.open("demo"), Revision: 1, Path: "src/app.go", Content: strPtr("package src // other\n")}
+	at := func(answer map[string]any) workspaceArgs {
+		return workspaceArgs{Task: args.Task, Revision: int(answer["revision"].(float64))}
+	}
+	args = at(f.must("demo", "workspace_edit", args))
+	args.Command, args.Image = e.Check, f.must("demo", "workspace_status", workspaceArgs{})["image"].(string)
+	_, status := f.run("demo", "workspace_check", args)
+	now := at(status["checkpoint"].(map[string]any))
+	args = now
+	args.Review, args.Title, args.Body = f.must("demo", "workspace_diff", now)["chunk"].(string), "A title", "A text"
+	f.must("demo", "workspace_publish", args)
+
+	e.Check = "exit 1"
+	f.put("demo", e)
+	f.until("demo", machine.StateReady)
+	if _, err := f.tool("demo", "workspace_ci", now); err != nil {
+		t.Errorf("the publication cannot be confirmed: %v", err)
+	}
+	if _, err := f.tool("demo", "workspace_publish", args); err != nil {
+		t.Errorf("the publication does not go on: %v", err)
+	}
+	now.PullRequest = &agentgithub.PullRequest{Number: 9, Branch: "substrate/" + now.Task, State: "open", Commit: strings.Repeat("7", 40)}
+	f.must("demo", "workspace_confirm", now)
+	if saved := f.must("demo", "workspace_status", workspaceArgs{})["checkpoint"].(map[string]any); saved["phase"] != "published" || saved["verified"] != false {
+		t.Errorf("after the publication the draft is %v", saved)
 	}
 }
 
@@ -348,6 +385,220 @@ func TestAgentStartsWithoutAnAnswerOfDocker(t *testing.T) {
 	f.until("one", machine.StateReady)
 }
 
+// endsWithin runs what has to end while Docker takes calls and never answers them.
+func endsWithin(t *testing.T, limit time.Duration, what string, run func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		run()
+	}()
+	select {
+	case <-done:
+	case <-time.After(limit):
+		t.Fatalf("%s does not end", what)
+	}
+}
+
+func TestAgentGoesOnWhileDockerHangs(t *testing.T) {
+	t.Parallel()
+	d := newAgentDocker(t)
+	f := newAgentFixture(t, d)
+	f.put("demo", demoEnvironment())
+	f.until("demo", machine.StateReady)
+	d.hangs.Store(true)
+	defer d.hangs.Store(false)
+	f.put("other", demoEnvironment())
+	waitFor(t, func() bool { return strings.Contains(f.status("other").Detail, "it does not answer") })
+	for _, id := range []string{"demo", "other"} {
+		endsWithin(t, 6*dockerPatience, "a removal", func() {
+			if code, text := f.do(http.MethodDelete, machine.PathEnvironments+"/"+id, nil); code != http.StatusInternalServerError || !strings.Contains(text, "it does not answer") {
+				t.Errorf("DELETE of %s answered %d %s", id, code, text)
+			}
+		})
+	}
+	endsWithin(t, 3*dockerPatience, "the agent", f.agent.close)
+	d.hangs.Store(false)
+	f.start()
+	for _, id := range []string{"demo", "other"} {
+		if code, text := f.do(http.MethodDelete, machine.PathEnvironments+"/"+id, nil); code != http.StatusNoContent {
+			t.Errorf("the next DELETE of %s answered %d %s", id, code, text)
+		}
+	}
+}
+
+func (f *agentFixture) drafts(id string) int {
+	names, _ := filepath.Glob(filepath.Join(f.state, "environments", id, tasksFolder, "*.task"))
+	return len(names)
+}
+
+// The disk is full when an environment is made or changed, and has room later.
+func TestAgentSavesWhatItCouldNotSave(t *testing.T) {
+	t.Parallel()
+	for _, runtime := range []machine.Runtime{machine.RuntimeDocker, machine.RuntimeHost} {
+		t.Run(string(runtime), func(t *testing.T) {
+			t.Parallel()
+			f := newAgentFixture(t, newAgentDocker(t))
+			e := demoEnvironment()
+			e.Runtime = runtime
+			// A folder in the place of the new file keeps it from being written.
+			full := filepath.Join(f.state, "environments", "demo", environmentFile+".new")
+			if err := os.MkdirAll(full, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			room := func() {
+				if err := os.Remove(full); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cannot := func() bool { return strings.HasPrefix(f.status("demo").Detail, "The agent cannot write") }
+			f.put("demo", e)
+			waitFor(t, cannot)
+			f.prepareNow("demo")
+			waitFor(t, cannot)
+			room()
+			f.prepareNow("demo")
+			f.until("demo", machine.StateReady)
+			f.open("demo")
+			f.restart()
+			if n := f.drafts("demo"); n != 1 {
+				t.Fatalf("after a restart there are %d drafts", n)
+			}
+			f.until("demo", machine.StateReady)
+
+			if err := os.Mkdir(full, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			e.Check = "true"
+			f.put("demo", e)
+			// An attempt that ran at that moment may have to come to its end.
+			time.Sleep(200 * time.Millisecond)
+			if !cannot() {
+				t.Fatalf("a change that was not saved left %+v", f.status("demo"))
+			}
+			room()
+			f.put("demo", e)
+			f.until("demo", machine.StateReady)
+			f.restart()
+			if st := f.status("demo"); st.Revision != e.Revision() || st.Drafts != 1 {
+				t.Fatalf("after a restart the environment is %+v", st)
+			}
+		})
+	}
+}
+
+func TestAgentSpeaksOfNoSetupWhereThereIsNone(t *testing.T) {
+	t.Parallel()
+	d := newAgentDocker(t)
+	f := newAgentFixture(t, d)
+	hold := make(chan struct{})
+	d.hold.Store(&hold)
+	defer close(hold)
+	e := demoEnvironment()
+	e.Setup = ""
+	f.put("demo", e)
+	making := func() bool {
+		h := f.agent.get("demo")
+		h.gate.RLock()
+		defer h.gate.RUnlock()
+		if h.store == nil || h.store.image == noImage {
+			return false
+		}
+		g := h.store.guests
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return !g.making.IsZero()
+	}
+	waitFor(t, making)
+	if st := f.status("demo"); st.State != machine.StatePreparing || setupRuns(st) {
+		t.Errorf("the environment is %+v", st)
+	}
+}
+
+// endingContext ends when it was looked at so many times.
+type endingContext struct {
+	context.Context
+	end   context.CancelFunc
+	looks atomic.Int64
+}
+
+func (c *endingContext) Done() <-chan struct{} {
+	defer c.looked()
+	return c.Context.Done()
+}
+
+func (c *endingContext) Err() error {
+	defer c.looked()
+	return c.Context.Err()
+}
+
+func (c *endingContext) looked() {
+	if c.looks.Add(-1) == 0 {
+		c.end()
+	}
+}
+
+func TestAgentPreparationMayStopAnywhere(t *testing.T) {
+	t.Parallel()
+	f := newAgentFixture(t, newAgentDocker(t))
+	f.put("demo", demoEnvironment())
+	f.until("demo", machine.StateReady)
+	h := f.agent.get("demo")
+	h.stop()
+	h.work.Wait()
+	for looks := range int64(40) {
+		ctx, cancel := context.WithCancel(t.Context())
+		ending := &endingContext{Context: ctx, end: cancel}
+		ending.looks.Store(looks + 1)
+		h.prepare(ending, true)
+		cancel()
+	}
+}
+
+func TestAgentPreparesAfterAnOutage(t *testing.T) {
+	t.Parallel()
+	d := newAgentDocker(t)
+	f := newAgentFixture(t, d)
+	f.put("demo", demoEnvironment())
+	f.until("demo", machine.StateReady)
+	made := d.count("commit")
+	d.down.Store(true)
+	f.prepareNow("demo")
+	waitFor(t, func() bool { return f.status("demo").State == machine.StateFailed })
+	d.down.Store(false)
+	if f.until("demo", machine.StateReady); d.count("commit") == made {
+		t.Error("the preparation that was asked for never came")
+	}
+}
+
+func TestAgentStartRemovesNoDrafts(t *testing.T) {
+	t.Parallel()
+	f := newAgentFixture(t, newAgentDocker(t))
+	for _, id := range []string{"demo", "empty"} {
+		f.put(id, demoEnvironment())
+		f.until(id, machine.StateReady)
+	}
+	task := f.open("demo")
+	f.agent.close()
+	for _, id := range []string{"demo", "empty"} {
+		if err := os.Remove(filepath.Join(f.state, "environments", id, environmentFile)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.start()
+	if n := f.drafts("demo"); n != 1 {
+		t.Fatalf("the start left %d drafts", n)
+	}
+	if _, err := os.Stat(filepath.Join(f.state, "environments", "empty")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a removal that was cut off does not go on: %v", err)
+	}
+	f.put("demo", demoEnvironment())
+	f.until("demo", machine.StateReady)
+	if got := f.must("demo", "workspace_status", workspaceArgs{})["checkpoint"].(map[string]any)["task"]; got != task {
+		t.Errorf("the draft is %v, it was %s", got, task)
+	}
+}
+
 func TestAgentRemovalFailsAgainWhileFilesStay(t *testing.T) {
 	t.Parallel()
 	if os.Geteuid() == 0 {
@@ -418,6 +669,28 @@ func TestAgentRemovesImagesOfEarlierRuns(t *testing.T) {
 		defer d.mu.Unlock()
 		return len(d.images) == 1
 	})
+}
+
+func TestAgentWatchesTheToolFiles(t *testing.T) {
+	t.Parallel()
+	f := newAgentFixture(t, newAgentDocker(t))
+	e := demoEnvironment()
+	e.Directory = "src"
+	own := e
+	own.Image = "registry.example.com/tools:1"
+	f.put("demo", e)
+	f.put("own", own)
+	was := map[string]string{"demo": f.until("demo", machine.StateReady).Commit, "own": f.until("own", machine.StateReady).Commit}
+	for _, name := range []string{"mise.toml", "src/.tool-versions"} {
+		head := f.repo.commit(map[string]string{name: "a new version\n"})
+		for _, id := range []string{"demo", "own"} {
+			f.must(id, "workspace_preflight", workspaceArgs{}) // fetches
+		}
+		waitFor(t, func() bool { return f.status("demo").Commit == head })
+	}
+	if got := f.status("own").Commit; got != was["own"] {
+		t.Errorf("an image that the owner named was prepared again, from %s", got)
+	}
 }
 
 func TestAgentDirectoryHasToBeThere(t *testing.T) {

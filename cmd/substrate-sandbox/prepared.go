@@ -28,6 +28,8 @@ type preparation struct {
 	// Inputs are the files and folders whose change on the base branch calls
 	// for a new image, such as lock files.
 	Inputs []string `json:"inputs,omitempty"`
+	// Watched are more of them, which the owner did not have to name.
+	Watched []string `json:"-"`
 	// Exclude names folders that no command sees.
 	Exclude []string `json:"exclude,omitempty"`
 	// Start runs before every command, for example to start a database.
@@ -238,8 +240,8 @@ func (g *preparedGuests) wake() {
 func (g *preparedGuests) key(ctx context.Context, commit string) (string, error) {
 	p := g.profile()
 	var inputs []byte
-	if len(p.Inputs) > 0 {
-		args := append([]string{"--git-dir=" + g.store.config.Worktree.Mirror, "--literal-pathspecs", "ls-tree", "-z", commit, "--"}, p.Inputs...)
+	if watched := slices.Concat(p.Inputs, p.Watched); len(watched) > 0 {
+		args := append([]string{"--git-dir=" + g.store.config.Worktree.Mirror, "--literal-pathspecs", "ls-tree", "-z", commit, "--"}, watched...)
 		var err error
 		if inputs, err = gitCmd(ctx, nil, args...).Output(); err != nil {
 			return "", errors.New("cannot read the preparation's inputs from the base commit")
