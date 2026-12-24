@@ -154,6 +154,13 @@ func statusStand(status map[string]any) checkStand {
 
 func (s pullSnapshot) total() int { return s.passing + s.failing + s.pending }
 
+// countsRead says whether the check counts are something a reading found. A
+// merged or closed pull request's answer may carry no checks at all, and
+// zero then means "not read", never "none passed".
+func (s pullSnapshot) countsRead() bool {
+	return s.total() > 0 || (s.state == "open" && !s.merged)
+}
+
 func (s pullSnapshot) finished() bool { return s.total() > 0 && s.pending == 0 }
 
 func readPullSnapshot(ci map[string]any) pullSnapshot {
@@ -716,13 +723,12 @@ func pullEvent(row *erow, news pullNews, s pullSnapshot, conflict, done, last bo
 		"merged":       s.merged,
 		"headSha":      s.head,
 		"summary":      s.summary(conflict),
-		"passing":      s.passing,
-		"failing":      s.failing,
-		"pending":      s.pending,
-		"total":        s.total(),
 		"reviewCount":  s.reviews,
 		"commentCount": s.comments,
 		"next":         pullNext(news, s, done, last),
+	}
+	if s.countsRead() {
+		ev["passing"], ev["failing"], ev["pending"], ev["total"] = s.passing, s.failing, s.pending, s.total()
 	}
 	if conflict {
 		ev["conflict"] = true
