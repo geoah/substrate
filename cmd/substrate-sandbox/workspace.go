@@ -91,11 +91,15 @@ type workspaceStore struct {
 	disk        *os.Root
 	github      source
 	actors      actorDriver
-	guests      *preparedGuests // nil without a prepared image
-	pending     *pendingCheck
+	guests      *preparedGuests          // nil without a prepared image
+	jobs        map[string]*pendingCheck // the background runs, by scope
 	inFlight    map[string]bool
-	handed      map[string]map[string]int // lines of guides, by scope and blob
-	actorBusy   bool
+	placed      map[string]*sharedRoom // the scopes whose command has a place, and where that counts
+	freed       chan struct{}          // closed when a place may be free, nil without anybody who waits
+	waiting     int
+	held        bool
+	capacity    func(context.Context) allowance // nil gives one place
+	handed      map[string]map[string]int       // lines of guides, by scope and blob
 	run         func(context.Context, string, agentgithub.Files, string, string) (result, []byte, error)
 	runWorktree func(context.Context, string, string, bool) (result, error)
 	now         func() time.Time
@@ -796,13 +800,11 @@ func (s *workspaceStore) openLocked(ctx context.Context, a workspaceArgs, w *wor
 		if a.SHA != cfg.SHA {
 			return nil, errors.New("use the pinned SHA from workspace_status")
 		}
-		s.actorBusy = true
 		*locked = false
 		s.mu.Unlock()
 		reply, runErr := s.runActor(ctx, a.Scope, w, "", "", false)
 		s.mu.Lock()
 		*locked = true
-		s.actorBusy = false
 		if runErr != nil {
 			return nil, runErr
 		}
@@ -901,7 +903,7 @@ func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *wo
 		limit := min(s.backgroundTimeout()+time.Minute, w.ExpiresAt.Sub(s.now()))
 		run, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
 		job := &pendingCheck{scope: a.Scope, cancel: cancel, done: make(chan struct{}), callbackURL: cbURL, callbackToken: cbToken}
-		s.pending = job
+		s.startLocked(job)
 		go s.runBackground(run, job, w)
 		return map[string]any{"task": w.Task, "revision": w.Revision, "running": true, "limitSeconds": int(limit.Seconds())}, nil
 	}
@@ -909,13 +911,11 @@ func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *wo
 	var build []byte
 	switch {
 	case s.config.Actor != nil:
-		s.actorBusy = true
 		*locked = false
 		s.mu.Unlock()
 		reply, runErr := s.runActor(ctx, a.Scope, w, a.Command, "", false)
 		s.mu.Lock()
 		*locked = true
-		s.actorBusy = false
 		if runErr != nil {
 			return nil, runErr
 		}
@@ -1008,20 +1008,18 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 		limit := min(s.backgroundTimeout()+time.Minute, w.ExpiresAt.Sub(s.now()))
 		run, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
 		job := &pendingCheck{scope: a.Scope, cancel: cancel, done: make(chan struct{}), isExec: true, command: a.Command, keep: a.Keep, prevPhase: prevPhase, callbackURL: cbURL, callbackToken: cbToken}
-		s.pending = job
+		s.startLocked(job)
 		go s.runBackground(run, job, w)
 		return map[string]any{"task": w.Task, "revision": w.Revision, "running": true, "limitSeconds": int(limit.Seconds())}, nil
 	}
 	var out result
 	switch {
 	case s.config.Actor != nil:
-		s.actorBusy = true
 		*locked = false
 		s.mu.Unlock()
 		reply, runErr := s.runActor(ctx, a.Scope, w, "", a.Command, false)
 		s.mu.Lock()
 		*locked = true
-		s.actorBusy = false
 		if runErr != nil {
 			return nil, runErr
 		}
@@ -1057,7 +1055,7 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 	return s.finishExec(ctx, a.Scope, current, out, prevPhase, a.Keep)
 }
 
-// The broker has one active actor slot. Only the actor lease can change
+// A draft has one background run at most. Only the actor lease can change
 // outside mu. Keep the durable draft unverified until the actor suspends.
 type pendingCheck struct {
 	scope         string
@@ -1072,7 +1070,14 @@ type pendingCheck struct {
 }
 
 func (s *workspaceStore) running(scope string) bool {
-	return s.pending != nil && s.pending.scope == scope
+	return s.jobs[scope] != nil
+}
+
+func (s *workspaceStore) startLocked(job *pendingCheck) {
+	if s.jobs == nil {
+		s.jobs = map[string]*pendingCheck{}
+	}
+	s.jobs[job.scope] = job
 }
 
 // watchCallback is where to say that a background run ended. For an environment
@@ -1110,8 +1115,8 @@ func validWatchCallback(background bool, rawURL, token string) (string, string, 
 }
 
 func (s *workspaceStore) cancelLocked(ctx context.Context, scope string, w *workspace, locked *bool) (any, error) {
-	job := s.pending
-	if job == nil || job.scope != scope {
+	job := s.jobs[scope]
+	if job == nil {
 		return map[string]any{
 			"task": w.Task, "revision": w.Revision, "canceled": false, "running": false, "phase": w.Phase,
 		}, nil
@@ -1160,7 +1165,8 @@ func (s *workspaceStore) runBackground(ctx context.Context, job *pendingCheck, w
 		}
 	}
 	s.mu.Lock()
-	s.pending = nil
+	delete(s.jobs, job.scope)
+	s.leavePlaceLocked(job.scope)
 	s.setInFlight(job.scope, true)
 	current, expired, err := s.loadUnlockedCheck(job.scope)
 	if expired || err != nil || current == nil || current.Task != w.Task || current.Revision != w.Revision || current.Project != w.Project {

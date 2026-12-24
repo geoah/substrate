@@ -197,6 +197,9 @@ func toolHandler(token string, tools []mcp.Tool, catalog *workspaceStore) http.H
 	// burst of approvals cannot leave an unbounded backlog of runs.
 	checks := make(chan struct{}, 4)
 	for i, t := range tools {
+		if catalog != nil {
+			break // The store itself gives its drafts places.
+		}
 		if t.Name != "run_script" && t.Name != "workspace_check" && t.Name != "workspace_exec" && t.Name != "workspace_source" && t.Name != "workspace_run" && t.Name != "workspace_cloud" {
 			continue
 		}

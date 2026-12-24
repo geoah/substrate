@@ -174,6 +174,7 @@ type agent struct {
 	clusters     map[string]*clusterFacts // by the name of a kubeconfig's context
 	space        string                   // the agent's own atespace, once it has a name
 	work         sync.WaitGroup
+	used         sharedRoom // by the commands in containers and on the machine itself
 	size         struct {
 		sync.Mutex
 		asked      time.Time
@@ -383,11 +384,43 @@ func (a *agent) limits(ctx context.Context, e machine.Environment) (cpus, memory
 			return sharedLimits(e, n, size)
 		}
 	}
-	if n, size := a.dockerSize(ctx); n != 0 {
-		// Docker may run in a virtual machine that is smaller.
-		processors, total = n, size
-	}
+	processors, total = a.containerSize(ctx)
 	return sharedLimits(e, float64(processors), total)
+}
+
+// places is what an environment may run at once: one command always, and more as
+// long as the machine has room for them beside everything that runs there, by
+// the limits of each.
+func (a *agent) places(ctx context.Context, e machine.Environment) allowance {
+	c := &worktreeConfig{}
+	c.CPUs, c.Memory = a.limits(ctx, e)
+	cpus, memory, err := c.size()
+	if err != nil {
+		return allowance{most: 1}
+	}
+	if inCluster(e) {
+		return a.clusterPlaces(ctx, e, cpus, memory)
+	}
+	most := maxTasks
+	if onHost(e) {
+		// All its checkouts take turns at one path, which build caches hold,
+		// and share the home folder and the machine's ports.
+		most = 1
+	}
+	processors, total := a.containerSize(ctx)
+	return allowance{
+		most: most, one: load{cpus: cpus, memory: memory},
+		has: []load{{cpus: int64(processors) * 1000, memory: int64(total)}}, in: &a.used,
+	}
+}
+
+// containerSize is what there is for containers. Docker may run in a virtual
+// machine that is smaller.
+func (a *agent) containerSize(ctx context.Context) (processors int, memory uint64) {
+	if n, size := a.dockerSize(ctx); n != 0 {
+		return n, size
+	}
+	return machineSize()
 }
 
 // dockerSize is what Docker answered last. All environments share one question

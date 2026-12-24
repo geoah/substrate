@@ -346,7 +346,7 @@ func TestBackgroundCheck(t *testing.T) {
 				t.Fatal(ack, err)
 			}
 			a.Revision++
-			job := f.store.pending
+			job := f.store.jobs[a.Scope]
 			select {
 			case remaining := <-d.started:
 				if remaining < agentguest.BackgroundTimeout {
@@ -417,11 +417,11 @@ func TestBackgroundCheckCrossScopeBusyMessage(t *testing.T) {
 	if _, err := f.store.call(t.Context(), "workspace_check", a); err != nil {
 		t.Fatal(err)
 	}
-	job := f.store.pending
+	job := f.store.jobs[a.Scope]
 	<-d.started
 	other := a
 	other.Scope = strings.Repeat("2", 64)
-	if _, err := f.store.call(t.Context(), "workspace_open", other); err == nil || !strings.Contains(err.Error(), "another workspace check is running") {
+	if _, err := f.store.call(t.Context(), "workspace_open", other); err == nil || !strings.Contains(err.Error(), "only one runs at a time") {
 		t.Fatalf("cross-scope message = %v", err)
 	}
 	close(d.release)
@@ -537,7 +537,7 @@ func TestTaskActorExecAndPRIteration(t *testing.T) {
 		t.Fatalf("background exec start = %+v", bg)
 	}
 	<-bgStarted
-	job := f.store.pending
+	job := f.store.jobs[a.Scope]
 	stRun := f.call("status", workspaceArgs{Scope: a.Scope}).(map[string]any)
 	if stRun["checkRunning"] != true || stRun["actorState"] != "running" {
 		t.Fatalf("expected running status, got %+v", stRun)

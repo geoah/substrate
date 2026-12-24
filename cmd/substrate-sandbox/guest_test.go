@@ -965,7 +965,7 @@ func TestPreparedBackgroundCommandKeepsAndCancels(t *testing.T) {
 		cp.Revision = raw.(map[string]any)["revision"].(int)
 		f.store.mu.Lock()
 		defer f.store.mu.Unlock()
-		return f.store.pending
+		return f.store.jobs[scope]
 	}
 	<-start("echo '// next' >> src/app.go", true).done
 	status := f.status(scope)
@@ -994,14 +994,8 @@ func TestPreparedBackgroundCommandKeepsAndCancels(t *testing.T) {
 	// Another draft can be opened and edited meanwhile, but runs nothing.
 	other := strings.Repeat("b", 64)
 	next := f.edit(other, f.open(other), "src/app.go", "package src // other\n")
-	for _, tool := range []string{"workspace_exec", "workspace_check"} {
-		a := workspaceArgs{Task: next.Task, Revision: next.Revision, Command: "true"}
-		if tool == "workspace_check" {
-			a.Command, a.Image = f.store.config.Check, f.store.image
-		}
-		if _, err := f.call(other, tool, a); err == nil || !strings.HasPrefix(err.Error(), "a command of another draft is running in the background") {
-			t.Errorf("%s of another draft answered %v", tool, err)
-		}
+	if _, err := f.call(other, "workspace_exec", workspaceArgs{Task: next.Task, Revision: next.Revision, Command: "true"}); err == nil || !strings.HasPrefix(err.Error(), "a command of another draft is running, and only one runs at a time") {
+		t.Errorf("a command of another draft answered %v", err)
 	}
 	raw, err := f.call(scope, "workspace_cancel", workspaceArgs{Task: cp.Task, Revision: cp.Revision})
 	if err != nil || raw.(map[string]any)["canceled"] != true {
@@ -1032,7 +1026,7 @@ func TestPreparedBackgroundCommandOutOfTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.store.mu.Lock()
-	job := f.store.pending
+	job := f.store.jobs[scope]
 	f.store.mu.Unlock()
 	<-job.done
 	if last := f.status(scope).LastExec; last == nil || last.ExitCode != 137 ||

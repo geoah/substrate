@@ -751,7 +751,7 @@ func TestAgentRemovesImagesOfEarlierRuns(t *testing.T) {
 	}
 	e.Packages = []string{"gcc"}
 	f.put("demo", e)
-	waitFor(t, func() bool { return f.status("demo").Detail == "The new settings apply when the running command ends." })
+	waitFor(t, func() bool { return f.status("demo").Detail == "The new settings apply when the running commands end." })
 	if n := len(built()); n != 2 {
 		t.Fatalf("while a command runs Docker has %d images with packages", n)
 	}

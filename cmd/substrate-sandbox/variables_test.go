@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -108,13 +109,13 @@ func variablesWorker(f *guestFixture) func(name string, args workspaceArgs, head
 	}
 }
 
-// waitIdle waits for the command in the background.
+// waitIdle waits for the commands in the background.
 func (f *guestFixture) waitIdle() {
 	f.t.Helper()
 	f.store.mu.Lock()
-	job := f.store.pending
+	jobs := slices.Collect(maps.Values(f.store.jobs))
 	f.store.mu.Unlock()
-	if job != nil {
+	for _, job := range jobs {
 		<-job.done
 	}
 }
@@ -372,7 +373,7 @@ func TestVariablesDocker(t *testing.T) {
 				t.Cleanup(func() {
 					ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 					defer cancel()
-					for _, name := range []string{g.name(scope), g.name(prepareScope), g.name(checkScope)} {
+					for _, name := range []string{g.name(scope), g.name(prepareScope), g.checkName(scope)} {
 						g.rooms.remove(ctx, name)
 					}
 					if err := g.load(ctx); err != nil {

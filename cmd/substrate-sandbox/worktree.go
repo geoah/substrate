@@ -1176,7 +1176,7 @@ func (s *workspaceStore) checkWorktree(ctx context.Context, scope string, w *wor
 		}
 	}
 	proof := worktreeDigest(before)
-	out, err := s.runDraft(ctx, w.slot(scope), guestCall{draft: before, command: s.config.Check, background: background, check: true})
+	out, err := s.runDraft(ctx, w.slot(scope), guestCall{scope: scope, draft: before, command: s.config.Check, background: background, check: true})
 	if err != nil {
 		return out, err
 	}

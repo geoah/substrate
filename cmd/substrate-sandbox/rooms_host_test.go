@@ -243,7 +243,7 @@ while ! test -s ~/daemon; do sleep 0.05; done; echo done`
 	}
 	cp.Revision = raw.(map[string]any)["revision"].(int)
 	f.store.mu.Lock()
-	job := f.store.pending
+	job := f.store.jobs[scope]
 	f.store.mu.Unlock()
 	waitFor(t, func() bool { info, err := os.Stat(filepath.Join(home, "late")); return err == nil && info.Size() > 0 })
 	if _, err := f.call(scope, "workspace_cancel", workspaceArgs{Task: cp.Task, Revision: cp.Revision}); err != nil {

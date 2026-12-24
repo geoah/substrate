@@ -38,6 +38,7 @@ type clusterFacts struct {
 	state    machine.RuntimeState
 	workers  []actorWorker // none if this user may not see them
 	registry string        // the cluster's own, if it names one
+	used     sharedRoom    // by the actors of all environments there
 }
 
 // clusterTools are how the agent asks, which a test replaces.
@@ -208,6 +209,31 @@ func (a *agent) clusterSize(ctx context.Context, e machine.Environment) (process
 		return 0, 0
 	}
 	return float64(largest.CPU) / 1000, uint64(largest.Memory - taken)
+}
+
+// clusterPlaces is what an environment may run at once by the room that its
+// workers have beside the actors of the agent's other environments. Workers that
+// say nothing of their size have room for one.
+func (a *agent) clusterPlaces(ctx context.Context, e machine.Environment, cpus, memory int64) allowance {
+	c := &actorCluster{}
+	if s := e.AgentSubstrate; s != nil {
+		c.Context, c.Workers = s.Context, s.Workers
+	}
+	labels, err := c.selector()
+	if err != nil {
+		return allowance{most: 1}
+	}
+	out := allowance{most: maxTasks, one: load{cpus: cpus, memory: memory + guestReserve, labels: labels}}
+	_, workers, _ := a.facts(ctx, c.Context)
+	for _, w := range workers {
+		if s := w.Status; s.State == workerActive {
+			out.has = append(out.has, load{cpus: s.Capacity.CPU, memory: s.Capacity.Memory, labels: w.Labels})
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out.in = &a.clusters[c.Context].used
+	return out
 }
 
 // clusterRuntime is what the machine reports about Agent Substrate in the

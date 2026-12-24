@@ -196,7 +196,11 @@ The first time takes longest.
 - **Commands can reach the internet**: off unless you turn it on. The setup
   always can.
 - **Processors** and **Memory in GB**: the most that one command gets. Empty
-  means half of the machine. It is never more than there is.
+  means half of the machine. It is never more than there is. The first
+  command of an environment always runs. Another draft can run one beside it
+  when the machine has room for it by these two numbers, with the commands of
+  all environments counted. With half of the machine each, that is two in all.
+  Smaller numbers let more drafts work at the same time.
 
 **Moss may use it** lets your assistant work there. With **It opens drafts and
 runs commands without asking** it does so in new chats without a card for each
@@ -388,7 +392,8 @@ Docker holds the rest: images named `substrate-default`, `substrate-base` and
 ## Update it
 
 **Over SSH** a newer server brings its newer program along. The machine changes
-to it once no command is running there.
+to it once no command is running there, which can take long while several drafts
+are at work.
 
 **With the install command**, run it again as the same user, without a token:
 
@@ -554,8 +559,9 @@ else on it that matters.
   login shell, read again after each preparation. The checkout of the command
   that runs is always at the same path, so a Python environment or a build cache
   from the setup keeps working.
-- **One command at a time** runs in an environment. Preparations and commands
-  wait for each other. A check gets a fresh copy of the checkout.
+- **One command at a time** runs in an environment, also with several drafts,
+  because all of its checkouts take turns at that path. Preparations and
+  commands wait for each other. A check gets a fresh copy of the checkout.
 - **Nothing runs on after a command.** Everything that it started ends with it.
   A server for a test belongs into **Start** or into the command that needs it.
 
@@ -652,8 +658,11 @@ its files when it rests, and nothing that ran. A check gets a new actor.
   reaches the cluster.
 - A registry that the machine can push to with `docker push` and that the
   cluster reads under the same name.
-- A worker pool with room for one command at a time in every environment that is
-  busy at once. An actor takes 256 MiB more than the environment's memory.
+- A worker pool with room for at least one command in every environment that is
+  busy at once. An actor takes 256 MiB more than the environment's memory. Further
+  drafts of an environment use the room that is left beside the commands of this
+  machine's other environments. If the machine cannot see how large the workers
+  are, an environment runs one command at a time.
 - 8 GiB of free disk space on the machine for each preparation. If the registry
   and the cluster are on the same machine, an image is there three times.
 

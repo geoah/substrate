@@ -917,7 +917,7 @@ func TestAgentChangeWaitsForACommand(t *testing.T) {
 	f.must("demo", "workspace_exec", args)
 	e.Setup = "mkdir -p cache && echo second > cache/setup"
 	f.put("demo", e)
-	waitFor(t, func() bool { return f.status("demo").Detail == "The new settings apply when the running command ends." })
+	waitFor(t, func() bool { return f.status("demo").Detail == "The new settings apply when the running commands end." })
 	if err := os.WriteFile(done, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

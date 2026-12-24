@@ -1010,6 +1010,19 @@ For up to 16 bindings, list each pair on both sides and keep all three
 realm values equal. Run different trust domains on separate hosts with
 independent storage, credentials and model access.
 
+A draft runs one command at a time, and several drafts can run theirs at once.
+The first command of a binding always runs. A further one runs when Docker's
+machine has room for it by the environment's `cpus` and `memory`, beside the
+commands of all bindings of this worker. A check waits up to 40 seconds for its
+turn. A command that finds no room is refused, with the number that run.
+Opening, reading and editing a draft never wait for another one's command.
+
+Set `"commands": 1`, or another number, in the environment to allow fewer. Do
+that when Docker itself runs in a container with a limit, as in Kubernetes:
+Docker then reports what the whole node has. On the machine itself, in an
+`agentSubstrate` template and on a worker for a single project, one command runs
+at a time.
+
 Register the endpoint (here `/widgets/mcp`) with its own credential and
 grant the agent only the tools it needs. The worker cannot select or
 authorize the agent's model. Keep publishing disabled until the server

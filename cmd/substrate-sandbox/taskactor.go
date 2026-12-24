@@ -133,8 +133,8 @@ func (s *workspaceStore) discardLocked(scope string) (bool, error) {
 		return false, err
 	}
 	delete(s.handed, scope)
-	if s.running(scope) {
-		s.pending.cancel()
+	if job := s.jobs[scope]; job != nil {
+		job.cancel()
 		return false, nil
 	}
 	return s.config.Actor != nil, nil

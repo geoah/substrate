@@ -20,6 +20,7 @@ func TestPreparedSandboxDocker(t *testing.T) {
 	}
 	f := &guestFixture{worktreeFixture: newWorktreeFixture(t, true, ".")}
 	f.image = image
+	other := strings.Repeat("b", 64)
 	docker := func(args ...string) string {
 		t.Helper()
 		var out, said bytes.Buffer
@@ -43,7 +44,7 @@ sleep 300 &`,
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		for _, name := range []string{g.name(strings.Repeat("a", 64)), g.name(prepareScope), g.name(checkScope)} {
+		for _, name := range []string{g.name(strings.Repeat("a", 64)), g.name(other), g.checkName(other), g.name(prepareScope), g.checkName(strings.Repeat("a", 64))} {
 			g.rooms.remove(ctx, name)
 		}
 		if err := g.load(ctx); err != nil {
@@ -127,7 +128,7 @@ echo mine > ~/mine`)
 	}
 	cp.Revision = raw.(map[string]any)["revision"].(int)
 	f.store.mu.Lock()
-	job := f.store.pending
+	job := f.store.jobs[scope]
 	f.store.mu.Unlock()
 	waitFor(t, func() bool {
 		return runDocker(t.Context(), nil, nil, io.Discard, io.Discard, "exec", name, "/bin/sh", "-c", "test -e ~/up") == nil
@@ -141,5 +142,29 @@ echo mine > ~/mine`)
 	}
 	if got := f.must(scope, &cp, "git status --porcelain; cat ~/up"); got != "M  src/app.go\nM  src/check.sh\nup\n" {
 		t.Fatalf("the command after a canceled one found %q", got)
+	}
+
+	// Two drafts work at once, and tidying leaves both alone.
+	f.room(2)
+	if err := f.background(scope, &cp, "echo one > ~/one; until test -e ~/go; do sleep 0.1; done; cat ~/one"); err != nil {
+		t.Fatal(err)
+	}
+	second := f.opened(other)
+	second = f.edit(other, second, "src/check.sh", "test ! -e ~/one && echo checked\n")
+	for _, command := range []string{"echo two > ~/one; cat ~/one", ""} {
+		if err := f.background(other, &second, command); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, func() bool { return !f.running(other) })
+	}
+	w, err := f.store.load(other)
+	if err != nil || w.LastExec == nil || w.LastExec.Output != "two\n" || !w.Verified || !f.running(scope) {
+		t.Fatalf("beside another draft's command one left %+v and the check %+v, %v", w.LastExec, w.LastCheck, err)
+	}
+	f.store.tend(t.Context())
+	docker("exec", name, "/bin/sh", "-c", "touch ~/go")
+	waitFor(t, func() bool { return !f.running(scope) })
+	if last := f.status(scope).LastExec; last == nil || last.Output != "one\n" {
+		t.Fatalf("a command beside another draft's left %+v", last)
 	}
 }

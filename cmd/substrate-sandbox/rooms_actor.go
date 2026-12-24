@@ -1326,6 +1326,9 @@ type actorWorker struct {
 	} `json:"status"`
 }
 
+// workerActive is the state of a worker that takes actors.
+const workerActive = "WORKER_STATE_ACTIVE"
+
 type workerSize struct {
 	CPU    int64 `json:"cpuMillicores,string"`
 	Memory int64 `json:"memoryBytes,string"`
@@ -1340,7 +1343,7 @@ func largestWorker(all []actorWorker, c actorCluster) (size workerSize, why stri
 	}
 	found := false
 	for _, w := range all {
-		if s := w.Status; s.State == "WORKER_STATE_ACTIVE" && contains(w.Labels, labels) {
+		if s := w.Status; s.State == workerActive && contains(w.Labels, labels) {
 			if !found || s.Capacity.Memory > size.Memory {
 				size = s.Capacity
 			}

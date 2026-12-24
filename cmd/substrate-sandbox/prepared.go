@@ -195,8 +195,9 @@ type preparedGuests struct {
 	turns chan struct{} // preparationTurn, or the agent's own
 	soon  chan struct{}
 
-	// run holds one token while a command uses a container, and while
-	// containers or images are removed.
+	// run holds one token while a command picks its image, and while containers
+	// or images are removed. Where all rooms share one place to run in, a
+	// command holds it to its end.
 	run chan struct{}
 
 	mu     sync.Mutex      // guards the rest
@@ -209,6 +210,7 @@ type preparedGuests struct {
 	renew  bool                 // the next look makes an image also if there is one that fits
 	used   map[string]time.Time // when each draft last ran a command
 	freed  bool                 // a full disk took what commands had left, and no command said so yet
+	inUse  map[string]string    // the rooms of the commands that run, with their images
 }
 
 // guestsID names what Docker keeps for a folder with drafts.
@@ -221,7 +223,7 @@ func newPreparedGuests(s *workspaceStore) *preparedGuests {
 		id: id, turns: preparationTurn,
 		soon: make(chan struct{}, 1),
 		run:  make(chan struct{}, 1),
-		used: map[string]time.Time{},
+		used: map[string]time.Time{}, inUse: map[string]string{},
 	}
 }
 
@@ -266,6 +268,9 @@ func (g *preparedGuests) leavesOut(name string) bool { return g != nil && g.prof
 func (g *preparedGuests) name(scope string) string {
 	return "substrate-" + g.id + "-" + scope[:min(len(scope), 32)]
 }
+
+// checkName names the room of a draft's check.
+func (g *preparedGuests) checkName(scope string) string { return g.name(checkScope + "-" + scope) }
 
 // wake asks for a look at the base branch, after a fetch.
 func (g *preparedGuests) wake() {
@@ -628,7 +633,7 @@ func (g *preparedGuests) status(ctx context.Context, base string) *preparedStatu
 // tidy removes what no draft needs: the containers of drafts that ended or
 // have rested for a day, all but the newest few, and the images that a newer
 // one replaced. When the disk gets full, every container goes, as its draft can
-// have another one. A running command keeps tidy out until the next minute.
+// have another one. What a running command uses stays.
 func (g *preparedGuests) tidy(ctx context.Context) {
 	if g == nil {
 		return
@@ -653,7 +658,7 @@ func (g *preparedGuests) tidy(ctx context.Context) {
 			delete(g.used, scope)
 		}
 	}
-	used := maps.Clone(g.used)
+	used, inUse := maps.Clone(g.used), maps.Clone(g.inUse)
 	g.mu.Unlock()
 
 	// The newest image serves the drafts to come. One older image stays while
@@ -678,13 +683,20 @@ func (g *preparedGuests) tidy(ctx context.Context) {
 		if c.scope == prepareScope {
 			continue
 		}
+		if inUse[c.name] != "" {
+			kept++
+			continue
+		}
 		if drafts[c.scope] != "" && !full && now.Sub(used[c.scope]) < guestIdle && kept < maxGuests && staying[c.image] {
 			kept++
 			continue
 		}
 		g.rooms.remove(ctx, c.name)
 	}
-	if len(staying) == len(images) {
+	for _, id := range inUse {
+		staying[id] = true
+	}
+	if !slices.ContainsFunc(images, func(i preparedImage) bool { return !staying[i.id] }) {
 		return
 	}
 	for _, image := range images {
@@ -728,7 +740,8 @@ func (g *preparedGuests) makeSpace(ctx context.Context) {
 	}
 }
 
-// clear is makeSpace for who holds run. It tells whether there is room now.
+// clear is makeSpace for who holds run. What a running command uses stays. It
+// tells whether there is room now.
 func (g *preparedGuests) clear(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
@@ -736,8 +749,11 @@ func (g *preparedGuests) clear(ctx context.Context) bool {
 	if err != nil {
 		return !g.short(guestFloor)
 	}
+	g.mu.Lock()
+	inUse := maps.Clone(g.inUse)
+	g.mu.Unlock()
 	for _, c := range all {
-		if c.scope == prepareScope {
+		if c.scope == prepareScope || inUse[c.name] != "" {
 			continue
 		}
 		g.rooms.remove(ctx, c.name)

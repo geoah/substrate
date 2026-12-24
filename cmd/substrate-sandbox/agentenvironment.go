@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path"
@@ -923,6 +924,7 @@ func (h *hosted) exchange(ctx context.Context, saved savedEnvironment) error {
 		return err
 	}
 	next.guests.turns = h.agent.preparing
+	next.capacity = func(ctx context.Context) allowance { return h.agent.places(ctx, saved.Environment) }
 	if h.agent.tune != nil {
 		h.agent.tune(next)
 	}
@@ -930,11 +932,15 @@ func (h *hosted) exchange(ctx context.Context, saved savedEnvironment) error {
 	defer h.changing.Store(false)
 	for !h.quiet() {
 		if h.store != nil && !h.store.idle() {
-			h.say("The new settings apply when the running command ends.")
+			h.say("The new settings apply when the running commands end.")
+			h.store.hold(true)
 		}
 		select {
 		case <-ctx.Done():
 			_ = next.disk.Close()
+			if h.store != nil {
+				h.store.hold(false)
+			}
 			return ctx.Err()
 		case <-time.After(min(100*time.Millisecond, h.agent.every)):
 		}
@@ -998,10 +1004,7 @@ func (s *workspaceStore) idle() bool { return s.commands() == 0 }
 func (s *workspaceStore) commands() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.pending != nil {
-		return len(s.inFlight) + 1
-	}
-	return len(s.inFlight)
+	return len(s.inFlight) + len(s.jobs)
 }
 
 // commands is none while the store is exchanged, which waits for them.
@@ -1069,13 +1072,15 @@ func (s *workspaceStore) settle() {
 	h.behind.Wait()
 }
 
-// interrupt ends a background run and waits for its end.
+// interrupt ends the background runs and waits for their end.
 func (s *workspaceStore) interrupt() {
 	s.mu.Lock()
-	job := s.pending
+	jobs := slices.Collect(maps.Values(s.jobs))
 	s.mu.Unlock()
-	if job != nil {
+	for _, job := range jobs {
 		job.cancel()
+	}
+	for _, job := range jobs {
 		<-job.done
 	}
 }

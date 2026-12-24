@@ -267,6 +267,10 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			return nil, err
 		}
 	}
+	runs, allow := s.needsPlace(name), allowance{}
+	if runs {
+		allow = s.allowed(ctx)
+	}
 	readOnly := name == "workspace_status" || name == "workspace_read" || name == "workspace_search" || name == "workspace_diff"
 	if !readOnly {
 		s.guests.makeSpace(ctx)
@@ -284,21 +288,28 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			s.mu.Unlock()
 		}
 	}()
-	// The handler's bounded queue serializes requests, but a detached check
-	// returns its slot before the guest exits. Wait without holding mu or
-	// reserving the draft, then load and validate the current revision below.
-	for name == "workspace_check" && s.pending != nil && !s.pending.isExec && !s.running(a.Scope) {
-		done := s.pending.done
-		unlock()
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-done:
-		}
-		s.mu.Lock()
-		locked = true
-		if err := ctx.Err(); err != nil {
+	// Only a check waits for a place, without reserving the draft. The current
+	// revision is loaded and validated after it.
+	if runs && !s.inFlight[a.Scope] {
+		taken, err := s.takePlaceLocked(ctx, a.Scope, allow, name == "workspace_check")
+		if err != nil {
 			return nil, err
+		}
+		if !taken && !s.running(a.Scope) {
+			// The end of an earlier call can take the mark of a later one away.
+			return nil, errors.New("workspace operation already in progress for this conversation")
+		}
+		if taken {
+			defer func() {
+				if !locked {
+					s.mu.Lock()
+					locked = true
+				}
+				// A background run leaves its place when it ends.
+				if !s.running(a.Scope) {
+					s.leavePlaceLocked(a.Scope)
+				}
+			}()
 		}
 	}
 	if !readOnly {
@@ -338,20 +349,11 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	if w != nil && w.Phase == cleanupPending && name != "workspace_close" && name != "workspace_status" {
 		return nil, errors.New("workspace cleanup pending. Retry workspace_close")
 	}
-	if s.pending != nil {
-		if s.running(a.Scope) {
-			if name == "workspace_open" || name == "workspace_check" || name == "workspace_exec" ||
-				name == "workspace_edit" || name == "workspace_checkpoint" || name == "workspace_publish" {
-				return nil, errors.New("check in progress. Wait for it, or stop it with workspace_cancel")
-			}
-		} else if name == "workspace_check" || name == "workspace_exec" {
-			return nil, errors.New("a command of another draft is running in the background, and only one runs at a time. Read and edit this draft meanwhile, and try again later")
-		} else if name == "workspace_open" && s.config.Worktree == nil {
-			return nil, errors.New("another workspace check is running on this worker. Try again shortly")
+	if s.running(a.Scope) {
+		if name == "workspace_open" || name == "workspace_check" || name == "workspace_exec" ||
+			name == "workspace_edit" || name == "workspace_checkpoint" || name == "workspace_publish" {
+			return nil, errors.New("check in progress. Wait for it, or stop it with workspace_cancel")
 		}
-	}
-	if s.actorBusy && s.config.Actor != nil && (name == "workspace_open" || name == "workspace_check" || name == "workspace_exec") {
-		return nil, errors.New("another workspace check is running on this worker. Try again shortly")
 	}
 	// The dispatch receipt is saved before the subprocess starts. Missing
 	// in-memory ownership after a restart cannot imply success. Preserve

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/geoah/substrate/internal/agentgithub"
@@ -187,13 +188,14 @@ func (g *preparedGuests) command(ctx context.Context, c guestCall) (out result, 
 	defer cancel()
 	select {
 	case g.run <- struct{}{}:
-		defer func() { <-g.run }()
 	case <-ctx.Done():
 		if why := g.preparing(); why != "" {
 			return result{}, errors.New(why)
 		}
 		return result{}, ctx.Err()
 	}
+	free := sync.OnceFunc(func() { <-g.run })
+	defer free()
 	image, stale, err := g.imageFor(ctx, c.draft.SHA)
 	if err != nil {
 		return result{}, err
@@ -201,22 +203,31 @@ func (g *preparedGuests) command(ctx context.Context, c guestCall) (out result, 
 	if g.short(guestFloor) && !g.clear(ctx) {
 		return result{}, errDisk
 	}
+	name, end := g.name(c.scope), g.rooms.kill
+	if c.check {
+		name, end = g.checkName(c.scope), g.rooms.remove
+	}
+	unused := g.uses(name, image.id)
+	if !g.rooms.exclusive() {
+		free()
+	}
 	freed := g.told()
 	ctx, stop := g.watchDisk(ctx)
 	defer stop()
 	defer stopReason(ctx, &err)
 
-	name, end := g.name(checkScope), g.rooms.remove
-	if !c.check {
-		name, end = g.name(c.scope), g.rooms.kill
-	}
 	defer func() {
 		// A quick command fills the disk between two looks. The draft could not
 		// even be saved then.
 		full := g.short(guestFloor)
 		g.cleanup(ctx, name, end)
+		unused()
 		if !full {
 			return
+		}
+		if !g.rooms.exclusive() {
+			g.run <- struct{}{}
+			defer func() { <-g.run }()
 		}
 		g.clear(ctx)
 		if err == nil {
@@ -294,6 +305,18 @@ func (g *preparedGuests) beyond() string {
 		return ""
 	}
 	return ", but not what is outside the checkout"
+}
+
+// uses keeps a room and its image from being tidied until the answer is called.
+func (g *preparedGuests) uses(name, image string) (done func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.inUse[name] = image
+	return func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		delete(g.inUse, name)
+	}
 }
 
 // ready puts the draft into a running container, runs the start command there

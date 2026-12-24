@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/geoah/substrate/internal/agentgithub"
@@ -52,6 +54,10 @@ type workerEnvironment struct {
 	Memory            string   `json:"memory,omitempty"`
 	PIDs              int      `json:"pids,omitempty"`
 	BackgroundSeconds int      `json:"backgroundSeconds,omitempty"`
+	// Commands bounds the drafts of a binding that run a command at once. What
+	// Docker says of its machine is too much where Docker runs in a container
+	// with limits of its own.
+	Commands int `json:"commands,omitempty"`
 }
 
 type workerBinding struct {
@@ -88,7 +94,7 @@ func (c workspaceCatalog) resolve(realm, name string) (project, string, error) {
 		return project{}, "", errors.New("an environment needs the ID of its image, sha256 and 64 digits, or the runtime host")
 	}
 	if agentgithub.ValidateProject(b.Repository, p.Base) != nil || !agentgithub.ValidEditableScope(p.Scope) ||
-		p.MaxExecutions < 0 || !bounded(p.Check, 4096) || !bounded(p.Setup, 2048) || !bounded(p.Review, 2048) || !bounded(p.Instructions, 4096) ||
+		p.MaxExecutions < 0 || e.Commands < 0 || !bounded(p.Check, 4096) || !bounded(p.Setup, 2048) || !bounded(p.Review, 2048) || !bounded(p.Instructions, 4096) ||
 		(e.Actor != nil && e.Image != e.Actor.Image) || !filepath.IsAbs(b.Directory) || !filepath.IsAbs(b.Mirror) ||
 		!filepath.IsAbs(b.TokenFile) || (b.FetchTokenFile != "" && !filepath.IsAbs(b.FetchTokenFile)) {
 		return project{}, "", errors.New("invalid repository profile, Agent Substrate image or binding path")
@@ -177,6 +183,37 @@ func (p project) checkoutCall(body []byte) bool {
 	return false
 }
 
+func (c workspaceCatalog) store(b workerBinding, cfg project, image string, size func() (int, uint64), used *sharedRoom) (*workspaceStore, error) {
+	store, err := configuredStore(cfg, image)
+	if err != nil {
+		return nil, err
+	}
+	store.capacity = catalogPlaces(c.Environments[b.Environment], cfg.Worktree, size, used)
+	return store, nil
+}
+
+// catalogPlaces is what a binding may run at once: one command always, and more
+// up to the environment's commands, as long as the machine has room for them
+// beside the other bindings, by the limits of each. Nil is one, for a template of
+// Agent Substrate, whose free workers nobody knows here.
+func catalogPlaces(e workerEnvironment, c *worktreeConfig, size func() (int, uint64), used *sharedRoom) func(context.Context) allowance {
+	cpus, memory, err := c.size()
+	if err != nil || e.Actor != nil {
+		return nil
+	}
+	most := cmp.Or(e.Commands, maxTasks)
+	if e.Runtime == runtimeHost {
+		most = 1
+	}
+	return func(context.Context) allowance {
+		processors, total := size()
+		return allowance{
+			most: most, one: load{cpus: cpus, memory: memory},
+			has: []load{{cpus: int64(processors) * 1000, memory: int64(total)}}, in: used,
+		}
+	}
+}
+
 func catalogWorker(ctx context.Context, path, realm string) (http.Handler, error) {
 	raw, err := os.ReadFile(path) //nolint:gosec // G304: operator-supplied catalog.
 	if err != nil {
@@ -190,6 +227,15 @@ func catalogWorker(ctx context.Context, path, realm string) (http.Handler, error
 	var paths []string
 	seen := map[string]bool{}
 	var stores []*workspaceStore
+	used := &sharedRoom{}
+	size := sync.OnceValues(func() (int, uint64) {
+		ctx, cancel := context.WithTimeout(ctx, dockerPatience)
+		defer cancel()
+		if n, memory, err := dockerSize(ctx, runDocker); err == nil {
+			return n, memory
+		}
+		return machineSize()
+	})
 	ready := false
 	defer func() {
 		if !ready {
@@ -223,7 +269,7 @@ func catalogWorker(ctx context.Context, path, realm string) (http.Handler, error
 			return nil, errors.New("each workspace requires its own worker token")
 		}
 		seen[digest([]byte(token))] = true
-		store, err := configuredStore(cfg, image)
+		store, err := c.store(b, cfg, image, size, used)
 		if err != nil {
 			return nil, err
 		}
