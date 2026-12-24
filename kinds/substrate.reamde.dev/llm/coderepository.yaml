@@ -38,3 +38,24 @@ data:
     check:
       type: text
       description: how agents should verify their work
+    setupCommand:
+      type: text
+      description: shell commands that install tools and dependencies, run
+        once with network when an environment for this repository is prepared
+    setupInputs:
+      type: string
+      repeated: true
+      description: files of the repository whose change calls for a new preparation,
+        such as lock files
+    setupMinutes:
+      type: int
+      min: 1
+      max: 180
+      description: how long setupCommand may take, 30 minutes unless set
+    startCommand:
+      type: text
+      description: shell commands that run before every command, for example
+        to start a database
+    checkCommand:
+      type: text
+      description: the shell command that verifies a draft

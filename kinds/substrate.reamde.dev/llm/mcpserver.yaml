@@ -13,7 +13,8 @@ data:
     auth credentials, safety policy, and cached discovered tools.
   # Version 4 binds grants to the reviewed connection settings.
   # Version 5 keeps when a connection stopped working.
-  version: 5
+  # Version 6 lets a credential come from one of the owner's secrets.
+  version: 6
   purpose: internal
   names:
     singular: mcpserver
@@ -108,12 +109,39 @@ data:
     authToken:
       type: secret
       description: sealed bearer token when auth.type is bearer
+    authTokenFrom:
+      type: reference
+      kind: substrate.reamde.dev/core/secret
+      mustExist: true
+      description: the owner's secret that holds the bearer token, in place
+        of authToken
     authSecretHeaders:
       type: secret
       description: sealed JSON map of secret header names to values
+    secretHeadersFrom:
+      type: object
+      repeated: true
+      description: secret headers whose values come from the owner's secrets
+      fields:
+        name:
+          type: string
+          required: true
+          description: HTTP header name
+        secret:
+          type: reference
+          kind: substrate.reamde.dev/core/secret
+          mustExist: true
+          required: true
+          description: the secret that holds the header's value
     oauthClientSecret:
       type: secret
       description: sealed static OAuth client secret
+    oauthClientSecretFrom:
+      type: reference
+      kind: substrate.reamde.dev/core/secret
+      mustExist: true
+      description: the owner's secret that holds the OAuth client secret,
+        in place of oauthClientSecret
     oauthAccessToken:
       type: secret
       writer: system

@@ -1,0 +1,192 @@
+// Package machine is what the server and its agent on a machine say to each
+// other. The agent is cmd/substrate-sandbox run as `substrate-sandbox agent`.
+// It serves plain HTTP over a channel that is authenticated already: a tunnel
+// that the server opened over SSH, or a connection that the agent opened to
+// the server with its own token. A request therefore names no credential.
+//
+// The server says which environments a machine has. The agent keeps each in a
+// folder of its own, prepares it, and offers the tools that a worker with a
+// catalog of its own offers.
+package machine
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+// Protocol is the version of what follows. A server and an agent that differ
+// in it do not work together.
+const Protocol = 1
+
+// The agent's routes. An environment's id goes below PathEnvironments, and
+// PathMCP and PathPrepare below that.
+const (
+	// PathInfo answers GET with an Info.
+	PathInfo = "/v1/info"
+	// PathEnvironments answers GET with a list of Status. Below it, an id
+	// takes PUT with an Environment and answers with its Status, takes GET for
+	// the Status, and takes DELETE to end its drafts and remove it.
+	PathEnvironments = "/v1/environments"
+	// PathPrepare takes POST to prepare an environment anew now, and answers
+	// with its Status.
+	PathPrepare = "/prepare"
+	// PathMCP takes the calls of the environment's tools.
+	PathMCP = "/mcp"
+)
+
+// Runtime is what an environment's commands run in.
+type Runtime string
+
+const (
+	RuntimeDocker         Runtime = "docker"
+	RuntimeHost           Runtime = "host"
+	RuntimeAgentSubstrate Runtime = "agentsubstrate"
+)
+
+// Info is what an agent reports about its machine.
+type Info struct {
+	Protocol      int                      `json:"protocol"`
+	Version       string                   `json:"version"`
+	Hostname      string                   `json:"hostname"`
+	OS            string                   `json:"os"`
+	Arch          string                   `json:"arch"`
+	CPUs          int                      `json:"cpus"`
+	MemoryBytes   uint64                   `json:"memoryBytes"`
+	DiskFreeBytes uint64                   `json:"diskFreeBytes"`
+	Runtimes      map[Runtime]RuntimeState `json:"runtimes"`
+}
+
+// RuntimeState is whether commands can run in a runtime on this machine.
+type RuntimeState struct {
+	Available bool   `json:"available"`
+	Version   string `json:"version,omitempty"`
+	// Detail says why the runtime is not available, in words for the owner.
+	Detail string `json:"detail,omitempty"`
+}
+
+// Environment is what the server asks an agent to keep ready. It never holds a
+// credential: a checkout token and variables travel with the calls that need
+// them.
+type Environment struct {
+	Runtime Runtime `json:"runtime"`
+
+	// Repository is a GitHub `owner/name`, Base its branch and Directory the
+	// editable part of it, a dot for all.
+	Repository string `json:"repository"`
+	Base       string `json:"base"`
+	Directory  string `json:"directory"`
+
+	// Image is the container image to prepare from, the agent's default when
+	// it is empty. Packages are system packages to install first.
+	Image    string   `json:"image,omitempty"`
+	Packages []string `json:"packages,omitempty"`
+
+	// Setup runs once with network, again when one of SetupInputs changed on
+	// the base branch. Start runs before every command, and Check verifies a
+	// draft.
+	Setup        string   `json:"setup,omitempty"`
+	SetupInputs  []string `json:"setupInputs,omitempty"`
+	SetupMinutes int      `json:"setupMinutes,omitempty"`
+	Start        string   `json:"start,omitempty"`
+	Check        string   `json:"check,omitempty"`
+
+	Network   bool    `json:"network,omitempty"`
+	CPUs      float64 `json:"cpus,omitempty"`
+	MemoryGiB int     `json:"memoryGiB,omitempty"`
+
+	// Guidance and Instructions are the owner's words for the agents that work
+	// here, which the tools repeat to them.
+	Guidance     string `json:"guidance,omitempty"`
+	Instructions string `json:"instructions,omitempty"`
+
+	AgentSubstrate *AgentSubstrate `json:"agentSubstrate,omitempty"`
+}
+
+// AgentSubstrate names the cluster and template for RuntimeAgentSubstrate.
+type AgentSubstrate struct {
+	Context  string `json:"context,omitempty"`
+	Space    string `json:"space,omitempty"`
+	Template string `json:"template,omitempty"`
+}
+
+// Revision names an environment by its content, so that a PUT of what an agent
+// has already changes nothing.
+func (e Environment) Revision() string {
+	raw, err := json.Marshal(e)
+	if err != nil {
+		panic(err) // Strings, numbers and lists of them always encode.
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// State is where an environment's preparation stands.
+type State string
+
+const (
+	StatePreparing State = "preparing"
+	StateReady     State = "ready"
+	StateFailed    State = "failed"
+)
+
+// Status is an environment as its agent has it.
+type Status struct {
+	ID       string `json:"id"`
+	Revision string `json:"revision"`
+	State    State  `json:"state"`
+	// Detail says what is happening or what went wrong, in words for the owner.
+	Detail string `json:"detail,omitempty"`
+	// Commit is the base commit that the environment was prepared from.
+	Commit     string     `json:"commit,omitempty"`
+	PreparedAt *time.Time `json:"preparedAt,omitempty"`
+	// Log is the end of what the last preparation printed.
+	Log string `json:"log,omitempty"`
+	// Drafts counts the drafts that would end with the environment.
+	Drafts int `json:"drafts,omitempty"`
+}
+
+// Link is one channel to the agent of a machine. Requests go to any host name.
+type Link interface {
+	http.RoundTripper
+	// Done is closed when the channel is gone.
+	Done() <-chan struct{}
+	Close() error
+}
+
+// host is where an environment on a machine has its connection. The name is
+// reserved and resolves nowhere (RFC 6761), so nothing that dials it by
+// mistake reaches anything.
+const host = "machines.invalid"
+
+// URL is the address in the connection of an environment on a machine. Only
+// the machine's Link serves it.
+func URL(environment string) string {
+	return "https://" + host + "/" + url.PathEscape(environment) + "/mcp"
+}
+
+// IsURL tells whether a connection's address is one that URL made.
+func IsURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Host == host
+}
+
+const (
+	// VariablesHeader carries an environment's variables on a call that runs
+	// commands: the standard base64 of a JSON list of Variable.
+	VariablesHeader = "X-Substrate-Variables"
+	// VariablesKey, true in the input schema of a tool, says that its worker
+	// takes VariablesHeader there. No other tool or worker is sent it.
+	VariablesKey = "x-substrate-variables"
+)
+
+// Variable is one environment variable of the commands of a call.
+type Variable struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+	// Secret says that the worker removes the value from what it answers.
+	Secret bool `json:"secret,omitempty"`
+}

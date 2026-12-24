@@ -4,7 +4,8 @@ metadata:
 data:
   authority: substrate.reamde.dev
   package: llm
-  version: 22
+  # Version 23 adds variables, and what an environment on a machine is made of.
+  version: 23
   description: >-
     A named configuration an agent can use. Its id matches its dedicated worker
     connection. A provider can supply several environments.
@@ -61,6 +62,12 @@ data:
       type: secret
       description: sealed repository read token for Git fetch by the trusted
         worker
+    checkoutTokenFrom:
+      type: reference
+      kind: substrate.reamde.dev/core/secret
+      mustExist: true
+      description: the owner's secret that holds the read token, in place
+        of checkoutToken
     checkoutBinding:
       type: string
       description: the worker connection consent reviewed when the owner supplied
@@ -74,8 +81,68 @@ data:
       values:
         - docker
         - agentsubstrate
+        - host
       description: the sandbox runtime advertised by this environment for
         discovery and console display
+    variables:
+      type: object
+      repeated: true
+      description: environment variables of the commands that run here, each
+        with a plain value or one of the owner's secrets
+      fields:
+        name:
+          type: string
+          required: true
+          pattern: "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+          description: the variable's name
+        value:
+          type: string
+          description: a plain value, which reads back and may be shown
+        from:
+          type: reference
+          kind: substrate.reamde.dev/core/secret
+          mustExist: true
+          description: the secret that holds the value, which commands can
+            read and Substrate never shows
+    image:
+      type: string
+      description: the container image to prepare from on a machine with Docker,
+        Substrate's own unless set
+    packages:
+      type: string
+      repeated: true
+      description: system packages to install when the environment is prepared
+    network:
+      type: bool
+      description: whether commands can reach the network; the preparation
+        always can, and so can commands that run directly on a machine
+    cpus:
+      type: float
+      min: 0.5
+      max: 256
+      description: how many processors a command may use
+    memoryGiB:
+      type: int
+      min: 1
+      max: 2048
+      description: how much memory a command may use
+    status:
+      type: enum
+      writer: system
+      values:
+        - preparing
+        - ready
+        - failed
+        - unreachable
+      description: where the preparation on the machine stands
+    statusDetail:
+      type: text
+      writer: system
+      description: what the preparation said last, or why it failed
+    statusAt:
+      type: datetime
+      writer: system
+      description: when status last changed
     allowedModels:
       type: string
       repeated: true

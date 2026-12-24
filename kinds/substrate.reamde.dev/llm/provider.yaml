@@ -40,7 +40,8 @@ data:
   # 18: add `sonioxomnio` to `liveWire`.
   # 19: what the breakpoints of `cache` mark, in words that still hold.
   # 20: add `openailive` to `liveWire`, which a row named openai now infers.
-  version: 20
+  # 21: `apiKeyFrom`.
+  version: 21
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -97,6 +98,11 @@ data:
       type: secret
       description: the key the endpoint is called with; every row carries
         its own, because the substrate has no shared key to fall back to
+    apiKeyFrom:
+      type: reference
+      kind: substrate.reamde.dev/core/secret
+      mustExist: true
+      description: the owner's secret that holds the key, in place of apiKey
     # Naming a model here is what makes this row the repository's embeddings
     # provider — there is no agent to name one, so the declaration IS the
     # selection. One row per repository may carry it; a second refuses at the
