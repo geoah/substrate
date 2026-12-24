@@ -62,6 +62,8 @@ const HOST_KEY =
   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH"
 const FINGERPRINT = "SHA256:gNSIRW+2Iyiuvsdp/bgjy38bvWHw6wQm3tuoXrl3WjQ"
 
+const SECRET_KIND = "substrate.reamde.dev/core/secret"
+const PUBLIC_KEY = "ssh-ed25519 AAAAexample"
 const HOME_KEY = "substrate.reamde.dev/core/secret/home-key"
 
 const machine = (properties: Record<string, unknown> = {}) =>
@@ -123,7 +125,8 @@ function show(
   path: string,
   records: Row[],
   refuse: (write: Write) => { status: number; code: string } | undefined = () =>
-    undefined
+    undefined,
+  revisions: { machines: number; secrets?: number } = { machines: 1 }
 ) {
   const store = structuredClone(records)
   const writes: Write[] = []
@@ -185,6 +188,11 @@ function show(
           command: `install --token example-${++made}`,
         })
       if (/\/(connect|prepare)$/.test(url.pathname)) return Response.json({})
+      if (url.pathname.endsWith("/secrets/ssh-key")) {
+        const { secret, displayName } = write.body as Record<string, string>
+        put(SECRET_KIND, secret, { displayName, publicKey: PUBLIC_KEY })
+        return Response.json({ id: secret })
+      }
       if (method === "DELETE") {
         store.splice(store.indexOf(held!), 1)
         return new Response(null, { status: 204 })
@@ -206,7 +214,11 @@ function show(
   client.setQueryData(discoveryQueryOptions.queryKey, {
     features: [
       { name: "agents", stability: "experimental", revision: 17 },
-      { name: "machines", stability: "experimental", revision: 1 },
+      ...Object.entries(revisions).map(([name, revision]) => ({
+        name,
+        stability: "experimental" as const,
+        revision,
+      })),
     ],
   })
   const history = createMemoryHistory({ initialEntries: [path] })
@@ -310,7 +322,7 @@ it("keeps a command made on a connected machine's page, and no copy of it", asyn
     dialog.getByText(/can’t get to their drafts from a chat.* files stay on/)
   ).toBeTruthy()
   expect(
-    dialog.getByText(/^The secrets of Shop .*its token again/)
+    dialog.getByText(/^The secrets of Shop .*its key or token again/)
   ).toBeTruthy()
   fireEvent.click(dialog.getByRole("button", { name: "Make a new command" }))
   await screen.findByText("install --token example-1")
@@ -721,6 +733,129 @@ it("says what another repository token ends before it is saved", async () => {
   ).toBeTruthy()
 })
 
+const KEYS = { machines: 2, secrets: 1 }
+const deployKey = row(SECRET_KIND, "shop-key", {
+  displayName: "Shop deploy key",
+  publicKey: PUBLIC_KEY,
+})
+const DEPLOY_KEYS = "https://github.com/example/shop/settings/keys/new"
+const deployKeys = () =>
+  screen.getByRole("link", { name: /^the deploy keys of example\/shop/ })
+
+it("makes an SSH key for a repository and says where on GitHub it goes", async () => {
+  const { writes, client } = show(
+    "/sandboxes/environments/shop",
+    [machine(), shop, environment({ status: "failed" })],
+    undefined,
+    KEYS
+  )
+  await screen.findByText(/needs an SSH key or a GitHub token that can read it/)
+  await press("Choose key or token")
+  expect(screen.getByText(/^An SSH key made for this repository/)).toBeTruthy()
+  await press("New SSH key")
+  const dialog = within(await screen.findByRole("dialog"))
+  fireEvent.change(dialog.getByLabelText("Name"), {
+    target: { value: "Shop deploy key" },
+  })
+  fireEvent.click(dialog.getByRole("button", { name: "Make key" }))
+  expect(await screen.findByText(PUBLIC_KEY)).toBeTruthy()
+  expect(screen.getByRole("button", { name: "Copy public key" })).toBeTruthy()
+  expect(deployKeys().getAttribute("href")).toBe(DEPLOY_KEYS)
+  expect(screen.getByText(/leave “Allow write access” off/)).toBeTruthy()
+  await press("Save")
+  await waitFor(() => expect(writes).toHaveLength(2))
+  expect(writes[1].body?.properties).toEqual({
+    checkoutTokenFrom: `${SECRET_KIND}/shop-deploy-key`,
+  })
+  await client.invalidateQueries({ queryKey: ["records"] })
+
+  // It is on the page for as long as the repository was not read with it.
+  expect(await screen.findByText(/^An SSH key is set\./)).toBeTruthy()
+  expect(screen.getByRole("button", { name: "Remove SSH key" })).toBeTruthy()
+  expect(deployKeys()).toBeTruthy()
+  cleanup()
+  show(
+    "/sandboxes/environments/shop",
+    [
+      machine(),
+      shop,
+      deployKey,
+      environment({
+        status: "ready",
+        checkoutTokenFrom: `${SECRET_KIND}/shop-key`,
+      }),
+    ],
+    undefined,
+    KEYS
+  )
+  await screen.findByText(/^An SSH key is set\./)
+  expect(screen.queryByText(PUBLIC_KEY)).toBeNull()
+})
+
+it("offers no SSH key where the server knows tokens alone", async () => {
+  show(
+    "/sandboxes/environments/shop",
+    [machine(), shop, deployKey, environment({ status: "failed" })],
+    undefined,
+    { machines: 1, secrets: 1 }
+  )
+  await screen.findByText(/needs a GitHub token that can read it/)
+  await press("Choose token")
+  expect(screen.getByLabelText("Read-only GitHub token")).toBeTruthy()
+  expect(screen.queryByRole("button", { name: "New SSH key" })).toBeNull()
+})
+
+it("says why the server refuses a saved key, and saves it again as a key", async () => {
+  const using = {
+    status: "ready",
+    needs: ["token"],
+    checkoutTokenFrom: `${SECRET_KIND}/shop-key`,
+  }
+  const { writes } = show(
+    "/sandboxes/environments/shop",
+    [machine(), shop, deployKey, environment(using)],
+    () => ({ status: 422, code: "validation" }),
+    KEYS
+  )
+  await press("Save SSH key again")
+  await waitFor(() => expect(writes).toHaveLength(1))
+  await screen.findByText("Couldn’t save it: Refused.")
+  await press("Change key or token")
+  await press("Save")
+  await waitFor(() => expect(writes).toHaveLength(2))
+  expect(await screen.findAllByText("Couldn’t save it: Refused.")).toHaveLength(
+    2
+  )
+})
+
+it("takes a saved SSH key for the private repository of a new environment", async () => {
+  const { writes } = show(
+    "/sandboxes/environments/new",
+    [machine(), shop, deployKey],
+    undefined,
+    KEYS
+  )
+  fireEvent.click(
+    await screen.findByRole("checkbox", {
+      name: /^The repository is private/,
+    })
+  )
+  await press("Add environment")
+  await screen.findByText(
+    "Choose an SSH key or a token for the private repository."
+  )
+  await press("SSH key or token")
+  fireEvent.click(
+    await screen.findByRole("option", { name: "Shop deploy key" })
+  )
+  expect(deployKeys().getAttribute("href")).toBe(DEPLOY_KEYS)
+  await press("Add environment")
+  await waitFor(() => expect(writes).toHaveLength(1))
+  expect(writes[0].body?.properties).toMatchObject({
+    checkoutTokenFrom: `${SECRET_KIND}/shop-key`,
+  })
+})
+
 it("links the commit that an environment was prepared from", async () => {
   const sha = "0123456789abcdef0123456789abcdef01234567"
   show("/sandboxes/environments/shop", [
@@ -944,7 +1079,7 @@ it("leads from a machine to its environments that need their owner", async () =>
   const item = (await screen.findByText("An environment needs you"))
     .parentElement!
   expect(within(item).getByRole("listitem").textContent).toBe(
-    "Shop: its variables and its token"
+    "Shop: its variables and its key or token"
   )
   expect(within(item).getByRole("link").getAttribute("href")).toBe(
     "/sandboxes/environments/shop"
@@ -1164,7 +1299,9 @@ it("says before saving that another user or branch asks for the secrets again", 
   expect(screen.queryByText(/The secrets of Shop/)).toBeNull()
   type("User", "grace")
   expect(
-    screen.getByText(/The secrets of Shop.*its variables and its token again/)
+    screen.getByText(
+      /The secrets of Shop.*its variables and its key or token again/
+    )
   ).toBeTruthy()
   cleanup()
   show("/sandboxes/repositories/shop-code/edit", rows)

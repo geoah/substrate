@@ -162,6 +162,9 @@ function show(
   client.setQueryData(discoveryQueryOptions.queryKey, {
     features: [
       { name: "agents", stability: "experimental", revision: 17 },
+      ...("keys" in data
+        ? [{ name: "machines", stability: "experimental", revision: 2 }]
+        : []),
       ...("secret" in data
         ? [{ name: "secrets", stability: "experimental", revision: 1 }]
         : []),
@@ -674,6 +677,27 @@ it("binds a saved secret to the worker they looked at", async () => {
     },
   })
 })
+
+it.each([true, undefined])(
+  "offers an SSH key where the worker says that it takes one (%s)",
+  async (key) => {
+    page({
+      ...credentials(undefined, { discoveredTools: preflight({ key }) }),
+      secret: [
+        row("deploy", {
+          displayName: "Deploy key",
+          publicKey: "ssh-ed25519 A",
+        }),
+        row("github-token", { displayName: "GitHub token" }),
+      ],
+      keys: [],
+    })
+    await press(key ? "Choose key or token" : "Choose token")
+    await press(key ? "SSH key or token" : "Read-only GitHub token")
+    await screen.findByRole("option", { name: "GitHub token" })
+    expect(!!screen.queryByRole("option", { name: "Deploy key" })).toBe(!!key)
+  }
+)
 
 /** The environment as it is after somebody else saved it. */
 function saved(

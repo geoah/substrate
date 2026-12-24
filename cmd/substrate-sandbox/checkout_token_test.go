@@ -17,6 +17,7 @@ import (
 
 	"github.com/geoah/substrate/internal/agentgithub"
 	"github.com/geoah/substrate/internal/egress"
+	"github.com/geoah/substrate/internal/machine"
 	"github.com/geoah/substrate/internal/mcp"
 )
 
@@ -38,9 +39,10 @@ func TestCatalogCheckoutToken(t *testing.T) {
 	}
 	const first = "first-checkout-token"
 	const second = "rotated-checkout-token"
+	key, keyText, _ := deployKey(t)
 	noLeak := func(text string) {
 		t.Helper()
-		for _, secret := range []string{first, second, fetchAuthorization(first), fetchAuthorization(second)} {
+		for _, secret := range append(machine.CheckoutTexts(keyText, key), first, second, fetchAuthorization(first), fetchAuthorization(second)) {
 			if strings.Contains(text, secret) {
 				t.Fatal("checkout credential escaped the fetch")
 			}
@@ -100,6 +102,12 @@ func TestCatalogCheckoutToken(t *testing.T) {
 				continue
 			}
 			meta, _ := tool.InputSchema["x-substrate-checkout"].(map[string]any)
+			// A worker that takes no credential says nothing about keys.
+			key, said := meta[machine.CheckoutKeyMark]
+			if said != enabled || said && key != true {
+				t.Fatal("the worker does not say whether it takes an SSH key")
+			}
+			delete(meta, machine.CheckoutKeyMark)
 			if len(meta) != 4 || meta["token"] != enabled || meta["directory"] != "." || meta["repository"] != "team/project" || meta["base"] != "main" {
 				t.Fatal("incorrect checkout binding advertised")
 			}
@@ -133,7 +141,7 @@ func TestCatalogCheckoutToken(t *testing.T) {
 	for _, name := range []string{"workspace_status", "workspace_exec", "workspace_check", "workspace_read", "workspace_edit", "workspace_close"} {
 		post("tools/call", name, workspaceArgs{}, "worker", "", 400, first)
 	}
-	for _, tokens := range [][]string{{""}, {"short"}, {first + " "}, {first + "," + second}, {first, second}, {strings.Repeat("x", 4097)}} {
+	for _, tokens := range [][]string{{""}, {"short"}, {first + " "}, {first + "," + second}, {first, second}, {strings.Repeat("x", 4097)}, {key[:len(key)-9]}, {key, key}} {
 		post("tools/call", "workspace_preflight", workspaceArgs{}, "worker", "", 400, tokens...)
 	}
 

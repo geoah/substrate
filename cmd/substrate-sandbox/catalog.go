@@ -155,8 +155,6 @@ const (
 	checkoutPinHeader = "X-Substrate-Checkout-Pin"
 )
 
-var checkoutTokenChars = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
-
 // The token may accompany exactly one Git-backed tool call. In particular
 // never admit it to discovery, a script or a detached background job.
 func (p project) checkoutCall(body []byte) bool {

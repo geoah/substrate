@@ -46,7 +46,9 @@ Substrate](#work-in-agent-substrate) what the third one needs.
   that user without `sudo`. This right is worth as much as root on the machine,
   so take a machine that holds nothing else of value.
 - **Free disk space** as in the table above.
-- **A way out** to GitHub and to whatever your setup downloads. Docker also
+- **A way out** to GitHub and to whatever your setup downloads. A private
+  repository that is read with an SSH key needs GitHub's SSH: `github.com` on
+  port 22 or `ssh.github.com` on port 443. One of the two is enough. Docker also
   needs Ubuntu's package servers, or the registry of an image that you choose.
 
 ## Choose how Substrate reaches it
@@ -137,8 +139,9 @@ notes it for the program. To change it, run the command again with another
 value. A proxy in front of the server has to pass WebSockets on.
 
 The program itself uses this proxy to reach the server and to read code from
-GitHub. Nothing else gets it. Docker loads images through the proxy in its own
-settings. The setup and the commands in a container have none, so set it in the
+GitHub. To read a repository with an SSH key, an HTTP proxy has to let it
+connect to one of [GitHub's addresses for SSH](#what-a-machine-needs). Nothing
+else gets it. Docker loads images through the proxy in its own settings. The setup and the commands in a container have none, so set it in the
 setup if that needs one. Directly on the machine they have the one that your
 login shell sets, for example in `~/.profile`.
 
@@ -228,20 +231,48 @@ protects against](#what-a-secret-variable-protects-against) says more.
 
 ### A private repository
 
-Tick **The repository is private** and choose a **read-only GitHub token** that
-can read this one repository and nothing else. Later you find it under **Private
-repository access**. Substrate's program uses it to fetch the code. Commands and
-your assistant do not get it.
+Tick **The repository is private** and give it an SSH key of its own, which
+GitHub calls a deploy key. It opens this one repository, only for reading, and
+ends when you remove it there:
 
-The server sends the token when you save it, when you choose **Prepare again**
-and when a chat opens a draft. In between, the machine does not see new commits.
+1. Choose **New SSH key** and name it. The server makes the key and keeps the
+   private half in **Secrets**.
+2. Copy the public half that you then see, and follow the link to the
+   repository's deploy keys on GitHub.
+3. Paste it there, leave **Allow write access** off and add it.
+4. Save the environment.
+
+GitHub takes a key for one repository only, so make another key for the next
+one. Only an administrator of a repository can add one, and an organization can
+turn deploy keys off.
+
+A key that you have already works too, if you save its private half as a
+[secret](secrets.md#an-ssh-key). It can be an Ed25519, ECDSA or RSA key without a
+passphrase.
+
+**The other way is a GitHub token.** Make a fine-grained one that can only read
+the contents of this one repository. It ends on its date at the latest, and you
+then enter a new one.
+
+Later you find the key or token under **Private repository access**. Substrate's
+program on the machine uses it to fetch the code. Commands and your assistant do
+not get it. The server sends it when you save it, when you choose **Prepare
+again** and when a chat opens a draft. In between, the machine does not see new
+commits.
+
+With a key the program talks to `github.com` alone, whose host keys it knows,
+and only to read this repository. The SSH settings, keys and agent of the
+machine's user have no say in it.
+
+A machine whose program is from before SSH keys does not get the key, and the
+environment says so. [Update it](#update-it).
 
 **GitHub account for pull requests** is something else: the account that opens
 them. It does not give the machine access to the code.
 
 ### When you have to save secrets again
 
-Secrets and the token go only to the machine and the repository for which you
+Secrets and the key or token go only to the machine and the repository for which you
 saved them. An environment says **Needs you** after you
 
 - trusted another key of the machine, or changed its user,
@@ -255,13 +286,14 @@ saved them. An environment says **Needs you** after you
 It says so too if you saved the secrets before you confirmed the key of the
 machine for the first time. The server cannot know that you meant this one.
 
-Choose **Save variables again** or **Save token again** on its page. The values
-stay the same. A token that you typed in there has to be entered once more. The
+Choose **Save variables again** or **Save SSH key again** on its page. The
+second one names the token where you chose that. The values stay the same. A token that you typed in
+there has to be entered once more. The
 page of the machine lists all its environments that need this.
 
 Until then the secrets are not sent. If one of the variables is a secret, no
 command runs, and what is in the drafts can still be read and edited. If the
-token is missing, no new chat can use the environment, and open chats cannot
+key or token is missing, no new chat can use the environment, and open chats cannot
 read or change their drafts. The drafts stay on the machine.
 
 #### A change that somebody else proposed
@@ -274,8 +306,8 @@ proposed and you approved, look at the new settings and save the secrets again:
 | --- | --- |
 | The setup, the start command or the check of the repository | Variables |
 | The image, the packages or the network of the environment | Variables |
-| The branch or the folder of the repository | Variables and token |
-| Where commands run, now directly on the machine | Token |
+| The branch or the folder of the repository | Variables, and the key or token |
+| Where commands run, now directly on the machine | The key or token |
 
 Only you can change the variables themselves, move an environment with a secret
 variable to another place for its commands, or say which machine or cluster it
@@ -304,7 +336,7 @@ start a new chat afterwards:
 
 If you choose another repository, another machine or another place for the
 commands of an environment, its variables go there too, secrets among them. The
-form says so before you save. It asks for the token again if you typed it in.
+form says so before you save. It asks for a token again if you typed it in.
 
 A new value of a secret on the **Secrets** page reaches the next command by
 itself.
@@ -345,7 +377,9 @@ environment prepares itself again when a setting changes, when one of its files
 that call for a new setup changes on the branch, and once a day while the branch
 moves. Changes to `mise.toml`, `.mise.toml`, `mise.lock` and `.tool-versions`
 count by themselves. After a failure it tries again after 15 minutes, then less
-and less often, up to every six hours.
+and less often, up to every six hours. An SSH key that could not read the
+repository is the exception: the machine has it for one fetch only, so choose
+**Prepare again** when the key is on GitHub.
 
 ## What runs on your machine
 
@@ -557,14 +591,17 @@ the machine's folder.
 
 | It says | What to do |
 | --- | --- |
-| The repository cannot be read | Read what follows: a wrong branch or folder, no way to GitHub, or no access. A private repository needs a token under **Private repository access**. |
+| The repository cannot be read | Read what follows: a wrong branch or folder, no way to GitHub, or no access. A private repository needs an SSH key or a token under **Private repository access**. |
+| GitHub does not take the SSH key | Add its public half to the deploy keys of this repository, which [the environment's page links](#a-private-repository). |
+| The server that answered has a host key that is not GitHub's | Something between the machine and GitHub answers in its place, such as a proxy or a changed name server. The key was not used. Find out what it is before you go on. |
+| The program is too old to use an SSH key | [Update it](#update-it). |
 | The image could not be built | Do what it says about the network or the disk. |
 | A system package cannot be installed | Look up its name for the distribution of the image. The same tool has different names in Debian, Alpine and Fedora. |
 | This user may not install packages without a password | Run the command that it names on the machine, then choose **Prepare again**. |
 | The machine's disk is nearly full, or the agent cannot write to its folder | Free some space. `docker system df` shows what Docker holds. The program looks again every minute. |
 | The setup did not end in time | Give it more time under **More settings** in the repository, or look at what it waits for. |
 | The setup was killed | It most likely used too much memory. Give the environment more under **Memory in GB**, or let the setup do less at once. |
-| Secrets, or the token, were not sent | [Save them again](#when-you-have-to-save-secrets-again). |
+| Secrets, or the key or token, were not sent | [Save them again](#when-you-have-to-save-secrets-again). |
 | No check command is set | Add one under **Check** in the repository. |
 | Drafts are open | Change the repository back, publish the drafts or close them with **End sandbox** in their chats, then change it again. Or remove the environment and add it again, which deletes the drafts. |
 | A command is too long | Put it into a script in the repository and run that. The setup may have 8 KiB, the start command and the check 4 KiB each. |
@@ -826,7 +863,7 @@ needs it.
 | --- | --- | --- |
 | Machine | `llm/environmentprovider` | `connect` is `agent`, `ssh` or `worker`. `status` is `waiting`, `confirm`, `connected` or `error`, and `statusDetail` says why. On a connected machine it names the environments there that this server has no record of. `removing` names those that were removed here and are still on the machine. |
 | Repository | `llm/coderepository` | |
-| Environment | `llm/environment` | `runtime` is `docker`, `host` or `agentsubstrate`. `status` is `preparing`, `ready`, `failed` or `unreachable`, and `statusDetail` says more. `needs` names what a person has to save again: `variables`, `token` or both. |
+| Environment | `llm/environment` | `runtime` is `docker`, `host` or `agentsubstrate`. `status` is `preparing`, `ready`, `failed` or `unreachable`, and `statusDetail` says more. `needs` names what a person has to save again: `variables`, `token`, which is also the SSH key, or both. |
 
 - `POST /api/v1/machines/{provider}/token` makes a new install command.
 - `POST /api/v1/machines/{provider}/connect` tries a machine now and answers

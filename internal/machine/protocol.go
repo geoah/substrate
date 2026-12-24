@@ -30,8 +30,8 @@ const Protocol = 1
 //
 // PUT and PathPrepare take VariablesHeader for the setup command. PUT without
 // it says that there are none, and PathPrepare without it keeps the last ones.
-// Both take the two headers of a checkout credential, with which the agent
-// reads a private repository once. The server sends PathPrepare no variables,
+// Both take the two headers of a checkout credential (EncodeCheckout), with
+// which the agent reads a private repository once. The server sends PathPrepare no variables,
 // only that credential, right after the PUT whose commands it is for. An agent
 // takes the variables there all the same, as older servers send them.
 const (
@@ -71,6 +71,9 @@ type Info struct {
 	// Commands is how many commands run now, in the background too. The server
 	// replaces the agent's program only while there are none.
 	Commands int `json:"commands,omitempty"`
+	// CheckoutKey says that the agent can read a repository with an SSH key. An
+	// older one takes a token alone.
+	CheckoutKey bool `json:"checkoutKey,omitempty"`
 }
 
 // RuntimeState is whether commands can run in a runtime on this machine.
@@ -230,6 +233,9 @@ const (
 	// VariablesKey, true in the input schema of a tool, says that its worker
 	// takes VariablesHeader there. No other tool or worker is sent it.
 	VariablesKey = "x-substrate-variables"
+	// CheckoutKeyMark, true in what a worker says of its checkout, is
+	// Info.CheckoutKey for a worker.
+	CheckoutKeyMark = "key"
 )
 
 // Variable is one environment variable of the commands of a call.

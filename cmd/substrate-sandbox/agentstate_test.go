@@ -1008,7 +1008,7 @@ func TestAgentLearnsOfARefusalFromAConversation(t *testing.T) {
 	})
 	waitFor(t, func() bool {
 		st := f.status("demo")
-		return st.State == machine.StateFailed && strings.Contains(st.Detail, "choose a token that may read it")
+		return st.State == machine.StateFailed && strings.Contains(st.Detail, "choose an SSH key or a token that may read it")
 	})
 	f.open("demo") // Its fetch works.
 	f.until("demo", machine.StateReady)
@@ -1019,8 +1019,8 @@ func TestAgentSaysWhyARepositoryCannotBeRead(t *testing.T) {
 	h := &hosted{store: &workspaceStore{config: project{Repository: "team/project", Base: "main"}}}
 	const what = "The repository cannot be read: team/project, branch main. "
 	for said, want := range map[string]string{
-		"remote: Repository not found.\nfatal: repository 'https://github.com/team/project.git/' not found\n": what + "GitHub does not show it to the agent. If it is private, choose a token that may read it. Otherwise check its name.",
-		"fatal: could not read Username for 'https://github.com': terminal prompts disabled\n":                what + "GitHub does not show it to the agent. If it is private, choose a token that may read it. Otherwise check its name.",
+		"remote: Repository not found.\nfatal: repository 'https://github.com/team/project.git/' not found\n": what + "GitHub does not show it to the agent. If it is private, choose an SSH key or a token that may read it. Otherwise check its name.",
+		"fatal: could not read Username for 'https://github.com': terminal prompts disabled\n":                what + "GitHub does not show it to the agent. If it is private, choose an SSH key or a token that may read it. Otherwise check its name.",
 		"fatal: couldn't find remote ref refs/heads/main\n":                                                   what + "It has no such branch.",
 		"fatal: unable to access 'https://github.com/team/project.git/': Could not resolve host: github.com":  what + "This machine cannot reach GitHub: unable to access 'https://github.com/team/project.git/': Could not resolve host: github.com.",
 		"fatal: write error: No space left on device\nfatal: fetch-pack: invalid index-pack output\n":         "The machine's disk is nearly full. A preparation needs 12 GiB of free space.",
@@ -1030,5 +1030,9 @@ func TestAgentSaysWhyARepositoryCannotBeRead(t *testing.T) {
 		if got := h.unread(fetchError{said: said}); got != want {
 			t.Errorf("%q becomes %q", said, got)
 		}
+	}
+	unanswered := fetchError{said: "fatal: " + errGitHubNotAtHome.Error() + ": lookup github.com: host not found\n", keyed: true}
+	if got := h.unread(unanswered); unanswered.denied() || got != what+"This machine cannot reach GitHub: failed to connect to GitHub over SSH: lookup github.com: host not found."+askAgain {
+		t.Errorf("a host that nobody finds becomes %q", got)
 	}
 }

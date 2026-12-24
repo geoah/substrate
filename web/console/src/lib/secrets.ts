@@ -165,7 +165,7 @@ function references(record: SubstrateRecord): Reference[] {
       return [[refId(p.apiKeyFrom), "API key"]]
     case ENVIRONMENT_KIND:
       return [
-        [refId(p.checkoutTokenFrom), "Repository token"],
+        [refId(p.checkoutTokenFrom), "Repository access"],
         ...list(p.variables).map((v): Reference => [
           refId(v.from),
           `Variable ${text(v.name)}`,

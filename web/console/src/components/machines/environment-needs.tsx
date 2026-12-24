@@ -8,6 +8,7 @@ import { Link } from "@tanstack/react-router"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Callout } from "@/components/ui/callout"
 import { Spinner } from "@/components/ui/spinner"
+import { useRepositoryKeys } from "@/hooks/use-repository-keys"
 import { settledVariables, useSavedSecrets } from "@/hooks/use-saved-secrets"
 import { useSecretMutation } from "@/hooks/use-secret-mutation"
 import { splitKind } from "@/lib/api/http"
@@ -20,6 +21,7 @@ import {
   secretsWords,
   type EnvironmentSecret,
 } from "@/lib/machines"
+import { chosenKey } from "@/lib/repository-key"
 import { catalogLabel } from "@/lib/sandbox-catalog"
 import { storedChoice } from "@/lib/secret-choice"
 import { secretRef } from "@/lib/secrets"
@@ -71,13 +73,19 @@ export function EnvironmentNeeds({
   machine: SubstrateRecord
   /** The text above says already what is needed. */
   said: boolean
-  /** Opens the form for the token on this page. */
+  /** Opens the form for the key or token on this page. */
   onEnterToken: () => void
 }) {
   const client = useQueryClient()
   const saved = useSavedSecrets()
   const needs = environmentNeeds(env)
   const token = storedChoice(env, "checkoutToken")
+  const keys = useRepositoryKeys()
+  const noun = chosenKey(token, saved.secrets)
+    ? "SSH key"
+    : keys
+      ? "key or token"
+      : "token"
   const again = useSecretMutation({
     mutationKey: ["save-again", env.id],
     mutationFn: async (what: EnvironmentSecret) => {
@@ -142,7 +150,7 @@ export function EnvironmentNeeds({
               onClick={() => again.mutate("token")}
             >
               {again.isPending && <Spinner className="size-3.5" />}
-              Save token again
+              Save {noun} again
             </Button>
           ) : (
             <Link

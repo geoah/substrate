@@ -70,12 +70,6 @@ func trustedCheckout(prop func(string) any, server *erow) bool {
 		meta["repository"] == prop("repository") && meta["base"] == prop("base") && meta["directory"] == prop("directory")
 }
 
-var checkoutTokenPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-
-func validCheckoutToken(value string) bool {
-	return len(value) >= 16 && len(value) <= 4096 && checkoutTokenPattern.MatchString(value)
-}
-
 // checkoutDestination are the properties of an environment that say where its
 // secrets go. Its connection has one of its own, grantBinding.
 var checkoutDestination = []string{"environmentProvider", "codeRepository", "repository", "base", "directory", "runtime"}
@@ -102,8 +96,15 @@ func (t *txn) guardCheckoutSecret(sp *applySpec, prop func(string) any, server *
 				return err
 			}
 		}
-		if !validCheckoutToken(raw) || !trustedCheckout(prop, server) {
-			return fmt.Errorf("%w: supply a valid checkout token and review the matching HTTPS worker", substrate.ErrValidation)
+		header, _, err := checkoutCredential(raw)
+		if err != nil {
+			return err
+		}
+		if !trustedCheckout(prop, server) {
+			return fmt.Errorf("%w: review the matching HTTPS worker before it gets a checkout credential", substrate.ErrValidation)
+		}
+		if machine.IsCheckoutKey(header) && !takesCheckoutKey(server) {
+			return fmt.Errorf("%w: this worker is too old for an SSH key. Update it and refresh its connection, or choose a GitHub token", substrate.ErrValidation)
 		}
 	}
 	if prop("checkoutToken") == nil && prop("checkoutTokenFrom") == nil && prop("checkoutBinding") == nil {
@@ -202,14 +203,24 @@ func (l *agentLoop) configureCheckout(ctx context.Context, server *erow, name st
 	if err != nil || l.in.environment != env.ID || l.in.environmentBinding != sandboxDestination(env, server, onMachine) {
 		return errCheckoutUnavailable
 	}
-	token, err := l.ds.openSecretProp(ctx, env, "checkoutToken")
-	if err != nil || !validCheckoutToken(token) {
+	stored, err := l.ds.openSecretProp(ctx, env, "checkoutToken")
+	if err != nil {
 		return errCheckoutUnavailable
 	}
+	header, secrets, err := checkoutCredential(stored)
+	if err != nil {
+		return errCheckoutUnavailable
+	}
+	if machine.IsCheckoutKey(header) && !takesCheckoutKey(server) {
+		if onMachine != "" {
+			return errKeyOldMachine
+		}
+		return errKeyOldWorker
+	}
 	cfg.ToolHeaders = map[string]map[string]string{name: {
-		"X-Substrate-Checkout-Token": token,
-		"X-Substrate-Checkout-Pin":   agentgithub.CheckoutPin(propString(env, "repository"), propString(env, "base"), propString(env, "directory")),
+		checkoutHeader:    header,
+		checkoutPinHeader: agentgithub.CheckoutPin(propString(env, "repository"), propString(env, "base"), propString(env, "directory")),
 	}}
-	cfg.Secrets = append(cfg.Secrets, token)
+	cfg.Secrets = append(cfg.Secrets, secrets...)
 	return nil
 }

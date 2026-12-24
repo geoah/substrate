@@ -92,7 +92,8 @@ data:
   # in Agent Substrate, in place of a template.
   # Version 36 keeps which removed environments wait for their machine.
   # Version 37 keeps what the owner says when they decline an agent's call.
-  version: 37
+  # Version 38 lets an environment read its repository with an SSH key.
+  version: 38
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not

@@ -121,7 +121,7 @@ describe("secretUses", () => {
       "Client secret",
       "Header X-Key",
       "API key",
-      "Repository token",
+      "Repository access",
       "Variable NPM_TOKEN",
       "SSH key",
       "Weather key",

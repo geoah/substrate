@@ -1094,24 +1094,31 @@ one is closed.
 
 ### Private checkout access
 
-Choose a read-only GitHub token limited to the one repository. Either set
-`fetchTokenFile` on the worker or enable `allowCheckoutToken: true` on
-its catalog binding. The latter requires a trusted worker with an HTTPS
+Choose what reads the one repository and nothing else: an SSH key that is a
+[deploy key](machines.md#a-private-repository) of it, without write access, or
+a read-only GitHub token. Either set `fetchTokenFile` on the worker, which takes
+a token, or enable `allowCheckoutToken: true` on its catalog binding, which
+takes both. The latter requires a trusted worker with an HTTPS
 streamable HTTP connection and bearer authentication. Refresh its tools,
 link the matching code repository and provider, then open the environment
-and choose the token under **Private repository access**: one saved on the
+and choose it under **Private repository access**: one saved on the
 **Secrets** page, or a new one. The server stores it sealed and pins the
-worker connection. Start a new chat after adding, replacing or removing the
-token, and after choosing another [secret](secrets.md). A new value of the
+worker connection. Start a new chat after adding, replacing or removing
+it, and after choosing another [secret](secrets.md). A new value of the
 same secret needs none.
 
-On an explicitly selected environment, the broker sends the token to
+A worker says itself that it takes an SSH key. An older one goes on with
+tokens, and the server refuses to save a key for it. Update the worker and
+refresh its tools first. To fetch with a key, the worker needs a way out to
+`github.com` on port 22 or `ssh.github.com` on port 443.
+
+On an explicitly selected environment, the broker sends the credential to
 that worker for preflight, opening the checkout and rechecking the base
 before publication. The worker verifies the repository, base and scope
-and passes the token to Git fetch only. The guest, tool arguments and
+and passes it to Git fetch only. The guest, tool arguments and
 conversation never receive the credential. The operator must trust the
-worker host and its local Git configuration. Remove the token in the
-console to stop using it and revoke it at GitHub to invalidate it.
+worker host and its local Git configuration. Remove the key or token in the
+console to stop using it, and delete it at GitHub to invalidate it.
 
 ### Environment variables
 

@@ -844,7 +844,8 @@ function RepositoryFields({ row }: Pick<EditorProps, "row">) {
         </Field>
         <p className={quiet} id="repository-help">
           Paste an HTTPS or SSH URL from GitHub.com. For a private repository,
-          choose a token on the page of each environment that uses it.
+          choose an SSH key or a token on the page of each environment that uses
+          it.
         </p>
       </div>
       <Field label="Base branch">
@@ -1046,7 +1047,7 @@ function EnvironmentFields({
       </p>
       {row?.properties.checkoutBinding ? (
         <Callout tone="warn">
-          Before changing the machine or checkout, remove the token under{" "}
+          Before changing the machine or checkout, remove the key or token under{" "}
           <Link
             to="/sandboxes/environments/$id"
             params={{ id: row.id }}

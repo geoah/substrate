@@ -7,6 +7,9 @@ import { request, rootPath } from "./http"
 /** The server's feature that keeps connections to machines. */
 export const MACHINES_FEATURE = "machines"
 
+/** Its revision that reads a repository with an SSH key too. */
+export const REPOSITORY_KEYS_REVISION = 2
+
 /** The one answer that holds the token of a machine's agent. */
 export interface MachineToken {
   provider: string

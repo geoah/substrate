@@ -68,6 +68,8 @@ type worktreeConfig struct {
 	// Bridge picks the Docker network for containers that have one, Docker's
 	// own unless it is set.
 	Bridge func(ctx context.Context) (string, error) `json:"-"`
+	// endpoint takes the place of GitHub's SSH in tests alone.
+	endpoint *sshEndpoint
 }
 
 func (c *worktreeConfig) network(ctx context.Context) (string, error) {
@@ -332,26 +334,43 @@ func (s *workspaceStore) worktreeFetchEnv(ctx context.Context) ([]string, error)
 }
 
 // fetchError is a fetch that failed, with what Git said about it.
-type fetchError struct{ said string }
+type fetchError struct {
+	said  string
+	keyed bool // it was made with an SSH key
+}
 
 func (e fetchError) Error() string {
 	const what = "cannot fetch base branch from remote"
-	if e.denied() {
-		return what + ": GitHub does not show it. The owner has to look at the repository, its branch and its token"
+	switch {
+	case e.foreign():
+		return what + ": a server that is not GitHub answered in its place, so nothing was sent. The owner has to look at the machine's network"
+	case e.keyed && e.denied() && !e.noBranch():
+		return what + ": GitHub does not take the SSH key for this repository. The owner has to add the key's public half to the deploy keys of the repository"
+	case e.denied():
+		return what + ": GitHub does not show it. The owner has to look at the repository, its branch and the SSH key or token that reads it"
 	}
 	return what
 }
 
 func (e fetchError) has(words ...string) bool {
 	said := strings.ToLower(e.said)
-	return slices.ContainsFunc(words, func(word string) bool { return strings.Contains(said, word) })
+	return slices.ContainsFunc(words, func(word string) bool { return strings.Contains(said, strings.ToLower(word)) })
 }
 
 func (e fetchError) noBranch() bool { return e.has("couldn't find remote ref") }
 
+// foreign tells whether the host was somebody else than GitHub.
+func (e fetchError) foreign() bool { return e.keyed && e.has(errNotGitHub.Error()) }
+
+// away tells whether nobody answered a fetch with a key.
+func (e fetchError) away() bool { return e.keyed && e.has(errGitHubNotAtHome.Error()) }
+
 // denied tells whether GitHub answered, and the answer was no.
 func (e fetchError) denied() bool {
-	return e.noBranch() || e.has("not found", "authentication failed", "could not read username", "error: 401", "error: 403")
+	if e.foreign() || e.away() {
+		return false
+	}
+	return e.noBranch() || e.keyed && e.has(errKeyUnknown.Error()) || e.has("not found", "authentication failed", "could not read username", "error: 401", "error: 403")
 }
 
 // refusal is a fetch that will not work before the owner does something.
@@ -368,6 +387,11 @@ func (e fetchError) short() string {
 	line := ""
 	for l := range strings.Lines(e.said) {
 		l = strings.TrimSpace(l)
+		if reason, ok := strings.CutPrefix(l, "ERROR: "); ok && e.keyed {
+			// GitHub's own words over SSH. Git says only that it hung up.
+			line = reason
+			break
+		}
 		if _, reason, ok := strings.Cut(l, "fatal: "); ok {
 			line = reason
 			break
@@ -389,7 +413,15 @@ func (s *workspaceStore) fetchMirrorLocked(ctx context.Context) error {
 	if remote == "" {
 		remote = "origin"
 	}
-	env, err := s.worktreeFetchEnv(ctx)
+	var env []string
+	var pipe *os.File
+	var err error
+	key, keyed := fetchKey(ctx)
+	if keyed {
+		remote, env, pipe, err = s.keyedFetch(ctx, key)
+	} else {
+		env, err = s.worktreeFetchEnv(ctx)
+	}
 	if err != nil {
 		return err
 	}
@@ -404,13 +436,17 @@ func (s *workspaceStore) fetchMirrorLocked(ctx context.Context) error {
 	// Git loads in processes of its own, which outlive the one that is stopped.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	if pipe != nil {
+		defer pipe.Close()
+		cmd.ExtraFiles = []*os.File{pipe}
+	}
 	var stderr capture
 	stderr.limit = 4 << 10
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		slog.Warn("cannot fetch the base branch", "repository", s.config.Repository, "error", err, "stderr", strings.ToValidUTF8(string(stderr.bytes), "?"))
 		cfg.dropPartialPacks()
-		failed := fetchError{said: strings.ToValidUTF8(string(stderr.bytes), "?")}
+		failed := fetchError{said: strings.ToValidUTF8(string(stderr.bytes), "?"), keyed: keyed}
 		// Without a token this can be a private repository, which is fetched
 		// with the token of a conversation.
 		if ctx.Value(checkoutTokenKey{}) != nil && failed.denied() {

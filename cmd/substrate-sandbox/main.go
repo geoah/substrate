@@ -109,6 +109,9 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == gitSSHArgument {
+		os.Exit(runGitSSH(os.Args[2:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == guestArgument {
 		if err := runRoomGuest(os.Args[2:]); err != nil {
 			slog.Error("the sandbox's guest stopped", "error", err)
@@ -273,8 +276,7 @@ func toolHandler(token string, tools []mcp.Tool, catalog *workspaceStore) http.H
 			pins := r.Header.Values(checkoutPinHeader)
 			if catalog == nil || !catalog.config.acceptsCheckoutToken() || len(values) != 1 ||
 				len(pins) != 1 || pins[0] != catalog.config.checkoutPin() ||
-				len(values[0]) < 16 || len(values[0]) > 4096 || !checkoutTokenChars.MatchString(values[0]) ||
-				!catalog.config.checkoutCall(body) {
+				!machine.CheckCheckout(values[0]) || !catalog.config.checkoutCall(body) {
 				http.Error(w, "checkout credential refused", http.StatusBadRequest)
 				return
 			}

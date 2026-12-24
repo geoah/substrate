@@ -1,6 +1,6 @@
 /** Adds or edits an environment on a machine: a repository, where its
  * commands run, and who may work there. A new one also takes its variables
- * and its token here, so that one save makes it ready to use. */
+ * and what reads its repository here, so that one save makes it ready to use. */
 
 import { Fragment, useState, type FormEvent } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -15,14 +15,15 @@ import {
   RowChoices,
 } from "@/components/machines/parts"
 import { RepositoryForm } from "@/components/machines/repository-fields"
+import { RepositoryCredential } from "@/components/machines/repository-key"
 import { PropertyChoice } from "@/components/record/property-choice"
-import { SecretPicker } from "@/components/secrets/secret-picker"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Callout } from "@/components/ui/callout"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { useAgentReview } from "@/hooks/use-agent-review"
 import { useGitHubAccounts } from "@/hooks/use-github-accounts"
+import { useRepositoryKeys } from "@/hooks/use-repository-keys"
 import {
   secretProperties,
   settledVariables,
@@ -65,7 +66,13 @@ import {
   repositoryProperties,
   type RepositoryFields,
 } from "@/lib/repository-form"
-import { catalogLabel, catalogText, type Catalog } from "@/lib/sandbox-catalog"
+import { tokenProblem } from "@/lib/repository-key"
+import {
+  catalogLabel,
+  catalogText,
+  githubSlug,
+  type Catalog,
+} from "@/lib/sandbox-catalog"
 import {
   NOTHING_TYPED,
   storedChoice,
@@ -218,6 +225,7 @@ export function EnvironmentForm({
   const client = useQueryClient()
   const navigate = useNavigate()
   const saved = useSavedSecrets()
+  const keys = useRepositoryKeys()
   const github = useGitHubAccounts()
   const machines = catalog.providers.filter(isMachine)
   const isPaused = (p: SubstrateRecord) => p.properties.enabled !== true
@@ -316,6 +324,7 @@ export function EnvironmentForm({
   const sendsVariables =
     holds.includes("variables") &&
     (moved || otherCode || runtime !== before.runtime)
+  const badToken = tokenProblem(fields.token, keys)
   const asksToken = holds.includes("token") && (moved || otherCode)
   const unconfirmed = machine?.properties.status === "confirm"
   const givesSecrets =
@@ -467,13 +476,12 @@ export function EnvironmentForm({
     else if (!row && variableProblems(fields.variables).size)
       wrong = "Look at the variables again."
     else if (fields.isPrivate && !writes(fields.token))
-      wrong = "Choose a token for the private repository."
+      wrong = `Choose ${keys ? "an SSH key or a token" : "a token"} for the private repository.`
     else if (
-      (fields.isPrivate || (asksToken && writes(fields.token))) &&
-      fields.token.from === "typed" &&
-      !/^[A-Za-z0-9._-]{16,4096}$/.test(fields.token.value.trim())
+      badToken &&
+      (fields.isPrivate || (asksToken && writes(fields.token)))
     )
-      wrong = "Enter a valid GitHub token without spaces."
+      wrong = badToken
     else
       try {
         if (fields.repository === NEW)
@@ -772,13 +780,14 @@ export function EnvironmentForm({
                 checked={fields.isPrivate}
                 onChange={(isPrivate) => change({ isPrivate })}
                 label="The repository is private"
-                help="Then the machine needs a GitHub token that can read it."
+                help={`Then the machine needs ${keys ? "an SSH key or a GitHub token" : "a GitHub token"} that can read it.`}
               />
               {fields.isPrivate && (
                 <div className="pl-7">
-                  <SecretPicker
+                  <RepositoryCredential
                     id="environment-token"
-                    label="Read-only GitHub token"
+                    keys={keys}
+                    repository={githubSlug(slug)}
                     help="Only Substrate’s program on the machine gets it, to fetch the code. Commands and agents don’t."
                     saved={saved}
                     choice={fields.token}
@@ -893,9 +902,10 @@ export function EnvironmentForm({
       )}
       {asksToken && (
         <div className="mt-5">
-          <SecretPicker
+          <RepositoryCredential
             id="environment-token"
-            label="Read-only GitHub token"
+            keys={keys}
+            repository={githubSlug(slug)}
             help={
               storedChoice(row, "checkoutToken").from === "saved"
                 ? `${moved && machine ? `${catalogLabel(machine)} gets it to fetch the code` : `It has to read ${slug}`} from now on.`

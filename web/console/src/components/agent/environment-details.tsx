@@ -1,5 +1,5 @@
-/** One environment's own page: what it is, its variables, the token that
- * reads its private repository and the GitHub account that publishes. */
+/** One environment's own page: what it is, its variables, the key or token
+ * that reads its private repository and the GitHub account that publishes. */
 
 import { useState, type FormEvent, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
@@ -10,11 +10,15 @@ import { RepositorySummary } from "@/components/agent/repository-summary"
 import { Facts } from "@/components/identity/facts"
 import { SectionHead } from "@/components/identity/section-head"
 import { Interrupts } from "@/components/machines/interrupts"
-import { SecretPicker } from "@/components/secrets/secret-picker"
+import {
+  DeployKey,
+  RepositoryCredential,
+} from "@/components/machines/repository-key"
 import { Button } from "@/components/ui/button"
 import { Callout } from "@/components/ui/callout"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Spinner } from "@/components/ui/spinner"
+import { useRepositoryKeys } from "@/hooks/use-repository-keys"
 import { secretProperties, useSavedSecrets } from "@/hooks/use-saved-secrets"
 import { useSecretMutation } from "@/hooks/use-secret-mutation"
 import { splitKind } from "@/lib/api/http"
@@ -22,6 +26,7 @@ import { patchRecord } from "@/lib/api/records"
 import { ApiError, type SubstrateRecord } from "@/lib/api/types"
 import { ENVIRONMENT_KIND } from "@/lib/core-kinds"
 import { environmentNeeds } from "@/lib/machines"
+import { chosenKey, tokenProblem } from "@/lib/repository-key"
 import {
   catalogLabel,
   catalogText,
@@ -139,7 +144,7 @@ export function PullRequests({ env }: { env: SubstrateRecord }) {
   )
 }
 
-/** What a new token depends on. Anything else about an environment can change
+/** What a new key or token depends on. Anything else about an environment can change
  * under an open form. */
 function tokenBasis(env: SubstrateRecord): string {
   const { checkoutBinding, checkoutToken, checkoutTokenFrom } = env.properties
@@ -152,7 +157,7 @@ function tokenBasis(env: SubstrateRecord): string {
   ])
 }
 
-/** The token that fetches a private repository. Saving it is the owner's
+/** The key or token that fetches a private repository. Saving it is the owner's
  * word that the worker shown may have it, so the binding they saw goes with
  * the write. */
 export function RepositoryAccess({
@@ -163,19 +168,20 @@ export function RepositoryAccess({
 }: {
   env: SubstrateRecord
   catalog: Catalog
-  /** The form for another token is open. */
+  /** The form for another one is open. */
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
   const client = useQueryClient()
   const saved = useSavedSecrets()
+  const serverKeys = useRepositoryKeys()
   const current = checkoutTarget(env, catalog)
   // What the page said when it opened. A worker that changes under an open
-  // form must be read again before it gets a token.
+  // form must be read again before it gets a key or token.
   const [target, setTarget] = useState(current)
   const [seen, setSeen] = useState(env)
   const binding = catalogText(env, "checkoutBinding")
-  // The server itself keeps the token with an environment on a machine.
+  // The server itself keeps the credential with an environment on a machine.
   const onMachine = !!machineOf(env, catalog)
   const reader = onMachine ? "Substrate’s program on the machine" : "the worker"
   const set = onMachine
@@ -193,7 +199,7 @@ export function RepositoryAccess({
       current.worker !== target.worker)
   const proposed = `${catalogLabel(env)} repository token`
   const [removing, setRemoving] = useState(false)
-  // The server takes a new worker only together with a token, and it can't
+  // The server takes a new worker only together with a credential, and it can't
   // give back the one stored here, so that one can't be chosen again.
   const opening = (): SecretChoice => {
     const stored = storedChoice(env, "checkoutToken")
@@ -201,12 +207,18 @@ export function RepositoryAccess({
   }
   const [choice, setChoice] = useState(opening)
   const stored = storedChoice(env, "checkoutToken")
-  // The server ties a chat to the token it began with.
+  // The server ties a chat to the credential it began with.
   const interrupts =
     choice.from === "saved"
       ? stored.from !== "saved" || stored.id !== choice.id
       : writes(choice)
   const [error, setError] = useState("")
+  const keys = serverKeys && typeof target !== "string" && target.keys
+  const either = keys ? "key or token" : "token"
+  // Of a key that the server made, its public half is known. A value that was
+  // pasted can be either.
+  const publicKey = chosenKey(stored, saved.secrets)
+  const setNoun = publicKey ? "SSH key" : either
 
   const write = useSecretMutation({
     mutationKey: ["checkout-token", env.id],
@@ -237,7 +249,6 @@ export function RepositoryAccess({
       setChoice(opening())
       await client.invalidateQueries({ queryKey: ["records"] })
     },
-    // The server's own words could repeat what was typed.
     onError: (cause) => {
       if (cause instanceof SecretNameError) {
         setError(cause.message)
@@ -254,7 +265,13 @@ export function RepositoryAccess({
       setChoice((held) =>
         held.from === "typed" ? { ...held, value: "" } : held
       )
-      setError("Couldn’t save the token. Check the worker and try again.")
+      // The server's own words could repeat a value, so they are shown where
+      // only a reference was sent.
+      setError(
+        choice.from === "saved" && cause instanceof ApiError
+          ? `Couldn’t save it: ${cause.message}`
+          : "Couldn’t save the token. Check the worker and try again."
+      )
     },
   })
 
@@ -276,14 +293,12 @@ export function RepositoryAccess({
       return
     }
     if (!writes(choice)) {
-      setError("Enter a token.")
+      setError(keys ? "Choose an SSH key or enter a token." : "Enter a token.")
       return
     }
-    if (
-      choice.from === "typed" &&
-      !/^[A-Za-z0-9._-]{16,4096}$/.test(choice.value.trim())
-    ) {
-      setError("Enter a valid GitHub token without spaces.")
+    const problem = tokenProblem(choice, keys)
+    if (problem) {
+      setError(problem)
       return
     }
     write.mutate(choice)
@@ -303,7 +318,7 @@ export function RepositoryAccess({
                   variant="ghost"
                   onClick={() => setRemoving(true)}
                 >
-                  Remove token
+                  Remove {setNoun}
                 </Button>
               )}
               {typeof target !== "string" && (
@@ -312,7 +327,7 @@ export function RepositoryAccess({
                   variant="outline"
                   onClick={() => setOpen(true)}
                 >
-                  {set ? "Change token" : "Choose token"}
+                  {set ? `Change ${either}` : `Choose ${either}`}
                 </Button>
               )}
             </>
@@ -323,35 +338,51 @@ export function RepositoryAccess({
         {set
           ? stale
             ? onMachine
-              ? "The token set here isn’t sent until you save it again."
-              : "The worker changed since you chose the token, so it doesn’t get it. Choose the token again or remove it."
-            : "A token is set. Only " +
+              ? `The ${setNoun} set here isn’t sent until you save it again.`
+              : `The worker changed since you chose the ${setNoun}, so it doesn’t get it. Choose it again or remove it.`
+            : `${setNoun === "SSH key" ? "An" : "A"} ${setNoun} is set. Only ` +
               reader +
               " gets it, to fetch the code. Commands and agents don’t."
-          : "A private repository needs a GitHub token that can read it. Only " +
+          : `A private repository needs ${keys ? "an SSH key or a GitHub token" : "a GitHub token"} that can read it. Only ` +
             reader +
             " gets it, to fetch the code. Commands and agents don’t."}
       </p>
       {typeof target === "string" && (
         <p className={quiet + " mt-1"}>{target}</p>
       )}
+      {!open &&
+        publicKey &&
+        onMachine &&
+        catalogText(env, "status") !== "ready" && (
+          <div className="mt-3">
+            <DeployKey
+              publicKey={publicKey}
+              repository={catalogText(env, "repository")}
+            />
+          </div>
+        )}
       {open && typeof target !== "string" && (
         <form
           autoComplete="off"
           onSubmit={submit}
           className="mt-3 space-y-4 rounded-surface border bg-background p-4 [overflow-wrap:anywhere]"
         >
-          <SecretPicker
+          <RepositoryCredential
             id="checkout-token"
-            label="Read-only GitHub token"
-            help={`Let the token only read ${githubCloneUrl(catalogText(env, "repository"))}.`}
+            keys={keys}
+            repository={catalogText(env, "repository")}
+            help={
+              keys
+                ? undefined
+                : `Let the token only read ${githubCloneUrl(catalogText(env, "repository"))}.`
+            }
             saved={saved}
             choice={choice}
             onChange={setChoice}
             proposed={proposed}
             kept={
               env.properties.checkoutToken && !stale
-                ? "The token saved here"
+                ? `The ${either} saved here`
                 : undefined
             }
             held={stale ? undefined : heldValue(env, "checkoutToken")}
@@ -372,7 +403,7 @@ export function RepositoryAccess({
             <Callout tone="warn">
               {workerChanged
                 ? "The worker changed. Reload this page to look at it again."
-                : "The token or the repository changed meanwhile. Reload this page to look at it again."}
+                : `The ${either} or the repository changed meanwhile. Reload this page to look at it again.`}
             </Callout>
           ) : (
             error && <Callout tone="bad">{error}</Callout>
@@ -392,16 +423,16 @@ export function RepositoryAccess({
             </Button>
             <Button type="submit" disabled={write.isPending || changed}>
               {write.isPending && <Spinner className="size-3.5" />}
-              Save token
+              {keys ? "Save" : "Save token"}
             </Button>
           </div>
         </form>
       )}
       <ConfirmDialog
         open={removing}
-        title="Remove the token?"
-        consequence="Substrate stops using it to fetch this repository, so a private one can’t be fetched any more. The token itself stays valid until you delete it in GitHub."
-        confirm="Remove token"
+        title={`Remove the ${setNoun}?`}
+        consequence={`Substrate stops using it to fetch this repository, so a private one can’t be fetched any more. The ${setNoun} itself stays valid until you delete it in GitHub.`}
+        confirm={`Remove ${setNoun}`}
         destructive
         pending={write.isPending}
         error={error}

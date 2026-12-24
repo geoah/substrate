@@ -98,7 +98,7 @@ func TestAMachinesSecretsStayWithIt(t *testing.T) {
 	all := func(value string) []machine.Variable {
 		return []machine.Variable{plain, {Name: "KETTLE", Value: value, Secret: true}}
 	}
-	const again, tokenAgain = "Save its variables again", "Save the token again"
+	const again, tokenAgain = "Save its variables again", "The SSH key or token for its repository was not sent."
 	needs := func() []string {
 		t.Helper()
 		if value, is := machineRow(t, ds, vocabulary.KindLLMEnvironment, "kitchen").Props["needs"]; is {
@@ -302,7 +302,7 @@ func TestAnAgentSaysWhatItsMachineNeeds(t *testing.T) {
 
 	overSSH(t, ds, map[string]any{"user": "other"})
 	waitMachine(t, ds, machineConnected)
-	if err := admit(); !errors.Is(err, substrate.ErrForbidden) || !strings.Contains(err.Error(), "save the token again") {
+	if err := admit(); !errors.Is(err, substrate.ErrForbidden) || !strings.Contains(err.Error(), "save it again") {
 		t.Fatalf("a conversation without the token: %v", err)
 	}
 	mustPatchInternal(t, ds, vocabulary.KindLLMEnvironment, "kitchen", map[string]any{"checkoutTokenFrom": secretPath("code")})

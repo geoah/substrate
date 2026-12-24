@@ -86,17 +86,17 @@ export function environmentSecrets(env: Row): EnvironmentSecret[] {
   ]
 }
 
-/** "its variables and its token", or for several environments "their
- * variables and tokens". */
+/** "its variables and its key or token", or for several environments "their
+ * variables and their keys or tokens". */
 export function secretsWords(each: readonly EnvironmentSecret[][]): string {
   const all = each.flat()
   const variables = all.includes("variables")
   const token = all.includes("token")
-  return each.length > 1
-    ? `their ${[variables && "variables", token && "tokens"].filter(Boolean).join(" and ")}`
-    : [variables && "its variables", token && "its token"]
-        .filter(Boolean)
-        .join(" and ")
+  const whose = each.length > 1 ? "their" : "its"
+  const credential = each.length > 1 ? "keys or tokens" : "key or token"
+  return [variables && `${whose} variables`, token && `${whose} ${credential}`]
+    .filter(Boolean)
+    .join(" and ")
 }
 
 /** The server starts nothing on a paused machine, so its environments are

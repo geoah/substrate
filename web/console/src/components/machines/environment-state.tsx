@@ -39,7 +39,7 @@ export function EnvironmentState({
 }: {
   env: SubstrateRecord
   machine: SubstrateRecord
-  /** Opens the form for the repository's token on this page. */
+  /** Opens the form for the repository's key or token on this page. */
   onEnterToken: () => void
 }) {
   const client = useQueryClient()

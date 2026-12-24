@@ -266,7 +266,7 @@ func (l *agentLoop) sandboxWaits(ctx context.Context, env *erow, providers []*er
 		why, passes = "waits: its machine is not connected", true
 	case admitted:
 	case reviewToken(env) != nil:
-		why = "waits for the owner to save the token for its repository again"
+		why = "waits for the owner to save the SSH key or token for its repository again"
 	case status == string(machine.StateFailed):
 		why = "could not be prepared"
 		if detail := firstSentence(firstLine(propString(env, "statusDetail")), maxWaitingWords); detail != "" {

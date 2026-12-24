@@ -181,9 +181,10 @@ type hosted struct {
 	// changing keeps the work of each minute from holding the gate.
 	changing atomic.Bool
 
-	fetched time.Time // by run alone, as are the next two
+	fetched time.Time // by run alone, as are the next three
 	size    string    // sizeOf, as the store has it
 	left    bool      // Docker may keep something of before the environment ran on the machine itself
+	spent   error     // why the last fetch with an SSH key failed, while no other credential came
 
 	mu          sync.Mutex // guards the rest
 	saved       savedEnvironment
@@ -590,8 +591,18 @@ func (h *hosted) sourceFault(ctx context.Context) string {
 	return ""
 }
 
-// unread puts the reason why Git could not fetch into a sentence.
+// unread puts the reason why Git could not fetch into a sentence. The agent's
+// own next try has no SSH key any more, so the owner has to ask for one.
 func (h *hosted) unread(err error) string {
+	why := h.unreadable(err)
+	var failed fetchError
+	if errors.As(err, &failed) && failed.keyed && strings.HasPrefix(why, unreadRepository) {
+		why += askAgain
+	}
+	return why
+}
+
+func (h *hosted) unreadable(err error) string {
 	c := h.store.config
 	what := fmt.Sprintf("%s: %s, branch %s. ", unreadRepository, c.Repository, c.Base)
 	var failed fetchError
@@ -603,8 +614,12 @@ func (h *hosted) unread(err error) string {
 		return h.reason(errDisk)
 	case failed.noBranch():
 		return what + "It has no such branch."
+	case failed.foreign():
+		return what + "The server that answered has a host key that is not GitHub's, so nothing was sent to it. Look for what stands between this machine and GitHub, such as a proxy or a changed name server."
+	case failed.denied() && failed.keyed:
+		return what + "GitHub does not take the SSH key for it. On GitHub, open the repository's Settings, Deploy keys, and add the public half of the key. If it is there, check the repository's name."
 	case failed.denied():
-		return what + "GitHub does not show it to the agent. If it is private, choose a token that may read it. Otherwise check its name."
+		return what + "GitHub does not show it to the agent. If it is private, choose an SSH key or a token that may read it. Otherwise check its name."
 	case failed.has("could not resolve", "failed to connect", "couldn't connect", "timed out", "network is unreachable", "connection re", "ssl", "gnutls"):
 		return what + "This machine cannot reach GitHub: " + failed.short() + "."
 	case failed.said == "":
@@ -613,7 +628,10 @@ func (h *hosted) unread(err error) string {
 	return what + "Git said: " + failed.short() + "."
 }
 
-const unreadRepository = "The repository cannot be read"
+const (
+	unreadRepository = "The repository cannot be read"
+	askAgain         = " When that is put right, choose Prepare again."
+)
 
 // bring makes the environment what saved says, as far as it is not yet. It
 // answers with the reason if it cannot, and with the output that shows it. The
@@ -750,6 +768,17 @@ func (h *hosted) read(ctx context.Context, renew bool) string {
 			h.given.token = cmp.Or(h.given.token, token)
 			h.mu.Unlock()
 			return ""
+		}
+		switch {
+		case token != "" || bare || ferr == nil:
+			h.spent = nil
+			if machine.IsCheckoutKey(token) {
+				h.spent = ferr
+			}
+		case h.spent != nil:
+			// The key was for one fetch. Without it GitHub says only that it does
+			// not show the repository.
+			ferr = h.spent
 		}
 		if ferr != nil {
 			asked := renew || token != "" || bare
@@ -1336,9 +1365,9 @@ func (h *hosted) status(ctx context.Context) machine.Status {
 	h.mu.Unlock()
 	if failed.reason != "" {
 		st.State, st.Detail, st.Log = machine.StateFailed, failed.reason, log
-		if !gone && !outage {
+		if !gone && !outage && !strings.HasSuffix(failed.reason, askAgain) {
 			st.Detail += failed.again()
-		} else if !gone && !away {
+		} else if outage && !gone && !away {
 			st.Detail += " The agent looks again every minute."
 		}
 	}

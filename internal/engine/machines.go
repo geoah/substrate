@@ -405,8 +405,10 @@ func (t *txn) guardMachineCheckout(sp *applySpec, prop func(string) any, server 
 			return err
 		}
 	}
-	if (token != nil || from != nil) && !validCheckoutToken(raw) {
-		return fmt.Errorf("%w: supply a valid checkout token", substrate.ErrValidation)
+	if token != nil || from != nil {
+		if _, _, err := checkoutCredential(raw); err != nil {
+			return err
+		}
 	}
 	switch {
 	case prop("checkoutToken") == nil && prop("checkoutTokenFrom") == nil:
@@ -504,7 +506,7 @@ const (
 // What an environment's statusDetail says for each of its needs.
 const (
 	saveVariablesAgain = "The secrets of its variables were not sent. They were saved for another machine or repository, before the machine was confirmed, or before a request changed what runs with them. Save its variables again."
-	saveTokenAgain     = "The token for its repository was not sent. It was saved for another machine or repository, before the machine was confirmed, or before a request changed the branch, the folder or where commands run. Save the token again."
+	saveTokenAgain     = "The SSH key or token for its repository was not sent. It was saved for another machine or repository, before the machine was confirmed, or before a request changed the branch, the folder or where commands run. Save it again."
 )
 
 // environmentNeeds is what a person has to save again before commands run in
@@ -533,7 +535,7 @@ func (ds *dataset) environmentNeeds(ctx context.Context, q dbx, env *erow) (any,
 			if err != nil && !lacksSecret(err) {
 				return nil, err
 			}
-			bound = err == nil && validCheckoutToken(token)
+			bound = err == nil && validCheckoutCredential(token)
 		}
 		if !bound {
 			needs = append(needs, needsToken)

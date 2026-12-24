@@ -485,7 +485,7 @@ var featureTable = []feature{
 	// Machines that environments run on: the token an agent connects with, its
 	// connection, a try now, and a new preparation, beside the
 	// llm/environmentprovider and llm/environment records.
-	{name: "machines", stability: substrate.StabilityExperimental, revision: 1, surfaces: []string{surfaceREST}, routes: []string{
+	{name: "machines", stability: substrate.StabilityExperimental, revision: 2, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/machines/{provider}/token",
 		"POST /api/v1/machines/{provider}/connect",
 		"GET /api/v1/machines/connect",

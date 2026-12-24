@@ -346,7 +346,7 @@
   {
     "name": "machines",
     "stability": "experimental",
-    "revision": 1,
+    "revision": 2,
     "routes": [
       "GET /api/v1/machines/connect",
       "POST /api/v1/environments/{id}/prepare",

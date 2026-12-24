@@ -63,7 +63,7 @@ that names a secret. Its name ends in `From`.
 | MCP connection, secret headers | `authSecretHeaders` | `secretHeadersFrom`, a list of `{name, secret}` |
 | MCP connection, OAuth client secret | `oauthClientSecret` | `oauthClientSecretFrom` |
 | Model provider | `apiKey` | `apiKeyFrom` |
-| Environment, checkout token | `checkoutToken` | `checkoutTokenFrom` |
+| Environment, SSH key or token for its repository | `checkoutToken` | `checkoutTokenFrom` |
 | A package's secret | `value` | `valueFrom` |
 
 A trigger that checks a webhook's signature names its secret as it always did
@@ -115,7 +115,7 @@ record and the history hold a reference into the encrypted store
 
 The server opens the value at the moment it is used and gives it to what uses
 it: a connection sends it to its server, a model provider to its endpoint, a
-checkout token goes to the worker, and a package's function receives what its
+key or token for a repository goes to the machine or worker, and a package's function receives what its
 own secret refers to. A package that you give a secret can therefore read it.
 An error names the secret and never its value.
 
@@ -148,7 +148,7 @@ in, and its grants and an environment's reviewed connection stand. Two moves
 part an open chat from its work, as replacing the value there does, so finish or
 publish it first:
 
-- **A checkout token.** Start a new chat afterwards. The open one answers every
+- **A repository's token or key.** Start a new chat afterwards. The open one answers every
   message with `403`, "sandbox destination changed", and says to start a new
   conversation.
 - **The token of a connection to a sandbox.** The open chat goes on, and does
@@ -172,9 +172,17 @@ which clears the reference, or save it as the secret's new value.
 ## An SSH key
 
 The server makes a key pair for you. The private key becomes the secret's value
-and is in no answer. The public key is on the record as `publicKey`, one line
-to add to `~/.ssh/authorized_keys` on the machine. Give the secret another
-value, and the public key goes, because it belongs to the old one.
+and is in no answer. The public key is on the record as `publicKey`, one line. A
+key does one of two things:
+
+- **It signs the server in to a machine.** Add the line to
+  `~/.ssh/authorized_keys` there.
+- **It reads a private repository.** Add the line to the [deploy
+  keys](machines.md#a-private-repository) of that repository on GitHub, without
+  write access.
+
+Use one key for one of these alone. Give the secret another value, and the
+public key goes, because it belongs to the old one.
 
 ## The API
 

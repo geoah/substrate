@@ -707,6 +707,9 @@ func discoveredSchema(name string, raw any) map[string]any {
 		}
 		checkout["runtime"] = runtime
 	}
+	if block["key"] == true { // machine.CheckoutKeyMark
+		checkout["key"] = true
+	}
 	schema["x-substrate-checkout"] = checkout
 	return schema
 }

@@ -411,6 +411,13 @@ func TestCheckoutRuntimeDiscovery(t *testing.T) {
 			t.Fatal("checkout metadata leaked into model arguments")
 		}
 	}
+	for _, mark := range []any{true, false, "true", nil} {
+		meta["key"] = mark
+		got, _ := discoveredSchema("workspace_preflight", raw)[key].(map[string]any)
+		if value, present := got["key"]; present != (mark == true) || present && value != true {
+			t.Fatalf("a mark %v for SSH keys was discovered as %v", mark, got)
+		}
+	}
 	if _, ok := discoveredSchema("workspace_edit", raw)[key]; ok {
 		t.Fatal("checkout metadata accepted on unrelated tool")
 	}

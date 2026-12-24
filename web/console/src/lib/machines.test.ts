@@ -120,10 +120,10 @@ describe("how an environment stands", () => {
     const all = environmentSecrets(
       row({ variables: [{ name: "A", from }], checkoutTokenFrom: from })
     )
-    expect(secretsWords([all])).toBe("its variables and its token")
-    expect(secretsWords([["token"]])).toBe("its token")
+    expect(secretsWords([all])).toBe("its variables and its key or token")
+    expect(secretsWords([["token"]])).toBe("its key or token")
     expect(secretsWords([["token"], ["variables"]])).toBe(
-      "their variables and tokens"
+      "their variables and their keys or tokens"
     )
   })
 

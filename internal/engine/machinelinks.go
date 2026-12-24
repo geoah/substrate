@@ -1090,6 +1090,12 @@ func (w *machineWorker) settleEnvironment(ctx context.Context, client machine.Cl
 		return false, nil // That write wakes this worker again.
 	}
 	headers, secrets, missing, err := w.ds.machineHeaders(ctx, env)
+	withheld := err == nil && !info.CheckoutKey && machine.IsCheckoutKey(headers.Get(checkoutHeader))
+	if withheld {
+		headers.Del(checkoutHeader)
+		headers.Del(checkoutPinHeader)
+		missing = strings.TrimSpace(missing + " " + oldProgramFor(provider))
+	}
 	if err != nil {
 		why = err
 		return false, w.noteEnvironment(ctx, env, machine.Status{State: machine.StateFailed, Detail: err.Error()}, nil)
@@ -1147,6 +1153,9 @@ func (w *machineWorker) settleEnvironment(ctx context.Context, client machine.Cl
 		case refused != nil:
 			why = fmt.Errorf("%w: %s", substrate.ErrValidation, scrubSecretStrings(refused.Message, secrets))
 		}
+	}
+	if withheld && unreadByOldProgram(status) {
+		status.Detail = ""
 	}
 	status.Detail = strings.TrimSpace(missing + " " + status.Detail)
 	became = status
@@ -1252,7 +1261,7 @@ func (w *machineWorker) noteEnvironment(ctx context.Context, env *erow, status m
 }
 
 // machineHeaders are what the preparation of an environment needs and its
-// settings may not hold: its variables and the token that reads its
+// settings may not hold: its variables and the key or token that reads its
 // repository. The secrets are for scrubbing what comes back. What the owner has
 // to do before all of it can be sent is in missing, for the environment's state:
 // the machine then gets the rest, as reading and editing a draft need none of it.
@@ -1298,12 +1307,17 @@ func (ds *dataset) machineHeaders(ctx context.Context, env *erow) (headers http.
 	if ctx.Err() != nil {
 		return nil, nil, "", ctx.Err()
 	}
-	if err != nil || !validCheckoutToken(token) {
-		lacks = append(lacks, "The token for its repository cannot be read. Enter it again.")
+	if err != nil {
+		lacks = append(lacks, "The SSH key or token for its repository cannot be read. Choose or enter it again.")
 		return headers, secrets, strings.Join(lacks, " "), nil
 	}
-	setCheckoutHeaders(headers, env, token)
-	return headers, append(secrets, token), strings.Join(lacks, " "), nil
+	credential, texts, err := checkoutCredential(token)
+	if err != nil {
+		lacks = append(lacks, "What reads its repository cannot be used. Choose another SSH key or token.")
+		return headers, secrets, strings.Join(lacks, " "), nil
+	}
+	setCheckoutHeaders(headers, env, credential)
+	return headers, append(secrets, texts...), strings.Join(lacks, " "), nil
 }
 
 // machineLink is the link that serves the environment of a connection, or why

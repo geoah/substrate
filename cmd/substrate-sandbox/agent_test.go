@@ -170,7 +170,8 @@ type agentFixture struct {
 	// recipe, where it is set, is the one of another version of the agent.
 	recipe string
 	free   atomic.Uint64
-	home   string // of the user whose commands run on the machine
+	home   string       // of the user whose commands run on the machine
+	ssh    *sshEndpoint // where a fetch with a key goes
 	// cluster, where it is set, is the Agent Substrate that the machine reaches.
 	cluster *fakeCluster
 	// networks, where it is set, is Docker with networks, and route the packet
@@ -207,6 +208,9 @@ func (f *agentFixture) start() {
 	}
 	a.every = time.Second
 	a.remote = func(string) string { return f.repo.remote }
+	if f.ssh != nil {
+		a.remote = checkoutURL // A key is for GitHub alone.
+	}
 	if f.docker != nil {
 		a.every = 20 * time.Millisecond
 		a.docker = f.docker.docker
@@ -228,6 +232,7 @@ func (f *agentFixture) start() {
 	a.tools.registry = func(context.Context, *actorCluster) string { return f.cluster.registry }
 	a.images.recipe = cmp.Or(f.recipe, a.images.recipe)
 	a.tune = func(s *workspaceStore) {
+		s.config.Worktree.endpoint = f.ssh
 		s.now = func() time.Time { return time.Now().UTC().Add(time.Duration(f.ahead.Load())) }
 		s.guests.free = func(dir string) (uint64, error) {
 			if dir == containerdRoot || dir == fakeDockerRoot {

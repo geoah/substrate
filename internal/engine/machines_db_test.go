@@ -49,6 +49,8 @@ type testMachine struct {
 	tools    []mcp.Tool
 	states   map[string]machine.State // of single environments, in place of state
 	refusal  string                   // of every PUT
+	old      bool                     // its program knows no SSH keys for repositories
+	says     string                   // why it failed
 	reaches  func(arrival)            // when a PUT, a preparation or a tools/call has arrived, and is not taken up yet
 	prepares []preparedWith
 }
@@ -86,7 +88,7 @@ func startTestMachine(t *testing.T) *testMachine {
 	mux.HandleFunc("GET /v1/info", func(w http.ResponseWriter, _ *http.Request) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		answer(w, machine.Info{Protocol: m.protocol, Version: "1.2.3", Hostname: "builder", OS: "linux", Arch: "arm64", CPUs: 8, MemoryBytes: 1 << 34, DiskFreeBytes: 1 << 38, Runtimes: map[machine.Runtime]machine.RuntimeState{
+		answer(w, machine.Info{Protocol: m.protocol, Version: "1.2.3", CheckoutKey: !m.old, Hostname: "builder", OS: "linux", Arch: "arm64", CPUs: 8, MemoryBytes: 1 << 34, DiskFreeBytes: 1 << 38, Runtimes: map[machine.Runtime]machine.RuntimeState{
 			machine.RuntimeHost: {Available: true}, machine.RuntimeDocker: {Detail: "Docker is not installed."},
 		}})
 	})
@@ -142,9 +144,11 @@ func startTestMachine(t *testing.T) *testMachine {
 	mux.HandleFunc("POST /v1/environments/{id}/mcp", func(w http.ResponseWriter, r *http.Request) {
 		m.mu.Lock()
 		env, known := m.envs[r.PathValue("id")]
-		tools := append(slices.Clone(m.tools), mcp.Tool{Name: "workspace_preflight", Input: map[string]any{"type": "object", "x-substrate-checkout": map[string]any{
-			"repository": env.Repository, "base": env.Base, "directory": env.Directory, "runtime": string(env.Runtime), "token": true,
-		}}, Run: func(context.Context, mcp.API, json.RawMessage) (any, error) { return map[string]any{}, nil }})
+		checkout := map[string]any{"repository": env.Repository, "base": env.Base, "directory": env.Directory, "runtime": string(env.Runtime), "token": true}
+		if !m.old {
+			checkout[machine.CheckoutKeyMark] = true
+		}
+		tools := append(slices.Clone(m.tools), mcp.Tool{Name: "workspace_preflight", Input: map[string]any{"type": "object", "x-substrate-checkout": checkout}, Run: func(context.Context, mcp.API, json.RawMessage) (any, error) { return map[string]any{}, nil }})
 		m.mu.Unlock()
 		if !known {
 			http.NotFound(w, r)
@@ -186,6 +190,9 @@ func (m *testMachine) status(id string) machine.Status {
 		out.Detail = "Installing tools."
 	case machine.StateFailed:
 		out.Detail, out.Log = "The setup command failed.", "make: no rule for "+m.tokens[id]
+		if m.says != "" {
+			out.Detail, out.Log = m.says, ""
+		}
 	}
 	return out
 }
@@ -343,7 +350,7 @@ func TestMachineFromProviderToRemoval(t *testing.T) {
 		t.Fatalf("connected: %v", row.Props)
 	}
 	// Nobody knew the machine when the token was saved.
-	if row := waitEnvironment(t, ds, "ready"); !strings.Contains(propString(row, "statusDetail"), "Save the token again") {
+	if row := waitEnvironment(t, ds, "ready"); !strings.Contains(propString(row, "statusDetail"), "The SSH key or token for its repository was not sent.") {
 		t.Fatalf("the environment says %q", propString(row, "statusDetail"))
 	}
 	m.set(func() {

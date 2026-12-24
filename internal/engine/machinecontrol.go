@@ -18,9 +18,9 @@ import (
 // machineConnectWait is how long a person waits for a machine to be tried.
 const machineConnectWait = 45 * time.Second
 
-func setCheckoutHeaders(headers http.Header, env *erow, token string) {
-	headers.Set("X-Substrate-Checkout-Token", token)
-	headers.Set("X-Substrate-Checkout-Pin", agentgithub.CheckoutPin(propString(env, "repository"), propString(env, "base"), propString(env, "directory")))
+func setCheckoutHeaders(headers http.Header, env *erow, credential string) {
+	headers.Set(checkoutHeader, credential)
+	headers.Set(checkoutPinHeader, agentgithub.CheckoutPin(propString(env, "repository"), propString(env, "base"), propString(env, "directory")))
 }
 
 // ownersMachine refuses everybody but a person's own hand, and answers with the

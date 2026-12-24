@@ -33,6 +33,14 @@ export function githubCommitUrl(slug: string, commit: string): string {
     : ""
 }
 
+/** Where a repository's owner adds a deploy key; empty where it is not on
+ * GitHub. */
+export function githubDeployKeyUrl(slug: string): string {
+  return validGithubSlug(slug)
+    ? `https://github.com/${slug}/settings/keys/new`
+    : ""
+}
+
 export function githubSlug(input: string): string {
   const value = input.trim()
   // Check the raw path before a URL parser can resolve dot segments. Only
@@ -441,8 +449,15 @@ export type Catalog = {
   workers: CatalogWorker[]
 }
 
-/** Where a checkout token goes, as the owner reviews it. */
-type CheckoutTarget = { origin: string; worker: string; binding: string }
+/** Where a key or token for the repository goes, as the owner reviews it. */
+type CheckoutTarget = {
+  origin: string
+  worker: string
+  binding: string
+  /** It takes an SSH key too. The server itself looks after the program on a
+   * machine. */
+  keys: boolean
+}
 
 /** The provider of an environment that runs on a machine. */
 export function machineOf(
@@ -498,7 +513,7 @@ export function workerStanding(
     (env.properties.checkoutBinding !== worker.grantBinding ||
       !checkoutOrigin(worker))
   )
-    return review("Review token")
+    return review("Review access")
   if (environmentNeeds(env).length) return review("Needs you")
   return { word: "Enabled", tone: "ok" }
 }
@@ -526,9 +541,14 @@ export function checkoutTarget(
   catalog: Catalog
 ): CheckoutTarget | string {
   const machine = machineOf(env, catalog)
-  // The server binds the token to the environment's own connection.
+  // The server binds the key or token to the environment's own connection.
   if (machine)
-    return { origin: "", worker: catalogLabel(machine), binding: machine.id }
+    return {
+      origin: "",
+      worker: catalogLabel(machine),
+      binding: machine.id,
+      keys: true,
+    }
   const worker = catalog.workers.find((w) => w.id === env.id)
   if (!env.properties.environmentProvider || !env.properties.codeRepository)
     return "Select a provider and code repository in the environment first."
@@ -541,11 +561,11 @@ export function checkoutTarget(
     (r) => r.id === refId(env.properties.codeRepository)
   )
   if (!catalogMatches(env, provider, repo))
-    return "Review the provider and repository settings before adding a token."
+    return "Review the provider and repository settings before adding a key or token."
   if (!worker?.enabled || worker.status !== "connected" || !worker.grantBinding)
-    return "Connect the worker to add a token."
+    return "Connect the worker to add a key or token."
   if (worker.checkout?.token !== true)
-    return "This worker does not advertise support for checkout tokens. Refresh the connection after upgrading it."
+    return "This worker does not say that it can read a private repository. Refresh the connection after upgrading it."
   const origin = checkoutOrigin(worker)
   if (!origin)
     return "Choose a trusted worker with Streamable HTTP over HTTPS and bearer authentication."
@@ -553,5 +573,6 @@ export function checkoutTarget(
     origin,
     worker: worker.label,
     binding: worker.grantBinding,
+    keys: worker.checkout.key === true,
   }
 }

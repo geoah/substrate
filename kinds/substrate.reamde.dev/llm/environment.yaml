@@ -8,7 +8,8 @@ data:
   # Version 24 keeps which connection the variables were saved for.
   # Version 25 adds the commit that a machine prepared an environment from, and
   # what its owner has to save again.
-  version: 25
+  # Version 26 reads the repository with an SSH key as well as with a token.
+  version: 26
   description: >-
     A named configuration an agent can use. Its id matches its dedicated worker
     connection. A provider can supply several environments.
@@ -63,18 +64,18 @@ data:
         outside .github, or a relative subdirectory)
     checkoutToken:
       type: secret
-      description: sealed repository read token for Git fetch by the trusted
-        worker
+      description: sealed private SSH key or GitHub token that reads the repository,
+        for Git fetch by the trusted worker
     checkoutTokenFrom:
       type: reference
       kind: substrate.reamde.dev/core/secret
       mustExist: true
-      description: the owner's secret that holds the read token, in place
-        of checkoutToken
+      description: the owner's secret that holds the SSH key or token, in
+        place of checkoutToken
     checkoutBinding:
       type: string
       description: the worker connection consent reviewed when the owner supplied
-        the checkout token
+        the SSH key or token
     githubAccount:
       type: string
       description: the providers.substrate.reamde.dev/github/account record

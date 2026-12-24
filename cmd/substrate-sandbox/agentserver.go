@@ -80,7 +80,7 @@ func (a *agent) serveInfo(w http.ResponseWriter, r *http.Request) {
 	answer(w, machine.Info{
 		Protocol: machine.Protocol, Version: build.Version(), Hostname: name, OS: runtime.GOOS, Arch: runtime.GOARCH,
 		CPUs: cpus, MemoryBytes: memory, DiskFreeBytes: free, Runtimes: a.runtimes(r.Context()),
-		Commands: commands,
+		Commands: commands, CheckoutKey: true,
 	})
 }
 
@@ -178,7 +178,7 @@ func (a *agent) servePrepare(w http.ResponseWriter, r *http.Request, h *hosted) 
 // given is what travels beside an environment and is never written down.
 type given struct {
 	variables []machine.Variable
-	token     string // reads the repository once
+	token     string // reads the repository once, as it came in the header
 }
 
 func (g given) names() []string {
@@ -203,8 +203,7 @@ func readGiven(r *http.Request, e machine.Environment) (given, error) {
 	}
 	if values := r.Header.Values(checkoutHeader); len(values) != 0 {
 		pins := r.Header.Values(checkoutPinHeader)
-		if len(values) != 1 || len(pins) != 1 || pins[0] != agentgithub.CheckoutPin(e.Repository, e.Base, e.Directory) ||
-			len(values[0]) < 16 || len(values[0]) > 4096 || !checkoutTokenChars.MatchString(values[0]) {
+		if len(values) != 1 || len(pins) != 1 || pins[0] != agentgithub.CheckoutPin(e.Repository, e.Base, e.Directory) || !machine.CheckCheckout(values[0]) {
 			return given{}, errors.New("checkout credential refused")
 		}
 		out.token = values[0]

@@ -134,6 +134,9 @@ func (s *workspaceStore) tools() []mcp.Tool {
 				"repository": s.config.Repository, "base": s.config.Base,
 				"directory": dir, "token": s.config.acceptsCheckoutToken(),
 			}
+			if desc["token"] == true {
+				desc[machine.CheckoutKeyMark] = true
+			}
 			if worktreeActor {
 				desc["runtime"] = "agentsubstrate"
 			} else if s.config.identity != "" && s.config.Worktree.Runtime != runtimeDocker {
