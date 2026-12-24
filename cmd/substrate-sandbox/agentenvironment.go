@@ -110,9 +110,7 @@ func setupOf(e machine.Environment) *preparation {
 	if strings.TrimSpace(p.Start) == "" {
 		p.Start = ""
 	}
-	if e.Image == "" {
-		p.Watched = toolFiles(e.Directory)
-	}
+	p.Watched = toolFiles(e.Directory)
 	if onHost(e) {
 		// Docker has them in the image already.
 		p.Packages = wantedPackages(e)

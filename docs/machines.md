@@ -166,7 +166,9 @@ which is 30 minutes unless you say otherwise.
 
 If the repository says in a `mise.toml` or `.tool-versions` which tools it
 needs, use `mise install` as the setup, or as its first line. Later commands
-then find those tools. This works in Substrate's own image. [Directly on the
+then find those tools. This works in Substrate's own image, and [an image of
+your own](#the-default-image) has to bring `mise` and set up its folders and
+trust. [Directly on the
 machine](#work-directly-on-the-machine) you install `mise` first.
 
 What the setup makes stays for every draft:
@@ -615,6 +617,23 @@ none uses it any more.
 An image of your own can be based on Debian, Ubuntu, Alpine, Fedora, openSUSE or
 Arch Linux. Git and the packages that you name are added to it with its package
 manager.
+
+What an image of your own has to bring or set itself, compared with the default
+one, is this. You do not have to build an image for any of it.
+
+- **`mise`** itself. Substrate's program does not add it, and without it
+  `mise install` in the setup fails. Let the first line of the setup install
+  mise, or put it into the image.
+- **Its folders in `PATH`.** The default image puts
+  `~/.local/share/mise/shims` and `~/.local/bin` of the user `sandbox` first.
+  Commands need the shims of the user that they run as before the system
+  folders. Otherwise they find the system's tools and not the versions that
+  `mise` installed. Set `PATH` in the image, or as a variable under
+  **Variables** of the environment.
+- **Trust in the repository's mise files.** The default image sets
+  `MISE_TRUSTED_CONFIG_PATHS=/workspace`. `mise` refuses files that it does not
+  trust, and then installs no tools. Set that in the image, as a variable under
+  **Variables** of the environment, or have the setup run `mise trust`.
 
 ## Work in Agent Substrate
 
