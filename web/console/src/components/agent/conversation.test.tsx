@@ -3338,7 +3338,9 @@ describe("calls that wait for the owner", () => {
     for (const key of ["scrollHeight", "clientHeight"] as const)
       Object.defineProperty(scroller, key, { get: () => height[key] })
 
-    // A little above the end: nothing worth a button yet.
+    // From the end to a little above it: nothing worth a button yet.
+    scroller.scrollTop = 600
+    fireEvent.scroll(scroller)
     scroller.scrollTop = 500
     fireEvent.scroll(scroller)
     expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull()
@@ -3368,6 +3370,62 @@ describe("calls that wait for the owner", () => {
     scroller.scrollTop = 0
     fireEvent.scroll(scroller)
     expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy()
+  })
+
+  it("follows a reply that grows before its own scroll reports, until the reader moves up", async () => {
+    let grow = () => {}
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(onResize: () => void) {
+          grow = onResize
+        }
+        observe() {}
+        disconnect() {}
+      }
+    )
+    serve(() => [])
+    mount("t-60")
+    const reply = await screen.findByText("It waits for you.")
+    const scroller = reply.closest<HTMLElement>(".overflow-y-auto")!
+    let height = 1000
+    let top = 0
+    Object.defineProperties(scroller, {
+      scrollHeight: { get: () => height },
+      clientHeight: { get: () => 400 },
+      scrollTop: {
+        get: () => top,
+        set: (to: number) => {
+          top = Math.max(0, Math.min(to, height - 400))
+        },
+      },
+    })
+    const latest = () =>
+      screen.queryByRole("button", { name: "Jump to latest" })
+
+    act(() => grow())
+    expect(top).toBe(600)
+    // The rest of the reply is there before the browser reports that scroll.
+    height = 1500
+    fireEvent.scroll(scroller)
+    expect(latest()).toBeNull()
+    act(() => grow())
+    expect(top).toBe(1100)
+
+    scroller.scrollTop = 700
+    fireEvent.scroll(scroller)
+    expect(latest()).toBeTruthy()
+    height = 1900
+    act(() => grow())
+    expect(top).toBe(700)
+
+    // Back at the end, it follows again.
+    scroller.scrollTop = 1500
+    fireEvent.scroll(scroller)
+    expect(latest()).toBeNull()
+    height = 2300
+    act(() => grow())
+    expect(top).toBe(1900)
   })
 })
 
