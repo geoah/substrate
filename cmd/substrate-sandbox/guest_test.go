@@ -747,6 +747,44 @@ func TestPreparedCheckStartsFresh(t *testing.T) {
 	}
 }
 
+// An agent's command runs the way people run theirs, in bash and on past a step
+// that fails. The check ends at its first failure.
+func TestPreparedCommandGoesOnPastAFailedStep(t *testing.T) {
+	t.Parallel()
+	f := newGuestFixture(t, ".", preparation{Command: preparedTools})
+	f.configure(func(cfg *project) { cfg.Check = "echo first; false; echo never" })
+	scope := strings.Repeat("a", 64)
+	cp := f.ready(scope)
+	for command, want := range map[string]result{
+		"echo first; false; echo after $?":              {Output: "first\nafter 1\n"},
+		"echo first; false":                             {Output: "first\n", ExitCode: 1},
+		"set -e; echo first; false; echo never":         {Output: "first\n", ExitCode: 1},
+		"set -o pipefail; false | cat; echo $?":         {Output: "1\n"},
+		`x='two  words'; printf '%s|%s\n' "$x" '$HOME'`: {Output: "two  words|$HOME\n"},
+	} {
+		if code, out := f.run(scope, &cp, command, false); code != want.ExitCode || out != want.Output {
+			t.Errorf("%s: ended with %d %q, want %d %q", command, code, out, want.ExitCode, want.Output)
+		}
+	}
+	if _, err := f.call(scope, "workspace_check", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Command: f.store.config.Check, Image: f.image}); err != nil {
+		t.Fatal(err)
+	}
+	if w, err := f.store.load(scope); err != nil || w.Verified || w.LastCheck == nil || w.LastCheck.ExitCode != 1 || w.LastCheck.Output != "first\n" {
+		t.Errorf("a check went on past its failure: %+v, %v", w.LastCheck, err)
+	}
+}
+
+func TestAgentShellWithoutBash(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]string{os.Getenv("PATH"): "bash\n", t.TempDir(): "/bin/sh\n"} {
+		cmd := exec.CommandContext(t.Context(), "/bin/sh", "-ec", agentShell, "sandbox", `false; echo "$0"`)
+		cmd.Env = []string{"PATH=" + path}
+		if out, err := cmd.CombinedOutput(); err != nil || string(out) != want {
+			t.Errorf("with PATH=%s the command ran in %q, %v, want %q", path, out, err, want)
+		}
+	}
+}
+
 // A command may do what it likes to its checkout. The next one gets the draft.
 func TestPreparedCheckoutIsRepaired(t *testing.T) {
 	t.Parallel()

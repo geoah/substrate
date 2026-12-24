@@ -400,6 +400,7 @@ cat >"$tmp/stepbin/mise" <<'FAKE'
 echo "$* ${SUBSTRATE_LINT_OFFLINE:-}${GOOS:+ $GOOS/$GOARCH}" >>"$FAKE_LOG"
 if [ "${FAKE_FAIL:-}" = "$2" ]; then
   echo "    x_test.go:7: the reason"
+  printf '\033[31m FAIL \033[39m a.test.ts > says why\n\033[31mTypeError: \033[39mthe cause\n'
   seq 100
   exit 1
 fi
@@ -503,7 +504,7 @@ want="$(printf '%s\n' 'run ci:lint ' 'run ci:lint:go 1 linux/amd64' 'run test:sh
 [ "$(cat "$tmp/steps.log")" = "$want" ] || flag "steps that pass ran '$(cat "$tmp/steps.log")', expected '${want}'"
 changed_steps FAKE_FAIL=ci:lint --
 [ "$steps_status" -eq 1 ] || flag "a step that fails: exit ${steps_status}, expected 1"
-[[ "$steps_out" == *"FAILED   lint after"*"x_test.go:7: the reason"*"passed   go in"*"skipped  db-engine"*"failed: lint. "* ]] ||
+[[ "$steps_out" == *"FAILED   lint after"*"x_test.go:7: the reason"*" FAIL  a.test.ts > says why"*"TypeError: the cause"*"passed   go in"*"skipped  db-engine"*"failed: lint. "* ]] ||
   flag "a step that fails printed '${steps_out}'"
 [ -s "$steps/.git/ci-changed/lint.log" ] || flag "a step that fails left no log"
 [ "$(cat "$tmp/steps.log")" = "$(printf '%s\n' "$want" | head -3)" ] || flag "after a failure ran '$(cat "$tmp/steps.log")'"

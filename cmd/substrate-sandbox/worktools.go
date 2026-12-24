@@ -186,7 +186,7 @@ func (s *workspaceStore) tools() []mcp.Tool {
 		description += " For long builds pass background=true and read workspace_status for checkRunning and lastCheck. Close cancels the check."
 	}
 	if s.guests != nil {
-		description += " It runs in a new copy of the prepared sandbox and fails if it changes files of the draft."
+		description += " It runs in a new copy of the prepared sandbox, which is gone afterwards with any log it wrote, and fails if it changes files of the draft."
 	}
 	add("workspace_check", description, current+" command image", options, false)
 	if s.config.AllowExec {
@@ -198,7 +198,8 @@ func (s *workspaceStore) tools() []mcp.Tool {
 		if s.guests != nil {
 			execOpts += " keep"
 			execDesc = "Run a shell command over the draft in the prepared sandbox: a full, writable checkout with the repository's tools and dependencies, offline. HEAD is the base and the draft is staged. " +
-				"Pass keep=true to take the files that the command changed into the draft, for example from a formatter or a generator. Without it they are listed and gone at the next command, while build output that Git ignores stays. " +
+				"It runs in bash where the image has it. A step that fails does not end it, and the exit code is the last step's. " +
+				"Pass keep=true to take the files that the command changed into the draft if its exit code is 0, for example from a formatter or a generator. Join such steps with &&, so that nothing is kept after a failed one. Without it they are listed and gone at the next command, while build output that Git ignores stays. " +
 				"A long run needs background=true. Before workspace_check, run what the repository's guide asks for before a commit, such as its formatters."
 		}
 		add("workspace_exec", execDesc, current+" command", execOpts, false)

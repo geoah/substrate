@@ -190,11 +190,13 @@ run() {
   esac
 }
 
-# The lines that name a failure, then the end.
+# The lines that name a failure, then the end, without colors.
 excerpt() {
-  grep -E '^ *(--- )?FAIL|^panic:|^ +[A-Za-z0-9_]+_test\.go:[0-9]+:' "$1" | head -n 40
+  LC_ALL=C sed $'s/\033\\[[0-9;]*m//g' "$1" >"$1.plain"
+  LC_ALL=C grep -aE '^ *(--- )?FAIL|^panic:|^ +[A-Za-z0-9_]+_test\.go:[0-9]+:|^[A-Za-z]*Error: ' "$1.plain" | head -n 40
   echo "  the end of the log:"
-  tail -n 60 "$1"
+  tail -n 60 "$1.plain"
+  rm -f "$1.plain"
 }
 
 end="${wanted[*]:-} passed. No other step ran"

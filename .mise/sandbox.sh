@@ -61,6 +61,8 @@ prepare() {
   # A check may fail on the base branch, and its sandbox is of use all the same.
   mise run ci:changed lint lint-go console console-test apps-web go ||
     echo "sandbox: the checks above fail here. One that only missed its network now fails in every sandbox"
+  # A later check's reader would take these logs for its own.
+  rm -rf "$(git rev-parse --git-path ci-changed)"
   # `mise run` and mise's shims read these settings.
   mise set --global SUBSTRATE_TEST_DATABASE_URL="postgres://postgres:postgres@127.0.0.1:${port}/substrate?sslmode=disable" \
     SUBSTRATE_TEST_DATABASE_DISPOSABLE=true SUBSTRATE_TEST_WHEELS="$SUBSTRATE_TEST_WHEELS"

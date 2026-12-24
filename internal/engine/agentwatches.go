@@ -48,7 +48,8 @@ const (
 	sandboxRunMaxSeconds   = 2 * 60 * 60
 	sandboxWatchMargin     = 2 * time.Minute
 	watchCallbackSkew      = 5 * time.Minute
-	watchOutputPreviewMax  = 2048
+	watchOutputHead        = 2 << 10
+	watchOutputTail        = 4 << 10
 
 	sandboxUnknown = "Read workspace_status for what became of it."
 )
@@ -680,21 +681,16 @@ func (ds *dataset) pollSandboxWatch(wctx, sysCtx context.Context, l *agentLoop, 
 		_ = l.recordWorkspace(wctx, srvRow, "workspace_status", nil, rawStatus)
 	}
 
-	var resultBlock map[string]any
+	last := "lastCheck"
 	if kind == watchKindSandboxExec {
-		resultBlock, _ = statusMap["lastExec"].(map[string]any)
-	} else {
-		resultBlock, _ = statusMap["lastCheck"].(map[string]any)
+		last = "lastExec"
 	}
+	resultBlock, _ := statusMap[last].(map[string]any)
 	exitFloat, hasExit := resultBlock["exitCode"].(float64)
 	hasExit = hasExit && float64(int(exitFloat)) == exitFloat
 	exitCode := int(exitFloat)
 	output, _ := resultBlock["output"].(string)
-	truncated := resultBlock["truncated"] == true
-	preview := clampWatchUTF8(output, watchOutputPreviewMax)
-	if len(output) > len(preview) {
-		truncated = true
-	}
+	preview, cut := watchOutput(output)
 	phase, _ := cp["phase"].(string)
 	if kind == watchKindSandboxExec {
 		switch {
@@ -716,7 +712,10 @@ func (ds *dataset) pollSandboxWatch(wctx, sysCtx context.Context, l *agentLoop, 
 		summary = fmt.Sprintf("Interrupted (%s)", phase)
 	}
 	ev := watchEvent(row, "workspaceWatchCompleted")
-	ev["state"], ev["phase"], ev["output"], ev["truncated"] = watchState, phase, preview, truncated
+	ev["state"], ev["phase"], ev["output"], ev["truncated"] = watchState, phase, preview, cut || resultBlock["truncated"] == true
+	if cut {
+		ev["next"] = "workspace_status has more of the output, in " + last + "."
+	}
 	if hasExit {
 		ev["exitCode"] = exitCode
 	}
@@ -881,6 +880,21 @@ func sandboxBackoff(attempts int) time.Duration {
 	default:
 		return 15 * time.Second
 	}
+}
+
+// watchOutput is what a conversation is told of a command's output, and
+// whether some is left out: the beginning, and more of the end, where a tool
+// says what failed. The worker may have left some out before, so what is
+// missing here is not counted.
+func watchOutput(s string) (string, bool) {
+	if len(s) <= watchOutputHead+watchOutputTail {
+		return s, false
+	}
+	head, end := clampWatchUTF8(s, watchOutputHead), len(s)-watchOutputTail
+	for !utf8.RuneStart(s[end]) {
+		end++
+	}
+	return head + "\n[the middle of the output is left out here]\n" + s[end:], true
 }
 
 func clampWatchUTF8(s string, maxBytes int) string {
