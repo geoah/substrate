@@ -110,6 +110,8 @@ export function taskStatus(phase: unknown): [string, WatchStatusTone] {
       return ["Checks passed", "ok"]
     case "published":
       return ["Pull request opened", "ok"]
+    case "merged":
+      return ["Merged", "ok"]
     case "closed":
       return ["Discarded", "neutral"]
     default:
@@ -166,8 +168,7 @@ export function liveWorkspace(draft: SubstrateRecord, now: number) {
   const p = draft.properties
   return (
     p.operation === "workspace_open" &&
-    p.phase !== "published" &&
-    p.phase !== "closed" &&
+    !["published", "merged", "closed"].includes(String(p.phase)) &&
     typeof p.expiresAt === "string" &&
     Date.parse(p.expiresAt) > now
   )

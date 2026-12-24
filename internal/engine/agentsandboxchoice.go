@@ -222,7 +222,8 @@ func (l *agentLoop) sandboxesInUse(ctx context.Context, thread string) ([]string
 			SELECT DISTINCT `+referencePathSQL("t.props", "workspace")+`, '' FROM records t
 			WHERE t.kind = `+b.arg(vocabulary.KindLLMTask)+` AND t.deleted_at IS NULL
 				AND `+referencePathSQL("t.props", "workspace")+` = ANY(`+b.textArray(drafts)+`)
-				AND t.props->>'operation' = 'workspace_open' AND t.props->>'phase' <> 'closed'
+				AND t.props->>'operation' = 'workspace_open'
+				AND NOT t.props->>'phase' = ANY(`+b.textArray([]string{draftClosed, draftMerged})+`)
 				AND coalesce((t.props->>'expiresAt')::timestamptz > `+b.arg(nowUTC())+`, true)`, b.args)
 		if err != nil {
 			return nil, err

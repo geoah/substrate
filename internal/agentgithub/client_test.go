@@ -658,6 +658,31 @@ func TestRejectsUntrustedConfiguration(t *testing.T) {
 	}
 }
 
+func TestContainsFollowsTheHistoryOfAHead(t *testing.T) {
+	t.Parallel()
+	c, a := setup(t)
+	a.fault = func(_ *http.Request, key string) (int, any) {
+		switch key {
+		case "GET /compare/" + baseSHA + "..." + headSHA:
+			return 200, map[string]any{"status": "ahead", "behind_by": 0}
+		case "GET /compare/" + headSHA + "..." + baseSHA:
+			return 200, map[string]any{"status": "behind", "behind_by": 1}
+		}
+		return 404, nil
+	}
+	if !c.Contains(t.Context(), headSHA, baseSHA) {
+		t.Error("the head does not have the commit that it was added to")
+	}
+	for _, not := range [][2]string{{baseSHA, headSHA}, {headSHA, strings.Repeat("3", 40)}, {headSHA, ""}, {"main", baseSHA}} {
+		if c.Contains(t.Context(), not[0], not[1]) {
+			t.Errorf("%q has %q", not[0], not[1])
+		}
+	}
+	if len(a.counts) != 3 {
+		t.Errorf("GitHub was asked for %v", a.counts)
+	}
+}
+
 // The base branch may move on while a person reads the request. The pull request
 // starts at the change's commit all the same, unless the branch has lost it.
 func TestPublishNeedsTheTestedCommitOnTheBase(t *testing.T) {

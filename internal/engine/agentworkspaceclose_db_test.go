@@ -179,6 +179,33 @@ func TestWorkspaceCloseOwnerOnlyAndConfirmed(t *testing.T) {
 	}
 }
 
+// What is published is on the pull request, and the worker keeps a draft that
+// holds more than that.
+func TestWorkspaceCloseOwnerCanEndAPublishedDraft(t *testing.T) {
+	d := openCloseTestDraft(t, "ordinary")
+	d.confirmed.Store(true)
+	mustPutPhase := func(phase string) int64 {
+		t.Helper()
+		if err := d.runRecordTx(d.ctx, substrate.ActorSystem, exemptConversation, func(tx *txn) error {
+			_, err := tx.patch(eref{Kind: vocabulary.KindLLMTask, ID: d.task.ID}, substrate.PatchInput{Properties: map[string]any{"phase": phase}})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		task, err := d.Get(d.ctx, vocabulary.KindLLMTask, d.task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task.Version
+	}
+	if err := d.CloseAgentWorkspace(d.ctx, substrate.ActorPerson, d.task.ID, mustPutPhase("published")); err != nil || d.calls.Load() != 1 {
+		t.Fatalf("ending a published draft: %v", err)
+	}
+	if err := d.CloseAgentWorkspace(d.ctx, substrate.ActorPerson, d.task.ID, mustPutPhase(draftMerged)); !errors.Is(err, substrate.ErrConflict) || d.calls.Load() != 1 {
+		t.Fatalf("ending a draft that is gone: %v", err)
+	}
+}
+
 func TestWorkspaceCloseRejectsPendingCleanup(t *testing.T) {
 	d := openCloseTestDraft(t, "cleanup pending")
 	d.confirmed.Store(true)
@@ -213,7 +240,7 @@ func TestWorkspaceCloseOwnerCanDiscardHelperDraft(t *testing.T) {
 }
 
 func TestWorkspaceCloseRejectsUnavailableDraft(t *testing.T) {
-	for _, why := range []string{"old worker", "policy", "revoked", "changed binding", "watch", "running thread", "published", "checking", "wrong draft", "wrong scope", "expired", "unbound", "approval"} {
+	for _, why := range []string{"old worker", "policy", "revoked", "changed binding", "watch", "running thread", "checking", "wrong draft", "wrong scope", "expired", "unbound", "approval"} {
 		t.Run(why, func(t *testing.T) {
 			t.Parallel()
 			d := openCloseTestDraft(t, why)
@@ -242,7 +269,7 @@ func TestWorkspaceCloseRejectsUnavailableDraft(t *testing.T) {
 			case "running thread":
 				d.runningThreads.Store(d.thread, &agentLoop{})
 				defer d.runningThreads.Delete(d.thread)
-			case "published", "checking", "wrong draft", "wrong scope":
+			case "checking", "wrong draft", "wrong scope":
 				if err := d.runRecordTx(ctx, substrate.ActorSystem, exemptConversation, func(tx *txn) error {
 					props := map[string]any{"phase": why}
 					if why == "wrong draft" {

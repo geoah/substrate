@@ -60,9 +60,10 @@ func TestWorkspaceGrantIsNarrowAndFailsClosed(t *testing.T) {
 	if _, err := WithWorkspaceGitHub(string(raw)); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{strings.Replace(string(raw), "https:", "http:", 1), strings.Replace(string(raw), "src", ".github/workflows", 1), strings.Replace(string(raw), "src", "../", 1)} {
+	// Whole values: three letters alone can stand in the repository's id too.
+	for _, bad := range []string{strings.Replace(string(raw), "https:", "http:", 1), strings.Replace(string(raw), `"src"`, `".github/workflows"`, 1), strings.Replace(string(raw), `"src"`, `"../"`, 1)} {
 		if _, err := WithWorkspaceGitHub(bad); err == nil {
-			t.Fatal("invalid grant accepted")
+			t.Fatalf("invalid grant accepted: %s", bad)
 		}
 	}
 }

@@ -277,6 +277,12 @@ func (w *workspace) publicationConfirmed() bool {
 	return w.PR != nil && w.PublishIntent == "" && w.PublishRevision == 0 && w.PendingDigest == ""
 }
 
+// allPublished is a draft with nothing that its pull request lacks: it was
+// not edited or checked since the publication was confirmed.
+func (w *workspace) allPublished() bool {
+	return w.retired == nil && w.Phase == "published" && w.publicationConfirmed()
+}
+
 func (w *workspace) publicationStarted() bool {
 	return w.PR != nil || w.PublishedHead != "" || w.PublishedRevision != 0 ||
 		w.PublishIntent != "" || w.PublishRevision != 0 || w.PendingDigest != "" || w.PublishAttempts != 0 ||
@@ -627,9 +633,8 @@ func (s *workspaceStore) tend(ctx context.Context) {
 }
 
 // makeRoom discards one published draft on a full worker, so long lifetimes
-// cannot keep new work out. Everything in it is on its pull request: nothing
-// was edited or checked since. A closed pull request goes first, then the
-// draft that would expire first.
+// cannot keep new work out. Everything in it is on its pull request. A closed
+// pull request goes first, then the draft that would expire first.
 func (s *workspaceStore) makeRoom(locked *bool) (bool, error) {
 	if s.config.Worktree == nil {
 		return false, nil
@@ -646,7 +651,7 @@ func (s *workspaceStore) makeRoom(locked *bool) (bool, error) {
 			continue
 		}
 		w, _, err := s.loadUnlockedCheck(id)
-		if err != nil || w == nil || w.retired != nil || w.Phase != "published" || !w.publicationConfirmed() {
+		if err != nil || w == nil || !w.allPublished() {
 			continue
 		}
 		open, pickOpen := w.PR.State == "open", pick != nil && pick.PR.State == "open"
@@ -1180,17 +1185,16 @@ func (s *workspaceStore) finishExec(ctx context.Context, scope string, w *worksp
 		return nil, err
 	}
 	w.LastExec = &out
-	if kept {
+	switch {
+	case kept:
 		w.Phase = "edited"
-	} else if w.Verified {
+	case prevPhase == "published":
+		w.Phase = prevPhase
+	case w.Verified:
 		w.Phase = "verified"
-	} else if out.ExitCode == 0 {
-		if prevPhase == "published" {
-			w.Phase = "published"
-		} else {
-			w.Phase = "completed"
-		}
-	} else {
+	case out.ExitCode == 0:
+		w.Phase = "completed"
+	default:
 		w.Phase = "failed"
 	}
 	if out.ExitCode == 0 {

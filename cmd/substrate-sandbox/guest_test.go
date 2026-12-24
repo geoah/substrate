@@ -562,6 +562,23 @@ echo built > cache/output`
 	}
 }
 
+// What a command took into a published draft is not on its pull request.
+func TestPreparedKeepAfterAPublication(t *testing.T) {
+	t.Parallel()
+	f := newGuestFixture(t, ".", preparation{Command: preparedTools})
+	scope := strings.Repeat("a", 64)
+	cp := f.edit(scope, f.ready(scope), "README.md", "one\n")
+	f.publish(scope, cp)
+	cp = f.confirm(scope, cp)
+	if code, out := f.run(scope, &cp, "echo two > README.md", true); code != 0 || !strings.Contains(out, "Taken into the draft: README.md.") {
+		t.Fatalf("command answered %d %q", code, out)
+	}
+	_, err := f.call(scope, "workspace_close", workspaceArgs{Task: cp.Task, Revision: cp.Revision, IdleOnly: true})
+	if w, loadErr := f.store.load(scope); err == nil || loadErr != nil || w == nil || w.Phase != "edited" {
+		t.Fatalf("the draft is %+v, %v, %v", w, err, loadErr)
+	}
+}
+
 // A command's changes come into the draft by the rules of workspace_edit, all
 // of them or none.
 func TestPreparedCommandKeepsNothingOutsideTheGrant(t *testing.T) {

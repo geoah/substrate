@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,7 +49,8 @@ type fakePull struct {
 	base     string
 	state    string
 	merged   bool
-	deleted  bool // the task's branch is gone
+	deleted  bool   // the task's branch is gone
+	under    string // a commit in the history of head
 	conflict bool
 	down     bool
 	checks   []map[string]any
@@ -135,6 +137,8 @@ func (p *fakePull) RoundTrip(r *http.Request) (*http.Response, error) {
 	case "GET /pulls/88":
 		pull["mergeable"], pull["comments"], pull["review_comments"] = !p.conflict, len(p.comments), 0
 		return reply(200, pull)
+	case "GET /compare/" + p.under + "..." + p.head:
+		return reply(200, map[string]any{"status": "ahead", "ahead_by": 1, "behind_by": 0})
 	case "GET /commits/" + p.head + "/check-runs":
 		return reply(200, map[string]any{"total_count": len(runs), "check_runs": runs})
 	case "GET /commits/" + p.head + "/status":
@@ -148,6 +152,9 @@ func (p *fakePull) RoundTrip(r *http.Request) (*http.Response, error) {
 	case "GET /issues/88/comments":
 		return reply(200, append([]map[string]any{}, p.comments...))
 	default:
+		if strings.HasPrefix(key, "GET /compare/") {
+			return reply(200, map[string]any{"status": "diverged", "ahead_by": 1, "behind_by": 1})
+		}
 		return reply(500, map[string]any{"message": "unexpected " + key})
 	}
 }
@@ -374,6 +381,104 @@ func TestPublishedPullRequestIsFollowedToItsMergeWithoutTheWorker(t *testing.T) 
 		t.Fatal("a poll asked the worker")
 	}
 	pollWatches(t, p.dataset, 0)
+}
+
+// The merge takes the draft with it, so the conversation can start a next
+// change, unless the draft has anything that was not merged.
+func TestAMergeEndsTheDraftOfItsPullRequest(t *testing.T) {
+	published, other := strings.Repeat("2", 40), strings.Repeat("3", 40)
+	const merged = "Finish the plan's remaining steps and tell the owner."
+	for name, tc := range map[string]struct {
+		unmerged bool   // closed instead
+		head     string // the pull request's at the end
+		under    string // a commit that head was added to
+		draft    string // the conversation's by then
+		old      bool   // the worker does not know idleOnly
+		away     bool   // it does not answer
+		refuses  bool   // it knows of more in the draft
+		denied   string // a tool that the connection's policy denies
+		asked    int32
+		phase    string
+		next     string
+	}{
+		"merged":                      {asked: 1, phase: draftMerged, next: merged + " " + mergeEndedDraft},
+		"with a commit on top":        {head: other, under: published, asked: 1, phase: draftMerged, next: merged + " " + mergeEndedDraft},
+		"before the last publication": {head: other, phase: "published", next: merged + " " + mergeKeptDraft},
+		"with more in the draft":      {refuses: true, asked: 1, phase: "published", next: merged + " " + mergeKeptDraft},
+		"after another draft's start": {draft: strings.Repeat("a", 32), phase: "published", next: merged},
+		"without its worker":          {away: true, phase: "published", next: merged + " " + mergeKeptDraft},
+		"with a worker from before":   {old: true, phase: "published", next: merged + " " + mergeKeptDraft},
+		"nothing may discard":         {denied: "workspace_close", phase: "published", next: merged + " " + mergeKeptDraft},
+		"nothing may read the draft":  {denied: "workspace_status", phase: "published", next: merged + " " + mergeKeptDraft},
+		"closed without being merged": {unmerged: true, phase: "published", next: "It was closed without being merged. Ask the owner before you open another."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			properties := map[string]any{"task": map[string]any{"type": "string"}}
+			if !tc.old {
+				properties["idleOnly"] = map[string]any{"type": "boolean"}
+			}
+			var asked atomic.Int32
+			p := openPullWatchTest(t, workerAway(t), pullTool("workspace_status", func(map[string]any) (any, error) {
+				if tc.away {
+					return nil, errors.New("away")
+				}
+				// Two checkpoints after the publication.
+				return map[string]any{"checkpoint": map[string]any{
+					"task": cmp.Or(tc.draft, pullTestTask), "revision": 6, "phase": "published",
+					"pullRequest": map[string]any{"number": 88, "state": "open", "commit": published},
+				}}, nil
+			}), mcp.Tool{
+				Name: "workspace_close", Input: map[string]any{"type": "object", "properties": properties},
+				Run: func(_ context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
+					asked.Add(1)
+					var args map[string]any
+					if err := json.Unmarshal(raw, &args); err != nil || args["task"] != pullTestTask || args["revision"] != 6.0 || args["idleOnly"] != true {
+						t.Errorf("the worker was asked %v, %v", args, err)
+					}
+					if tc.refuses {
+						return nil, errors.New("not all of it is on the pull request")
+					}
+					return map[string]any{"discarded": true}, nil
+				},
+			})
+			if tc.denied != "" {
+				mustPatchInternal(t, p.dataset, vocabulary.KindLLMMCPServer, "demo", map[string]any{
+					"policy": map[string]any{"mode": "readwrite", "deniedTools": []any{tc.denied}},
+				})
+			}
+			id, _ := p.publish(t, 88, 4, true)["watch"].(string)
+			wid := workerWorkspaceID("scope")
+			draft := workerTaskID(wid, pullTestTask)
+			if err := p.runRecordTx(p.ctx, substrate.ActorSystem, exemptConversation, func(tx *txn) error {
+				if _, err := tx.put(substrate.PutInput{Kind: vocabulary.KindLLMWorkspace, ID: wid, Properties: map[string]any{"thread": p.thread, "agent": pullTestAgent, "environment": "demo"}}); err != nil {
+					return err
+				}
+				_, err := tx.put(substrate.PutInput{Kind: vocabulary.KindLLMTask, ID: draft, Properties: map[string]any{
+					"thread": p.thread, "agent": pullTestAgent, "workspace": wid, "goal": "Fix", "operation": "workspace_open", "phase": "published", "revision": 6, "remoteId": pullTestTask,
+				}})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			p.write(t, vocabulary.KindLLMWatch, id, map[string]any{"task": draft})
+
+			p.pull.set(func(f *fakePull) {
+				f.state, f.merged, f.deleted = "closed", !tc.unmerged, true
+				f.head, f.under = cmp.Or(tc.head, f.head), tc.under
+			})
+			if w := pollWatch(t, p.dataset, id); propString(w, "state") != watchStateCompleted || asked.Load() != tc.asked {
+				t.Fatalf("the worker was asked %d times, watch %v", asked.Load(), w.Props)
+			}
+			if events := watchEventsOf(t, p.dataset, p.thread); len(events) != 1 || events[0]["next"] != tc.next {
+				t.Fatalf("the conversation was told %v", events)
+			}
+			row, err := p.loadRowDB(p.ctx, eref{Kind: vocabulary.KindLLMTask, ID: draft})
+			if err != nil || propString(row, "phase") != tc.phase {
+				t.Fatalf("the draft's record says %v, %v", row.Props, err)
+			}
+		})
+	}
 }
 
 // A poll says which jobs failed. Their logs are read once the agent asks.

@@ -441,7 +441,7 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 		}
 	case "workspace_close":
 		if result["discarded"] == true {
-			phase = "closed"
+			phase = draftClosed
 		}
 	}
 	props["phase"] = phase
@@ -472,12 +472,12 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 			}
 		}
 		// Commands get their own evidence row, but advance the revision and
-		// lease of the working copy. A late receipt cannot reopen a closed copy.
+		// lease of the working copy. A late receipt cannot reopen one that is gone.
 		syncCopy := func() error {
 			draftID := workerTaskID(wid, remote)
 			ref := eref{Kind: vocabulary.KindLLMTask, ID: draftID}
 			draft, e := t.loadRow(ref, false)
-			if e != nil || draft == nil || draft.DeletedAt != nil || propString(draft, "operation") != "workspace_open" || propString(draft, "phase") == "closed" || propString(draft, "phase") == "published" && !edited || intFrom(draft.Props["revision"]) > intFrom(props["revision"]) {
+			if e != nil || draft == nil || draft.DeletedAt != nil || propString(draft, "operation") != "workspace_open" || draftGone(draft) || intFrom(draft.Props["revision"]) > intFrom(props["revision"]) {
 				return e
 			}
 			update := map[string]any{"revision": props["revision"]}

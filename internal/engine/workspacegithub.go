@@ -158,6 +158,20 @@ func (g *workspaceGrant) broker(ctx context.Context, ds *dataset, stamp string) 
 	return client, nil
 }
 
+// githubReader is the client that reads a worker's pull requests between its
+// calls.
+func (l *agentLoop) githubReader(ctx context.Context, row *erow) (*agentgithub.Client, error) {
+	g := l.githubGrant(ctx, row)
+	if g == nil {
+		return nil, errAccountUnavailable
+	}
+	stamp, err := g.stamp(ctx, l.ds)
+	if err != nil {
+		return nil, err
+	}
+	return g.broker(ctx, l.ds, stamp)
+}
+
 func (l *agentLoop) finishWorkspace(ctx context.Context, mcpClient *mcp.Client, row *erow, tool *resolvedMCPTool, args map[string]any, content string) (string, error) {
 	if propString(row, "preset") != "sandbox" || (tool.remoteName != "workspace_publish" && tool.remoteName != "workspace_ci") {
 		return content, nil

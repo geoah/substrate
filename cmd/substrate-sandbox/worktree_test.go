@@ -436,9 +436,6 @@ func TestWorktreeLifecycleSearchEditPublishAndCleanup(t *testing.T) {
 		t.Fatalf("workspace_confirm: %v", err)
 	}
 	cp = confirmRaw.(checkpoint)
-	if _, err := f.call(scope, "workspace_close", idleClose); err == nil {
-		t.Fatal("discarded a publication receipt")
-	}
 	f.now = f.now.Add(time.Hour)
 
 	edit4, err := f.call(scope, "workspace_edit", workspaceArgs{
@@ -1532,6 +1529,107 @@ func TestWorktreeLongGuideFits(t *testing.T) {
 						t.Fatal("read a heading inside a code fence")
 					}
 				}
+			}
+		})
+	}
+}
+
+// publish opens the draft's pull request without a check.
+func (f *worktreeFixture) publish(scope string, cp checkpoint) {
+	f.t.Helper()
+	review, _ := f.diff(scope, cp)
+	if _, err := f.call(scope, "workspace_publish", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Review: review, Title: "Fix", Body: "Fixes it"}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *worktreeFixture) confirm(scope string, cp checkpoint) checkpoint {
+	f.t.Helper()
+	raw, err := f.call(scope, "workspace_confirm", workspaceArgs{Task: cp.Task, Revision: cp.Revision, PullRequest: &agentgithub.PullRequest{
+		Number: 9, Branch: "substrate/" + cp.Task, State: "open", Commit: strings.Repeat("7", 40),
+	}})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return raw.(checkpoint)
+}
+
+// Once a pull request is merged, nobody needs a draft that holds nothing
+// more than it, and its conversation is free for the next change.
+func TestWorktreeIdleCloseEndsAPublishedDraft(t *testing.T) {
+	run := func(exitCode int) func(*worktreeFixture, string, checkpoint) checkpoint {
+		return func(f *worktreeFixture, scope string, cp checkpoint) checkpoint {
+			f.exitCode = exitCode
+			raw, err := f.call(scope, "workspace_exec", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Command: "go vet ./..."})
+			if err != nil {
+				f.t.Fatal(err)
+			}
+			cp.Revision = raw.(map[string]any)["revision"].(int)
+			return cp
+		}
+	}
+	for name, tc := range map[string]struct {
+		checked bool                                                             // before the publication
+		since   func(f *worktreeFixture, scope string, cp checkpoint) checkpoint // the publication was confirmed
+		kept    bool
+	}{
+		"nothing": {since: func(_ *worktreeFixture, _ string, cp checkpoint) checkpoint { return cp }},
+		"a note of the progress": {since: func(f *worktreeFixture, scope string, cp checkpoint) checkpoint {
+			raw, err := f.call(scope, "workspace_checkpoint", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Completed: "Published", Next: "Wait", Evidence: "None"})
+			if err != nil {
+				f.t.Fatal(err)
+			}
+			return raw.(checkpoint)
+		}},
+		"a command":                       {since: run(0)},
+		"a failed command":                {since: run(1)},
+		"a command, the check had passed": {checked: true, since: run(0)},
+		"an edit": {since: func(f *worktreeFixture, scope string, cp checkpoint) checkpoint {
+			return f.edit(scope, cp, "README.md", "two\n")
+		}, kept: true},
+		"a second publication": {since: func(f *worktreeFixture, scope string, cp checkpoint) checkpoint {
+			cp = f.edit(scope, cp, "README.md", "two\n")
+			f.publish(scope, cp)
+			return cp
+		}, kept: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWorktreeFixture(t, true, ".")
+			scope := strings.Repeat("a", 64)
+			cp := f.edit(scope, f.open(scope), "README.md", "one\n")
+			if tc.checked {
+				cp = f.check(scope, cp)
+			}
+			f.publish(scope, cp)
+			cp = tc.since(f, scope, f.confirm(scope, cp))
+			raw, err := f.call(scope, "workspace_status", workspaceArgs{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The server compares this commit with the one that was merged.
+			wire, _ := json.Marshal(raw)
+			var status struct {
+				Checkpoint struct {
+					Task        string
+					Revision    int
+					PullRequest struct{ Commit string }
+				}
+			}
+			if err := json.Unmarshal(wire, &status); err != nil || status.Checkpoint.Task != cp.Task || status.Checkpoint.Revision != cp.Revision || status.Checkpoint.PullRequest.Commit != strings.Repeat("7", 40) {
+				t.Fatalf("the status says %+v, %v", status, err)
+			}
+			raw, err = f.call(scope, "workspace_close", workspaceArgs{Task: cp.Task, Revision: cp.Revision, IdleOnly: true})
+			if tc.kept {
+				if w, loadErr := f.store.load(scope); err == nil || loadErr != nil || w == nil {
+					t.Fatalf("discarded what the pull request lacks: %+v, %v, %v", raw, err, loadErr)
+				}
+				return
+			}
+			if err != nil || !raw.(map[string]bool)["discarded"] {
+				t.Fatalf("the draft stayed: %+v, %v", raw, err)
+			}
+			if next := f.open(scope); next.Task == cp.Task {
+				t.Fatal("the next change got the old draft")
 			}
 		})
 	}
