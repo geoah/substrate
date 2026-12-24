@@ -910,6 +910,9 @@ func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *wo
 	if a.Background {
 		return s.launchLocked(ctx, job, w), nil
 	}
+	if s.outlastsCall() {
+		return s.attendLocked(ctx, job, w, locked)
+	}
 	var out result
 	var build []byte
 	switch {
@@ -1013,6 +1016,9 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 	if a.Background {
 		return s.launchLocked(ctx, job, w), nil
 	}
+	if s.outlastsCall() {
+		return s.attendLocked(ctx, job, w, locked)
+	}
 	var out result
 	switch {
 	case s.config.Actor != nil:
@@ -1069,6 +1075,13 @@ type pendingCheck struct {
 	prevPhase     string
 	callbackURL   string
 	callbackToken string
+	ends          time.Time
+
+	// attended holds while a call waits for the end, which then learns the
+	// answer and keeps the draft's place.
+	attended bool
+	answer   any
+	err      error
 
 	// The rest is for a run that waits in line.
 	waiting  bool
@@ -1120,10 +1133,69 @@ func (s *workspaceStore) addJobLocked(job *pendingCheck) {
 func (s *workspaceStore) launchLocked(ctx context.Context, job *pendingCheck, w *workspace) map[string]any {
 	limit := min(s.backgroundTimeout()+time.Minute, w.ExpiresAt.Sub(s.now()))
 	run, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
-	job.cancel = cancel
+	job.cancel, job.ends = cancel, time.Now().Add(limit)
 	s.addJobLocked(job)
 	go s.runBackground(run, job, w)
-	return map[string]any{"task": w.Task, "revision": w.Revision, "running": true, "limitSeconds": int(limit.Seconds())}
+	return job.started(w)
+}
+
+func (job *pendingCheck) started(w *workspace) map[string]any {
+	left := time.Until(job.ends).Round(time.Second)
+	return map[string]any{"task": w.Task, "revision": w.Revision, "running": true, "limitSeconds": int(left.Seconds())}
+}
+
+// outlastsCall tells whether a command goes on after the time that a call waits
+// for it. In a worker for a single project it is stopped then.
+func (s *workspaceStore) outlastsCall() bool {
+	return s.linesUp() && s.guests != nil && s.backgroundTimeout() > s.callTimeout()
+}
+
+// callTimeout is how long a call waits for its command.
+func (s *workspaceStore) callTimeout() time.Duration {
+	return time.Duration(s.config.Worktree.foregroundTimeout()) * time.Second
+}
+
+// attendLocked runs a command for a call that waits for its end. If that takes
+// too long, the command goes on as a run in the background. It stops with a
+// caller that goes away before.
+func (s *workspaceStore) attendLocked(ctx context.Context, job *pendingCheck, w *workspace, locked *bool) (any, error) {
+	job.attended = true
+	s.launchLocked(ctx, job, w)
+	*locked = false
+	s.mu.Unlock()
+	limit := time.NewTimer(s.callTimeout())
+	defer limit.Stop()
+	select {
+	case <-job.done:
+	case <-limit.C:
+	case <-ctx.Done():
+	}
+	s.mu.Lock()
+	*locked = true
+	if s.jobs[job.scope] == job {
+		// Both can be true by now. Nobody would hear of a run whose caller is gone.
+		if ctx.Err() == nil {
+			job.attended = false
+			answer := job.started(w)
+			answer["background"] = job.goesOn()
+			return answer, nil
+		}
+		job.cancel()
+	}
+	*locked = false
+	s.mu.Unlock()
+	<-job.done
+	s.mu.Lock()
+	*locked = true
+	return job.answer, job.err
+}
+
+func (job *pendingCheck) goesOn() string {
+	what := "command"
+	if !job.isExec {
+		what = "check"
+	}
+	return "This " + what + " takes longer than a call can wait. It goes on in the background, so do not start it again. You are told when it ends. Until then the draft can be read but not changed. workspace_cancel stops it."
 }
 
 // watchCallback is where to say that a background run ended. For an environment
@@ -1216,14 +1288,19 @@ func (s *workspaceStore) runBackground(ctx context.Context, job *pendingCheck, w
 	}
 	s.mu.Lock()
 	delete(s.jobs, job.scope)
-	s.leavePlaceLocked(job.scope)
-	s.setInFlight(job.scope, true)
+	done := func() {}
+	if !job.attended {
+		s.leavePlaceLocked(job.scope)
+		s.setInFlight(job.scope, true)
+		done = func() { s.setInFlight(job.scope, false) }
+	}
 	current, expired, err := s.loadUnlockedCheck(job.scope)
 	if expired || err != nil || current == nil || current.Task != w.Task || current.Revision != w.Revision || current.Project != w.Project {
+		job.err = errStale
 		s.mu.Unlock()
 		_ = s.reconcileScope(job.scope)
 		s.mu.Lock()
-		s.setInFlight(job.scope, false)
+		done()
 		s.mu.Unlock()
 		return
 	}
@@ -1234,17 +1311,22 @@ func (s *workspaceStore) runBackground(ctx context.Context, job *pendingCheck, w
 			current.Phase = "check interrupted"
 		}
 		err = s.save(job.scope, current)
+		job.err = cmp.Or(runErr, ctx.Err())
 	} else {
 		if job.isExec {
-			_, err = s.finishExec(ctx, job.scope, current, out, job.prevPhase, job.keep)
+			job.answer, err = s.finishExec(ctx, job.scope, current, out, job.prevPhase, job.keep)
 		} else {
 			current.CheckedDelta = w.CheckedDelta
-			_, err = s.finishCheck(job.scope, current, out, nil)
+			job.answer, err = s.finishCheck(job.scope, current, out, nil)
 		}
+		job.err = err
 	}
-	finalPhase := current.Phase
-	s.setInFlight(job.scope, false)
+	finalPhase, attended := current.Phase, job.attended
+	done()
 	s.mu.Unlock()
+	if attended {
+		return
+	}
 	if err != nil {
 		slog.Error("background check result unavailable", "error", variablesFrom(ctx).redactError(err))
 		return

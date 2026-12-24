@@ -915,7 +915,7 @@ func TestAgentChangeWaitsForACommand(t *testing.T) {
 	f.until("demo", machine.StateReady)
 	draft := f.must("demo", "workspace_open", workspaceArgs{Goal: "g", Criteria: "c"})
 	done := filepath.Join(t.TempDir(), "done")
-	args := workspaceArgs{Task: draft["task"].(string), Revision: 1, Background: true, Command: "until test -e " + done + "; do sleep 0.05; done; cat cache/setup"}
+	args := workspaceArgs{Task: draft["task"].(string), Revision: 1, Background: true, Command: awaits(done) + "cat cache/setup"}
 	// The server names an address for the end of each run in the background. The
 	// machine needs no way to it.
 	args.CallbackURL, args.CallbackToken = "http://substrate.invalid/webhooks/sandbox/r1/w1", strings.Repeat("a", 32)

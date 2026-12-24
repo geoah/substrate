@@ -658,7 +658,7 @@ func TestAgentPreparesAfterAFailure(t *testing.T) {
 	d := newAgentDocker(t)
 	f := newAgentFixture(t, d)
 	e, on := demoEnvironment(), filepath.Join(t.TempDir(), "on")
-	e.Setup = "until test -e " + on + "; do sleep 0.05; done; " + e.Setup
+	e.Setup = awaits(on) + e.Setup
 	d.down.Store(true)
 	f.put("demo", e)
 	f.until("demo", machine.StateFailed)

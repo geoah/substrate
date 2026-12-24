@@ -167,4 +167,18 @@ echo mine > ~/mine`)
 	if last := f.status(scope).LastExec; last == nil || last.Output != "one\n" {
 		t.Fatalf("a command beside another draft's left %+v", last)
 	}
+
+	// A command that takes longer than its call goes on in the background.
+	f.close(scope, f.status(scope).Checkpoint)
+	f.store.config.Worktree.TimeoutSeconds = 5
+	cp = f.opened(scope)
+	answer, err := f.foreground(t.Context(), scope, cp, "echo '// late' >> src/app.go; sleep 6; echo late", true)
+	if err != nil || answer["running"] != true {
+		t.Fatalf("a command that takes long answered %v, %v", answer, err)
+	}
+	waitFor(t, func() bool { return !f.running(scope) })
+	if last := f.status(scope).LastExec; last == nil || last.ExitCode != 0 || last.Output != "late\n[sandbox] Taken into the draft: src/app.go.\n" {
+		t.Fatalf("a command that took long left %+v", last)
+	}
+	f.atRest()
 }

@@ -384,7 +384,7 @@ func TestHostCommandWaitsForAPreparation(t *testing.T) {
 	f, home := newHostFixture(t, preparation{Command: "true"})
 	scope := strings.Repeat("a", 64)
 	cp := f.ready(scope)
-	f.store.guests.profile().Command = "touch ~/begun; while ! test -e ~/go; do sleep 0.05; done; echo second > second"
+	f.store.guests.profile().Command = "touch ~/begun; " + awaits("~/go") + "echo second > second"
 	done := make(chan error, 1)
 	go func() { done <- f.store.guests.update(t.Context(), false) }()
 	waitFor(t, func() bool { _, err := os.Stat(filepath.Join(home, "begun")); return err == nil })

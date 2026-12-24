@@ -1032,7 +1032,13 @@ func (s *workspaceStore) rest() bool {
 func (s *workspaceStore) commands() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.inFlight) + len(s.jobs)
+	n := len(s.jobs)
+	for scope := range s.inFlight {
+		if s.jobs[scope] == nil {
+			n++
+		}
+	}
+	return n
 }
 
 // commands is none while the store is exchanged, which waits for them.

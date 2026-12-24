@@ -357,7 +357,8 @@ interrupted.
 
 - **A draft** has a checkout of its own. It is deleted 14 days after the last
   work on it.
-- **A command** has a time limit. One in the background may take an hour.
+- **A command** may take an hour. The chat waits a minute and a half for it. A
+  longer one goes on in the background, and the chat is told when it ends.
 - **Without room** a command in the background waits in line, up to four in an
   environment. It starts by itself, and the chat is told when it ends. If it is
   still in line after an hour, or if the program restarts, the chat is told that

@@ -738,6 +738,10 @@ an offline build. For a private VM, select the
   900 when unset. Agent Substrate allows 900 at most. The answer to a background
   run gives its `limitSeconds`, and the server follows the run for that long.
   For a run that waits in line, that includes the hour that it may wait.
+  A worker with a catalog does not stop a command at `timeoutSeconds` that has a
+  [prepared sandbox](#prepare-a-sandbox-with-a-repositorys-tools): it
+  [goes on in the background](#share-an-offline-image-across-repository-profiles)
+  up to `backgroundSeconds`.
 - Reads, searches and edits run on the broker host, reject symlinks, binary
   files, path traversal and `.github/` edits, and work regardless of total
   repository size. Edits under submodules are refused. New files in this private
@@ -1032,6 +1036,12 @@ machine's environment gets other commands than its secrets were for, the
 conversation is told that it did not run, and the draft is as before. In the
 foreground a check waits up to 40 seconds, and a command is refused at once. A
 binding has at most four in line, and refuses what comes then.
+
+In a prepared sandbox, a check or a command in the foreground that takes longer
+than `timeoutSeconds` is not stopped. It goes on in the background from there,
+with the same rules as one that started so, and the answer of the call says it.
+The conversation is told when it ends. If the call is stopped before, so is the
+command.
 
 Set `"commands": 1`, or another number, in the environment to allow fewer. Do
 that when Docker itself runs in a container with a limit, as in Kubernetes:

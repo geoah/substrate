@@ -3035,7 +3035,7 @@ same limits as a finished job.
 
 | `kind` | Started by | Ends |
 | --- | --- | --- |
-| `sandboxcheck`, `sandboxexec` | `workspace_check` or `workspace_exec` with `background: true` (agents revision 13) | when the check or command has settled |
+| `sandboxcheck`, `sandboxexec` | `workspace_check` or `workspace_exec` that runs in the background, whether asked to with `background: true` or because it takes longer than a call can wait (agents revision 13) | when the check or command has settled |
 | `githubci` | every `workspace_publish` (agents revision 20), and `workspace_ci` with `watch: true` | when the pull request is merged or closed |
 
 A sandbox's completion webhook arrives at

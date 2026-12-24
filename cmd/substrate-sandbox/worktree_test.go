@@ -1195,7 +1195,7 @@ func TestWorktreeStoppedFetchLeavesNothing(t *testing.T) {
 	if err := os.WriteFile(stalls, []byte(`#!/bin/sh
 eval "git ${2#git-}" | {
 	dd bs=1 count=100000 2>/dev/null
-	until [ -e "`+resume+`" ]; do sleep 0.1; done
+	until [ -e "`+resume+`" ] || ! [ -d "`+f.dir+`" ]; do sleep 0.1; done
 	: >"`+survived+`"
 }
 `), 0o700); err != nil {
@@ -1256,7 +1256,7 @@ func TestWorktreeTidiesItsMirrorApartFromTheFetch(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(hook), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\n: >\""+began+"\"\nuntil [ -e \""+resume+"\" ]; do sleep 0.1; done\n"), 0o700); err != nil {
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\n: >\""+began+"\"\nuntil [ -e \""+resume+"\" ] || ! [ -d \""+f.dir+"\" ]; do sleep 0.1; done\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	runTestGit(t, f.mirror, "config", "fetch.unpackLimit", "1") // every fetch adds a pack

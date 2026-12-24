@@ -210,6 +210,9 @@ func (s *workspaceStore) tools() []mcp.Tool {
 		if s.linesUp() {
 			description += " With no room for it, such a check waits in line and starts by itself."
 		}
+		if s.outlastsCall() {
+			description += " " + outlasts("check")
+		}
 	}
 	if s.guests != nil {
 		description += " It runs in a new copy of the prepared sandbox, which is gone afterwards with any log it wrote, and fails if it changes files of the draft."
@@ -228,14 +231,17 @@ func (s *workspaceStore) tools() []mcp.Tool {
 				execDesc = "Run a shell command over the draft directly on the owner's machine, in a full, writable checkout of the draft's own with the repository's tools and dependencies. " +
 					"Nothing contains the command: it has the network, the home folder and all rights of the user that it runs as. Change nothing outside the checkout unless the task needs it, such as a tool to install. "
 			}
-			long := "A long run needs background=true. "
+			long, other := "A long run needs background=true. ", ""
+			if s.outlastsCall() {
+				long, other = "Pass background=true for what is known to take long. ", outlasts("command")+" "
+			}
 			if s.linesUp() {
-				long = "A long run needs background=true. With no room for it, it waits in line and starts by itself. "
+				long += "With no room for it, it waits in line and starts by itself. "
 			}
 			execDesc += "HEAD is the base and the draft is staged. " +
 				"It runs in bash where that is installed. A step that fails does not end it, and the exit code is the last step's. " +
 				"Pass keep=true to take the files that the command changed into the draft if its exit code is 0, for example from a formatter or a generator. Join such steps with &&, so that nothing is kept after a failed one. Without it they are listed and gone at the next command, while build output that Git ignores stays. " +
-				long + "Before workspace_check, run what the repository's guide asks for before a commit, such as its formatters."
+				long + other + "Before workspace_check, run what the repository's guide asks for before a commit, such as its formatters."
 		}
 		add("workspace_exec", execDesc, current+" command", execOpts, false)
 	}
@@ -248,6 +254,10 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	}
 	add("workspace_close", "Discard this task's private workspace, progress and artifacts. The remote pull request remains. Pass idleOnly=true to refuse while a command runs, and for a draft that was published if the pull request lacks anything of it.", current, "idleOnly", false)
 	return out
+}
+
+func outlasts(what string) string {
+	return "Any other " + what + " that takes longer than a call can wait goes on in the background by itself, and the answer says so."
 }
 
 func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs) (any, error) {

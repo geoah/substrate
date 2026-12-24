@@ -29,8 +29,15 @@ func newBlocker(t *testing.T) blocker {
 	return blocker{t, filepath.Join(dir, "begun"), filepath.Join(dir, "go")}
 }
 
+// awaits is a shell loop that ends when a file is there. It also ends when the
+// test is over and has removed the file's folder, and after some minutes, as a
+// test that is stopped removes nothing.
+func awaits(file string) string {
+	return "tries=0; until test -e " + file + " || ! test -d " + filepath.Dir(file) + " || test $((tries += 1)) -gt 9000; do sleep 0.02; done; "
+}
+
 func (b blocker) command(then string) string {
-	return "touch " + b.begun + "; until test -e " + b.exit + "; do sleep 0.02; done; " + then
+	return "echo begun >> " + b.begun + "; " + awaits(b.exit) + then
 }
 
 func (b blocker) runs() {
@@ -772,28 +779,35 @@ func TestAgentEnvironmentsShareTheMachine(t *testing.T) {
 // The mark that a draft is busy can be gone while its command runs.
 func TestOneDraftRunsOneCommand(t *testing.T) {
 	t.Parallel()
-	f := newGuestFixture(t, ".", preparation{Command: preparedTools})
-	f.room(2)
-	f.look()
-	scope, busy := scopeOf(0), newBlocker(t)
-	cp := f.opened(scope)
-	args := workspaceArgs{Task: cp.Task, Revision: cp.Revision, Command: busy.command("echo one")}
-	type reply struct {
-		raw any
-		err error
-	}
-	done := make(chan reply, 1)
-	go func() { raw, err := f.call(scope, "workspace_exec", args); done <- reply{raw, err} }()
-	busy.runs()
-	f.store.mu.Lock()
-	f.store.setInFlight(scope, false) // As the end of an earlier cancel does.
-	f.store.mu.Unlock()
-	args.Revision, args.Command = args.Revision+1, "echo two"
-	if raw, err := f.call(scope, "workspace_exec", args); err == nil || !strings.Contains(err.Error(), "already in progress") {
-		t.Fatalf("a second command of a draft: %v, %v", raw, err)
-	}
-	busy.end()
-	if r := <-done; r.err != nil || r.raw.(map[string]any)["output"] != "one\n" {
-		t.Fatalf("the first command: %v, %v", r.raw, r.err)
+	for places, want := range map[int]string{0: "already in progress", 2: "check in progress"} {
+		t.Run(want, func(t *testing.T) {
+			t.Parallel()
+			f := newGuestFixture(t, ".", preparation{Command: preparedTools})
+			if places > 0 {
+				f.room(places)
+			}
+			f.look()
+			scope, busy := scopeOf(0), newBlocker(t)
+			cp := f.opened(scope)
+			args := workspaceArgs{Task: cp.Task, Revision: cp.Revision, Command: busy.command("echo one")}
+			type reply struct {
+				raw any
+				err error
+			}
+			done := make(chan reply, 1)
+			go func() { raw, err := f.call(scope, "workspace_exec", args); done <- reply{raw, err} }()
+			busy.runs()
+			f.store.mu.Lock()
+			f.store.setInFlight(scope, false) // As the end of an earlier cancel does.
+			f.store.mu.Unlock()
+			args.Revision, args.Command = args.Revision+1, "echo two"
+			if raw, err := f.call(scope, "workspace_exec", args); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("a second command of a draft: %v, %v", raw, err)
+			}
+			busy.end()
+			if r := <-done; r.err != nil || r.raw.(map[string]any)["output"] != "one\n" {
+				t.Fatalf("the first command: %v, %v", r.raw, r.err)
+			}
+		})
 	}
 }

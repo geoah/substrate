@@ -755,6 +755,73 @@ func TestWorkspaceWatchCancelRevocationAndRestart(t *testing.T) {
 
 // A run may wait in line at its worker, longer than any run takes, and may never
 // start. Its conversation is told why.
+// A worker can answer a call that did not ask for the background with a run
+// that goes on there. It has no address for the end of it.
+func TestACommandThatOutlastsItsCallIsFollowed(t *testing.T) {
+	const goesOn = "This command takes longer than a call can wait. It goes on in the background."
+	for _, c := range []struct{ tool, last, kind string }{
+		{"workspace_exec", "lastExec", watchKindSandboxExec},
+		{"workspace_check", "lastCheck", watchKindSandboxCheck},
+	} {
+		t.Run(c.tool, func(t *testing.T) {
+			ds, fake, _ := provisionMCPAgent(t)
+			ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+			var over, asked atomic.Bool
+			object := map[string]any{"type": "object"}
+			mountTestSandbox(t, ds,
+				mcp.Tool{Name: c.tool, Input: object, Run: func(_ context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
+					asked.Store(strings.Contains(string(raw), "callback"))
+					return map[string]any{"task": "draft", "revision": 2, "running": true, "limitSeconds": 3570, "background": goesOn}, nil
+				}},
+				mcp.Tool{Name: "workspace_status", Hints: mcp.Hints{ReadOnly: true}, Input: object, Run: func(context.Context, mcp.API, json.RawMessage) (any, error) {
+					if !over.Load() {
+						return map[string]any{"checkRunning": true, "checkpoint": map[string]any{"task": "draft", "revision": 2, "phase": "checking"}}, nil
+					}
+					return map[string]any{
+						"checkRunning": false, "checkpoint": map[string]any{"task": "draft", "revision": 2, "phase": "completed"},
+						c.last: map[string]any{"exitCode": 0, "output": "made"},
+					}, nil
+				}},
+			)
+			fake.script("mcp",
+				fakeTurn{calls: []fakeCall{{"mcp_demo_" + c.tool, `{"task":"draft","revision":1,"command":"make"}`}}},
+				fakeTurn{content: "Waiting for approval."},
+				fakeTurn{content: "It goes on."},
+				fakeTurn{content: "It is made."},
+			)
+			res, err := ds.ChatAgent(ctx, substrate.ActorPerson, mcpTestPackage+"/helper", substrate.ChatInput{Message: "Run it"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			began := time.Now()
+			if err := decideApproval(t, ds, substrate.ActorPerson, approvalsOf(t, ds, res.Thread)[0].ID, approvalApproved); err != nil {
+				t.Fatal(err)
+			}
+			waitForAssistantContent(t, ds, res.Thread, "It goes on.")
+			if asked.Load() {
+				t.Errorf("%s was given an address to call", c.tool)
+			}
+			watches := activeWatchesOf(t, ds)
+			if len(watches) != 1 || propString(watches[0], "kind") != c.kind {
+				t.Fatalf("%s is followed by %d watches", c.tool, len(watches))
+			}
+			if until, ok := parseWatchTime(watches[0].Props["expiresAt"]); !ok || until.Before(began.Add(3570*time.Second)) {
+				t.Errorf("the watch gives up at %s, before the run has to be over", until)
+			}
+			if w := pollWatch(t, ds, watches[0].ID); propString(w, "state") != watchStateActive {
+				t.Errorf("while it goes on, the run is %s", propString(w, "state"))
+			}
+			over.Store(true)
+			pollWatch(t, ds, watches[0].ID)
+			waitForAssistantContent(t, ds, res.Thread, "It is made.")
+			events := watchEventsOf(t, ds, res.Thread)
+			if len(events) != 1 || events[0]["phase"] != "completed" || events[0]["output"] != "made" {
+				t.Errorf("the conversation was told %v", events)
+			}
+		})
+	}
+}
+
 func TestARunThatWaitsInLineIsFollowed(t *testing.T) {
 	ds, fake, _ := provisionMCPAgent(t)
 	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
