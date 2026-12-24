@@ -197,7 +197,8 @@ func (l *agentLoop) runReviewedBuiltin(ctx context.Context, row *erow, tool agen
 }
 
 // Only explicitly named, isolated operations may use standing consent.
-// Publishing, disposal and computer use always need their own decision.
+// Publishing, disposal of work and computer use always need their own
+// decision. A draft that holds nothing is no work (closeEmptyDraft).
 func eligibleAutomatic(name string) bool {
 	return name == "run_script" || name == "workspace_open" || name == "workspace_check" || name == "workspace_exec"
 }
@@ -206,11 +207,25 @@ func (s agentMCPServer) automatic(name string) bool {
 	if s.environment == nil || !eligibleAutomatic(name) || s.grant == nil || !slices.Contains(anyStrings(s.grant.Props["automatic"]), name) {
 		return false
 	}
-	for _, item := range mcpAnySlice(s.policy["toolOverrides"]) {
+	return !s.alwaysReviewed(name)
+}
+
+// alwaysReviewed says whether the connection's policy asks for a review of
+// this tool by name, which no standing consent overrides.
+func (s agentMCPServer) alwaysReviewed(name string) bool {
+	return slices.ContainsFunc(mcpAnySlice(s.policy["toolOverrides"]), func(item any) bool {
 		ov, _ := item.(map[string]any)
-		if ov["tool"] == name && ov["approval"] == vocabulary.FunctionApprovalRequired {
-			return false
-		}
+		return ov["tool"] == name && ov["approval"] == vocabulary.FunctionApprovalRequired
+	})
+}
+
+// closesEmpty says whether standing consent covers the end of a draft that
+// holds nothing: it does where the agent may open one without asking.
+func (s agentMCPServer) closesEmpty() bool {
+	rt, ok := findDiscoveredMCPTool(s.row, "workspace_open")
+	if !ok || s.alwaysReviewed("workspace_close") {
+		return false
 	}
-	return true
+	open := s.resolve(rt)
+	return open != nil && open.automatic
 }

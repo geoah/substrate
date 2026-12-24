@@ -206,7 +206,7 @@ func (d workspaceClose) discard(ctx context.Context, ds *dataset) error {
 	if tool == nil || tool.approval != vocabulary.FunctionApprovalRequired {
 		return fmt.Errorf("%w: sandbox disposal blocked by policy", substrate.ErrForbidden)
 	}
-	if !l.closeIdle(ctx, server, tool, propString(d.task, "remoteId"), intFrom(d.task.Props["revision"])) {
+	if _, closed := l.closeIdle(ctx, server, tool, propString(d.task, "remoteId"), intFrom(d.task.Props["revision"])); !closed {
 		return fmt.Errorf("%w: sandbox disposal was not confirmed, check the current draft", substrate.ErrConflict)
 	}
 	return nil
@@ -253,13 +253,50 @@ func closesOnlyIdle(server *erow) bool {
 	return found && idle["type"] == "boolean"
 }
 
-// closeIdle has the worker discard a draft that nothing uses, and reports
-// whether it is gone. The worker checks task, revision, active commands and
+// closeIdle has the worker discard a draft that nothing uses, and answers what
+// the worker said and whether the draft is gone. The worker checks task, revision, active commands and
 // publication under one lock: a separate status poll could race a new command.
-func (l *agentLoop) closeIdle(ctx context.Context, server *erow, tool *resolvedMCPTool, task string, revision int) bool {
+func (l *agentLoop) closeIdle(ctx context.Context, server *erow, tool *resolvedMCPTool, task string, revision int) (string, bool) {
 	raw, _, ok := l.invokeRawMCPTool(ctx, server, tool, map[string]any{"task": task, "revision": revision, "idleOnly": true})
 	body, _, _ := decodeWorkspaceResult(raw)
-	return ok && body["discarded"] == true && body["actorCleanupPending"] != true
+	return raw, ok && body["discarded"] == true && body["actorCleanupPending"] != true
+}
+
+// closeEmptyDraft runs a workspace_close that asks for no approval, because a
+// person's conversation in Auto ends a draft that holds nothing. closed is
+// false for every other call, which then waits for the owner as before.
+//
+// The worker counts every edit in the checkpoint, a kept change of a command
+// and a refreshed base included, and every one advances the revision. So the
+// close, held to the revision that the count was read at, finds the draft as it
+// was. idleOnly has the worker refuse one in use or with an unconfirmed
+// publication.
+func (l *agentLoop) closeEmptyDraft(ctx context.Context, row *erow, tool *resolvedMCPTool, args map[string]any) (out string, ok, closed bool) {
+	if !tool.closesEmpty || l.in.autonomy != autonomyAuto || !l.personalTurn(ctx) || !closesOnlyIdle(row) {
+		return "", false, false
+	}
+	_, status, err := l.liveMCPTool(ctx, row.ID, "workspace_status")
+	if err != nil || status.approval != mcpApprovalNone || status.effect != vocabulary.FunctionEffectRead {
+		return "", false, false
+	}
+	raw, _, answered := l.invokeRawMCPTool(ctx, row, status, map[string]any{})
+	if !answered {
+		return "", false, false
+	}
+	answer, _, _ := decodeWorkspaceResult(raw)
+	draft, _ := answer["checkpoint"].(map[string]any)
+	task, _ := draft["task"].(string)
+	revision := intFrom(draft["revision"])
+	if task == "" || revision < 1 || args["task"] != task || args["revision"] != draft["revision"] ||
+		draft["edits"] != 0.0 || draft["pullRequest"] != nil || draft["publishAttempts"] != nil ||
+		answer["publishedHead"] != nil || answer["checkRunning"] == true {
+		return "", false, false
+	}
+	if raw, closed = l.closeIdle(ctx, row, tool, task, revision); !closed {
+		return "", false, false
+	}
+	out, ok = l.settleMCPCall(ctx, row, tool, args, raw, false, nil)
+	return out, ok, true
 }
 
 // What a conversation is told of the draft whose pull request was merged.
@@ -295,7 +332,10 @@ func (l *agentLoop) endMergedDraft(ctx context.Context, watch *erow, merged stri
 	}
 	pr, _ := draft["pullRequest"].(map[string]any)
 	published, _ := pr["commit"].(string)
-	if !l.mergeHas(ctx, server, merged, published) || !l.closeIdle(ctx, server, tool, task, intFrom(draft["revision"])) {
+	if !l.mergeHas(ctx, server, merged, published) {
+		return mergeKeptDraft
+	}
+	if _, closed := l.closeIdle(ctx, server, tool, task, intFrom(draft["revision"])); !closed {
 		return mergeKeptDraft
 	}
 	if id := propRefID(watch.Props["task"]); id != "" {

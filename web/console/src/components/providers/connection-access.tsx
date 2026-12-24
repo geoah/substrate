@@ -638,7 +638,8 @@ function GrantForm({
       {server.preset === "sandbox" && (
         <p className="max-w-prose text-[13px] text-muted-foreground">
           Choose Allow in Auto to skip the approval step for that action in Auto
-          chats. Publishing and discarding changes always need review.
+          chats. Publishing and discarding changes always need review. An empty
+          draft closes without it if opening one is allowed in Auto.
         </p>
       )}
       <div className="divide-y">

@@ -54,6 +54,7 @@ type resolvedMCPTool struct {
 	sandbox           bool
 	registered        bool
 	automatic         bool
+	closesEmpty       bool // it is workspace_close, and an empty draft needs no approval in Auto
 	targetDigest      string
 	desktopConnection string
 	remoteName        string
@@ -631,6 +632,9 @@ func (s agentMCPServer) resolve(rt mcp.RemoteTool) *resolvedMCPTool {
 			effect:       effect, approval: approval,
 			maxResultBytes: intFrom(s.policy["maxResultBytes"]), timeoutSeconds: timeout,
 		}
+		if tool.sandbox && rt.Name == "workspace_close" {
+			tool.closesEmpty = s.closesEmpty()
+		}
 		if _, ok := rt.InputSchema["x-substrate-checkout"]; ok {
 			tool.inputSchema = maps.Clone(rt.InputSchema)
 			delete(tool.inputSchema, "x-substrate-checkout")
@@ -1087,6 +1091,9 @@ func (l *agentLoop) dispatchMCPTool(ctx context.Context, c *toolRun, offered *re
 		}
 	}
 	if l.reviewRemoteCall(ctx, live) {
+		if out, ok, closed := l.closeEmptyDraft(ctx, row, live, args); closed {
+			return out, ok
+		}
 		return l.dispatchMCPApproval(ctx, c, live, args)
 	}
 	return l.callMCPTool(ctx, row, live, args)
@@ -1203,7 +1210,11 @@ func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMC
 	if !ok {
 		return errOut, false
 	}
+	return l.settleMCPCall(ctx, row, tool, args, rawContent, background, pendingCB)
+}
 
+// settleMCPCall records what a call did and makes the model's answer of it.
+func (l *agentLoop) settleMCPCall(ctx context.Context, row *erow, tool *resolvedMCPTool, args map[string]any, rawContent string, background bool, pendingCB *pendingWatchEntry) (string, bool) {
 	if tool.registered {
 		if err := l.recordWorkspace(ctx, row, tool.remoteName, args, rawContent); err != nil {
 			l.ds.svc.log.Warn("workspace operation completed but history could not be saved", "tool", tool.remoteName, "error", err)

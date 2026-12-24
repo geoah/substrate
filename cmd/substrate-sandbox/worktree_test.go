@@ -1635,6 +1635,46 @@ func TestWorktreeIdleCloseEndsAPublishedDraft(t *testing.T) {
 	}
 }
 
+// The server ends a draft without an approval if its status counts no edit, and
+// holds the close to the revision it read. So every edit has to show in both.
+func TestWorktreeStatusCountsWhatADraftHolds(t *testing.T) {
+	f := newWorktreeFixture(t, true, ".")
+	scope := strings.Repeat("a", 64)
+	status := func() map[string]any {
+		t.Helper()
+		raw, err := f.call(scope, "workspace_status", workspaceArgs{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, _ := json.Marshal(raw)
+		var out struct{ Checkpoint map[string]any }
+		if err := json.Unmarshal(wire, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Checkpoint
+	}
+	cp := f.open(scope)
+	if got := status(); got["edits"] != 0.0 || got["revision"] != float64(cp.Revision) {
+		t.Fatalf("a new draft: %v", got)
+	}
+	cp = f.check(scope, cp)
+	before := status()
+	if before["edits"] != 0.0 || before["revision"] != float64(cp.Revision) {
+		t.Fatalf("a checked draft: %v", before)
+	}
+	seen := cp
+	cp = f.edit(scope, cp, "README.md", "one\n")
+	if got := status(); got["edits"] != 1.0 || got["revision"] == before["revision"] {
+		t.Fatalf("an edited draft: %v", got)
+	}
+	if _, err := f.call(scope, "workspace_close", workspaceArgs{Task: seen.Task, Revision: seen.Revision, IdleOnly: true}); !errors.Is(err, errStale) {
+		t.Fatalf("an edit after the status was discarded: %v", err)
+	}
+	if _, err := f.call(scope, "workspace_close", workspaceArgs{Task: cp.Task, Revision: cp.Revision, IdleOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A full worker makes room by dropping a draft whose work is all on a pull
 // request, and never one that holds anything else.
 func TestWorktreeFullWorkerFreesAPublishedDraft(t *testing.T) {

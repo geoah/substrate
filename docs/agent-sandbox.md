@@ -172,8 +172,16 @@ only in chats set to **Auto**, in the chat or as the
 [review the agent's new chats start with](agents.md#tool-review). Review the
 worker's isolation and data access before enabling it. An explicit required
 review on the server
-still wins. Publishing, discarding a draft, starting a desktop and acting
-on it still require individual review.
+still wins. Publishing, discarding a draft that holds something, starting a
+desktop and acting on it still require individual review.
+
+An agent that may open drafts in Auto also ends one that holds nothing there
+without a card. That is a draft without an edit or a kept change of a command,
+that was never published and in which nothing runs. The server asks the worker,
+not the agent, and the worker discards exactly the revision it answered for.
+The agent needs `workspace_status` as well as `workspace_close`, and the worker
+must offer `idleOnly` on the second. If anything differs or stays unknown, the
+card appears. An edit that was undone again still counts as one.
 
 The workspace is created on the first recorded worker operation. Two
 calculations in a chat share a workspace record and have separate tasks
@@ -465,7 +473,7 @@ persisting it. A different task cannot replace a live draft.
 | `workspace_cancel` | Cancel a running background check or command on the task without discarding draft edits or closing the workspace. |
 | `workspace_ci` | Read GitHub check runs, commit statuses and PR state, plus the newest reviews and comments with `includeReviews: true`. A failed job of GitHub Actions comes with what its log says of why. A published PR is followed without it. Pass `watch: true` with `on` (`ci\|reviews\|all`) and `timeoutMinutes` to follow one again. |
 | `workspace_publish` | Review the base, context-bounded patch, title and body in chat. Approving creates a PR or pushes a follow-up commit to an open task PR, with the title as its message. With `retitle: true` the PR itself gets this title and body too. The conversation is told how the PR goes until it is merged or closed. |
-| `workspace_close` | Approve deletion of the private draft and artifacts. The remote branch and PR remain. The draft of a merged PR [ends without it](#when-the-pull-request-is-merged). |
+| `workspace_close` | Approve deletion of the private draft and artifacts. In **Auto** a draft that holds nothing [ends without a card](#register-an-environment). The remote branch and PR remain. The draft of a merged PR [ends without it](#when-the-pull-request-is-merged). |
 
 Use the current task id and revision on every operation that accesses a
 draft. Edits, checkpoints and check attempts advance the revision. A
