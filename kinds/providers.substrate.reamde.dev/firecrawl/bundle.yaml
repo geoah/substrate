@@ -41,7 +41,9 @@ data:
   #    longer has, which nothing can fetch again. The header states no
   #    retention (decision record 0333).
   # 6: disable non-HTTP(S) urllib handlers in firecrawl_api opener.
-  version: 6
+  # 7: webscrape takes `maxChars`, for a caller that needs the whole page, and
+  #    returns the HTTP `status` the page answered with.
+  version: 7
 ---
 # ---- the bundle document: the install unit --------------------------------
 # `installs:` names EXACTLY the package's schema members (every kind but the
@@ -255,7 +257,8 @@ data:
     content:
       type: markdown
       displayName: Content
-      description: the page as markdown, capped at 24000 characters
+      description: the page as markdown, capped at 24000 characters unless
+        the caller asked for more
     truncated:
       type: bool
       displayName: Truncated
@@ -348,9 +351,9 @@ data:
   authority: providers.substrate.reamde.dev
   package: firecrawl
   description: >-
-    Fetch a URL and return its readable markdown, capped at 24000 chars. The
-    page is kept as a webdocument (the output's document id); re-scraping
-    the same URL updates it.
+    Fetch a URL and return its readable markdown, capped at 24000 chars unless
+    `maxChars` asks for more. The page is kept as a webdocument (the output's
+    document id); re-scraping the same URL updates it.
   runtime: python
   timeout: PT30S
   effect: write
@@ -362,6 +365,10 @@ data:
       type: string
       required: true
       description: "the URL to fetch, an absolute https:// URL"
+    - name: maxChars
+      type: int
+      description: "how many characters of the page to keep (default 24000,
+        capped at 300000)"
   returns:
     - name: document
       type: string
@@ -377,6 +384,10 @@ data:
       required: true
     - name: truncated
       type: bool
+    - name: status
+      type: int
+      description: the HTTP status the page itself answered with; at 400 or
+        above the content is the site's error page
   permissions:
     writes: [providers.substrate.reamde.dev/firecrawl/webdocument]
     network:
@@ -389,6 +400,8 @@ data:
 
     DOC_KIND = "providers.substrate.reamde.dev/firecrawl/webdocument"
     MAX_CONTENT = 24000
+    # A Postgres tsvector ends at 1 MB, and the page is indexed for search.
+    MOST_CONTENT = 300000
 
 
     def _check_url(url):
@@ -418,9 +431,10 @@ data:
                                + str(payload.get("error") or "unknown error"))
         data = payload.get("data") or {}
         content = str(data.get("markdown") or "").strip()
-        truncated = len(content) > MAX_CONTENT
+        cap = max(1, min(int(args.get("maxChars") or MAX_CONTENT), MOST_CONTENT))
+        truncated = len(content) > cap
         if truncated:
-            content = content[:MAX_CONTENT]
+            content = content[:cap]
         meta = data.get("metadata") or {}
         title = str(meta.get("title") or "").strip()
         now = datetime.datetime.now(datetime.timezone.utc)
@@ -441,4 +455,6 @@ data:
             out["title"] = title
         if truncated:
             out["truncated"] = True
+        if isinstance(meta.get("statusCode"), int):
+            out["status"] = meta["statusCode"]
         return {"output": out}
