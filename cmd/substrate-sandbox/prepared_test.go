@@ -744,7 +744,7 @@ func TestPreparedSandboxesMakeSpace(t *testing.T) {
 	}
 	// What containers hold is what fills the disk.
 	var full atomic.Bool
-	f.store.guests.look = time.Second
+	f.store.guests.look = time.Minute // A look while the command runs would stop it.
 	f.store.guests.free = func(string) (uint64, error) {
 		if full.Load() && len(f.docker.names()) > 0 {
 			return guestFloor - 1, nil
@@ -758,18 +758,16 @@ func TestPreparedSandboxesMakeSpace(t *testing.T) {
 	f.must(scope, &cp, "true")
 
 	wrote := filepath.Join(t.TempDir(), "wrote")
-	stop := make(chan struct{})
 	go func() {
-		defer close(stop)
 		for ; t.Context().Err() == nil; time.Sleep(time.Millisecond) {
 			if _, err := os.Stat(wrote); err == nil {
 				full.Store(true)
+				_ = os.Remove(wrote)
 				return
 			}
 		}
 	}()
-	code, said := f.run(scope, &cp, "echo x >> src/app.go; touch "+wrote+"; sleep 0.2", true)
-	<-stop
+	code, said := f.run(scope, &cp, "echo x >> src/app.go; touch "+wrote+"; while [ -e "+wrote+" ]; do sleep 0.01; done", true)
 	if code != 0 || !strings.Contains(said, "The machine's disk was full at the end of this command. What it and earlier commands left in the sandboxes was removed, build output too. Run one that writes less.") {
 		t.Fatalf("a quick command that fills the disk ended with %d and said %q", code, said)
 	}

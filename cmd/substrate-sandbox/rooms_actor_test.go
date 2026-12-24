@@ -487,7 +487,7 @@ func TestActorRoomLimits(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}()
-	err := rooms.exec(ctx, name, roomCommand{argv: []string{"/bin/sh", "-c", "echo $$ > cache/pid; sleep 60"}})
+	err := rooms.exec(ctx, name, roomCommand{argv: []string{"/bin/sh", "-c", "echo $$ > cache/pid; sleep 600"}})
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("a canceled command answered %v", err)
 	}
@@ -818,6 +818,40 @@ func TestGuestRunsACommandOnce(t *testing.T) {
 	waitFor(t, run.ended)
 	if raw, err := os.ReadFile(filepath.Join(dir, "ran")); err != nil || string(raw) != "ran\n" {
 		t.Errorf("the command left %q, %v", raw, err)
+	}
+}
+
+// A command that is stopped at the moment of its start does not go on.
+func TestGuestEndsACommandThatJustStarts(t *testing.T) {
+	t.Parallel()
+	g := testGuest(t.TempDir(), t.TempDir())
+	defer g.endAll()
+	early := newGuestRun()
+	early.finish(137)
+	g.runs["early"] = early
+	if stdin := g.run(early, roomRun{Argv: []string{"/bin/sleep", "600"}}); stdin != nil || early.pid != 0 {
+		t.Fatal("a command that was stopped before its start runs")
+	}
+	ask := func(method, id, body string) {
+		g.handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(method, "/runs/"+id, strings.NewReader(body)))
+	}
+	for i := range 200 {
+		id := fmt.Sprint(i)
+		var start sync.WaitGroup
+		start.Go(func() { ask(http.MethodPost, id, `{"argv":["/bin/sleep","600"]}`+"\n") })
+		time.Sleep(time.Duration(i) * 20 * time.Microsecond)
+		ask(http.MethodDelete, id, "")
+		start.Wait()
+		g.mu.Lock()
+		r := g.runs[id]
+		g.mu.Unlock()
+		r.mu.Lock()
+		pid := r.pid
+		r.mu.Unlock()
+		if !r.ended() {
+			t.Fatalf("command %d was stopped and goes on", i)
+		}
+		waitFor(t, func() bool { return pid == 0 || syscall.Kill(pid, 0) != nil })
 	}
 }
 

@@ -268,8 +268,8 @@ func readLine(r *bufio.Reader, limit int) ([]byte, error) {
 	}
 }
 
-// run starts a command and answers with its input, or with nil if it cannot
-// be started.
+// run starts a command and answers with its input, or with nil if it does not
+// start.
 func (g *roomGuest) run(r *guestRun, c roomRun) io.WriteCloser {
 	cmd := exec.Command(c.Argv[0], c.Argv[1:]...) //nolint:gosec // G204: running what the worker sends is the guest's work, in an actor of its own.
 	cmd.Dir, cmd.Env = g.dir, slices.Clone(g.env)
@@ -299,16 +299,26 @@ func (g *roomGuest) run(r *guestRun, c roomRun) io.WriteCloser {
 	}
 	stdin, stdout, stderr := files[1], files[2], files[4]
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = files[0], files[3], files[5]
-	if err := cmd.Start(); err != nil {
+	// One that was ended before it started does not start. One that is ended now
+	// has a process to end once the lock is free.
+	r.mu.Lock()
+	if r.done {
+		r.mu.Unlock()
+		closeAll()
+		return nil
+	}
+	err := cmd.Start()
+	if err == nil {
+		r.pid = cmd.Process.Pid
+	}
+	r.mu.Unlock()
+	if err != nil {
 		closeAll()
 		return failed(err)
 	}
 	for _, given := range []*os.File{files[0], files[3], files[5]} {
 		_ = given.Close()
 	}
-	r.mu.Lock()
-	r.pid = cmd.Process.Pid
-	r.mu.Unlock()
 
 	var copies sync.WaitGroup
 	for from, isError := range map[*os.File]bool{stdout: false, stderr: true} {
@@ -444,12 +454,19 @@ func (g *roomGuest) find(ctx context.Context, id string) *guestRun {
 	}
 }
 
+// end also holds for a command whose request is still on its way.
 func (g *roomGuest) end(w http.ResponseWriter, req *http.Request) {
+	id := req.PathValue("id")
 	g.mu.Lock()
-	r := g.runs[req.PathValue("id")]
+	r := g.runs[id]
+	known := r != nil
+	if !known {
+		r = newGuestRun()
+		g.runs[id] = r
+	}
 	g.mu.Unlock()
-	if r != nil {
-		r.finish(128 + int(syscall.SIGKILL))
+	r.finish(128 + int(syscall.SIGKILL))
+	if known {
 		g.endAll()
 	}
 	w.WriteHeader(http.StatusNoContent)

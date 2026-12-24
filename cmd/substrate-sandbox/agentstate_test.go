@@ -507,12 +507,12 @@ func TestAgentSavesWhatItCouldNotSave(t *testing.T) {
 			}
 			e.Check = "true"
 			f.put("demo", e)
-			// An attempt that ran at that moment may have to come to its end.
-			time.Sleep(200 * time.Millisecond)
-			// What was ready stays so, with what was asked for.
-			if st := f.until("demo", machine.StateReady); !cannot() || !strings.HasSuffix(st.Detail, "The agent looks again every minute.") {
-				t.Fatalf("a change that was not saved left %+v", st)
-			}
+			// What was ready stays so, with what was asked for. An attempt says at
+			// its end what it could not save.
+			waitFor(t, func() bool {
+				st := f.status("demo")
+				return st.State == machine.StateReady && strings.HasPrefix(st.Detail, "The agent cannot write") && strings.HasSuffix(st.Detail, "The agent looks again every minute.")
+			})
 			if n := f.drafts("demo"); n != 1 {
 				t.Fatalf("there are %d drafts", n)
 			}
