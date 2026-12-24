@@ -79,6 +79,7 @@ API call that completes a task.
 - [Agents](agents.md) — assistants that read your records and write back
   through the same API; this part is experimental
 - [Run approved scripts in a disposable workspace](agent-sandbox.md)
+- [Let agents work on a machine of yours](machines.md)
 - [A harness for longer tasks](plans/agent-harness.md)
 - [The bundles catalog](bundles-catalog.md)
 - [Publishing a package](publishing.md): one of your packages under a domain

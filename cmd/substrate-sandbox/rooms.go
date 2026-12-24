@@ -2,9 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"regexp"
+	"strconv"
+	"strings"
 	"time"
+
+	"github.com/geoah/substrate/internal/machine"
 )
 
 // rooms are where the commands of a prepared repository run. An image is what
@@ -25,12 +31,15 @@ type rooms interface {
 	remove(ctx context.Context, name string)
 	list(ctx context.Context) ([]room, error)
 	// commit makes an image of a room and answers with its ID. The image's key,
-	// commit and time are read back later.
+	// commit and time are read back later. The room may be gone after it.
 	commit(ctx context.Context, name string, of preparedImage) (string, error)
 	images(ctx context.Context) ([]preparedImage, error)
 	removeImage(ctx context.Context, id string)
 	// folders are where the runtime keeps its files, as far as it is known.
 	folders() []string
+	// exclusive tells whether all rooms share one place to run in. A preparation
+	// then waits for the command that runs, and commands wait for it.
+	exclusive() bool
 }
 
 type roomRequest struct {
@@ -51,23 +60,80 @@ type roomCommand struct {
 	stdin          io.Reader
 	stdout, stderr io.Writer
 	argv           []string
+	// own marks one of the worker's scripts. No setting of the user may change
+	// what it does.
+	own bool
 }
 
 type room struct {
 	name, scope, image string
 }
 
-const runtimeDocker = "docker"
+const (
+	runtimeDocker = string(machine.RuntimeDocker)
+	runtimeHost   = string(machine.RuntimeHost)
+)
 
 // newRooms is the one place that picks a runtime. The id names what belongs to
-// this worker.
-func newRooms(id string, cfg *worktreeConfig) rooms {
+// this worker, and dir is its own folder.
+func newRooms(id, dir string, cfg *worktreeConfig) rooms {
+	if cfg.Runtime == runtimeHost {
+		return newHostRooms(dir, cfg)
+	}
 	return &dockerRooms{docker: runDocker, id: id, config: cfg}
 }
 
-func validRuntime(name string) error {
-	if name != "" && name != runtimeDocker {
-		return fmt.Errorf("unknown runtime %q", name)
+func (c *worktreeConfig) validateRuntime() error {
+	switch c.Runtime {
+	case "", runtimeDocker:
+		if c.Prepare != nil && len(c.Prepare.Packages) > 0 {
+			return errors.New("with Docker, packages belong in the image")
+		}
+	case runtimeHost:
+		if c.Actor != nil || c.Prepare == nil || c.Prepare.Network != "" {
+			return errors.New("the runtime host needs prepare, and has no network of its own")
+		}
+	default:
+		return fmt.Errorf("unknown runtime %q", c.Runtime)
 	}
 	return nil
+}
+
+// validImage tells whether commands can start from this image.
+func (c *worktreeConfig) validImage(image string) bool {
+	if c != nil && c.Runtime == runtimeHost {
+		return image == hostImage
+	}
+	return imageID.MatchString(image)
+}
+
+// exitCode is how a command ended that a room ran.
+type exitCode int
+
+func (e exitCode) Error() string { return "exit status " + strconv.Itoa(int(e)) }
+func (e exitCode) ExitCode() int { return int(e) }
+
+// The programs that start a command read variables of their own, HOME and
+// DOCKER_HOST among them, so a command's travel under other names.
+const carriedVariable = "SUBSTRATE_VARIABLE_"
+
+var variableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// carry gives the variables their other names. A command that follows argv has
+// them under their own.
+func carry(env []string) (carried, argv []string, err error) {
+	if len(env) == 0 {
+		return nil, nil, nil
+	}
+	var rename strings.Builder
+	for i, pair := range env {
+		variable, value, _ := strings.Cut(pair, "=")
+		if !variableName.MatchString(variable) {
+			return nil, nil, errors.New("a variable's name takes letters, digits and underscores")
+		}
+		name := carriedVariable + strconv.Itoa(i)
+		carried = append(carried, name+"="+value)
+		rename.WriteString("export " + variable + `="$` + name + `"; unset ` + name + "; ")
+	}
+	return carried, []string{"/bin/sh", "-c", rename.String() + `exec "$@"`, "sandbox"}, nil
 }

@@ -150,7 +150,7 @@ func configuredStore(cfg project, image string) (*workspaceStore, error) {
 			return nil, errors.New("allowedExecPrefixes entries must be nonempty strings up to 256 bytes")
 		}
 	}
-	if !filepath.IsAbs(cfg.Directory) || (cfg.Actor == nil && !imageID.MatchString(image)) || !bounded(cfg.Check, 4096) ||
+	if !filepath.IsAbs(cfg.Directory) || (cfg.Actor == nil && !cfg.Worktree.validImage(image)) || !bounded(cfg.Check, 4096) ||
 		(cfg.ArtifactPath != "" && !agentgithub.ValidPath(cfg.ArtifactPath)) {
 		return nil, errors.New("configure an absolute workspace directory, check command, pinned image and valid optional artifact path")
 	}
