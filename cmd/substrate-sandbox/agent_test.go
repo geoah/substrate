@@ -487,6 +487,11 @@ func walk(t *testing.T, f *agentFixture, e machine.Environment, tool string) {
 	if code, text := f.do(http.MethodPut, machine.PathEnvironments+"/demo", other); code != http.StatusConflict || !strings.HasPrefix(text, "1 draft is open, ") {
 		t.Fatalf("another branch answered %d %s", code, text)
 	}
+	args = at(f.must("demo", "workspace_status", workspaceArgs{})["checkpoint"].(map[string]any))
+	args.Command = "cat cache/setup"
+	if last, _ = f.run("demo", "workspace_exec", args); last["output"] != "second\n" {
+		t.Fatalf("after a change that was refused the command answered %v", last)
+	}
 	if code, text := f.do(http.MethodDelete, machine.PathEnvironments+"/demo", nil); code != http.StatusNoContent {
 		t.Fatalf("DELETE answered %d %s", code, text)
 	}

@@ -578,6 +578,27 @@ func (g *preparedGuests) usable(ctx context.Context, base string) error {
 	return err
 }
 
+// due says why the preparation for the present settings and base is not there
+// yet, unless it failed.
+func (g *preparedGuests) due(ctx context.Context) error {
+	if g == nil {
+		return nil
+	}
+	head, err := g.store.resolveMirrorBaseSHA(ctx)
+	if err != nil {
+		return nil //nolint:nilerr // Nothing is prepared before the base can be read.
+	}
+	if _, stale, err := g.imageFor(ctx, head); err == nil && stale == "" {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.failed.reason != "" {
+		return nil
+	}
+	return errors.New(g.unreadyLocked())
+}
+
 // preparing says so if a preparation keeps commands waiting.
 func (g *preparedGuests) preparing() string {
 	g.mu.Lock()

@@ -752,3 +752,61 @@ func TestWorkspaceWatchCancelRevocationAndRestart(t *testing.T) {
 		t.Fatalf("a revoked watch started a run: the sweep resumed %d, %v, %d calls after %d", n, err, len(fake.requestsOf("mcp")), callsBefore)
 	}
 }
+
+// A run may wait in line at its worker, longer than any run takes, and may never
+// start. Its conversation is told why.
+func TestARunThatWaitsInLineIsFollowed(t *testing.T) {
+	ds, fake, _ := provisionMCPAgent(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	const reason = "This command did not run. It waited in line for an hour, and no place got free."
+	var over atomic.Bool
+	object := map[string]any{"type": "object"}
+	mountTestSandbox(t, ds,
+		mcp.Tool{Name: "workspace_exec", Input: object, Run: func(context.Context, mcp.API, json.RawMessage) (any, error) {
+			return map[string]any{"task": "draft", "revision": 2, "running": true, "limitSeconds": 7260, "waiting": "It is the next one."}, nil
+		}},
+		mcp.Tool{Name: "workspace_status", Hints: mcp.Hints{ReadOnly: true}, Input: object, Run: func(context.Context, mcp.API, json.RawMessage) (any, error) {
+			if !over.Load() {
+				return map[string]any{"checkRunning": true, "waiting": "It is the next one.", "checkpoint": map[string]any{"task": "draft", "revision": 2, "phase": "checking"}}, nil
+			}
+			return map[string]any{
+				"checkRunning": false, "checkpoint": map[string]any{"task": "draft", "revision": 2, "phase": "opened"},
+				"lastExec": map[string]any{"notRun": true, "output": reason},
+			}, nil
+		}},
+	)
+	fake.script("mcp",
+		fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_exec", `{"task":"draft","revision":1,"command":"make","background":true}`}}},
+		fakeTurn{content: "Waiting for approval."},
+		fakeTurn{content: "It waits."},
+		fakeTurn{content: "It did not run."},
+	)
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, mcpTestPackage+"/helper", substrate.ChatInput{Message: "Run it"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	if err := decideApproval(t, ds, substrate.ActorPerson, approvalsOf(t, ds, res.Thread)[0].ID, approvalApproved); err != nil {
+		t.Fatal(err)
+	}
+	waitForAssistantContent(t, ds, res.Thread, "It waits.")
+	watches := activeWatchesOf(t, ds)
+	if len(watches) != 1 {
+		t.Fatalf("%d watches", len(watches))
+	}
+	if until, ok := parseWatchTime(watches[0].Props["expiresAt"]); !ok || until.Before(began.Add(7260*time.Second)) {
+		t.Errorf("the watch gives up at %s, before the run has to be over", until)
+	}
+	if w := pollWatch(t, ds, watches[0].ID); propString(w, "state") != watchStateActive || !strings.HasPrefix(propString(w, "lastSummary"), "Waiting in line (poll ") {
+		t.Errorf("a run in line is %s: %s", propString(w, "state"), propString(w, "lastSummary"))
+	}
+	over.Store(true)
+	if w := pollWatch(t, ds, watches[0].ID); propString(w, "state") != watchStateFailed || propString(w, "lastSummary") != "Did not run" {
+		t.Errorf("a run that never started is %s: %s", propString(w, "state"), propString(w, "lastSummary"))
+	}
+	waitForAssistantContent(t, ds, res.Thread, "It did not run.")
+	events := watchEventsOf(t, ds, res.Thread)
+	if len(events) != 1 || events[0]["state"] != watchStateFailed || events[0]["phase"] != "interrupted" || events[0]["output"] != reason || events[0]["exitCode"] != nil {
+		t.Errorf("the conversation was told %v", events)
+	}
+}

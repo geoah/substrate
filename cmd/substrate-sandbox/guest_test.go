@@ -303,7 +303,21 @@ func newGuestFixture(t *testing.T, scope string, p preparation) *guestFixture {
 	f := &guestFixture{worktreeFixture: newWorktreeFixture(t, true, scope)}
 	f.docker = newFakeDocker(t, f.image)
 	f.prepare(p)
+	t.Cleanup(f.rest)
 	return f
+}
+
+// rest waits for the background runs that a test let end by themselves. They
+// write into its folders, which are removed after it.
+func (f *guestFixture) rest() {
+	atWork := func() bool {
+		f.store.mu.Lock()
+		defer f.store.mu.Unlock()
+		return len(f.store.jobs) > 0
+	}
+	for until := time.Now().Add(10 * time.Second); atWork() && time.Now().Before(until); {
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func (f *guestFixture) prepare(p preparation) {

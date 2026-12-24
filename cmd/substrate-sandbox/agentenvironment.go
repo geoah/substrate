@@ -933,7 +933,7 @@ func (h *hosted) exchange(ctx context.Context, saved savedEnvironment) error {
 	for !h.quiet() {
 		if h.store != nil && !h.store.idle() {
 			h.say("The new settings apply when the running commands end.")
-			h.store.hold(true)
+			h.store.hold(true) // Those in line start with the new settings.
 		}
 		select {
 		case <-ctx.Done():
@@ -948,6 +948,7 @@ func (h *hosted) exchange(ctx context.Context, saved savedEnvironment) error {
 	defer h.gate.Unlock()
 	replaces := h.store != nil
 	if replaces {
+		defer next.adoptLine(h.store.takeLine())
 		h.store.settle()
 		if before := h.store.config.Worktree; before.elsewhere(next.config.Worktree) {
 			// What the other place kept is of no use any more.
@@ -986,21 +987,48 @@ func (c *worktreeConfig) elsewhere(next *worktreeConfig) bool {
 	return c.Cluster != nil && (c.Cluster.Context != next.Cluster.Context || c.Cluster.Space != next.Cluster.Space)
 }
 
-// quiet takes the gate's write lock if nothing uses the store.
+// quiet takes the gate's write lock if nothing uses the store, and keeps what
+// waits in line there from starting.
 func (h *hosted) quiet() bool {
 	if !h.gate.TryLock() {
 		return false
 	}
-	if h.store == nil || h.store.idle() {
+	if h.store == nil || h.store.rest() {
 		return true
 	}
 	h.gate.Unlock()
 	return false
 }
 
-func (s *workspaceStore) idle() bool { return s.commands() == 0 }
+func (s *workspaceStore) idle() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.idleLocked()
+}
 
-// commands counts the runs and the calls that are on their way.
+// idleLocked does not count what waits in line.
+func (s *workspaceStore) idleLocked() bool {
+	for _, job := range s.jobs {
+		if !job.waiting {
+			return false
+		}
+	}
+	return len(s.inFlight) == 0
+}
+
+// rest holds a store that is idle.
+func (s *workspaceStore) rest() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.idleLocked() {
+		return false
+	}
+	s.held = true
+	return true
+}
+
+// commands counts the runs, those in line too, and the calls that are on their
+// way.
 func (s *workspaceStore) commands() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1072,9 +1100,15 @@ func (s *workspaceStore) settle() {
 	h.behind.Wait()
 }
 
-// interrupt ends the background runs and waits for their end.
+// interrupt ends the background runs and waits for their end. A draft whose run
+// waits in line says itself that it did not run.
 func (s *workspaceStore) interrupt() {
 	s.mu.Lock()
+	for _, job := range slices.Collect(maps.Values(s.jobs)) {
+		if job.waiting {
+			s.forgetLocked(job)
+		}
+	}
 	jobs := slices.Collect(maps.Values(s.jobs))
 	s.mu.Unlock()
 	for _, job := range jobs {
@@ -1100,6 +1134,9 @@ func (h *hosted) remove(ctx context.Context, onlyEmpty bool) (drafts int, err er
 			time.Sleep(50 * time.Millisecond)
 		}
 		if drafts, err = openDrafts(h.tasks(), h.now()); err != nil || drafts > 0 {
+			if h.store != nil {
+				h.store.hold(false)
+			}
 			h.gate.Unlock()
 			return drafts, err
 		}

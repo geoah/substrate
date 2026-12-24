@@ -131,8 +131,8 @@ func TestDraftsRunCommandsAtOnce(t *testing.T) {
 				t.Fatalf("a second run of one draft, with all places taken: %v", err)
 			}
 			began := time.Now()
-			want := "commands of 2 other drafts are running, and there is no room for one more. Read and edit this draft meanwhile, and try again in a few minutes"
-			if err := f.background(c, &third, "true"); err == nil || err.Error() != want {
+			want := "commands of 2 other drafts are running, and there is no room for one more. Pass background=true: the command then waits in line, starts by itself, and you are told when it ends"
+			if _, err := f.call(c, "workspace_exec", workspaceArgs{Task: third.Task, Revision: third.Revision, Command: "true"}); err == nil || err.Error() != want {
 				t.Fatalf("a command without a place: %v", err)
 			}
 			if time.Since(began) >= placePatience {
@@ -448,11 +448,12 @@ func TestWaitingForAPlace(t *testing.T) {
 		go func() { held <- take(t.Context(), scopeOf(1), true) }()
 		synctest.Wait()
 		s.hold(true)
-		if err := <-held; !errors.Is(err, errHeld) {
+		settle := "new settings of this environment apply as soon as the commands that run have ended, and no new one starts until then. Read and edit this draft meanwhile, and try again in a few minutes"
+		if err := <-held; err == nil || err.Error() != settle {
 			t.Fatalf("a wait that a hold ends: %v", err)
 		}
 		leave(scopeOf(0))
-		if err := take(t.Context(), scopeOf(1), false); !errors.Is(err, errHeld) {
+		if err := take(t.Context(), scopeOf(1), false); err == nil || err.Error() != settle {
 			t.Fatalf("a command during a hold: %v", err)
 		}
 		s.hold(false)
@@ -609,7 +610,7 @@ func TestAgentRunsDraftsAtOnce(t *testing.T) {
 	e.Setup = "mkdir -p cache && echo second > cache/setup"
 	f.put("demo", e)
 	waitFor(t, func() bool { return f.status("demo").Detail == "The new settings apply when the running commands end." })
-	if _, err := f.tool("demo", "workspace_exec", b); err == nil || err.Error() != errHeld.Error() {
+	if _, err := f.tool("demo", "workspace_exec", b); err == nil || !strings.HasPrefix(err.Error(), "new settings of this environment apply as soon as") || !strings.Contains(err.Error(), "background=true") {
 		t.Fatalf("a command while new settings wait: %v", err)
 	}
 	// Taken back, the change keeps nobody waiting.
@@ -747,7 +748,7 @@ func TestAgentEnvironmentsShareTheMachine(t *testing.T) {
 	}
 	more := open("one")
 	more.Command = "true"
-	want := "a command of another draft is running, and there is no room for one more. Read and edit this draft meanwhile, and try again in a few minutes"
+	want := "a command of another draft is running, and there is no room for one more. Pass background=true: the command then waits in line, starts by itself, and you are told when it ends"
 	if _, err := f.tool("one", "workspace_exec", more); err == nil || err.Error() != want {
 		t.Fatalf("a further command beside another environment's: %v", err)
 	}
@@ -759,7 +760,7 @@ func TestAgentEnvironmentsShareTheMachine(t *testing.T) {
 		s := f.agent.get("one").store
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return s.waiting == 1
+		return len(s.line) == 1
 	})
 	second.end()
 	if err := <-done; err != nil {

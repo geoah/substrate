@@ -670,10 +670,14 @@ func (ds *dataset) pollSandboxWatch(wctx, sysCtx context.Context, l *agentLoop, 
 	cpTask, _ := cp["task"].(string)
 	checkRunning, _ := statusMap["checkRunning"].(bool)
 	if checkRunning && (cpTask == "" || cpTask == remoteTask) {
+		doing := "Running in background"
+		if waits, _ := statusMap["waiting"].(string); waits != "" {
+			doing = "Waiting in line"
+		}
 		ds.writeWatch(sysCtx, row, map[string]any{
 			"attempts": attempts, "failures": nil, "failingSince": nil, "error": nil,
 			"nextCheckAt": watchTime(nowUTC().Add(sandboxBackoff(attempts))),
-			"lastSummary": fmt.Sprintf("Running in background (poll %d)", attempts),
+			"lastSummary": fmt.Sprintf("%s (poll %d)", doing, attempts),
 		}, nil)
 		return
 	}
@@ -717,6 +721,9 @@ func (ds *dataset) pollSandboxWatch(wctx, sysCtx context.Context, l *agentLoop, 
 	if !hasExit || phase == "interrupted" || phase == "check interrupted" {
 		watchState = watchStateFailed
 		summary = fmt.Sprintf("Interrupted (%s)", phase)
+	}
+	if resultBlock["notRun"] == true {
+		summary = "Did not run"
 	}
 	ev := watchEvent(row, "workspaceWatchCompleted")
 	ev["state"], ev["phase"], ev["output"], ev["truncated"] = watchState, phase, preview, cut || resultBlock["truncated"] == true

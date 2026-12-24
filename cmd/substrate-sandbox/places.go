@@ -12,14 +12,12 @@ import (
 )
 
 const (
-	// maxWaiting bounds the checks that wait for a place, and placePatience how
-	// long one does, which leaves a check in the foreground its own time within
-	// a call.
+	// maxWaiting bounds the line for a place: the runs in the background and the
+	// checks that a call waits for. placePatience is how long such a call waits,
+	// which leaves a check in the foreground its own time within the call.
 	maxWaiting    = 4
 	placePatience = 40 * time.Second
 )
-
-var errHeld = errors.New("new settings of this environment apply as soon as the commands that run have ended, and no new one starts until then. Read and edit this draft meanwhile, and try again in a few minutes")
 
 // load is the processors, in thousandths, and the memory of a command, or what a
 // machine or a worker of a cluster has for commands. The labels are the worker's
@@ -147,39 +145,35 @@ func (s *workspaceStore) allowed(ctx context.Context) allowance {
 	return s.capacity(ctx)
 }
 
-// takePlaceLocked gives a draft one of the places, and waits for it if the call
-// may. The caller holds mu, which is free during the wait. A draft that has a
-// place already gets no second one, and the caller refuses the call.
+// takePlaceLocked gives a draft one of the places, and waits in line for it if
+// the call may. The caller holds mu, which is free during the wait. A draft that
+// has a place already or runs something gets none, and the caller refuses the
+// call.
 func (s *workspaceStore) takePlaceLocked(ctx context.Context, scope string, allow allowance, wait bool) (taken bool, err error) {
 	var patience <-chan time.Time
+	var me *waiter
 	for {
 		elsewhere := allow.in.changes()
 		_, has := s.placed[scope]
 		switch {
-		case s.held:
-			return false, errHeld
-		case has:
+		case has || s.running(scope):
 			return false, nil
-		case allow.take(place{s, scope}, len(s.placed), 0):
-			if s.placed == nil {
-				s.placed = map[string]*sharedRoom{}
-			}
-			s.placed[scope] = allow.in
+		case s.held:
+			return false, s.noPlace("new settings of this environment apply as soon as the commands that run have ended, and no new one starts until then")
+		case s.placeLocked(scope, allow, s.aheadLocked(me)):
 			return true, nil
-		case !wait || s.waiting >= maxWaiting && patience == nil:
-			return false, allTaken(len(s.placed), allow.most)
+		case !wait || me == nil && len(s.line) >= maxWaiting:
+			return false, s.allTaken(allow.most)
 		}
-		if patience == nil {
+		if me == nil {
 			timer := time.NewTimer(placePatience)
 			defer timer.Stop()
 			patience = timer.C
-			s.waiting++
-			defer func() { s.waiting-- }()
+			me = &waiter{}
+			s.line = append(s.line, me)
+			defer s.leaveLineLocked(me)
 		}
-		if s.freed == nil {
-			s.freed = make(chan struct{})
-		}
-		freed, late := s.freed, false
+		freed, late := s.freedLocked(), false
 		s.mu.Unlock()
 		select {
 		case <-freed:
@@ -193,27 +187,60 @@ func (s *workspaceStore) takePlaceLocked(ctx context.Context, scope string, allo
 		case ctx.Err() != nil:
 			return false, ctx.Err()
 		case late:
-			return false, allTaken(len(s.placed), allow.most)
+			return false, s.allTaken(allow.most)
 		}
 	}
 }
 
-// allTaken refuses a command. An environment that runs none is never refused.
-func allTaken(running, most int) error {
-	who := "a command of another draft is running, and there is no room for one more"
-	switch {
-	case most <= 1:
-		who = "a command of another draft is running, and only one runs at a time"
-	case running > 1:
-		who = fmt.Sprintf("commands of %d other drafts are running, and there is no room for one more", running)
+// placeLocked gives a draft one of the places if there is one beside those that
+// are ahead of it.
+func (s *workspaceStore) placeLocked(scope string, allow allowance, ahead int) bool {
+	if !allow.take(place{s, scope}, len(s.placed), ahead) {
+		return false
 	}
-	return errors.New(who + ". Read and edit this draft meanwhile, and try again in a few minutes")
+	if s.placed == nil {
+		s.placed = map[string]*sharedRoom{}
+	}
+	s.placed[scope] = allow.in
+	return true
+}
+
+func (s *workspaceStore) allTaken(most int) error {
+	switch running := len(s.placed); {
+	case running == 0:
+		return s.noPlace("commands of other drafts wait in line for the sandbox")
+	case most <= 1:
+		return s.noPlace("a command of another draft is running, and only one runs at a time")
+	case running == 1:
+		return s.noPlace("a command of another draft is running, and there is no room for one more")
+	default:
+		return s.noPlace(fmt.Sprintf("commands of %d other drafts are running, and there is no room for one more", running))
+	}
+}
+
+// noPlaceError refuses a command that could run later.
+type noPlaceError struct{ error }
+
+// noPlace refuses a command for the reason given, with what the agent can do.
+func (s *workspaceStore) noPlace(why string) error {
+	if s.linesUp() {
+		return noPlaceError{errors.New(why + ". Pass background=true: the command then waits in line, starts by itself, and you are told when it ends")}
+	}
+	return noPlaceError{errors.New(why + ". Read and edit this draft meanwhile, and try again in a few minutes")}
 }
 
 func (s *workspaceStore) leavePlaceLocked(scope string) {
 	s.placed[scope].leave(place{s, scope})
 	delete(s.placed, scope)
 	s.tellWaitingLocked()
+}
+
+// freedLocked is closed at the next change that can give somebody a place.
+func (s *workspaceStore) freedLocked() <-chan struct{} {
+	if s.freed == nil {
+		s.freed = make(chan struct{})
+	}
+	return s.freed
 }
 
 func (s *workspaceStore) tellWaitingLocked() {

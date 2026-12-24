@@ -731,6 +731,7 @@ an offline build. For a private VM, select the
   when unset. `backgroundSeconds` bounds one in the background: 30 to 3600, and
   900 when unset. Agent Substrate allows 900 at most. The answer to a background
   run gives its `limitSeconds`, and the server follows the run for that long.
+  For a run that waits in line, that includes the hour that it may wait.
 - Reads, searches and edits run on the broker host, reject symlinks, binary
   files, path traversal and `.github/` edits, and work regardless of total
   repository size. Edits under submodules are refused. New files in this private
@@ -1013,15 +1014,24 @@ independent storage, credentials and model access.
 A draft runs one command at a time, and several drafts can run theirs at once.
 The first command of a binding always runs. A further one runs when Docker's
 machine has room for it by the environment's `cpus` and `memory`, beside the
-commands of all bindings of this worker. A check waits up to 40 seconds for its
-turn. A command that finds no room is refused, with the number that run.
-Opening, reading and editing a draft never wait for another one's command.
+commands of all bindings of this worker. Opening, reading and editing a draft
+never wait for another one's command.
+
+A check or a command in the background that finds no room waits in line. It
+starts by itself, first come, first served, and the conversation is told when it
+ends. Its answer and `workspace_status` say that it waits and how many are
+before it, and until it starts it counts as no attempt. `workspace_cancel` takes
+it out of the line. After an hour in line, or when the worker restarts, the
+conversation is told that it did not run, and the draft is as before. In the
+foreground a check waits up to 40 seconds, and a command is refused at once. A
+binding has at most four in line, and refuses what comes then.
 
 Set `"commands": 1`, or another number, in the environment to allow fewer. Do
 that when Docker itself runs in a container with a limit, as in Kubernetes:
 Docker then reports what the whole node has. On the machine itself, in an
 `agentSubstrate` template and on a worker for a single project, one command runs
-at a time.
+at a time. The last two have no line: a command in the background is refused
+there while another one runs.
 
 Register the endpoint (here `/widgets/mcp`) with its own credential and
 grant the agent only the tools it needs. The worker cannot select or
@@ -1092,7 +1102,9 @@ plain value or one of your saved secrets. Only a person can set them:
 }
 ```
 
-The next command has a changed value. An environment takes up to 64 variables,
+The next command has a changed value. A command that waits in line keeps the
+values that it was accepted with, and `workspace_cancel` takes it out of the
+line. An environment takes up to 64 variables,
 32 KiB in all. `PATH` can be set. These cannot, because the sandbox or its shell
 sets them: `HOME`, `PWD`, `OLDPWD`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `_`,
 `IFS`, `OPTIND`, `PPID`, `UID`, `EUID`, `SHELLOPTS`, `BASHOPTS`, `BASH_VERSINFO`
@@ -1385,8 +1397,10 @@ Pass `background: true` to `workspace_check` or `workspace_exec` for up to
 15 minutes of execution, bounded by task expiry. It is reviewed as a
 foreground run is: in **Auto** it starts without a card where the grant
 names the tool in `automatic`. The start receipt returns `running`, the
-task and the new revision. It provides no proof that a check passed. A
-worker accepts one active check. Read the draft or diff while waiting.
+task and the new revision. It provides no proof that a check passed. Without
+room a worker with a catalog, or a [machine](machines.md), lets the run
+[wait in line](#share-an-offline-image-across-repository-profiles). Any other worker
+accepts one active check. Read the draft or diff while waiting.
 Editing, checkpointing and publishing that draft are blocked. Call
 `workspace_cancel` (or click **Cancel** in the panel above the chat's
 message box or on the console's Sandboxes page) to abort the running

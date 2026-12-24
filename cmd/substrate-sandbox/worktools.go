@@ -63,6 +63,9 @@ type workspaceArgs struct {
 	Retitle         bool                     `json:"retitle"`
 	On              string                   `json:"on"`
 	TimeoutMinutes  int                      `json:"timeoutMinutes"`
+
+	// queue is a run in the background that finds no place.
+	queue bool
 }
 
 func workInput(required, optional string) map[string]any {
@@ -204,6 +207,9 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	if s.supportsBackground() {
 		options = "background"
 		description += " For long builds pass background=true and read workspace_status for checkRunning and lastCheck. Close cancels the check."
+		if s.linesUp() {
+			description += " With no room for it, such a check waits in line and starts by itself."
+		}
 	}
 	if s.guests != nil {
 		description += " It runs in a new copy of the prepared sandbox, which is gone afterwards with any log it wrote, and fails if it changes files of the draft."
@@ -222,10 +228,14 @@ func (s *workspaceStore) tools() []mcp.Tool {
 				execDesc = "Run a shell command over the draft directly on the owner's machine, in a full, writable checkout of the draft's own with the repository's tools and dependencies. " +
 					"Nothing contains the command: it has the network, the home folder and all rights of the user that it runs as. Change nothing outside the checkout unless the task needs it, such as a tool to install. "
 			}
+			long := "A long run needs background=true. "
+			if s.linesUp() {
+				long = "A long run needs background=true. With no room for it, it waits in line and starts by itself. "
+			}
 			execDesc += "HEAD is the base and the draft is staged. " +
 				"It runs in bash where that is installed. A step that fails does not end it, and the exit code is the last step's. " +
 				"Pass keep=true to take the files that the command changed into the draft if its exit code is 0, for example from a formatter or a generator. Join such steps with &&, so that nothing is kept after a failed one. Without it they are listed and gone at the next command, while build output that Git ignores stays. " +
-				"A long run needs background=true. Before workspace_check, run what the repository's guide asks for before a commit, such as its formatters."
+				long + "Before workspace_check, run what the repository's guide asks for before a commit, such as its formatters."
 		}
 		add("workspace_exec", execDesc, current+" command", execOpts, false)
 	}
@@ -288,14 +298,21 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			s.mu.Unlock()
 		}
 	}()
-	// Only a check waits for a place, without reserving the draft. The current
-	// revision is loaded and validated after it.
+	// Only a check waits for a place within its call, without reserving the
+	// draft. The current revision is loaded and validated after it. A run in the
+	// background gets in line after that.
 	if runs && !s.inFlight[a.Scope] {
-		taken, err := s.takePlaceLocked(ctx, a.Scope, allow, name == "workspace_check")
+		inLine := a.Background && s.linesUp()
+		taken, err := s.takePlaceLocked(ctx, a.Scope, allow, name == "workspace_check" && !inLine)
+		if inLine {
+			if _, a.queue = errors.AsType[noPlaceError](err); a.queue {
+				err = nil
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
-		if !taken && !s.running(a.Scope) {
+		if !taken && !a.queue && !s.running(a.Scope) {
 			// The end of an earlier call can take the mark of a later one away.
 			return nil, errors.New("workspace operation already in progress for this conversation")
 		}
@@ -355,6 +372,10 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			return nil, errors.New("check in progress. Wait for it, or stop it with workspace_cancel")
 		}
 	}
+	// Nobody has the line of a program that stopped.
+	if w != nil && !s.running(a.Scope) {
+		w.notStarted(cmp.Or(s.unsaid[a.Scope], lineRestarted))
+	}
 	// The dispatch receipt is saved before the subprocess starts. Missing
 	// in-memory ownership after a restart cannot imply success. Preserve
 	// the revision, charged attempt and edits for explicit recovery.
@@ -403,6 +424,9 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 				status["mode"] = "worktree"
 				status["backgroundCheckSeconds"] = s.config.Worktree.backgroundTimeout()
 				status["checkRunning"] = s.running(a.Scope)
+				if waiting := s.waitingLocked(a.Scope); waiting != "" {
+					status["waiting"] = waiting
+				}
 			}
 			if dir := s.config.SourceDirectory; dir != "" {
 				status["sourceDirectory"] = dir
@@ -436,6 +460,10 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			status["lastCheck"] = w.LastCheck
 			if w.LastExec != nil {
 				status["lastExec"] = w.LastExec
+			}
+			if w.NotRun != nil {
+				last, answer := w.NotRun.answer()
+				status[last] = answer
 			}
 			if w.PublishedHead != "" {
 				status["publishedHead"] = w.PublishedHead
@@ -570,6 +598,10 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	case "workspace_close":
 		if a.IdleOnly && (w.retired != nil || w.publicationStarted() && !w.allPublished()) {
 			return nil, errors.New("idleOnly does not discard a draft whose pull request lacks something of it or is not confirmed")
+		}
+		if job := s.jobs[a.Scope]; job != nil && job.waiting {
+			s.forgetLocked(job)
+			w.notStarted(lineClosed)
 		}
 		if a.IdleOnly || w.Phase == cleanupPending || (s.config.Worktree != nil && !s.running(a.Scope)) {
 			if err := s.closeDraft(a.Scope, w, &locked); err != nil {

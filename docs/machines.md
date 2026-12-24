@@ -201,6 +201,7 @@ The first time takes longest.
   when the machine has room for it by these two numbers, with the commands of
   all environments counted. With half of the machine each, that is two in all.
   Smaller numbers let more drafts work at the same time.
+  [Without room](#what-runs-on-your-machine) a command in the background waits.
 
 **Moss may use it** lets your assistant work there. With **It opens drafts and
 runs commands without asking** it does so in new chats without a card for each
@@ -261,9 +262,11 @@ it yourself. If your assistant proposed it and you approved, save them again.
 ## Change something later
 
 You can change most settings while drafts are open. The environment prepares
-itself again, and the drafts go on with the new settings. Build output in them
-is made anew. After a change of the setup, the check, the start command, the
-image or the packages, a draft has to pass its check again.
+itself again, and the drafts go on with the new settings, also with commands
+that wait in line. Such a command keeps the variables that it was accepted with,
+until it has run or its chat cancels it. Build output in the drafts is made
+anew. After a change of the setup, the check, the start command, the image or
+the packages, a draft has to pass its check again.
 
 These changes end the work that is open. Publish or close the drafts first, and
 start a new chat afterwards:
@@ -332,6 +335,10 @@ interrupted.
 - **A draft** has a checkout of its own. It is deleted 14 days after the last
   work on it.
 - **A command** has a time limit. One in the background may take an hour.
+- **Without room** a command in the background waits in line, up to four in an
+  environment. It starts by itself, and the chat is told when it ends. If it is
+  still in line after an hour, or if the program restarts, the chat is told that
+  it did not run. The draft is as before, and the chat can start it again.
 - **Space**: a command is stopped when less than 1 GiB is free on the disk. What
   commands left beside the drafts is then removed, build output too. The drafts
   stay. Directly on the machine the files outside the checkout stay as well,
@@ -392,8 +399,8 @@ Docker holds the rest: images named `substrate-default`, `substrate-base` and
 ## Update it
 
 **Over SSH** a newer server brings its newer program along. The machine changes
-to it once no command is running there, which can take long while several drafts
-are at work.
+to it once no command is running there, and none waits in line, which can take
+long while several drafts are at work.
 
 **With the install command**, run it again as the same user, without a token:
 
