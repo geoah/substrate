@@ -127,6 +127,7 @@ import {
   attachThread,
   CHAT_AUTONOMY_REVISION,
   CHAT_EFFORT_REVISION,
+  CHAT_MODEL_SWITCH_REVISION,
   CHAT_SESSION_CONFIG_REVISION,
   AGENT_SANDBOX_REVISION,
   DESKTOP_STOP_REVISION,
@@ -198,6 +199,7 @@ import {
   modelFacts,
   modelTitle,
   rowName,
+  threadModelRecord,
   threadRuns,
 } from "@/lib/llm-models"
 import { splitRecordPath } from "@/lib/record-path"
@@ -939,8 +941,25 @@ export function Conversation({
       })
   }, [canConfigureSession, modelsQuery.data?.records, sessionRunCtx, keys.rows])
 
-  // The model that answers here: the one an open chat keeps, or the one a new
-  // chat's agent runs on.
+  // An open chat's model is chosen only where the server takes another one.
+  const canSwitchModel = hasFeature(
+    discovery.data,
+    "agents",
+    CHAT_MODEL_SWITCH_REVISION
+  )
+  const canPickModel = canConfigureSession && (!current || canSwitchModel)
+
+  // The model record an open chat runs on, where there is one.
+  const keptModel = useMemo(
+    () =>
+      current && threadRecord
+        ? threadModelRecord(threadRecord, modelsQuery.data?.records)
+        : undefined,
+    [current, threadRecord, modelsQuery.data?.records]
+  )
+
+  // The model that answers here: the one an open chat runs on, or the one a
+  // new chat's agent runs on.
   const runsOn = useMemo(() => {
     if (!canConfigureSession) return undefined
     const text = (key: string) => {
@@ -949,13 +968,8 @@ export function Conversation({
     }
     const facts = (modelsQuery.data?.records ?? []).map(modelFacts)
     if (current) {
-      const kept = text("modelRecord") ?? text("defaultModelRecord")
-      const found = facts.find((f) =>
-        kept
-          ? f.id === kept
-          : f.row === text("provider") && f.model === text("model")
-      )
-      return found ? modelTitle(found) : (kept ?? text("model"))
+      const found = facts.find((f) => f.id === keptModel)
+      return found ? modelTitle(found) : (keptModel ?? text("model"))
     }
     const own = agent && agentRuns(agent, sessionRunCtx)
     const found = facts.find((f) => f.row === own?.row && f.model === own.model)
@@ -967,6 +981,7 @@ export function Conversation({
     modelsQuery.data?.records,
     agent,
     sessionRunCtx,
+    keptModel,
   ])
 
   // A provider or repository update changes the expanded environments even
@@ -1025,19 +1040,13 @@ export function Conversation({
     !environmentOptions.some((e) => e.id === sessionEnvironment)
 
   const effectiveKeylessProvider = useMemo(() => {
-    if (!current && sessionModel && canConfigureSession) {
+    if (sessionModel && canPickModel) {
       if (chooseRunsOn([sessionModel], sessionRunCtx).canStart === true) {
         return undefined
       }
     }
     return keylessProvider
-  }, [
-    current,
-    sessionModel,
-    canConfigureSession,
-    sessionRunCtx,
-    keylessProvider,
-  ])
+  }, [sessionModel, canPickModel, sessionRunCtx, keylessProvider])
   const voiceSupported =
     Boolean(discovery.data) && hasFeature(discovery.data, "voice")
   const agentVoiceConfigured =
@@ -1942,7 +1951,7 @@ export function Conversation({
     if (!again) setEffort(undefined)
     const sentModel = again
       ? again.model
-      : !current && canConfigureSession
+      : canPickModel
         ? sessionModel
         : undefined
     const sentReasoning = again
@@ -2126,6 +2135,7 @@ export function Conversation({
             // Future turns inherit the stored choice, even if another
             // client changes it before the next message.
             if (sentAutonomy && !again) setReviewChange(undefined)
+            if (sentModel && !again) setSessionModel(undefined)
             if (sentReasoning && !again) setSessionReasoningChange(undefined)
             if (sentHandoffFrom && !again) onHandoffDone?.()
             // The server holds the message: nothing is left to send again.
@@ -2305,7 +2315,8 @@ export function Conversation({
   // on the stored rows and writes no message.
   function goOn() {
     const thread = current
-    if (!thread || turnBlocked || effectiveKeylessProvider) return
+    // A continue names no model, so an unsent choice does not open it.
+    if (!thread || turnBlocked || keylessProvider) return
     // A server with no `continue` route goes on only when written to.
     if (!ownIds) return send(CONTINUE_MESSAGE)
     onSpoke?.()
@@ -2555,11 +2566,15 @@ export function Conversation({
       onPickAutonomy={canSetAutonomy ? setReviewChange : undefined}
       effort={effort}
       onPickEffort={canSetEffort ? setEffort : undefined}
-      model={sessionModel}
+      model={sessionModel ?? (canPickModel ? keptModel : undefined)}
       models={modelOptions}
       onPickModel={
-        !current && canConfigureSession ? setSessionModel : undefined
+        canPickModel
+          ? // Choosing what the chat already runs on is no change.
+            (id) => setSessionModel(id === keptModel ? undefined : id)
+          : undefined
       }
+      modelHasDefault={!current}
       runsOn={runsOn}
       settled={settled}
       reasoningEffort={sessionReasoning}
@@ -2845,9 +2860,7 @@ export function Conversation({
                     onContinue={goOn}
                     blocked={
                       turnBlocked ??
-                      (effectiveKeylessProvider
-                        ? "Add an API key first"
-                        : undefined)
+                      (keylessProvider ? "Add an API key first" : undefined)
                     }
                   />
                 )}

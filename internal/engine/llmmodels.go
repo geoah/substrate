@@ -232,7 +232,8 @@ type agentChoice struct {
 // every agent and dispatch asks it once before opening the row it names.
 //
 // A new thread takes the first entry available now. A thread that already
-// ran stays on the model its stamps name: its history holds that model's
+// ran, and for which no person chose a model, stays on the one its stamps
+// name: its history holds that model's
 // reasoning, which the anthropic wire sends back unchanged, and the thread
 // row says which model it is on. The entries are preferences, not retries.
 func (ds *dataset) chooseRunsOn(ctx context.Context, ag *vocabulary.Agent, threadID string) (agentChoice, error) {
@@ -345,12 +346,12 @@ func (ds *dataset) continuedRunsOn(ctx context.Context, ag *vocabulary.Agent, th
 			return agentChoice{}, err
 		}
 		if reason != "" {
-			return agentChoice{}, fmt.Errorf("%w: thread %s runs on %q at llm/provider row %q, which cannot run now (%s); start a new thread to run on another model",
+			return agentChoice{}, fmt.Errorf("%w: thread %s runs on %q at llm/provider row %q, which cannot run now (%s); choose another model for this chat",
 				substrate.ErrValidation, thread.ID, model, provider, reason)
 		}
 		return agentChoice{provider: provider, model: model, entry: id}, nil
 	}
-	return agentChoice{}, fmt.Errorf("%w: thread %s runs on %q at llm/provider row %q, which agent %s no longer runs on; start a new thread to run on another model",
+	return agentChoice{}, fmt.Errorf("%w: thread %s runs on %q at llm/provider row %q, which agent %s no longer runs on; choose another model for this chat",
 		substrate.ErrValidation, thread.ID, model, provider, ag.Identity())
 }
 

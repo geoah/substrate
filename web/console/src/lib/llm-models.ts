@@ -520,6 +520,23 @@ export function agentRuns(
   return runs
 }
 
+/** The model record a thread says it runs on: the one a person chose, else
+ * the repository's default it opened on, else the record of its row and
+ * model. */
+export function threadModelRecord(
+  thread: SubstrateRecord,
+  models: readonly SubstrateRecord[] | undefined
+): string | undefined {
+  const { modelRecord, defaultModelRecord, provider, model } = thread.properties
+  for (const kept of [modelRecord, defaultModelRecord]) {
+    if (typeof kept === "string" && kept) return kept
+  }
+  const row = referentId(provider, PROVIDER_KIND)
+  return (models ?? [])
+    .map(modelFacts)
+    .find((f) => f.row === row && f.model === model)?.id
+}
+
 /** What the next turn of a conversation runs on: a new chat's is the
  * agent's; a continued thread of an agent on `runsOn` stays on the row and
  * model it is stamped with, and its key is that row's. */

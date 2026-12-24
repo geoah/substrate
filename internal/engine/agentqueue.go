@@ -92,14 +92,20 @@ func (ds *dataset) queueMessage(ctx context.Context, actor substrate.Actor, ag *
 	if l == nil || l.hub == nil || l.in.mode != agentModeChat {
 		return nil, nil
 	}
-	if in.Autonomy != "" || in.ReasoningEffort != "" {
-		return nil, fmt.Errorf("%w: change tool review or reasoning effort when the active turn has finished", substrate.ErrThreadBusy)
+	// Naming the model the turn runs on changes nothing and joins it.
+	otherModel := false
+	if in.Model != "" {
+		choice, err := ds.resolveModelRecord(ctx, in.Model)
+		if err != nil {
+			return nil, err
+		}
+		otherModel = choice.provider != l.provider.id || choice.model != l.model
+	}
+	if in.Autonomy != "" || in.ReasoningEffort != "" || otherModel {
+		return nil, fmt.Errorf("%w: change the model, tool review or reasoning effort when the active turn has finished", substrate.ErrThreadBusy)
 	}
 	if in.HandoffFrom != "" {
 		return nil, fmt.Errorf("%w: handoffFrom only opens a new thread", substrate.ErrValidation)
-	}
-	if in.Model != "" && in.Model != l.in.modelRecord {
-		return nil, fmt.Errorf("%w: thread %s keeps its pinned model", substrate.ErrValidation, in.Thread)
 	}
 	if normAcc := normalizeAccounts(in.Accounts); len(normAcc) > 0 && (!l.in.accountsRestricted || !slices.Equal(normAcc, l.in.accounts)) {
 		return nil, fmt.Errorf("%w: thread %s keeps its pinned accounts", substrate.ErrValidation, in.Thread)

@@ -626,6 +626,7 @@ export function Composer({
   models,
   onPickModel,
   runsOn,
+  modelHasDefault = true,
   reasoningEffort,
   onPickReasoningEffort,
   settled = [],
@@ -671,6 +672,9 @@ export function Composer({
   /** The model that answers where none is chosen here: the agent's own in a
    * new chat, the chat's in an open one. */
   runsOn?: string
+  /** A new chat may leave the model to the agent; an open one has no way back
+   * to no choice. */
+  modelHasDefault?: boolean
   /** What this chat was started with and keeps, said under Advanced. */
   settled?: Array<{ label: string; value: string }>
   reasoningEffort?: string
@@ -901,14 +905,18 @@ export function Composer({
               name="Model for this session"
               heading="Model for this chat"
               label={chosenModel?.label ?? runsOn ?? "Model"}
-              value={chosenModel?.id ?? "default"}
+              value={chosenModel?.id ?? (modelHasDefault ? "default" : "")}
               options={[
-                {
-                  id: "default",
-                  label: "Agent default",
-                  detail: "Use the agent’s configured model order",
-                  available: true,
-                },
+                ...(modelHasDefault
+                  ? [
+                      {
+                        id: "default",
+                        label: "Agent default",
+                        detail: "Use the agent’s configured model order",
+                        available: true,
+                      },
+                    ]
+                  : []),
                 ...models.map((m) => ({
                   id: m.id,
                   label: m.label,

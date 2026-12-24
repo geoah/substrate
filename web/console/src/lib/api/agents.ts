@@ -1066,6 +1066,10 @@ export const SANDBOX_CATALOG_REVISION = 17
  * review its override names. */
 export const AGENT_SANDBOX_REVISION = 18
 
+/** A message into a thread that already ran may name another `model`, which
+ * the thread keeps. Below it the server refuses one. */
+export const CHAT_MODEL_SWITCH_REVISION = 22
+
 /** Approvals on older servers have no desktop expiry to filter on. */
 export const DESKTOP_STOP_REVISION = 10
 

@@ -2620,13 +2620,14 @@ data:
       ref: substrate.reamde.dev/llm/model/anthropic:claude-sonnet-5-5
 ```
 
-**A thread that already ran stays on its model.** It is stamped with the row
-and the model it began on, and its history holds that model's reasoning,
-which the `anthropic` wire sends back unchanged, so it runs on that entry if
-the agent still lists it and it is available, and refuses otherwise: start a
-new thread to move to another model. An agent on `provider` and `model` has
-no such rule: a continued thread runs on whatever model the agent names
-now, so changing it mid-thread sends one model's history to another.
+**A thread that already ran stays on its model until a person chooses
+another** ([session options](#session-options)). It is stamped with the row
+and the model it runs on, and where nobody chose one, it runs on that entry if
+the agent still lists it and it is available, and refuses otherwise: choose
+another model for the chat, or start a new thread. An agent on `provider` and
+`model` has no such rule: a continued thread nobody chose a model for runs on
+whatever model the agent names now, so changing it mid-thread sends one
+model's history to another.
 
 ```yaml
 runsOn:
@@ -2928,11 +2929,21 @@ session's model (`model` naming a live non-audio `llm/model` record),
 `reasoningEffort`, sandbox `environment` (an enabled, granted `llm/environment`
 id), connected provider `accounts` allowlist (`<kind>/<id>` paths), and
 `handoffFrom` (another readable `llm/thread` id whose recent messages and task
-summaries seed `<handoff_context>`). The chosen `model`, `environment`,
-`accounts`, and `handedOffFrom` stamp onto the thread for its lifetime (including
-sub-agents, host calls, and approvals), while `reasoningEffort` may be changed
-between idle turns. In the console, open threads can also trigger **Continue
-with agent** to hand context off into a new session.
+summaries seed `<handoff_context>`). The chosen `environment`, `accounts`, and
+`handedOffFrom` stamp onto the thread for its lifetime. The chosen `model` and
+`reasoningEffort` stamp onto it too and hold for its later turns (including
+sub-agents, host calls, and approvals) until a person chooses again. In the
+console, open threads can also trigger **Continue with agent** to hand context
+off into a new session.
+
+A message into a thread that already ran may name another `reasoningEffort`,
+and from `agents` revision 22 another `model`. Both apply between turns: a
+message into a running turn that names a model other than the one the turn
+runs on, or any effort, is refused as `thread_busy`. The history and its tool
+results stay. The thread's `modelRecord`, `provider` and `model` say what it
+runs on, and no run that names none writes them. There is no way back to no
+choice: an open chat goes to another model by naming it. A sandbox that allows
+only some models refuses the others as it does for a new chat.
 
 Starting at `agents` revision 16, `environment: "@none"` excludes sandbox
 tools for the entire chat. From revision 18, omission leaves the sandbox

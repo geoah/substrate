@@ -315,6 +315,11 @@ type agentInvocation struct {
 	accounts           []string
 	accountsRestricted bool
 	handoffFrom        string
+	// namedModel and namedReasoning say the request chose modelRecord and
+	// reasoningEffort itself. A value read off the thread is never written
+	// back: a person may have chosen another since the run was prepared.
+	namedModel     bool
+	namedReasoning bool
 }
 
 // agentTally is the root roll-up: one number answers "what did this chain
@@ -984,6 +989,7 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 	if err := ds.checkRunTokens(ctx); err != nil {
 		return nil, nil, err
 	}
+	in.namedModel, in.namedReasoning = in.modelRecord != "", in.reasoningEffort != ""
 	if in.threadID != "" {
 		threadRow, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: in.threadID})
 		if err != nil {
@@ -2375,10 +2381,11 @@ func (l *agentLoop) claimThread(ctx context.Context) error {
 		} else if stored == "" && l.in.environmentBinding != "" {
 			props["environmentBinding"] = l.in.environmentBinding
 		}
-		if l.in.modelRecord != "" && l.in.modelRecord != propString(row, "modelRecord") {
-			props["modelRecord"] = l.in.modelRecord
+		// The thread names what it runs on: the record, and its row and model.
+		if l.in.namedModel {
+			props["modelRecord"], props["provider"], props["model"] = l.in.modelRecord, l.provider.id, l.model
 		}
-		if l.in.reasoningEffort != "" && l.in.reasoningEffort != propString(row, "reasoningEffort") {
+		if l.in.namedReasoning && l.in.reasoningEffort != propString(row, "reasoningEffort") {
 			props["reasoningEffort"] = l.in.reasoningEffort
 		}
 		l.unreadFrom, _ = unreadSince(row)
