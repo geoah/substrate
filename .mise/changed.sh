@@ -98,7 +98,7 @@ reads() {
 }
 
 # The tests of the database suites that belong to this change: a line for each
-# package, with their names joined by `|`.
+# package, or for each 400 tests of one, with their names joined by `|`.
 own() {
   local file test
   while IFS= read -r file; do
@@ -107,8 +107,10 @@ own() {
       [[ "$test" == *_test.go && -f "$test" ]] || continue
       sed -nE "s#^func ((Test|Example|Fuzz)[A-Za-z0-9_]*)\\(.*#${test%/*} \\1#p" "$test"
     done
-  done <<<"$changed" | grep -v ' TestMain$' | sort -u |
-    awk '{ names[$1] = names[$1] (names[$1] ? "|" : "") $2 } END { for (package in names) print package, names[package] }' | sort
+  done <<<"$changed" | grep -vE ' (TestMain|TestLive.*|TestReleaseAcceptanceDrill)$' | sort -u |
+    awk '$1 != package || ++count > 400 { if (names) print package, names; package = $1; names = ""; count = 1 }
+      { names = names (names ? "|" : "") $2 }
+      END { if (names) print package, names }'
 }
 
 needed() {
@@ -170,9 +172,11 @@ run() {
     ;;
   db-own)
     local package names failures=0
+    # Called by name with nothing to run, it must not say that it passed.
+    [ -n "$(own)" ] || { echo "no test of the database suites belongs to this change" && return 1; }
     while read -r package names <&3; do
       SUBSTRATE_REQUIRE_PROVIDER_SUITES=1 .mise/dblock.sh go test -count=1 -timeout 12m \
-        -skip '^TestLive|^TestReleaseAcceptanceDrill$' -run "^(${names})\$" "./${package}/" || failures=1
+        -run "^(${names})\$" "./${package}/" || failures=1
     done 3< <(own)
     return "$failures"
     ;;
@@ -193,7 +197,10 @@ excerpt() {
   tail -n 60 "$1"
 }
 
+end="${wanted[*]:-} passed. No other step ran"
 if [ "${#wanted[@]}" -eq 0 ]; then
+  end='all that this change needs passed'
+  [ -z "$quick" ] || end='all but the database suites passed. CI runs those'
   for step in "${steps[@]}"; do
     if needed "$step"; then wanted+=("$step"); fi
   done
@@ -225,8 +232,4 @@ if [ "${#failed[@]}" -gt 0 ]; then
   echo "ci:changed: failed: ${failed[*]}. To run one again: mise run ci:changed ${failed[0]}"
   exit 1
 fi
-if [ -n "$quick" ]; then
-  echo "ci:changed: all but the database suites passed. CI runs those"
-  exit 0
-fi
-echo "ci:changed: all that this change needs passed"
+echo "ci:changed: ${end}"
