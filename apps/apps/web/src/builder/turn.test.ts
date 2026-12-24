@@ -383,7 +383,7 @@ describe("a build turn", () => {
         422,
         "validation",
         "",
-        'substrate: validation failed: agent ~/apps/builder has no model it can run on now: llm/model "openai:gpt-5": llm/provider row "openai" has no key'
+        'substrate: validation failed: agent ~/apps/builder has no model it can run on now: llm/model "openai:gpt-6.2-sol": llm/provider row "openai" has no key'
       ),
       "No AI provider key",
     ],

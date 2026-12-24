@@ -214,6 +214,13 @@ func TestTheWiresSortAVendorsErrorTypesAndCodes(t *testing.T) {
 		{408, "", "", FailureUnavailable},
 		// An error event inside a stream carries no status.
 		{0, "server_error", "", FailureUnavailable},
+		{0, "", "vector_store_timeout", FailureUnavailable},
+		{0, "", "invalid_prompt", FailureRejected},
+		{0, "", "bio_policy", FailureRejected},
+		{0, "", "misalignment_policy_violation", FailureRejected},
+		{0, "", "data_residency_mismatch", FailureRejected},
+		{0, "invalid_request_error", "", FailureRejected},
+		{200, "invalid_request_error", "unsupported_value", FailureRejected},
 		{0, "requests", "rate_limit_exceeded", FailureRateLimited},
 		{0, "", "", ""},
 	} {

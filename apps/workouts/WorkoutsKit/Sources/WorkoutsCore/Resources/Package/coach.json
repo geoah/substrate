@@ -1,6 +1,6 @@
 {
   "package": "substrate.reamde.dev/trainingcoach",
-  "version": 8,
+  "version": 9,
   "documents": [
     {
       "kind": "substrate.reamde.dev/core/package",
@@ -10,7 +10,7 @@
       "data": {
         "authority": "substrate.reamde.dev",
         "package": "trainingcoach",
-        "version": 8
+        "version": 9
       }
     },
     {
@@ -57,7 +57,7 @@
           "Beam-1.0-501B-A23B",
           "claude-sonnet-5-5",
           "claude-sonnet-5",
-          "gpt-5"
+          "gpt-6.2-sol"
         ],
         "tools": [
           {

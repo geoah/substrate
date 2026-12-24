@@ -497,3 +497,4 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0354](0354-a-person-may-publish-a-draft-whose-check-has-not-passed.md) | A person may publish a draft whose check has not passed | accepted |
 | [0355](0355-an-agent-reads-why-a-check-failed-in-the-jobs-log.md) | An agent reads why a check failed in the job's log | accepted |
 | [0356](0356-a-merge-ends-the-draft-of-its-pull-request.md) | A merge ends the draft of its pull request | accepted |
+| [0357](0357-openais-own-endpoint-is-spoken-to-over-the-responses-api.md) | OpenAI's own endpoint is spoken to over the Responses API | accepted |

@@ -310,7 +310,7 @@ data:
     - Beam-1.0-501B-A23B
     - claude-sonnet-5-5
     - claude-sonnet-5
-    - gpt-5
+    - gpt-6.2-sol
   tools:
     - function: substrate.reamde.dev/today/evidence
     - function: substrate.reamde.dev/today/advise

@@ -56,7 +56,7 @@ func TestTheSeedShipsTheModelsAndTheRowsCarryNoPrices(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	ds := openModelsDataset(t)
-	for _, id := range []string{"openai:gpt-5", "anthropic:claude-opus-5-5", "anthropic:claude-haiku-5-5", "gemini:gemini-2.5-flash"} {
+	for _, id := range []string{"openai:gpt-6.2-sol", "anthropic:claude-opus-5-5", "anthropic:claude-haiku-5-5", "gemini:gemini-2.5-flash"} {
 		row, err := ds.loadRowDB(ctx, eref{Kind: typeModel, ID: id})
 		if err != nil || row == nil || row.DeletedAt != nil {
 			t.Fatalf("shipped llm/model %s: %v, %v", id, row, err)
@@ -198,21 +198,21 @@ func TestTheSeedLeavesAShippedModelToTheRecordHoldingItsPair(t *testing.T) {
 	ds := openModelsDataset(t)
 	// Deleted by a shipping hand, so only the pair keeps the seed from
 	// writing it back.
-	if _, err := ds.Delete(ctx, substrate.ActorSystem, typeModel, "openai:gpt-5", substrate.DeleteInput{}); err != nil {
+	if _, err := ds.Delete(ctx, substrate.ActorSystem, typeModel, "openai:gpt-6.2-sol", substrate.DeleteInput{}); err != nil {
 		t.Fatal(err)
 	}
 	putModelRecord(t, ds, "mine", map[string]any{
-		"provider": "openai", "model": "gpt-5",
+		"provider": "openai", "model": "gpt-6.2-sol",
 		"pricing": map[string]any{"inputPer1M": "9", "outputPer1M": "9"},
 	})
 	var shipped vocabulary.ShippedRecord
 	for _, rec := range ds.svc.shippedRecords {
-		if rec.Kind == typeModel && rec.ID == "openai:gpt-5" {
+		if rec.Kind == typeModel && rec.ID == "openai:gpt-6.2-sol" {
 			shipped = rec
 		}
 	}
 	if shipped.ID == "" {
-		t.Fatal("openai:gpt-5 is not shipped")
+		t.Fatal("openai:gpt-6.2-sol is not shipped")
 	}
 	owed, err := ds.shippedRecordOwed(ctx, shipped)
 	if err != nil || owed {
@@ -221,7 +221,7 @@ func TestTheSeedLeavesAShippedModelToTheRecordHoldingItsPair(t *testing.T) {
 	if err := ds.inTx(ctx, substrate.ActorSeed, true, func(t *txn) error { return t.seedShippedRecord(shipped) }); err != nil {
 		t.Fatalf("the seed under the lock: %v", err)
 	}
-	if row, err := ds.loadRowDB(ctx, eref{Kind: typeModel, ID: "openai:gpt-5"}); err != nil || row == nil || row.DeletedAt == nil {
+	if row, err := ds.loadRowDB(ctx, eref{Kind: typeModel, ID: "openai:gpt-6.2-sol"}); err != nil || row == nil || row.DeletedAt == nil {
 		t.Fatalf("the shipped record came back: %v, %v", row, err)
 	}
 	keyProviderRow(t, ds, "openai")
@@ -229,8 +229,8 @@ func TestTheSeedLeavesAShippedModelToTheRecordHoldingItsPair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pc.pricing["gpt-5"].inPer1M != 9 {
-		t.Fatalf("gpt-5 priced %+v, want the owner's record", pc.pricing["gpt-5"])
+	if pc.pricing["gpt-6.2-sol"].inPer1M != 9 {
+		t.Fatalf("gpt-6.2-sol priced %+v, want the owner's record", pc.pricing["gpt-6.2-sol"])
 	}
 }
 
@@ -239,19 +239,19 @@ func TestRunsOnTakesTheFirstModelANewThreadCanRunOn(t *testing.T) {
 	ctx := context.Background()
 	ds := openModelsDataset(t)
 	keyProviderRow(t, ds, "openai")
-	ag := runsOnAgent("gone", "anthropic:claude-opus-5-5", "openai:gpt-5")
+	ag := runsOnAgent("gone", "anthropic:claude-opus-5-5", "openai:gpt-6.2-sol")
 	choice, err := ds.chooseRunsOn(ctx, ag, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if choice != (agentChoice{provider: "openai", model: "gpt-5", entry: "openai:gpt-5"}) {
+	if choice != (agentChoice{provider: "openai", model: "gpt-6.2-sol", entry: "openai:gpt-6.2-sol"}) {
 		t.Fatalf("chose %+v: a missing record and a keyless row move to the next entry", choice)
 	}
 	pc, model, err := ds.resolveAgentProvider(ctx, ag, "")
-	if err != nil || pc.id != "openai" || model != "gpt-5" || pc.pricing["gpt-5"].inPer1M != 1.25 {
+	if err != nil || pc.id != "openai" || model != "gpt-6.2-sol" || pc.pricing["gpt-6.2-sol"].inPer1M != 2 {
 		t.Fatalf("dispatch opened %v %q (%v)", pc, model, err)
 	}
-	if id, model, err := ds.agentRowAndModel(ctx, ag, ""); err != nil || id != "openai" || model != "gpt-5" {
+	if id, model, err := ds.agentRowAndModel(ctx, ag, ""); err != nil || id != "openai" || model != "gpt-6.2-sol" {
 		t.Fatalf("the hold and the diagnostics read %q %q (%v)", id, model, err)
 	}
 
@@ -315,12 +315,12 @@ func TestAContinuedThreadStaysOnItsOwnModel(t *testing.T) {
 	keyProviderRow(t, ds, "anthropic")
 	thread := &erow{ID: "t1", Props: map[string]any{
 		"provider": map[string]any{vocabulary.ReferenceValueKey: vocabulary.RecordPath(typeProvider, "openai")},
-		"model":    "gpt-5",
+		"model":    "gpt-6.2-sol",
 	}}
-	ag := runsOnAgent("anthropic:claude-opus-5-5", "openai:gpt-5")
+	ag := runsOnAgent("anthropic:claude-opus-5-5", "openai:gpt-6.2-sol")
 	choice, err := ds.continuedRunsOn(ctx, ag, thread)
-	if err != nil || choice.provider != "openai" || choice.model != "gpt-5" {
-		t.Fatalf("a thread that ran on gpt-5 chose %+v (%v), not its own model", choice, err)
+	if err != nil || choice.provider != "openai" || choice.model != "gpt-6.2-sol" {
+		t.Fatalf("a thread that ran on gpt-6.2-sol chose %+v (%v), not its own model", choice, err)
 	}
 	dropped := runsOnAgent("anthropic:claude-opus-5-5")
 	if _, err := ds.continuedRunsOn(ctx, dropped, thread); err == nil || !strings.Contains(err.Error(), "no longer runs on") {

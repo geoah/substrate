@@ -218,8 +218,8 @@ curl -s -X POST "$SUBSTRATE_SERVER/api/v1/substrate.reamde.dev/core/agent/~%2Fno
 
 One run leaves TWO `llm/thread` rows, the root agent's and the sub-agent's own,
 each with its own turn and token tallies; cost rolls up onto the root. These
-manifests name models the way OpenAI's wire does (`gpt-5`,
-`gpt-5-mini`), which is what the seeded `openai` row speaks; point that
+manifests name models the way OpenAI's wire does (`gpt-6.2-sol`,
+`gpt-6.1-terra`), which is what the seeded `openai` row speaks; point that
 row at a gateway instead and the model names become the gateway's aliases.
 
 ## Google

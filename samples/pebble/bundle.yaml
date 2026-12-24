@@ -71,7 +71,8 @@ data:
   #     it (decision record 0228).
   # 14: the description names the one sample it needs, tasks, and no longer
   #     the llm sample, which nothing imports now.
-  version: 14
+  # 15: the assistant runs on GPT-6.2 Sol at `low`; OpenAI switched GPT-5 off.
+  version: 15
 ---
 kind: substrate.reamde.dev/core/bundle
 metadata:
@@ -388,9 +389,9 @@ data:
     That line is your reply too: the task ids you created, or "already
     tracked" with the id of the task that covers it.
   provider: openai
-  model: gpt-5
+  model: gpt-6.2-sol
   params:
-    reasoningEffort: minimal
+    reasoningEffort: low
   tools:
     - function: substrate.reamde.dev/core/query
     - function: substrate.reamde.dev/core/write

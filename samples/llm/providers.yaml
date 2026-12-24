@@ -24,9 +24,8 @@ data:
     wire: openai
     baseURL: https://api.openai.com/v1
     # No reasoningEffort default: the accepted set is the MODEL's, not the
-    # row's, and one row serves several. gpt-5 takes minimal..high and refuses
-    # `none`; the gpt-5.6 family takes `none` and needs it to put function
-    # tools on a chat completion. An agent names what its own model accepts.
+    # row's, and one row serves several: GPT-6.2 Sol refuses `none` and GPT-6
+    # Luna takes it. An agent names what its own model accepts.
     # OpenAI's own endpoint takes prompt_cache_key, so a thread's calls are
     # routed to the cache that holds its prompt. Another openai-wire endpoint
     # may refuse the field, which is why it is the row's to switch on.

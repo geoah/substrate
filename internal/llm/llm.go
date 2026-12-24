@@ -145,9 +145,9 @@ type Message struct {
 	// tool round trip to echo `reasoning_content`, while never storing or
 	// replaying it across runs.
 	Reasoning string
-	// ReasoningBlocks are an assistant turn's signed thinking blocks, as the
-	// Result that produced the turn carried them. Anthropic refuses a tool
-	// result whose assistant turn lost them, so a loop passes them back on
+	// ReasoningBlocks are an assistant turn's Result.ReasoningBlocks.
+	// Anthropic refuses a tool result whose assistant turn lost them, and
+	// OpenAI's reasoning is lost without them, so a loop passes them back on
 	// the next request of the same run. They are never stored and never
 	// replayed across runs.
 	ReasoningBlocks json.RawMessage
@@ -298,16 +298,16 @@ type Params struct {
 	// ReasoningEffort is how hard a reasoning model thinks, as the word the
 	// declaration carries: `reasoning_effort` on the openai and azure wires,
 	// `output_config.effort` on the anthropic one. Empty sends nothing, which
-	// is NOT the same as "none" — the gpt-5.6 family applies an effort of its
-	// own to a request that names none and then refuses function tools for it,
-	// so an agent with tools on one of those models needs the word said out
-	// loud. Wires accept different sets (no "none" or "minimal" on anthropic,
-	// no "max" on openai), so the value travels verbatim and a wire that does
-	// not know it refuses the call, the way it refuses a temperature it does
-	// not accept.
+	// is NOT the same as "none": a model may apply an effort of its own. On a
+	// gateway that speaks Chat Completions the newer OpenAI models refuse
+	// function tools for that, so an agent with tools there says "none" out
+	// loud. Models accept different sets (no "none" or "minimal" on anthropic),
+	// so the value travels verbatim and a wire that does not know it refuses
+	// the call, the way it refuses a temperature it does not accept.
 	ReasoningEffort string
 	// ReasoningSummary asks for a readable summary of the model's thinking,
-	// as Anthropic's `thinking: {type: adaptive, display: summarized}`: on the
+	// as Anthropic's `thinking: {type: adaptive, display: summarized}`
+	// (OpenAI's own endpoint is sent nothing, see openairesponses.go): on the
 	// anthropic wire as that request key, and on the openai and azure wires as
 	// the same key beside the standard ones, which LiteLLM forwards to an
 	// Anthropic model. False sends nothing. An endpoint that does not know the
@@ -397,10 +397,12 @@ type Result struct {
 	// and still return none: Anthropic's current models omit the text unless
 	// the request asks for a summary.
 	Reasoning string
-	// ReasoningBlocks are the turn's thinking blocks verbatim, as a JSON array
-	// of Anthropic content blocks: `thinking` with its `thinking` and
-	// `signature`, `redacted_thinking` with its `data`. Empty when the wire
-	// returned none. A caller echoes them on the turn's Message.
+	// ReasoningBlocks are what a reply wants back verbatim, as a JSON array:
+	// Anthropic content blocks (`thinking` with its `thinking` and
+	// `signature`, `redacted_thinking` with its `data`), or from OpenAI's
+	// Responses API the reply's whole `output` where it holds a reasoning
+	// item or a message with a `phase`. Empty when the wire returned none. A
+	// caller echoes them on the turn's Message.
 	ReasoningBlocks json.RawMessage
 }
 

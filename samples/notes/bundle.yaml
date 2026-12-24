@@ -45,7 +45,9 @@ data:
   package: notes
   # version 14: savenote names the note itself, a minted id derived from
   # its text, since the agent may name no new record (decision record 0228).
-  version: 14
+  # version 15: the agents run on GPT-6.2 Sol and GPT-6.1 Terra at `low`;
+  # OpenAI switched GPT-5 off.
+  version: 15
 ---
 kind: substrate.reamde.dev/core/bundle
 metadata:
@@ -195,7 +197,7 @@ data:
     preamble, at most six words. Prefer the concrete nouns already in the text
     over a summary of it.
   provider: openai
-  model: gpt-5-mini
+  model: gpt-6.1-terra
   # The reply IS the title, so the engine's guidance stays out of it.
   params:
     engineGuidance: false
@@ -229,9 +231,9 @@ data:
     Reply with the id savenote returned and the title, one short sentence,
     once savenote has returned.
   provider: openai
-  model: gpt-5
+  model: gpt-6.2-sol
   params:
-    reasoningEffort: minimal
+    reasoningEffort: low
   tools:
     - function: samples.substrate.reamde.dev/notes/stats
     - function: samples.substrate.reamde.dev/notes/savenote

@@ -396,9 +396,6 @@ which is shorter than before for all of it.
 - A function may declare a short present-tense `activity` label ("Checking
   the calendar"), which clients show on the tool card instead of keeping a
   table of tool names.
-- Move the openai wire to the Responses API for openai itself, replaying
-  reasoning items and their `phase`; keep Chat Completions for third-party
-  endpoints.
 
 ## Targets
 
