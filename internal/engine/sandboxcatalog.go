@@ -133,8 +133,19 @@ func checkSandboxCatalog(prop func(string) any, load func(eref) (*erow, error), 
 	return repo, nil
 }
 
-func (t *txn) checkEnvironmentProfiles(prop func(string) any) (*erow, error) {
-	return checkSandboxCatalog(prop, func(ref eref) (*erow, error) { return t.loadRow(ref, false) }, prop("enabled") == true)
+func (t *txn) checkEnvironmentProfiles(prop func(string) any, onMachine bool) (*erow, error) {
+	return checkSandboxCatalog(prop, func(ref eref) (*erow, error) {
+		row, err := t.loadRow(ref, false)
+		if err == nil && onMachine && ref.Kind == vocabulary.KindLLMCodeRepository && (row == nil || row.DeletedAt != nil) {
+			// fillMachineEnvironment has let the environment keep the checkout of
+			// a record that is gone.
+			row = &erow{Kind: ref.Kind, ID: ref.ID, Props: map[string]any{}}
+			for _, name := range checkoutNames {
+				row.Props[name] = prop(name)
+			}
+		}
+		return row, err
+	}, prop("enabled") == true)
 }
 
 func (ds *dataset) liveSandboxCatalog(ctx context.Context, env *erow) (*erow, error) {

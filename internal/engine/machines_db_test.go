@@ -34,6 +34,8 @@ type testMachine struct {
 	*httptest.Server
 	t     *testing.T
 	calls atomic.Int32
+	away  atomic.Bool // connectedKitchen's dialer does not reach it
+	last  atomic.Pointer[testLink]
 
 	mu       sync.Mutex
 	protocol int
@@ -45,6 +47,8 @@ type testMachine struct {
 	puts     int
 	prepared int
 	tools    []mcp.Tool
+	states   map[string]machine.State // of single environments, in place of state
+	refusal  string                   // of every PUT
 }
 
 func startTestMachine(t *testing.T) *testMachine {
@@ -79,6 +83,10 @@ func startTestMachine(t *testing.T) *testMachine {
 		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
+		if m.refusal != "" {
+			http.Error(w, m.refusal, http.StatusConflict)
+			return
+		}
 		m.envs[r.PathValue("id")] = env
 		m.tokens[r.PathValue("id")] = r.Header.Get("X-Substrate-Checkout-Token")
 		m.headers[r.PathValue("id")] = r.Header.Values(machine.VariablesHeader)
@@ -130,7 +138,10 @@ func startTestMachine(t *testing.T) *testMachine {
 
 func (m *testMachine) status(id string) machine.Status {
 	out := machine.Status{ID: id, Revision: m.envs[id].Revision(), State: m.state, Commit: "0123456789abcdef0123456789abcdef01234567"}
-	switch m.state {
+	if state, own := m.states[id]; own {
+		out.State = state
+	}
+	switch out.State {
 	case machine.StatePreparing:
 		out.Detail = "Installing tools."
 	case machine.StateFailed:
@@ -186,7 +197,7 @@ func testHostKey(n string) string {
 func quickMachines(ds *dataset) {
 	ds.machines.times = machineTimes{
 		watch: 30 * time.Millisecond, idle: 100 * time.Millisecond, detail: time.Millisecond,
-		retryMin: 30 * time.Millisecond, retryMax: 60 * time.Millisecond,
+		retryMin: 30 * time.Millisecond, retrySoon: 60 * time.Millisecond, retryMax: 60 * time.Millisecond,
 		grace: 50 * time.Millisecond, alert: 300 * time.Millisecond, seen: time.Hour,
 		ask: 10 * time.Second, dial: 10 * time.Second, ping: 10 * time.Second,
 	}
@@ -236,9 +247,11 @@ func TestMachineFromProviderToRemoval(t *testing.T) {
 	m := startTestMachine(t)
 	var up atomic.Bool
 	var current atomic.Pointer[testLink]
+	var folders sync.Map
 	up.Store(true)
 	key := testHostKey("k")
 	ds, fake, _ := provisionMCPAgent(t, WithMachineDialer(func(_ context.Context, to machine.SSH) (machine.Link, error) {
+		folders.Store(to.Agent, true)
 		if to.Host != "builder.example.test" || to.Port != 22 || to.User != "agent" || to.Key != testMachineKey {
 			t.Errorf("dialed %s:%d as %s", to.Host, to.Port, to.User)
 		}
@@ -356,9 +369,16 @@ func TestMachineFromProviderToRemoval(t *testing.T) {
 	alert := func() *erow { return machineRow(t, ds, kindAlert, alertID(alertKeyMachine+"builder")) }
 	waitFor(t, "alert", func() bool { _ = ds.KeepMachines(ctx); return propString(alert(), "state") == alertStateOpen })
 
+	// The drafts stay on the machine when the server moves to another address.
+	ds.svc.publicURL = "https://moved.example.test"
 	up.Store(true)
 	waitMachine(t, ds, machineConnected)
 	waitEnvironment(t, ds, "ready")
+	names := 0
+	folders.Range(func(any, any) bool { names++; return true })
+	if names != 1 {
+		t.Fatalf("the agent has %d folders on one machine", names)
+	}
 	waitFor(t, "alert to go", func() bool { _ = ds.KeepMachines(ctx); return propString(alert(), "state") == alertStateResolved })
 	if again, err := ds.machinePin(ctx, env); err != nil || again != pin {
 		t.Fatal("a machine that connected again became another one")
@@ -484,7 +504,7 @@ func TestMachineRecordsAreTheOwnersToWrite(t *testing.T) {
 	}
 	for name, props := range map[string]map[string]any{
 		"no repository":           {"codeRepository": nil},
-		"an image without Docker": {"image": "debian:13"},
+		"an image on the machine": {"image": "debian:13"},
 		"an option as an image":   {"runtime": "docker", "image": "--privileged"},
 		"an option as a package":  {"runtime": "docker", "packages": []any{"-o=x"}},
 		"a package to remove":     {"runtime": "host", "packages": []any{"curl-"}},
@@ -504,6 +524,9 @@ func TestMachineRecordsAreTheOwnersToWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := environment("pantry", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := environment("cellar", map[string]any{"runtime": "agentsubstrate", "image": "debian:13"}); err != nil {
 		t.Fatal(err)
 	}
 	mustPatchInternal(t, ds, vocabulary.KindLLMEnvironmentProvider, "builder", map[string]any{"runtime": "agentsubstrate"})
@@ -633,6 +656,72 @@ func TestAMachineSaysWhatIsWrong(t *testing.T) {
 			t.Errorf("the environment was sent again %d times", m.puts)
 		}
 	})
+}
+
+// A machine that goes away does not look connected until a try has ended, which
+// can take a minute, and what a try found out stays there during the next one.
+func TestAMachineThatGoesAwayIsNotConnected(t *testing.T) {
+	m := startTestMachine(t)
+	var link atomic.Pointer[testLink]
+	tries, end := make(chan struct{}, 100), make(chan error)
+	first := true
+	ds := openInternalDataset(t, WithMachineDialer(func(ctx context.Context, _ machine.SSH) (machine.Link, error) {
+		if !first {
+			tries <- struct{}{}
+			select {
+			case err := <-end:
+				if err != nil {
+					return nil, err
+				}
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		first = false
+		l := m.link()
+		link.Store(l)
+		return l, nil
+	}))
+	quickMachines(ds)
+	putMachineRecords(t, ds)
+	if err := ds.KeepMachines(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waitMachine(t, ds, machineConnected)
+	_ = link.Load().Close()
+	<-tries
+	if row := waitMachine(t, ds, machineError); propString(row, "statusDetail") != "The connection to the machine was lost." {
+		t.Errorf("while a try takes long: %v", row.Props)
+	}
+	end <- errors.New("nothing listens on port 22")
+	<-tries
+	time.Sleep(3 * ds.machines.times.grace)
+	if row := waitMachine(t, ds, machineError); propString(row, "statusDetail") != "nothing listens on port 22" {
+		t.Errorf("during the next try: %v", row.Props)
+	}
+	end <- nil
+	waitMachine(t, ds, machineConnected)
+}
+
+func TestAMachineIsTriedLessAndLessOften(t *testing.T) {
+	times := defaultMachineTimes
+	if times.grace > 5*time.Second {
+		t.Errorf("a machine that is gone looks connected for %s", times.grace)
+	}
+	wait, away := times.retryMin, time.Duration(0)
+	for away < times.alert {
+		if wait > 30*time.Second {
+			t.Fatalf("a machine that is back after %s waits for %s", away, wait)
+		}
+		away += wait
+		wait = times.nextWait(wait, away)
+	}
+	for range 10 {
+		wait = times.nextWait(wait, away)
+	}
+	if wait != times.retryMax {
+		t.Errorf("a machine that stays away is tried every %s", wait)
+	}
 }
 
 // The key that a machine shows goes from the SSH connection to its record.

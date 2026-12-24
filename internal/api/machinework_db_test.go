@@ -389,6 +389,12 @@ func TestAnAgentWorksOnAMachine(t *testing.T) {
 	if err := env.ds.KeepMachines(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	// The record does not go on saying what the last run of the server knew.
+	for deadline := time.Now().Add(10 * time.Second); get(vocabulary.KindLLMEnvironmentProvider, "builder")["status"] != "waiting"; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("a machine without a link is shown as connected")
+		}
+	}
 	serving.Store(&env.h)
 	for deadline := time.Now().Add(2 * time.Minute); strings.Count(real.said.String(), "INFO connected to the server") < 2; time.Sleep(100 * time.Millisecond) {
 		if time.Now().After(deadline) {

@@ -28,7 +28,8 @@ var oneCheckSkips = map[string]string{
 	"agentoverride_upgrade.go:consolidateAgentOverrides": "internal: the shipped upgrade copies per-agent model, voice and budget settings into overrides and tombstones the old rows together",
 
 	"machinelinks.go:write":                         "exempt (machine): how a machine and its environments stand, as its own agent or the connection to it says",
-	"machines.go:noteMachine":                       "exempt (machine): the hash of a token that the owner asked for, after their hand was checked, and what an owner's change of a machine or a repository takes back from the environments there",
+	"machines.go:noteMachine":                       "exempt (machine): the hash of a token that the owner asked for, after their hand was checked, and what an owner's change of a machine or a repository takes back from the environments and grants there",
+	"machines.go:endDrafts":                         "exempt (conversation): the drafts of an environment closed, once the write that takes it off its machine passed its own check",
 	"machinealerts.go:settleAlert":                  "internal: the alert of a machine that is away, opened and resolved",
 	"agenttask.go:dispatchThreadTask":               "exempt (conversation): only the caller's own task checkpoints and artifacts in this thread",
 	"agentworkspaceclose.go:CloseAgentWorkspace":    "exempt (conversation): record a worker-confirmed closure of the original owner's draft at the reviewed task version",

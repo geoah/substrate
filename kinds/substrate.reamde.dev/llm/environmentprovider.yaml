@@ -108,7 +108,8 @@ data:
     statusDetail:
       type: text
       writer: system
-      description: why the machine is not connected, in words for the owner
+      description: why the machine is not connected, or what else its owner
+        should know of it, in words for them
     offeredHostKey:
       type: string
       writer: system
@@ -167,6 +168,13 @@ data:
             detail:
               type: string
               description: why it cannot be used
+    removing:
+      type: string
+      repeated: true
+      writer: system
+      description: the ids of environments that were removed or moved away
+        and whose files the machine still has, and all that the server removes
+        there
     enabled:
       type: bool
       required: true

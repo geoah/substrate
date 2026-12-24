@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/geoah/substrate/internal/machine"
 	"github.com/geoah/substrate/internal/mcp"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
@@ -473,6 +474,148 @@ func TestSandboxChoiceSaysWhenItsListIsCut(t *testing.T) {
 	}
 	if ids, words := offered(); len(ids) != maxSandboxOptions || !strings.Contains(words, "There are more") {
 		t.Fatalf("a cut list: %d, %s", len(ids), words)
+	}
+}
+
+// An environment the owner just added is named with the reason it cannot be
+// opened yet, without an id to try, and a follow-up in the same chat opens it
+// once it is ready.
+func TestSandboxChoiceNamesWhatIsNotReady(t *testing.T) {
+	t.Parallel()
+	ds, fake, m := connectedKitchen(t, nil)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	m.set(func() { m.state = machine.StatePreparing })
+	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
+		vocabulary.PackageManifest(envPkg, 0),
+		vocabulary.AgentManifest(envPkg, "lead", map[string]any{
+			"description": "Lead cook", "prompt": "Cook.", "provider": "mcpllm", "model": "mcp",
+			"toolsFrom": []any{map[string]any{"mcp": "*"}}, "tools": []any{map[string]any{"function": vocabulary.HostFunctionSchedule}},
+		}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	add := func(id, label string) {
+		t.Helper()
+		mustPutInternal(t, ds, substrate.PutInput{Kind: vocabulary.KindLLMEnvironment, ID: id, Properties: map[string]any{
+			"label": label, "enabled": true, "lifecycle": "ondemand",
+			"environmentProvider": vocabulary.RecordPath(vocabulary.KindLLMEnvironmentProvider, "builder"),
+			"codeRepository":      vocabulary.RecordPath(vocabulary.KindLLMCodeRepository, "recipes"),
+		}})
+	}
+	allow := func(id string) {
+		t.Helper()
+		mustPutInternal(t, ds, substrate.PutInput{Kind: vocabulary.KindLLMGrant, ID: id, Properties: map[string]any{
+			"binding":  propString(machineRow(t, ds, vocabulary.KindLLMMCPServer, id), "grantBinding"),
+			"provider": id, "agent": leadAgent, "tools": []any{"run_script"},
+		}})
+	}
+	chat := func(thread string, turns ...fakeTurn) (string, []string, string) {
+		t.Helper()
+		before := len(fake.requestsOf("mcp"))
+		fake.script("mcp", append(turns, fakeTurn{content: "Done."})...)
+		res, err := ds.ChatAgent(ctx, substrate.ActorPerson, leadAgent, substrate.ChatInput{Thread: thread, Message: "Fix the recipes"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids, words := sandboxesOffered(t, fake.requestsOf("mcp")[before])
+		return res.Thread, ids, words
+	}
+	says := func(when string, ids []string, words string, want ...string) {
+		t.Helper()
+		if len(ids) != 0 || !strings.Contains(words, "None can be opened now.") || strings.Contains(words, "pantry-1") {
+			t.Fatalf("%s: offered %v, %s", when, ids, words)
+		}
+		for _, w := range want {
+			if !strings.Contains(words, w) {
+				t.Fatalf("%s: the card lacks %q: %s", when, w, words)
+			}
+		}
+	}
+	status := func(want string) {
+		t.Helper()
+		waitFor(t, "the pantry "+want, func() bool {
+			return propString(machineRow(t, ds, vocabulary.KindLLMEnvironment, "pantry-1"), "status") == want
+		})
+	}
+
+	add("pantry-1", "Pantry")
+	status("preparing")
+	if _, ids, words := chat(""); ids != nil || words != "" {
+		t.Fatalf("an environment nobody granted: %v, %s", ids, words)
+	}
+	allow("pantry-1")
+
+	later, err := json.Marshal(map[string]any{
+		"op": "create", "label": "pantry", "runAt": nowUTC().Add(2 * time.Second).Format(time.RFC3339Nano),
+		"followup": map[string]any{"agent": leadAgent, "prompt": "Is the pantry ready?", "sameThread": true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, ids, words := chat("", fakeTurn{calls: []fakeCall{{"schedule", string(later)}}})
+	says("while it prepares", ids, words, `"Pantry" (example/recipes) is being prepared.`, "say that you go on once it is ready", "sameThread: true")
+
+	limitModels(t, ds, "pantry-1", "other:model")
+	if _, ids, words := chat(""); ids != nil || words != "" {
+		t.Fatalf("an environment for another model: %v, %s", ids, words)
+	}
+	limitModels(t, ds, "pantry-1")
+
+	m.set(func() { m.state = machine.StateFailed })
+	status("failed")
+	_, ids, words = chat("")
+	says("after a failure", ids, words, `"Pantry" (example/recipes) could not be prepared: "The setup command failed.".`)
+	if strings.Contains(words, "make:") || strings.Contains(words, "sameThread") {
+		t.Fatalf("a failure says %s", words)
+	}
+
+	enable := func(on bool) {
+		t.Helper()
+		mustPatchInternal(t, ds, vocabulary.KindLLMEnvironment, "pantry-1", map[string]any{"enabled": on})
+	}
+	enable(false)
+	_, ids, words = chat("")
+	says("paused", ids, words, `"Pantry" (example/recipes) is paused.`)
+	enable(true)
+
+	m.set(func() { m.state = machine.StateReady })
+	waitFor(t, "the pantry's tools", func() bool {
+		return propString(machineRow(t, ds, vocabulary.KindLLMMCPServer, "pantry-1"), "status") == mcpStatusConnected
+	})
+	status("ready")
+	before := len(fake.requestsOf("mcp"))
+	fake.script("mcp", chooseTurn("pantry-1"), fakeTurn{content: "It is ready."})
+	waitFor(t, "the follow-up", func() bool {
+		n, err := ds.ProcessScheduledActions(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n == 1
+	})
+	followupsEnd(t, ds)
+	waitFor(t, "the chat's sandbox", func() bool {
+		return threadEnvironment(machineRow(t, ds, typeThread, thread)) == "pantry-1" && len(fake.requestsOf("mcp")) == before+2
+	})
+	if ids, words := sandboxesOffered(t, fake.requestsOf("mcp")[before]); !slices.Equal(ids, []string{"pantry-1"}) || strings.Contains(words, "Not open to you now") {
+		t.Fatalf("once it is ready: %v, %s", ids, words)
+	}
+
+	// Its tools are known, but nothing answers there.
+	m.away.Store(true)
+	_ = m.last.Load().Close()
+	status(environmentUnreachable)
+	_, ids, words = chat("")
+	says("without its machine", ids, words, `"Pantry" (example/recipes) waits: its machine is not connected.`, "sameThread: true")
+
+	for i := 2; i <= maxWaitingSandboxes+1; i++ {
+		id := fmt.Sprintf("pantry-%d", i)
+		add(id, fmt.Sprintf("Shelf %d", i))
+		allow(id)
+	}
+	_, ids, words = chat("")
+	says("many", ids, words, `"Shelf 5"`, "; and others.")
+	if strings.Contains(words, `"Shelf 6"`) {
+		t.Fatalf("the list is not bounded: %s", words)
 	}
 }
 

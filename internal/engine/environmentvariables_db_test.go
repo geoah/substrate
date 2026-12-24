@@ -264,7 +264,7 @@ func TestEnvironmentVariables(t *testing.T) {
 			t.Fatal(err)
 		}
 		clear(sent)
-		if out, ok := l.runApprovedMCPCall(ctx, held, map[string]any{}); ok || len(sent) != 0 || !strings.Contains(out, "Request a new approval") {
+		if out, ok := l.runApprovedMCPCall(ctx, held, map[string]any{}); ok || len(sent) != 0 || !strings.Contains(out, "Propose it again") {
 			t.Fatalf("other variables than the approved ones sent %v and answered %s", sent, out)
 		}
 		if err := save(ctx, substrate.ActorPerson, mode, kettle); err != nil {

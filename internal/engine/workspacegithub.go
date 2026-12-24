@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/geoah/substrate/internal/agentgithub"
+	"github.com/geoah/substrate/internal/machine"
 	"github.com/geoah/substrate/internal/mcp"
 	"github.com/geoah/substrate/internal/strictjson"
 	"github.com/geoah/substrate/internal/substrate"
@@ -99,6 +100,35 @@ func (l *agentLoop) githubGrant(ctx context.Context, row *erow) *workspaceGrant 
 		return nil
 	}
 	return g
+}
+
+// publishRefusal says why no pull request can come from a sandbox, nil where
+// one can or where only the worker knows: one that its owner set up can hold a
+// credential of its own.
+func (l *agentLoop) publishRefusal(ctx context.Context, server *erow) error {
+	env, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: server.ID})
+	if err != nil {
+		return err
+	}
+	if env == nil || env.DeletedAt != nil {
+		return nil
+	}
+	name, account := rowLabel(env), propString(env, "githubAccount")
+	if account == "" {
+		if !machine.IsURL(propString(server, "url")) {
+			return nil
+		}
+		return fmt.Errorf("the environment %q has no GitHub account, so no pull request can be opened from it. The owner chooses one under Sandboxes, Environments, %s, at Pull requests, and then starts a new conversation", name, name)
+	}
+	if !l.accountAllowed(githubAccountKind, account) {
+		return fmt.Errorf("the environment %q opens pull requests with the GitHub account %q, which this conversation may not use. The owner chooses the accounts of a conversation when starting it", name, account)
+	}
+	if g := l.githubGrant(ctx, server); g != nil {
+		if _, err := g.account(ctx, l.ds); err != nil {
+			return fmt.Errorf("the environment %q opens pull requests with the GitHub account %q, which is not connected or may not write to repositories. The owner connects it again under Providers", name, account)
+		}
+	}
+	return nil
 }
 
 var errAccountUnavailable = errors.New("the bound GitHub account is unavailable, changed or lacks repository access")
@@ -205,6 +235,9 @@ func (l *agentLoop) finishWorkspace(ctx context.Context, mcpClient *mcp.Client, 
 		return content, nil // A self-contained worker returns its own CI check result.
 	}
 	if g == nil {
+		if err := l.publishRefusal(ctx, row); err != nil {
+			return "", err
+		}
 		return "", errors.New("no GitHub grant for this worker and agent")
 	}
 	var result any

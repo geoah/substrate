@@ -174,6 +174,9 @@ func (l *agentLoop) workerArgs(ctx context.Context, row *erow, name string, args
 // a check runs on the draft: the worker publishes nothing meanwhile, and the
 // check's outcome changes the review.
 func (l *agentLoop) preparePublication(ctx context.Context, row *erow, args map[string]any) (map[string]any, error) {
+	if err := l.publishRefusal(ctx, row); err != nil {
+		return nil, err
+	}
 	preview, tool, err := l.liveMCPTool(ctx, row.ID, "workspace_diff")
 	if err != nil {
 		return nil, err

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -536,5 +537,65 @@ func TestSearchAndExecRunInAutoAndConfirmIsHidden(t *testing.T) {
 	}
 	if watches := activeWatchesOf(t, ds); len(watches) != 1 || propString(watches[0], "kind") != watchKindSandboxExec || intFrom(watches[0].Props["revision"]) != 3 {
 		t.Fatalf("the background command is followed by %v, want one watch", watches)
+	}
+}
+
+// The exchange of a sandbox's worker says what it means for the call that it
+// cut off. Any other connection's error stays as it is.
+func TestAWorkerThatDoesNotAnswerACall(t *testing.T) {
+	ds, _, _ := provisionMCPAgent(t)
+	var refuse, elsewhere atomic.Bool
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var rpc struct {
+			ID     any
+			Method string
+		}
+		_ = json.NewDecoder(r.Body).Decode(&rpc)
+		if rpc.Method == "tools/call" {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": rpc.ID, "result": map[string]any{"protocolVersion": "2025-11-25"}})
+	}))
+	defer worker.Close()
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	ds.svc.mcpHTTPClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		to := worker.URL
+		if refuse.Load() {
+			to = gone.URL
+		}
+		req = req.Clone(req.Context())
+		req.URL.Scheme, req.URL.Host = "http", strings.TrimPrefix(to, "http://")
+		return http.DefaultTransport.RoundTrip(req)
+	})
+	ag, err := ds.registry().ResolveAgent(mcpTestPackage + "/helper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loop := agentLoop{ds: ds, ag: ag, threadID: "chat"}
+	call := func() string {
+		row := &erow{ID: "worker", Props: map[string]any{"preset": "sandbox", "url": "https://worker.example.test/mcp"}}
+		if elsewhere.Load() {
+			delete(row.Props, "preset")
+		}
+		_, text, ok := loop.invokeRawMCPTool(t.Context(), row, &resolvedMCPTool{remoteName: "run_script"}, nil)
+		if ok {
+			t.Fatal("a call without an answer went well")
+		}
+		return text
+	}
+	if got := call(); got != toolError(sandboxCutOff) {
+		t.Errorf("a call that was cut off: %s", got)
+	}
+	elsewhere.Store(true)
+	if got := call(); !strings.Contains(got, "HTTP 502") {
+		t.Errorf("another connection: %s", got)
+	}
+	elsewhere.Store(false)
+	refuse.Store(true)
+	if got := call(); got != toolError(sandboxAway) {
+		t.Errorf("a worker that is gone: %s", got)
 	}
 }

@@ -181,6 +181,9 @@ func (l *agentLoop) configureCheckout(ctx context.Context, server *erow, name st
 	if propRefID(env.Props["environmentProvider"]) == "" {
 		return nil
 	}
+	if err := reviewToken(env); err != nil {
+		return err
+	}
 	if _, err = l.ds.liveSandboxCatalog(ctx, env); err != nil || !matchesWorker(env, server) {
 		return errCheckoutUnavailable
 	}

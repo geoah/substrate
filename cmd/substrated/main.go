@@ -412,7 +412,12 @@ func run() error {
 	}
 	start("gc sweep", gcInterval, func(ctx context.Context) { sweepGC(ctx, svc) })
 	start("oauth maintenance", oauthInterval, func(ctx context.Context) { maintainOAuth(ctx, svc) })
-	start("machines", machinesInterval, func(ctx context.Context) { keepMachines(ctx, svc) })
+	loops.Go(func() {
+		// Machines come back at once after a boot, so the first pass does too.
+		machines := func(ctx context.Context) { keepMachines(ctx, svc) }
+		pass(ctx, "machines", machines)
+		loop(ctx, "machines", machinesInterval, machines)
+	})
 	start("resolution sweep", resumeInterval, func(ctx context.Context) { sweepResolutions(ctx, svc) })
 	// The dispatcher's per-repository passes outlive the tick that started
 	// them, so they are counted on the same barrier as the loops.

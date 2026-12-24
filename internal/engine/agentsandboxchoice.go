@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/geoah/substrate/internal/llm"
+	"github.com/geoah/substrate/internal/machine"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
@@ -25,6 +26,9 @@ const (
 	chooseSandboxBuiltin = "choose_sandbox"
 	// The card costs every turn of a conversation that has not chosen.
 	maxSandboxOptions = 16
+	// Beside them it names a few that cannot be opened yet, in short words.
+	maxWaitingSandboxes = 5
+	maxWaitingWords     = 160
 	// propSandboxByAgent marks a thread whose sandbox the agent opened. The
 	// message that started it named none, and a repeat of that message must
 	// still be recognized.
@@ -98,8 +102,19 @@ type sandboxOption struct {
 	Base       string `json:"base,omitempty"`
 	// Directory is the only part of the repository a draft there can change.
 	Directory string `json:"directory,omitempty"`
-	// PullRequests is whether the agent holds the tool that publishes.
+	// PullRequests is whether the agent holds the tool that publishes, and the
+	// environment has what it needs.
 	PullRequests bool `json:"pullRequests"`
+	// CommandsRun and Machine tell two environments of one repository apart.
+	CommandsRun string `json:"commandsRun,omitempty"`
+	Machine     string `json:"machine,omitempty"`
+}
+
+// commandsRun is an environment's runtime in words.
+var commandsRun = map[string]string{
+	string(machine.RuntimeDocker):         "in a Docker container",
+	string(machine.RuntimeHost):           "directly on the machine, without a container",
+	string(machine.RuntimeAgentSubstrate): "in an Agent Substrate actor",
 }
 
 func (l *agentLoop) mayChooseSandbox(ctx context.Context) bool {
@@ -125,37 +140,72 @@ func (l *agentLoop) addSandboxChoice(ctx context.Context) error {
 	var options, ids []any
 	choice := &sandboxChoice{brings: map[string]bool{}}
 	cut := false
+	providers, err := l.ds.liveRowsOf(ctx, vocabulary.KindLLMEnvironmentProvider)
+	if err != nil {
+		return err
+	}
+	var waiting []string
+	resumes, others := false, false // whether a wait can end by itself, and whether some are left out
 	for _, env := range rows {
 		if keepsAnotherSandbox(inUse, env.ID) {
 			continue
 		}
 		_, tools, err := l.admitSandbox(ctx, env.ID, access)
-		if errors.Is(err, substrate.ErrValidation) || errors.Is(err, substrate.ErrForbidden) || errors.Is(err, substrate.ErrNotFound) {
-			continue
+		refused := errors.Is(err, substrate.ErrValidation) || errors.Is(err, substrate.ErrForbidden) || errors.Is(err, substrate.ErrNotFound)
+		if err != nil && !refused {
+			return err
 		}
+		admitted := !refused && len(tools) > 0
+		why, passes, err := l.sandboxWaits(ctx, env, providers, admitted, access)
 		if err != nil {
 			return err
 		}
-		if len(tools) == 0 {
+		if why != "" {
+			resumes = resumes || passes
+			if len(waiting) == maxWaitingSandboxes {
+				others = true
+				continue
+			}
+			waiting = append(waiting, fmt.Sprintf("%q (%s) %s", truncateRunes(rowLabel(env), maxWaitingWords), propString(env, "repository"), why))
+			continue
+		}
+		if !admitted {
 			continue
 		}
 		if len(options) == maxSandboxOptions {
 			cut = true
 			break
 		}
-		options = append(options, describeSandbox(env, tools))
+		option, err := l.describeSandbox(ctx, env, tools)
+		if err != nil {
+			return err
+		}
+		options = append(options, option)
 		ids = append(ids, env.ID)
 		choice.sandboxes = append(choice.sandboxes, env.ID)
 	}
-	if len(options) == 0 {
+	if len(options) == 0 && len(waiting) == 0 {
 		return nil
 	}
-	lines := make([]string, len(options), len(options)+1)
+	sandbox := map[string]any{"type": "string", "description": "the id of the sandbox to open"}
+	if len(ids) > 0 {
+		sandbox["enum"] = ids
+	}
+	lines := make([]string, len(options), len(options)+3)
 	for i, option := range options {
 		lines[i] = toolJSON(option)
 	}
 	if cut {
 		lines = append(lines, "There are more. For a repository missing here, ask the owner to choose its sandbox when starting a chat.")
+	}
+	if len(options) == 0 {
+		lines = append(lines, "None can be opened now.")
+	}
+	if len(waiting) > 0 {
+		if others {
+			waiting = append(waiting, "and others")
+		}
+		lines = append(lines, l.waitingWords(waiting, resumes))
 	}
 	taken := make(map[string]bool, len(l.byName))
 	for name := range l.byName {
@@ -174,12 +224,97 @@ func (l *agentLoop) addSandboxChoice(ctx context.Context) error {
 		Parameters: map[string]any{
 			"type": "object", "additionalProperties": false,
 			"properties": map[string]any{
-				"sandbox": map[string]any{"type": "string", "enum": ids, "description": "the id of the sandbox to open"},
+				"sandbox": sandbox,
 			},
 			"required": []any{"sandbox"},
 		},
 	})
 	return nil
+}
+
+// waitingWords tells the model what to say about the sandboxes that cannot be
+// opened yet.
+func (l *agentLoop) waitingWords(waiting []string, resumes bool) string {
+	words := "Not open to you now: " + strings.Join(waiting, "; ") +
+		". When a request needs one of these, do not call its repository out of reach: name it to the owner and say why it has to wait."
+	if !resumes {
+		return words
+	}
+	words += " Where it is being prepared or its machine is away, say that you go on once it is ready"
+	for _, tool := range l.byName {
+		if tool.builtin == vocabulary.AgentToolSchedule {
+			return words + ", and offer to look again later with a follow-up in this chat (sameThread: true), which can open it then."
+		}
+	}
+	return words + " and the owner writes here again."
+}
+
+// sandboxWaits says in words why an environment this agent may use cannot be
+// opened yet, "" for any other one, and whether that can pass without the
+// owner. An admitted one waits only for its machine.
+func (l *agentLoop) sandboxWaits(ctx context.Context, env *erow, providers []*erow, admitted bool, access *connectionCatalog) (why string, passes bool, err error) {
+	var provider *erow
+	if i := slices.IndexFunc(providers, func(p *erow) bool { return p.ID == propRefID(env.Props["environmentProvider"]) }); i >= 0 {
+		provider = providers[i]
+	}
+	status := propString(env, "status")
+	switch {
+	case env.Props["enabled"] != true || provider != nil && provider.Props["enabled"] != true:
+		why = "is paused"
+	case !isMachine(provider):
+	case propString(provider, "status") != machineConnected || status == environmentUnreachable:
+		why, passes = "waits: its machine is not connected", true
+	case admitted:
+	case reviewToken(env) != nil:
+		why = "waits for the owner to save the token for its repository again"
+	case status == string(machine.StateFailed):
+		why = "could not be prepared"
+		if detail := firstSentence(firstLine(propString(env, "statusDetail")), maxWaitingWords); detail != "" {
+			why += fmt.Sprintf(": %q", detail)
+		}
+	case status != string(machine.StateReady):
+		why, passes = "is being prepared", true
+	}
+	if admitted || why == "" && (!isMachine(provider) || status != string(machine.StateReady)) {
+		return why, passes, nil
+	}
+	server, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: env.ID})
+	if err != nil || server == nil || server.DeletedAt != nil {
+		return "", false, err
+	}
+	if why == "" {
+		if propString(server, "status") == mcpStatusConnected {
+			return "", false, nil
+		}
+		why, passes = "is being prepared", true // its tools are not read yet
+	}
+	granted, err := l.grantedSandbox(ctx, env, server, access)
+	if err != nil || !granted {
+		return "", false, err
+	}
+	return why, passes, nil
+}
+
+// grantedSandbox reports whether the owner lets this agent, on this model,
+// work in an environment, whatever state the environment is in.
+func (l *agentLoop) grantedSandbox(ctx context.Context, env, server *erow, access *connectionCatalog) (bool, error) {
+	if len(mcpServerForAgent(server, l.ag).entries) == 0 || propRefID(env.Props["provider"]) != env.ID || propString(env, "lifecycle") != "ondemand" {
+		return false, nil
+	}
+	if models := anyStrings(env.Props["allowedModels"]); len(models) > 0 && !slices.Contains(models, l.provider.id+":"+l.model) {
+		return false, nil
+	}
+	grants, err := l.readConnectionGrants(ctx, []string{vocabulary.KindLLMGrant, vocabulary.KindLLMMCPServer, vocabulary.KindLLMEnvironment}, access)
+	if errors.Is(err, substrate.ErrForbidden) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	binding := propString(server, "grantBinding")
+	return binding != "" && slices.ContainsFunc(grants, func(g *erow) bool {
+		return propRefID(g.Props["provider"]) == env.ID && propRefID(g.Props["agent"]) == l.ag.Identity() && propString(g, "binding") == binding
+	}), nil
 }
 
 // sandboxesInUse are the sandboxes an unbound conversation has unfinished work
@@ -268,12 +403,27 @@ func keepsAnotherSandbox(inUse []string, id string) bool {
 	return slices.ContainsFunc(inUse, func(other string) bool { return other != id })
 }
 
-func describeSandbox(env *erow, tools []*resolvedMCPTool) sandboxOption {
-	return sandboxOption{
+func (l *agentLoop) describeSandbox(ctx context.Context, env *erow, tools []*resolvedMCPTool) (sandboxOption, error) {
+	option := sandboxOption{
 		ID: env.ID, Label: propString(env, "label"), Repository: propString(env, "repository"),
 		Base: propString(env, "base"), Directory: propString(env, "directory"),
-		PullRequests: slices.ContainsFunc(tools, func(t *resolvedMCPTool) bool { return t.remoteName == "workspace_publish" }),
+		CommandsRun: commandsRun[propString(env, "runtime")],
 	}
+	if slices.ContainsFunc(tools, func(t *resolvedMCPTool) bool { return t.remoteName == "workspace_publish" }) {
+		server, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: env.ID})
+		if err != nil {
+			return option, err
+		}
+		option.PullRequests = server != nil && l.publishRefusal(ctx, server) == nil
+	}
+	provider, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironmentProvider, ID: propRefID(env.Props["environmentProvider"])})
+	if err != nil {
+		return option, err
+	}
+	if isMachine(provider) {
+		option.Machine = rowLabel(provider)
+	}
+	return option, nil
 }
 
 // admitSandbox answers the destination this conversation would be bound to in
@@ -343,6 +493,10 @@ func (l *agentLoop) chooseSandbox(ctx context.Context, args map[string]any) (str
 	if env == nil {
 		return toolError("that sandbox is gone"), false
 	}
+	opened, err := l.describeSandbox(ctx, env, tools)
+	if err != nil {
+		return toolError(err.Error()), false
+	}
 	block := l.pinnedBlock
 	l.in.environment, l.in.environmentBinding = id, binding
 	props := map[string]any{"environmentBinding": binding, propSandboxByAgent: true}
@@ -361,7 +515,7 @@ func (l *agentLoop) chooseSandbox(ctx context.Context, args map[string]any) (str
 	}
 	l.sandboxChosen = true
 	return toolJSON(map[string]any{
-		"opened": describeSandbox(env, tools),
+		"opened": opened,
 		"next":   "Its tools are callable from your next turn. How to work with them and the owner's notes for this sandbox are in your instructions from then on.",
 	}), true
 }

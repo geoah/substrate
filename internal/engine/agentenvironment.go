@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -135,7 +136,7 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 		if err = guardVariablesDestination(sp, prop); err != nil {
 			return err
 		}
-		if _, err = t.checkEnvironmentProfiles(prop); err != nil {
+		if _, err = t.checkEnvironmentProfiles(prop, onMachine); err != nil {
 			return err
 		}
 		repo, _ := prop("repository").(string)
@@ -683,12 +684,89 @@ func sandboxDestination(env, server *erow, onMachine string) string {
 	if from := env.Props["checkoutTokenFrom"]; from != nil {
 		pin = append(pin, propString(env, "checkoutBinding"), "checkoutTokenFrom", from)
 	}
-	if onMachine != "" {
-		pin = append(pin, "machine", onMachine)
-	}
 	data, _ := json.Marshal(pin)
-	return fmt.Sprintf("%x", sha256.Sum256(data))
+	binding := fmt.Sprintf("%x", sha256.Sum256(data))
+	if onMachine != "" {
+		// In parts, so that a refusal can say what changed.
+		binding = strings.Join([]string{binding, onMachine, propString(env, "runtime"), propRefID(env.Props["environmentProvider"])}, ".")
+	}
+	return binding
 }
+
+// boundTo is what a sandboxDestination on a machine says apart: the machine's
+// pin, the runtime and the record of the machine. A worker's says none of it.
+func boundTo(binding string) (onMachine, runtime, provider string) {
+	if parts := strings.SplitN(binding, ".", 4); len(parts) == 4 {
+		return parts[1], parts[2], parts[3]
+	}
+	return "", "", ""
+}
+
+// errDestinationChanged ends a conversation for as long as its environment
+// stays as it is.
+var errDestinationChanged = fmt.Errorf("%w: sandbox destination changed", substrate.ErrForbidden)
+
+var errEnvironmentRemoved = errors.New("the environment of this conversation was removed. Start a new conversation in another one")
+
+// changedDestination says why a conversation bound to one destination cannot go
+// on in its environment as it is now.
+func changedDestination(bound string, env, provider *erow, onMachine string) error {
+	name := rowLabel(env)
+	pin, runtime, on := boundTo(bound)
+	switch {
+	case onMachine != "" && on != "" && on != propRefID(env.Props["environmentProvider"]):
+		return fmt.Errorf("the environment %q moved to another machine, so this conversation cannot go on. Start a new conversation", name)
+	case onMachine != "" && pin != onMachine:
+		return fmt.Errorf("the machine of this conversation changed: %q has a new install command, address, host key or user since then. Start a new conversation. The draft's files stay on the machine", rowLabel(provider))
+	case onMachine != "" && runtime != propString(env, "runtime"):
+		return fmt.Errorf("where commands of the environment %q run was changed, so this conversation cannot go on. Start a new conversation, or change it back and this one goes on", name)
+	}
+	return fmt.Errorf("the environment %q was changed since this conversation began: its repository, branch, directory, runtime, models, checkout token or GitHub account. Start a new conversation", name)
+}
+
+// sandboxRefusal says why a conversation's own sandbox gives it no tools, nil
+// where that is not the environment's doing.
+func (l *agentLoop) sandboxRefusal(ctx context.Context, serverID string) error {
+	if serverID == "" || l.in.environment != serverID {
+		return nil
+	}
+	env, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: serverID})
+	if err != nil {
+		return err
+	}
+	server, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: serverID})
+	if err != nil {
+		return err
+	}
+	if env == nil || env.DeletedAt != nil || server == nil || server.DeletedAt != nil {
+		return errEnvironmentRemoved
+	}
+	name := rowLabel(env)
+	if env.Props["enabled"] != true {
+		return fmt.Errorf("the environment %q is paused. The owner can resume it under Sandboxes", name)
+	}
+	provider, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironmentProvider, ID: propRefID(env.Props["environmentProvider"])})
+	if err != nil {
+		return err
+	}
+	if provider != nil && provider.DeletedAt == nil && provider.Props["enabled"] != true {
+		return fmt.Errorf("%q, where the environment %q runs, is paused. The owner can resume it under Sandboxes", rowLabel(provider), name)
+	}
+	onMachine, err := l.ds.machinePin(ctx, env)
+	if err != nil {
+		return err
+	}
+	if bound := l.in.environmentBinding; bound != "" && bound != sandboxDestination(env, server, onMachine) {
+		return changedDestination(bound, env, provider, onMachine)
+	}
+	if !matchesWorker(env, server) {
+		return fmt.Errorf("the environment %q no longer matches its connection. The owner has to look at its checkout and its checkout token under Sandboxes", name)
+	}
+	return nil
+}
+
+// rowLabel is what the owner calls a record of the sandbox catalog.
+func rowLabel(row *erow) string { return cmp.Or(propString(row, "label"), row.ID) }
 
 // Resolve the actual model before admitting any content, including a
 // continuation, fallback model or helper using its own provider.
@@ -700,6 +778,9 @@ func (ds *dataset) sandboxAdmission(ctx context.Context, in agentInvocation, ag 
 	env, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: id})
 	if err != nil {
 		return "", err
+	}
+	if in.environmentBinding != "" && (env == nil || env.DeletedAt != nil) {
+		return "", fmt.Errorf("%w: %w", errDestinationChanged, errEnvironmentRemoved)
 	}
 	if env == nil || env.DeletedAt != nil || env.Props["enabled"] != true || propRefID(env.Props["provider"]) != id || propString(env, "lifecycle") != "ondemand" {
 		return "", fmt.Errorf("%w: selected environment is unavailable", substrate.ErrValidation)
@@ -717,6 +798,9 @@ func (ds *dataset) sandboxAdmission(ctx context.Context, in agentInvocation, ag 
 	if server == nil || server.DeletedAt != nil || !mcpServerEnabled(server) || propString(server, "preset") != "sandbox" || propString(server, "status") != mcpStatusConnected {
 		return "", fmt.Errorf("%w: sandbox connection unavailable", substrate.ErrValidation)
 	}
+	if err := reviewToken(env); err != nil {
+		return "", fmt.Errorf("%w: %w", substrate.ErrForbidden, err)
+	}
 	if !matchesWorker(env, server) {
 		return "", fmt.Errorf("%w: worker no longer matches this environment, review the checkout and credentials", substrate.ErrForbidden)
 	}
@@ -726,7 +810,11 @@ func (ds *dataset) sandboxAdmission(ctx context.Context, in agentInvocation, ag 
 	}
 	dest := sandboxDestination(env, server, onMachine)
 	if in.environmentBinding != "" && in.environmentBinding != dest {
-		return "", fmt.Errorf("%w: sandbox destination changed, start a new conversation", substrate.ErrForbidden)
+		provider, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironmentProvider, ID: propRefID(env.Props["environmentProvider"])})
+		if err != nil {
+			return "", err
+		}
+		return "", fmt.Errorf("%w: %w", errDestinationChanged, changedDestination(in.environmentBinding, env, provider, onMachine))
 	}
 	// A helper can reason about the caller's input without a tool grant.
 	// MCP resolves its own grants independently for every tool call.

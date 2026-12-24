@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/geoah/substrate/internal/machine"
@@ -25,8 +28,9 @@ type machineTimes struct {
 	// how often it writes what a preparation says.
 	watch, idle, detail time.Duration
 	// A machine that does not answer is tried again after retryMin, and then
-	// after twice the last wait, up to retryMax.
-	retryMin, retryMax time.Duration
+	// after twice the last wait, up to retrySoon while it may only have started
+	// again (until alert), and up to retryMax after that.
+	retryMin, retrySoon, retryMax time.Duration
 	// grace is how long a link may be away before the records say so, and
 	// alert how long before it is a problem of its owner's.
 	grace, alert time.Duration
@@ -40,9 +44,18 @@ type machineTimes struct {
 
 var defaultMachineTimes = machineTimes{
 	watch: 3 * time.Second, idle: time.Minute, detail: 15 * time.Second,
-	retryMin: 2 * time.Second, retryMax: 5 * time.Minute,
-	grace: time.Minute, alert: 10 * time.Minute, seen: time.Hour,
+	retryMin: 2 * time.Second, retrySoon: 30 * time.Second, retryMax: 5 * time.Minute,
+	grace: 5 * time.Second, alert: 10 * time.Minute, seen: 5 * time.Minute,
 	ask: 30 * time.Second, dial: 5 * time.Minute, ping: 5 * time.Second,
+}
+
+// nextWait is how long a machine that has been away for so long is left alone
+// after a try that came after wait.
+func (m machineTimes) nextWait(wait, away time.Duration) time.Duration {
+	if away < m.alert {
+		return min(2*wait, m.retrySoon)
+	}
+	return min(2*wait, m.retryMax)
 }
 
 // machineLinks keeps a repository's links to its machines: one worker for each
@@ -117,13 +130,22 @@ func (m *machineLinks) settle(ctx context.Context) {
 		}
 		m.workers[row.ID] = m.start(row.ID, reach)
 	}
-	for id, worker := range m.workers {
+	var ended []string
+	for id := range m.workers {
 		if !keep[id] {
-			worker.stop()
-			delete(m.workers, id)
+			ended = append(ended, id)
 		}
 	}
 	m.mu.Unlock()
+	for _, id := range ended {
+		// A pass can be here before whoever removed the machine calls leave.
+		row, err := m.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironmentProvider, ID: id})
+		if err == nil && row != nil && row.DeletedAt != nil {
+			m.leave(id, anyStrings(row.Props["removing"]))
+		} else {
+			m.drop(id)
+		}
+	}
 	if err := m.settleAlerts(ctx); err != nil && ctx.Err() == nil {
 		m.ds.svc.log.Warn("substrate: settle the alerts of the machines", "repository", m.ds.info.ID, "error", err)
 	}
@@ -185,6 +207,21 @@ func (m *machineLinks) drop(id string) {
 	}
 }
 
+// leave ends the link to a machine whose own record is gone, once the
+// environments that wait to be removed there are.
+func (m *machineLinks) leave(id string, environments []string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if worker := m.workers[id]; worker != nil {
+		worker.leaves.Store(&environments)
+		worker.cancel()
+		delete(m.workers, id)
+	}
+}
+
 // machineReach names how a machine is reached. A worker ends when it changes.
 func machineReach(row *erow) string {
 	raw, _ := json.Marshal([]any{row.Props["connect"], row.Props["ssh"], row.Props["tokenHash"]})
@@ -207,6 +244,11 @@ type machineWorker struct {
 	offered chan struct{}
 	retries chan chan struct{}
 
+	// server ends with the server's own work, and ctx with the worker's. A
+	// worker that leaves its machine removes these environments between the two.
+	server context.Context
+	leaves atomic.Pointer[[]string]
+
 	mu      sync.Mutex
 	link    machine.Link
 	waiting machine.Link // accepted, and not yet taken up
@@ -217,6 +259,11 @@ type machineWorker struct {
 	sent       map[string]string // what each environment was put as on this link
 	discovered map[string]string // what each connection's tools were read for
 	details    map[string]time.Time
+	// other is why the last agent could not be used. It stays the reason until
+	// one can, as the wait for its next connection is no news.
+	other error
+	// strangers says which environments on the machine have no record here.
+	strangers string
 }
 
 func (m *machineLinks) start(id, reach string) *machineWorker {
@@ -231,6 +278,7 @@ func (m *machineLinks) start(id, reach string) *machineWorker {
 		defer context.AfterFunc(bg, cancel)()
 		defer w.closeLinks()
 		defer cancel()
+		w.server = bg
 		w.run(ctx)
 	}) {
 		cancel()
@@ -345,6 +393,12 @@ func (w *machineWorker) current() (machine.Link, time.Time) {
 	return w.link, w.away
 }
 
+func (w *machineWorker) wasUp() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return !w.seen.IsZero()
+}
+
 func (w *machineWorker) answered() {
 	w.mu.Lock()
 	w.seen = nowUTC()
@@ -361,6 +415,7 @@ func (w *machineWorker) run(ctx context.Context) {
 		asked = nil
 	}
 	defer answer()
+	w.noteStart(ctx)
 	for ctx.Err() == nil {
 		link, err := w.open(ctx, &asked)
 		if ctx.Err() != nil {
@@ -372,8 +427,14 @@ func (w *machineWorker) run(ctx context.Context) {
 		if err == nil {
 			began := nowUTC()
 			err = w.serve(ctx, link, answer)
+			if last := w.leaves.Load(); last != nil {
+				w.clear(link, *last)
+			}
 			w.lost(link)
-			if nowUTC().Sub(began) > time.Minute {
+			if errors.As(err, &errOtherAgent{}) {
+				w.other = err
+			}
+			if nowUTC().Sub(began) > 10*time.Second {
 				wait = w.links.times.retryMin
 			}
 			if ctx.Err() != nil {
@@ -397,7 +458,8 @@ func (w *machineWorker) run(ctx context.Context) {
 			case <-ctx.Done():
 				break waiting
 			case <-again:
-				wait = min(wait*2, w.links.times.retryMax)
+				_, away := w.current()
+				wait = w.links.times.nextWait(wait, nowUTC().Sub(away))
 				break waiting
 			case c := <-w.retries:
 				asked = append(asked, c)
@@ -447,10 +509,10 @@ func (w *machineWorker) open(ctx context.Context, asked *[]chan struct{}) (machi
 		case <-w.offered:
 		case <-w.woken:
 		case <-grace.C:
-			w.noteAway(ctx, nil, true)
+			w.noteAway(ctx, w.other, true)
 		case c := <-w.retries:
 			// Only the agent can open this link, so there is nothing to try.
-			w.noteAway(ctx, nil, true)
+			w.noteAway(ctx, w.other, true)
 			close(c)
 		}
 	}
@@ -468,11 +530,14 @@ func (w *machineWorker) dial(ctx context.Context, row *erow) (machine.Link, erro
 		}
 		return nil, errors.New("The SSH key's secret cannot be read now.") //nolint:revive,staticcheck // a sentence for the owner
 	}
-	ctx, cancel := context.WithTimeout(ctx, w.links.times.dial)
+	// A try can take much longer than the record may be wrong.
+	late := time.AfterFunc(w.links.times.grace, func() { w.noteAway(ctx, nil, false) })
+	defer late.Stop()
+	dctx, cancel := context.WithTimeout(ctx, w.links.times.dial)
 	defer cancel()
-	link, err := w.ds.svc.machineDialer(ctx, machine.SSH{
+	link, err := w.ds.svc.machineDialer(dctx, machine.SSH{
 		Host: sshText(ssh, "host"), Port: sshPort(ssh), User: sshText(ssh, "user"), Key: key, HostKey: sshText(ssh, "hostKey"),
-		Agent: machineAgentName(w.ds.svc.publicURL, w.ds.info.ID, w.id),
+		Agent: machineAgentName(w.ds.info.ID, w.id),
 	})
 	if err != nil {
 		var offered *machine.HostKeyError
@@ -485,11 +550,10 @@ func (w *machineWorker) dial(ctx context.Context, row *erow) (machine.Link, erro
 }
 
 // machineAgentName is the name of this provider's agent on its machine, which
-// may serve other providers and servers too. The server's address is in it
-// because a copy of the repository on another server has the same identifiers,
-// and each would remove the environments of the other.
-func machineAgentName(server, repository, provider string) string {
-	sum := sha256.Sum256([]byte(server + "\x00" + repository + "\x00" + provider))
+// may serve other providers and servers too. Nothing that can change is in it,
+// such as the server's address: the drafts are in the folder of that name.
+func machineAgentName(repository, provider string) string {
+	sum := sha256.Sum256([]byte(repository + "\x00" + provider))
 	return fmt.Sprintf("sb-%x", sum[:8])
 }
 
@@ -524,6 +588,7 @@ func (w *machineWorker) serve(ctx context.Context, link machine.Link, answer fun
 			if informed.IsZero() && !w.use(link) {
 				return ctx.Err()
 			}
+			w.other = nil
 			informed = nowUTC()
 			if err = w.noteConnected(ctx, info); err != nil {
 				return err
@@ -629,7 +694,7 @@ func (w *machineWorker) noteConnected(ctx context.Context, info machine.Info) er
 			return nil
 		}
 		props["status"], props["machine"], props["lastSeen"] = machineConnected, report, t.now.Format(time.RFC3339Nano)
-		props["statusDetail"], props["offeredHostKey"] = nil, nil
+		props["statusDetail"], props["offeredHostKey"] = textOrNil(w.strangers), nil
 		_, err := t.patch(row.ref(), substrate.PatchInput{Properties: props})
 		return err
 	})
@@ -646,6 +711,9 @@ func (w *machineWorker) noteAway(ctx context.Context, cause error, now bool) boo
 		w.mu.Lock()
 		away, seen := w.away, w.seen
 		w.mu.Unlock()
+		if away.IsZero() {
+			return nil // it came back meanwhile
+		}
 		props := map[string]any{"status": machineError, "offeredHostKey": nil}
 		switch {
 		case errors.As(cause, &offered):
@@ -657,6 +725,8 @@ func (w *machineWorker) noteAway(ctx context.Context, cause error, now bool) boo
 			}
 		case propString(row, "connect") == connectAgent && (cause == nil || errors.Is(cause, errMachineAway)):
 			props["status"], props["statusDetail"] = machineWaiting, nil
+		case cause == nil && propString(row, "status") != machineConnected:
+			return nil // the last try said more than that another one takes long
 		case cause == nil || errors.Is(cause, errMachineAway):
 			props["statusDetail"] = "The connection to the machine was lost."
 		default:
@@ -691,6 +761,19 @@ func (w *machineWorker) noteAway(ctx context.Context, cause error, now bool) boo
 		return nil
 	})
 	return first
+}
+
+// noteStart takes back what an earlier run of the server left: no worker
+// starts with a link.
+func (w *machineWorker) noteStart(ctx context.Context) {
+	_ = w.write(ctx, func(t *txn, row *erow) error {
+		if propString(row, "status") != machineConnected {
+			return nil
+		}
+		return patchChanged(t, row, map[string]any{
+			"status": machineWaiting, "statusDetail": "The server was started again and has no connection to the machine yet.",
+		})
+	})
 }
 
 // patchChanged writes the properties that differ from the row's.
@@ -762,7 +845,11 @@ func (w *machineWorker) settleEnvironments(ctx context.Context, client machine.C
 	if err != nil {
 		return false, err
 	}
-	if !isMachine(provider) || machineReach(provider) != w.reach {
+	if !isMachine(provider) {
+		<-ctx.Done() // Whoever removed the record ends this worker, by leave.
+		return false, ctx.Err()
+	}
+	if machineReach(provider) != w.reach {
 		return false, errMachineAway
 	}
 	have, err := w.environments(ctx, client)
@@ -792,21 +879,114 @@ func (w *machineWorker) settleEnvironments(ctx context.Context, client machine.C
 		}
 		watch = watch || again
 	}
-	for id := range have {
+	// Read after the machine's list, so that everything this server took off it
+	// is named here and is no stranger.
+	if provider, err = w.ds.loadRowDB(ctx, w.ref()); err != nil || provider == nil {
+		return false, err
+	}
+	// One that went after the records were read is in kept, and may have been put
+	// there in this pass. It waits for the next.
+	still := maps.Clone(kept)
+	var strangers []string
+	for _, id := range slices.Sorted(maps.Keys(have)) {
 		if kept[id] {
 			continue
 		}
-		dctx, cancel := context.WithTimeout(ctx, w.links.times.dial)
-		err = client.Delete(dctx, id)
-		cancel()
-		var refused *machine.Error
-		if errors.As(err, &refused) && refused.Status != http.StatusNotFound {
-			w.ds.svc.log.Warn("substrate: a machine kept an environment that was removed", "repository", w.ds.info.ID, "machine", w.id, "environment", id, "error", err)
-		} else if err != nil && refused == nil {
-			return false, machineSaid("The machine's agent does not answer", err)
+		if !slices.Contains(anyStrings(provider.Props["removing"]), id) {
+			strangers = append(strangers, id)
+			continue
+		}
+		if err := w.remove(ctx, client, id); err != nil {
+			still[id] = true
+			var refused *machine.Error
+			if errors.As(err, &refused) {
+				continue
+			}
+			if _, err := w.ask(ctx, client); err != nil {
+				return false, err
+			}
 		}
 	}
-	return watch, nil
+	if err := w.noteStrangers(ctx, strangers); err != nil {
+		return false, err
+	}
+	return watch, w.noteRemoved(ctx, provider, still)
+}
+
+// noteStrangers names the environments that this server has no record of. They
+// stay: a copy of the repository on another server reaches the same agent, and
+// each of the two would remove the drafts of the other.
+func (w *machineWorker) noteStrangers(ctx context.Context, ids []string) error {
+	says := ""
+	if len(ids) > 0 {
+		names := make([]string, 0, 10)
+		for _, id := range ids[:min(len(ids), 10)] {
+			names = append(names, fmt.Sprintf("%q", ownersText(id, 80)))
+		}
+		if more := len(ids) - len(names); more > 0 {
+			names = append(names, fmt.Sprintf("and %d more", more))
+		}
+		says = "This machine also keeps environments that this server has no record of: " + strings.Join(names, ", ") +
+			". Another server may use them, so they stay. If none does, remove their folders on the machine."
+	}
+	if says == w.strangers {
+		return nil
+	}
+	if says != "" {
+		w.ds.svc.log.Warn("substrate: a machine keeps environments that this server has no record of", "repository", w.ds.info.ID, "machine", w.id, "environments", ids)
+	}
+	w.strangers = says
+	return w.write(ctx, func(t *txn, row *erow) error {
+		if propString(row, "status") != machineConnected {
+			return nil
+		}
+		return patchChanged(t, row, map[string]any{"statusDetail": textOrNil(says)})
+	})
+}
+
+func textOrNil(text string) any {
+	if text == "" {
+		return nil
+	}
+	return text
+}
+
+// remove ends an environment on the machine that this server took off it.
+func (w *machineWorker) remove(ctx context.Context, client machine.Client, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, w.links.times.dial)
+	defer cancel()
+	err := client.Delete(ctx, id)
+	var refused *machine.Error
+	if errors.As(err, &refused) && refused.Status == http.StatusNotFound {
+		return nil
+	}
+	if err != nil {
+		w.ds.svc.log.Warn("substrate: a machine kept an environment that was removed", "repository", w.ds.info.ID, "machine", w.id, "environment", id, "error", err)
+	}
+	return err
+}
+
+// noteRemoved takes from the machine's record what waited to be removed there
+// when provider was read and is not on it still.
+func (w *machineWorker) noteRemoved(ctx context.Context, provider *erow, still map[string]bool) error {
+	gone := slices.DeleteFunc(anyStrings(provider.Props["removing"]), func(id string) bool { return still[id] })
+	if len(gone) == 0 {
+		return nil
+	}
+	return w.write(ctx, func(t *txn, row *erow) error {
+		waits := slices.DeleteFunc(anyStrings(row.Props["removing"]), func(id string) bool { return slices.Contains(gone, id) })
+		return patchChanged(t, row, map[string]any{"removing": listOrNil(waits)})
+	})
+}
+
+// clear removes what waits to be removed on a machine whose own record is
+// gone. Nothing keeps what fails here.
+func (w *machineWorker) clear(link machine.Link, environments []string) {
+	ctx, cancel := context.WithTimeout(w.server, w.links.times.dial)
+	defer cancel()
+	for _, id := range environments {
+		_ = w.remove(ctx, machine.Client{Link: link}, id) // It says so itself.
+	}
 }
 
 func (w *machineWorker) environments(ctx context.Context, client machine.Client) (map[string]machine.Status, error) {
@@ -838,16 +1018,24 @@ func (w *machineWorker) settleEnvironment(ctx context.Context, client machine.Cl
 	sum := sha256.Sum256(raw)
 	// Once on every link as well, because an agent keeps no variable.
 	if sent := string(sum[:]); !known || status.Revision != revision || w.sent[env.ID] != sent {
-		pctx, cancel := context.WithTimeout(ctx, w.links.times.ask)
+		// The agent first ends what runs in the environment and clears it.
+		pctx, cancel := context.WithTimeout(ctx, w.links.times.dial)
 		status, err = client.Put(pctx, env.ID, want, headers)
 		cancel()
-		var refused *machine.Error
-		if errors.As(err, &refused) {
-			delete(w.sent, env.ID)
-			return false, w.noteEnvironment(ctx, env, machine.Status{State: machine.StateFailed, Detail: refused.Message}, secrets)
-		}
 		if err != nil {
-			return false, machineSaid("The machine's agent does not answer", err)
+			delete(w.sent, env.ID)
+			failed := machine.Status{State: machine.StateFailed}
+			var refused *machine.Error
+			if errors.As(err, &refused) {
+				if failed.Detail, err = w.refusal(ctx, env, want, refused); err != nil {
+					return false, err
+				}
+			} else if _, err := w.ask(ctx, client); err != nil {
+				return false, err
+			} else {
+				failed.Detail = "The machine did not take the settings of this environment in time, although it answers. The server tries again."
+			}
+			return false, w.noteEnvironment(ctx, env, failed, secrets)
 		}
 		w.sent[env.ID] = sent
 	}
@@ -859,6 +1047,26 @@ func (w *machineWorker) settleEnvironment(ctx context.Context, client machine.Cl
 		w.discover(ctx, env, info.Version+" "+status.Revision+" "+status.Commit)
 	}
 	return status.State == machine.StatePreparing, nil
+}
+
+// refusal is what the agent says to an environment that it does not take, and
+// where drafts keep another checkout there, what the owner can put back. The
+// connection's tools still name that checkout, as the agent serves it on.
+func (w *machineWorker) refusal(ctx context.Context, env *erow, want machine.Environment, refused *machine.Error) (string, error) {
+	if refused.Status != http.StatusConflict {
+		return refused.Message, nil
+	}
+	server, err := w.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: env.ID})
+	if err != nil || server == nil {
+		return refused.Message, err
+	}
+	had, _ := checkoutDescriptor(server)
+	repository, base, directory := sshText(had, "repository"), sshText(had, "base"), sshText(had, "directory")
+	if repository == "" || repository == want.Repository && base == want.Base && directory == want.Directory {
+		return refused.Message, nil
+	}
+	return fmt.Sprintf("%s.\n\nThe machine still has %s, branch %q, directory %q. Put these back in the code repository's record to go on with the drafts, or remove the environment, which ends them.",
+		strings.TrimRight(refused.Message, ". "), repository, base, directory), nil
 }
 
 // discover reads the tools of an environment's connection when they can have
@@ -887,14 +1095,25 @@ func (w *machineWorker) discover(ctx context.Context, env *erow, of string) {
 
 // noteEnvironment writes where a preparation stands, when that is news.
 func (w *machineWorker) noteEnvironment(ctx context.Context, env *erow, status machine.Status, secrets []string) error {
+	switch status.State {
+	case machine.StatePreparing, machine.StateReady, machine.StateFailed:
+	default:
+		// The record has no such state, and this is one environment's trouble,
+		// not its machine's.
+		status = machine.Status{State: machine.StateFailed, Detail: fmt.Sprintf("The machine's agent says that this environment is %q, which this server does not understand. Update the server and the agent.", ownersText(string(status.State), 40))}
+	}
 	detail := strings.TrimSpace(status.Detail)
 	if status.State == machine.StateFailed && strings.TrimSpace(status.Log) != "" {
 		detail = strings.TrimSpace(detail + "\n\n" + ownersText(strings.TrimSpace(status.Log), 4000))
 	}
 	detail = ownersText(scrubSecretStrings(detail, secrets), 6000)
 	state := string(status.State)
+	needs, err := w.ds.environmentNeeds(ctx, w.ds.db, env)
+	if err != nil {
+		return err
+	}
 	now := nowUTC()
-	if state == propString(env, "status") && (status.Commit == "" || status.Commit == propString(env, "commit")) && (detail == propString(env, "statusDetail") ||
+	if jsonEqual(needs, env.Props["needs"]) && state == propString(env, "status") && (status.Commit == "" || status.Commit == propString(env, "commit")) && (detail == propString(env, "statusDetail") ||
 		status.State == machine.StatePreparing && now.Sub(w.details[env.ID]) < w.links.times.detail) {
 		return nil
 	}
@@ -904,7 +1123,7 @@ func (w *machineWorker) noteEnvironment(ctx context.Context, env *erow, status m
 		if err != nil || row == nil || row.DeletedAt != nil || propRefID(row.Props["environmentProvider"]) != w.id {
 			return err
 		}
-		props := map[string]any{"status": state, "statusDetail": nil}
+		props := map[string]any{"status": state, "statusDetail": nil, "needs": needs}
 		if detail != "" {
 			props["statusDetail"] = detail
 		}
@@ -929,7 +1148,7 @@ func (ds *dataset) machineHeaders(ctx context.Context, env *erow) (headers http.
 	variables, err := ds.environmentVariables(ctx, env)
 	switch {
 	case errors.Is(err, errVariablesReview):
-		lacks = append(lacks, "The secrets of its variables were saved for another machine or repository and were not sent. Save its variables again.")
+		lacks = append(lacks, saveVariablesAgain)
 	case errors.Is(err, errSavedSecret), errors.Is(err, errVariablesUnusable):
 		lacks = append(lacks, "Its variables that are secrets were not sent: "+err.Error()+". Choose another secret or enter its value again.")
 	case err != nil:
@@ -958,7 +1177,7 @@ func (ds *dataset) machineHeaders(ctx context.Context, env *erow) (headers http.
 		return nil, nil, "", err
 	}
 	if server == nil || propString(env, "checkoutBinding") == "" || propString(env, "checkoutBinding") != propString(server, "grantBinding") {
-		lacks = append(lacks, "The token for its repository was saved for another machine or repository and was not sent. Save the token again.")
+		lacks = append(lacks, saveTokenAgain)
 		return headers, secrets, strings.Join(lacks, " "), nil
 	}
 	token, err := ds.openSecretProp(ctx, env, "checkoutToken")
@@ -976,14 +1195,20 @@ func (ds *dataset) machineHeaders(ctx context.Context, env *erow) (headers http.
 // machineLink is the link that serves the environment of a connection, or why
 // there is none.
 func (ds *dataset) machineLink(ctx context.Context, environment string) (machine.Link, error) {
-	env, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: environment})
+	return ds.machineLinkOn(ctx, ds.db, environment)
+}
+
+// machineLinkOn is machineLink with the records read through q, the pool or the
+// caller's transaction.
+func (ds *dataset) machineLinkOn(ctx context.Context, q dbx, environment string) (machine.Link, error) {
+	env, err := ds.loadRowOn(ctx, q, eref{Kind: vocabulary.KindLLMEnvironment, ID: environment})
 	if err != nil {
 		return nil, err
 	}
 	if env == nil || env.DeletedAt != nil {
 		return nil, fmt.Errorf("%w: the environment of this connection was removed", substrate.ErrValidation)
 	}
-	provider, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironmentProvider, ID: propRefID(env.Props["environmentProvider"])})
+	provider, err := ds.loadRowOn(ctx, q, eref{Kind: vocabulary.KindLLMEnvironmentProvider, ID: propRefID(env.Props["environmentProvider"])})
 	if err != nil {
 		return nil, err
 	}
@@ -994,20 +1219,17 @@ func (ds *dataset) machineLink(ctx context.Context, environment string) (machine
 	if provider.Props["enabled"] != true {
 		return nil, noLinkError{fmt.Sprintf("the machine %q is paused", name)}
 	}
-	since := time.Time{}
 	if worker := ds.machines.worker(provider.ID); worker != nil && worker.reach == machineReach(provider) {
-		var link machine.Link
-		if link, since = worker.current(); link != nil {
+		link, away := worker.current()
+		if link != nil {
 			return link, nil
 		}
+		// Since when is known only of a link that this server had itself.
+		if worker.wasUp() {
+			return nil, noLinkError{fmt.Sprintf("the machine %q is not connected since %s", name, away.UTC().Format("2006-01-02 15:04 UTC"))}
+		}
 	}
-	if seen, err := time.Parse(time.RFC3339Nano, propString(provider, "lastSeen")); err == nil && (since.IsZero() || seen.Before(since)) && propString(provider, "status") != machineConnected {
-		since = seen
-	}
-	if since.IsZero() || propString(provider, "lastSeen") == "" {
-		return nil, noLinkError{fmt.Sprintf("the machine %q is not connected", name)}
-	}
-	return nil, noLinkError{fmt.Sprintf("the machine %q is not connected since %s", name, since.UTC().Format("2006-01-02 15:04 UTC"))}
+	return nil, noLinkError{fmt.Sprintf("the machine %q is not connected", name)}
 }
 
 // machinePin names the machine that an environment is on, "" for a worker's.

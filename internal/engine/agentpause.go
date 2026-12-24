@@ -33,7 +33,7 @@ func pausedValue(hold spendHold) map[string]any {
 // that already says so is written again only when the limit or when it ends is
 // another.
 func (ds *dataset) pauseThread(ctx context.Context, threadID string, hold spendHold) error {
-	return ds.patchSettled(ctx, threadID, func(row *erow) (map[string]any, bool) {
+	return ds.patchSettled(ctx, threadID, func(_ *txn, row *erow) (map[string]any, bool) {
 		value := pausedValue(hold)
 		was, ok := row.Props[propThreadPaused].(map[string]any)
 		return map[string]any{propThreadPaused: value},
@@ -44,14 +44,26 @@ func (ds *dataset) pauseThread(ctx context.Context, threadID string, hold spendH
 // endPause drops the pause of a thread that no limit holds and whose run does
 // not start all the same.
 func (ds *dataset) endPause(ctx context.Context, threadID string) error {
-	return ds.patchSettled(ctx, threadID, func(row *erow) (map[string]any, bool) {
+	return ds.patchSettled(ctx, threadID, func(_ *txn, row *erow) (map[string]any, bool) {
 		return map[string]any{propThreadPaused: nil}, row.Props[propThreadPaused] != nil
+	})
+}
+
+// endConversation settles a thread whose environment is not the one it is bound
+// to, so that no sweep starts its next run again. Its person reads why, and
+// what it was told stays unread for a run after a change back.
+func (ds *dataset) endConversation(ctx context.Context, threadID string, why error) error {
+	return ds.patchSettled(ctx, threadID, func(t *txn, row *erow) (map[string]any, bool) {
+		t.unread, _ = unreadSince(row)
+		return ds.withCause(map[string]any{
+			"status": threadError, "reason": why.Error(), "finishedAt": t.now.Format(time.RFC3339Nano), "leaseUntil": nil,
+		}, turnFailure{cause: substrate.CauseInternal}), true
 	})
 }
 
 // patchSettled patches a thread with what change answers for its row, unless a
 // run holds the thread or its person stopped it.
-func (ds *dataset) patchSettled(ctx context.Context, threadID string, change func(*erow) (map[string]any, bool)) error {
+func (ds *dataset) patchSettled(ctx context.Context, threadID string, change func(*txn, *erow) (map[string]any, bool)) error {
 	err := ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error {
 		if err := t.lockRegistryDepShared(); err != nil {
 			return err
@@ -67,7 +79,7 @@ func (ds *dataset) patchSettled(ctx context.Context, threadID string, change fun
 		if status := propString(row, "status"); status == threadRunning || status == threadStopped && !stoppedByShutdown(row) {
 			return nil
 		}
-		props, changed := change(row)
+		props, changed := change(t, row)
 		if !changed {
 			return nil
 		}
@@ -75,7 +87,7 @@ func (ds *dataset) patchSettled(ctx context.Context, threadID string, change fun
 		return err
 	})
 	if err != nil {
-		return fmt.Errorf("write whether thread %s is paused: %w", threadID, err)
+		return fmt.Errorf("write how thread %s stands: %w", threadID, err)
 	}
 	return nil
 }

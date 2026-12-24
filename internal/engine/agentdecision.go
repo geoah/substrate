@@ -525,6 +525,12 @@ func (ds *dataset) continueThreadFrom(ctx context.Context, r deferredResume, ope
 		return
 	}
 	ds.svc.log.Warn("substrate: resume: the continuation failed", "thread", r.thread, "agent", referenceID(row.Props["agent"]), "error", err)
+	if errors.Is(err, errDestinationChanged) {
+		if err := ds.endConversation(ctx, r.thread, err); err != nil {
+			ds.svc.log.Warn("substrate: resume: a conversation that cannot go on was not settled", "thread", r.thread, "error", err)
+		}
+		return
+	}
 	if row.Props[propThreadPaused] == nil || !refusal(err) || errors.Is(err, substrate.ErrConflict) {
 		return
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -196,6 +197,106 @@ func TestAMachineConnectsWithItsOwnToken(t *testing.T) {
 	eventually("the third link to end", third.closed)
 	if rec := env.do(t, http.MethodGet, connect, next, nil); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("paused: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestWhatWasSavedForAnotherRepositoryIsSavedAgain settles what an environment
+// needs as the Console does: with the same values, one after the other. The
+// agent connects before the server has looked at its machines.
+func TestWhatWasSavedForAnotherRepositoryIsSavedAgain(t *testing.T) {
+	const secret, token = "kettle & a spoon 7391", "example-read-only-checkout-token"
+	var mu sync.Mutex
+	var sent http.Header
+	agent := http.NewServeMux()
+	agent.HandleFunc("GET "+machine.PathInfo, func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(machine.Info{Protocol: machine.Protocol, Version: "1", Hostname: "builder"})
+	})
+	agent.HandleFunc("GET "+machine.PathEnvironments, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("[]")) })
+	agent.HandleFunc("PUT "+machine.PathEnvironments+"/{id}", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		sent = r.Header.Clone()
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(machine.Status{ID: r.PathValue("id"), State: machine.StateReady})
+	})
+	env := newDBEnv(t, withConfig(func(c *Config) {
+		c.PublicURL = "https://substrate.example.test"
+		c.Machines = func(http.ResponseWriter, *http.Request) (machine.Link, error) {
+			return &agentLink{Handler: agent, done: make(chan struct{})}, nil
+		}
+	}))
+	const kitchen = "/api/v1/" + vocabulary.KindLLMEnvironment + "/kitchen"
+	put := func(kind, id string, props map[string]any) {
+		t.Helper()
+		if rec := env.do(t, http.MethodPut, "/api/v1/"+kind+"/"+id, env.token, map[string]any{"properties": props}); rec.Code != http.StatusOK && rec.Code != http.StatusCreated {
+			t.Fatalf("put %s/%s: %d %s", kind, id, rec.Code, rec.Body.String())
+		}
+	}
+	read := func() *substrate.Record {
+		t.Helper()
+		rec := env.do(t, http.MethodGet, kitchen, env.token, nil)
+		wantStatus(t, rec, http.StatusOK)
+		out := decodeJSON[substrate.Record](t, rec)
+		return &out
+	}
+	// stands waits for what the environment needs and for what its machine has.
+	stands := func(what string, variables, code bool, needs ...any) {
+		t.Helper()
+		var props map[string]any
+		var has [2]bool
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			props = read().Properties
+			mu.Lock()
+			has = [2]bool{sent.Get(machine.VariablesHeader) != "", sent.Get("X-Substrate-Checkout-Token") == token}
+			mu.Unlock()
+			got, _ := props["needs"].([]any)
+			detail, _ := props["statusDetail"].(string)
+			if props["status"] == "ready" && has == [2]bool{variables, code} && slices.Equal(got, needs) && (detail == "") == (len(needs) == 0) {
+				return
+			}
+		}
+		t.Fatalf("%s: %v, %v, %v, and the machine has %v", what, props["status"], props["needs"], props["statusDetail"], has)
+	}
+
+	put(corePackage+"/secret", "kettle", map[string]any{"value": secret})
+	put(corePackage+"/secret", "code", map[string]any{"value": token})
+	put(vocabulary.KindLLMEnvironmentProvider, "builder", map[string]any{"label": "Builder", "runtime": "docker", "connect": "agent", "enabled": true})
+	put(vocabulary.KindLLMCodeRepository, "recipes", map[string]any{"label": "Recipes", "repository": "example/recipes", "base": "mian", "directory": "."})
+	rec := env.do(t, http.MethodPost, "/api/v1/machines/builder/token", env.token, nil)
+	wantStatus(t, rec, http.StatusOK)
+	issued := decodeJSON[substrate.MachineToken](t, rec).Token
+	variables := []any{map[string]any{"name": "KETTLE", "from": "kettle"}}
+	code := vocabulary.RecordPath(corePackage+"/secret", "code")
+	put(vocabulary.KindLLMEnvironment, "kitchen", map[string]any{
+		"label": "Kitchen", "enabled": true,
+		"environmentProvider": vocabulary.RecordPath(vocabulary.KindLLMEnvironmentProvider, "builder"),
+		"codeRepository":      vocabulary.RecordPath(vocabulary.KindLLMCodeRepository, "recipes"),
+		"variables":           variables, "checkoutTokenFrom": code,
+	})
+	answered := make(chan int, 1)
+	go func() { answered <- env.do(t, http.MethodGet, "/api/v1/machines/connect", issued, nil).Code }()
+	stands("connected", true, true)
+
+	patch := func(path string, props map[string]any, version int64) {
+		t.Helper()
+		body := map[string]any{"properties": props}
+		if version != 0 {
+			body["ifVersion"] = version
+		}
+		wantStatus(t, env.do(t, http.MethodPatch, path, env.token, body), http.StatusOK)
+	}
+	const recipes = "/api/v1/" + vocabulary.KindLLMCodeRepository + "/recipes"
+	patch(recipes, map[string]any{"base": "main"}, 0)
+	stands("the corrected branch", true, true)
+	patch(recipes, map[string]any{"repository": "example/pantry"}, 0)
+	stands("another repository", false, false, "variables", "token")
+	patch(kitchen, map[string]any{"variables": variables}, read().Version)
+	stands("the variables", true, false, "token")
+	patch(kitchen, map[string]any{"checkoutToken": nil, "checkoutTokenFrom": code}, read().Version)
+	stands("the token", true, true)
+	select {
+	case code := <-answered:
+		t.Fatalf("the agent was sent away: %d", code)
+	default:
 	}
 }
 

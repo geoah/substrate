@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/geoah/substrate/internal/machine"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
@@ -178,9 +179,9 @@ func (d workspaceClose) discard(ctx context.Context, ds *dataset) error {
 	l := &agentLoop{ds: ds, ag: ag, threadID: d.thread.ID, in: agentInvocation{
 		root: d.root, environment: d.env, environmentBinding: propString(d.thread, "environmentBinding"),
 	}}
-	server, status, err := l.liveMCPTool(ctx, d.env, "workspace_status")
-	if err != nil || !status.sandbox || !status.registered || status.approval != mcpApprovalNone || status.effect != vocabulary.FunctionEffectRead {
-		return fmt.Errorf("%w: sandbox access changed", substrate.ErrForbidden)
+	server, err := d.connection(ctx, l)
+	if err != nil {
+		return err
 	}
 	scope, err := l.workerScope(ctx, server)
 	if err != nil {
@@ -209,6 +210,38 @@ func (d workspaceClose) discard(ctx context.Context, ds *dataset) error {
 		return fmt.Errorf("%w: sandbox disposal was not confirmed, check the current draft", substrate.ErrConflict)
 	}
 	return nil
+}
+
+// connection is where the draft is discarded. A machine knows a draft by its
+// conversation, so its owner can end one that a new command, key or user of
+// the same machine, or another runtime, parted from its conversation.
+// Elsewhere the agent still has to have its access.
+func (d workspaceClose) connection(ctx context.Context, l *agentLoop) (*erow, error) {
+	denied := fmt.Errorf("%w: sandbox access changed", substrate.ErrForbidden)
+	_, _, on := boundTo(l.in.environmentBinding)
+	if on == "" {
+		server, status, err := l.liveMCPTool(ctx, d.env, "workspace_status")
+		if err != nil || !status.sandbox || !status.registered || status.approval != mcpApprovalNone || status.effect != vocabulary.FunctionEffectRead {
+			return nil, denied
+		}
+		return server, nil
+	}
+	env, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: d.env})
+	if err != nil {
+		return nil, err
+	}
+	if env == nil || env.DeletedAt != nil || propRefID(env.Props["environmentProvider"]) != on {
+		return nil, denied
+	}
+	server, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: d.env})
+	if err != nil {
+		return nil, err
+	}
+	if server == nil || server.DeletedAt != nil || propString(server, "url") != machine.URL(d.env) || propString(server, "preset") != "sandbox" {
+		return nil, denied
+	}
+	_, err = l.ds.machineLink(ctx, d.env)
+	return server, err
 }
 
 // closesOnlyIdle says whether a worker knows idleOnly: one that does not would

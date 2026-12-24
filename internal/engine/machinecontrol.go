@@ -75,7 +75,7 @@ func (ds *dataset) NewMachineToken(ctx context.Context, actor substrate.Actor, p
 		}); err != nil {
 			return err
 		}
-		return t.unbindCheckouts(live.ID)
+		return t.unbindMachine(live.ID)
 	})
 	if err != nil {
 		return "", err
@@ -123,6 +123,10 @@ func (ds *dataset) machineOfToken(ctx context.Context, token string) (*erow, err
 func (ds *dataset) AcceptMachine(ctx context.Context, token string, link substrate.MachineLink) error {
 	row, err := ds.machineOfToken(ctx, token)
 	if err == nil {
+		// An agent is back before the first pass after a boot.
+		err = ds.KeepMachines(ctx)
+	}
+	if err == nil {
 		err = fmt.Errorf("%w: the machine cannot be taken up yet", substrate.ErrUnavailable)
 		if worker := ds.machines.workerFor(ctx, row); worker != nil && worker.offer(link) {
 			return nil
@@ -140,6 +144,9 @@ func (ds *dataset) ConnectMachine(ctx context.Context, actor substrate.Actor, pr
 	}
 	if row.Props["enabled"] != true {
 		return nil, fmt.Errorf("%w: resume the machine first", substrate.ErrValidation)
+	}
+	if err := ds.KeepMachines(ctx); err != nil {
+		return nil, err
 	}
 	if worker := ds.machines.workerFor(ctx, row); worker != nil {
 		worker.retry(ctx)

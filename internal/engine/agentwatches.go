@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/geoah/substrate/internal/machine"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
@@ -297,7 +298,13 @@ func (ds *dataset) cancelThreadWatches(ctx context.Context, threadID string) {
 	}
 }
 
-func (l *agentLoop) prepareSandboxWatchCallback(args map[string]any) (*pendingWatchEntry, map[string]any) {
+// prepareSandboxWatchCallback lets a worker call back when a background run is
+// over. A machine is asked over its link instead: it may have no way to this
+// server's address.
+func (l *agentLoop) prepareSandboxWatchCallback(srvRow *erow, args map[string]any) (*pendingWatchEntry, map[string]any) {
+	if machine.IsURL(propString(srvRow, "url")) {
+		return nil, nil
+	}
 	if l.ds.svc.publicURL == "" || l.rootThread() == "" || l.threadID == "" || l.ds.info.ID == "" {
 		return nil, nil
 	}

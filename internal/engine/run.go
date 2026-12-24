@@ -65,7 +65,8 @@ const (
 	exemptRunRecord exemptOp = "a trigger run's own record"
 	// exemptMachine is what the engine keeps of a machine it is connected to
 	// (machines.go): how it and its environments stand, beside the settings
-	// that only their owner writes.
+	// that only their owner writes, and what a change that is not the owner's
+	// own takes back from the grants there.
 	exemptMachine exemptOp = "how a machine stands"
 )
 
@@ -75,7 +76,7 @@ var exemptKinds = map[exemptOp][]string{
 	exemptConversation: {typeThread, typeMessage, vocabulary.KindLLMApproval, vocabulary.KindLLMWorkspace, vocabulary.KindLLMTask, vocabulary.KindLLMArtifact, vocabulary.KindLLMWatch},
 	exemptAsk:          {vocabulary.KindLLMInteraction},
 	exemptRunRecord:    {typeTriggerRun},
-	exemptMachine:      {vocabulary.KindLLMEnvironmentProvider, vocabulary.KindLLMEnvironment},
+	exemptMachine:      {vocabulary.KindLLMEnvironmentProvider, vocabulary.KindLLMEnvironment, vocabulary.KindLLMGrant},
 }
 
 // exempts reports whether this transaction is an exemption writing a kind

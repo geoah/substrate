@@ -115,6 +115,12 @@ func (ds *dataset) sessionEnvironmentBlock(ctx context.Context, envID string) st
 			attrs = append(attrs, fmt.Sprintf("%s=%q", pair.attr, v))
 		}
 	}
+	if provider, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironmentProvider, ID: propRefID(row.Props["environmentProvider"])}); err == nil && isMachine(provider) {
+		attrs = append(attrs, fmt.Sprintf("machine=%q", rowLabel(provider)))
+		if propString(row, "githubAccount") == "" {
+			attrs = append(attrs, `pull_requests="impossible, the environment has no GitHub account"`)
+		}
+	}
 	block := fmt.Sprintf("<session_environment %s/>", strings.Join(attrs, " ")) + variablesBlock(row)
 	if propRefID(row.Props["codeRepository"]) != "" {
 		repo, err := ds.liveSandboxCatalog(ctx, row)

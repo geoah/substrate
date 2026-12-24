@@ -86,10 +86,12 @@ data:
   # Version 32 keeps which connection an environment's variables were saved for.
   # Version 33 names the environment variables on an approval of a sandbox call.
   # Version 34 keeps the hash of the token that a machine's agent connects
-  # with, and the commit that an environment was prepared from.
+  # with, the commit that an environment was prepared from, and what its owner
+  # has to save again.
   # Version 35 names the registry and the workers of a machine that runs commands
   # in Agent Substrate, in place of a template.
-  version: 35
+  # Version 36 keeps which removed environments wait for their machine.
+  version: 36
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not

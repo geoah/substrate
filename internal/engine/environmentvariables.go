@@ -26,7 +26,8 @@ const (
 
 var (
 	errVariablesConversation = errors.New("open this sandbox in the conversation first: its commands have environment variables")
-	errVariablesReview       = errors.New("the sandbox's connection is not the one that its environment variables were saved for: ask the owner to open the environment and save its variables again")
+	errVariablesReview       = errors.New("this did not run, because the secrets of the environment's variables were saved for another machine, worker or repository. Ask the owner to open the environment and save its variables again. Reading and editing the draft still work")
+	errTokenReview           = errors.New("the token for the repository of this environment was saved for another machine or repository, or cannot be used. Ask the owner to open the environment and save the token again")
 	errVariablesUnusable     = errors.New("the environment's variables cannot be used")
 	errVariablesDestination  = errors.New("review the sandbox's connection before its environment variables are sent there")
 	errVariablesWorker       = errors.New("this sandbox has environment variables, and its worker does not take them yet. Tell the owner to update the worker and then to refresh its connection")
@@ -80,7 +81,8 @@ func guardVariablesDestination(sp *applySpec, prop func(string) any) error {
 // stampVariablesBinding keeps which connection a person saved the variables
 // for. It has the value of the connection's grantBinding.
 func (t *txn) stampVariablesBinding(sp *applySpec, row *erow, accepted []string, deleted map[string]bool) ([]string, error) {
-	if _, saved := sp.props[propEnvironmentVariables]; !saved {
+	// The same variables said again in a request are no person's choice.
+	if _, saved := sp.props[propEnvironmentVariables]; !saved || !t.choosesSecrets() {
 		return accepted, nil
 	}
 	binding := ""
@@ -189,8 +191,14 @@ func (ds *dataset) environmentVariables(ctx context.Context, env *erow) ([]machi
 // variablesFor is environmentVariables for a connection that is already read.
 // No secret is opened for another one than the variables were saved for.
 func (ds *dataset) variablesFor(ctx context.Context, env, server *erow) ([]machine.Variable, error) {
+	return ds.variablesOn(ctx, ds.db, env, server)
+}
+
+// variablesOn is variablesFor read through q, the pool or the caller's
+// transaction.
+func (ds *dataset) variablesOn(ctx context.Context, q dbx, env, server *erow) ([]machine.Variable, error) {
 	if hasSecretVariables(env) {
-		onMachine, err := ds.machinePin(ctx, env)
+		onMachine, err := ds.machinePinOn(ctx, q, env)
 		if err != nil {
 			return nil, err
 		}
@@ -204,7 +212,7 @@ func (ds *dataset) variablesFor(ctx context.Context, env, server *erow) ([]machi
 		v.Name, _ = row["name"].(string)
 		v.Value, _ = row["value"].(string)
 		if from := row["from"]; from != nil {
-			value, err := ds.openSavedSecret(ctx, ds.db, from)
+			value, err := ds.openSavedSecret(ctx, q, from)
 			if err != nil {
 				return nil, fmt.Errorf("the environment variable %s has no value: %w", v.Name, err)
 			}
@@ -248,6 +256,18 @@ func (l *agentLoop) configureVariables(ctx context.Context, server *erow, tool *
 	if l.in.environment != env.ID {
 		return errVariablesConversation
 	}
+	// On a machine the owner has one thing to do, which a check of the
+	// destination does not name.
+	if slices.Contains(anyStrings(env.Props["needs"]), needsVariables) {
+		if _, err := l.ds.variablesFor(ctx, env, server); errors.Is(err, errVariablesReview) {
+			return err
+		} else if err != nil {
+			return fmt.Errorf("this did not run: %w. Ask the owner to open the environment and save its variables again", err)
+		}
+	}
+	if err := reviewToken(env); err != nil {
+		return err
+	}
 	onMachine, err := l.ds.machinePin(ctx, env)
 	if err != nil {
 		return errVariablesDestination
@@ -274,6 +294,15 @@ func (l *agentLoop) configureVariables(ctx context.Context, server *erow, tool *
 	cfg.Secrets = append(cfg.Secrets, header)
 	for _, v := range variables {
 		cfg.Secrets = append(cfg.Secrets, v.SecretTexts()...)
+	}
+	return nil
+}
+
+// reviewToken refuses what would use a checkout token that a person has to
+// save again.
+func reviewToken(env *erow) error {
+	if slices.Contains(anyStrings(env.Props["needs"]), needsToken) {
+		return errTokenReview
 	}
 	return nil
 }

@@ -995,6 +995,17 @@ func (l *agentLoop) liveMCPTool(ctx context.Context, serverID, name string) (*er
 // mcpTool is liveMCPTool, also for a server that does not answer at the
 // moment unless connected is set.
 func (l *agentLoop) mcpTool(ctx context.Context, serverID, name string, connected bool) (*erow, *resolvedMCPTool, error) {
+	row, tool, err := l.findMCPTool(ctx, serverID, name, connected)
+	if err != nil {
+		if why := l.sandboxRefusal(ctx, serverID); why != nil {
+			err = why
+		}
+		return nil, nil, err
+	}
+	return row, tool, nil
+}
+
+func (l *agentLoop) findMCPTool(ctx context.Context, serverID, name string, connected bool) (*erow, *resolvedMCPTool, error) {
 	row, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: serverID})
 	if err != nil {
 		return nil, nil, err
@@ -1024,6 +1035,9 @@ func (l *agentLoop) mcpTool(ctx context.Context, serverID, name string, connecte
 	}
 	tool := server.resolve(rt)
 	if tool == nil {
+		if l.in.environment == serverID {
+			return nil, nil, fmt.Errorf("the owner does not let this agent use %q in the environment %q. What it may do there is chosen under Sandboxes", name, serverID)
+		}
 		return nil, nil, fmt.Errorf("mcp tool %q is blocked by policy on server %s", name, serverID)
 	}
 	return row, tool, nil
@@ -1073,6 +1087,12 @@ func (l *agentLoop) dispatchMCPTool(ctx context.Context, c *toolRun, offered *re
 	}
 	return l.callMCPTool(ctx, row, live, args)
 }
+
+// What the assistant reads for an mcp.UnansweredError of a sandbox's worker.
+const (
+	sandboxCutOff = "the connection to the sandbox was lost while the call ran, and a command that ran may have been stopped with it. How far the call came is unknown, so look at the draft before you repeat it"
+	sandboxAway   = "the sandbox does not answer, so nothing of this call ran. Try again in a moment"
+)
 
 func (l *agentLoop) invokeRawMCPTool(ctx context.Context, row *erow, tool *resolvedMCPTool, args map[string]any) (string, string, bool) {
 	args, err := l.workerArgs(ctx, row, tool.remoteName, args)
@@ -1137,6 +1157,14 @@ func (l *agentLoop) invokeRawMCPTool(ctx context.Context, row *erow, tool *resol
 		if late, timedOut := toolTimedOut(ctx, cctx, timeout); timedOut {
 			return "", late, false
 		}
+		// The worker is exchanged with every release. A machine says itself what
+		// became of a call.
+		if none := new(mcp.UnansweredError); errors.As(err, &none) && propString(row, "preset") == "sandbox" && !machine.IsURL(propString(row, "url")) {
+			if none.Begun {
+				return "", toolError(sandboxCutOff), false
+			}
+			return "", toolError(sandboxAway), false
+		}
 		return "", toolError(scrubSecretStrings(err.Error(), secrets)), false
 	}
 	if res.IsError {
@@ -1159,7 +1187,7 @@ func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMC
 		ctx, cancel = backgroundStart(ctx)
 		defer cancel()
 		var cbArgs map[string]any
-		pendingCB, cbArgs = l.prepareSandboxWatchCallback(args)
+		pendingCB, cbArgs = l.prepareSandboxWatchCallback(row, args)
 		if cbArgs != nil {
 			wireInput = cbArgs
 		}

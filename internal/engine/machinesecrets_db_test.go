@@ -6,7 +6,9 @@ import (
 	"errors"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/geoah/substrate/internal/machine"
@@ -26,7 +28,14 @@ func connectedKitchen(t *testing.T, props map[string]any, tools ...mcp.Tool) (*d
 	t.Helper()
 	m := startTestMachine(t)
 	m.tools = append(m.tools, tools...)
-	ds, fake, _ := provisionMCPAgent(t, WithMachineDialer(func(context.Context, machine.SSH) (machine.Link, error) { return m.link(), nil }))
+	ds, fake, _ := provisionMCPAgent(t, WithMachineDialer(func(context.Context, machine.SSH) (machine.Link, error) {
+		if m.away.Load() {
+			return nil, errors.New("no route to the machine")
+		}
+		link := m.link()
+		m.last.Store(link)
+		return link, nil
+	}))
 	quickMachines(ds)
 	if _, err := ds.Delete(t.Context(), substrate.ActorPerson, vocabulary.KindLLMMCPServer, "demo", substrate.DeleteInput{}); err != nil {
 		t.Fatal(err)
@@ -89,8 +98,20 @@ func TestAMachinesSecretsStayWithIt(t *testing.T) {
 	all := func(value string) []machine.Variable {
 		return []machine.Variable{plain, {Name: "KETTLE", Value: value, Secret: true}}
 	}
+	const again, tokenAgain = "Save its variables again", "Save the token again"
+	needs := func() []string {
+		t.Helper()
+		if value, is := machineRow(t, ds, vocabulary.KindLLMEnvironment, "kitchen").Props["needs"]; is {
+			return anyStrings(value)
+		}
+		return nil
+	}
 	holds := func(what, token string, want []machine.Variable, says ...string) {
 		t.Helper()
+		var needed []string
+		for _, text := range says {
+			needed = append(needed, map[string]string{again: "variables", tokenAgain: "token"}[text])
+		}
 		waitFor(t, what, func() bool {
 			m.mu.Lock()
 			header, has := m.headers["kitchen"], m.tokens["kitchen"]
@@ -104,7 +125,7 @@ func TestAMachinesSecretsStayWithIt(t *testing.T) {
 		waitFor(t, what+" to show", func() bool {
 			env := machineRow(t, ds, vocabulary.KindLLMEnvironment, "kitchen")
 			detail := propString(env, "statusDetail")
-			if propString(env, "status") != "ready" || len(says) == 0 && detail != "" {
+			if propString(env, "status") != "ready" || len(says) == 0 && detail != "" || !slices.Equal(anyStrings(env.Props["needs"]), needed) {
 				return false
 			}
 			for _, text := range says {
@@ -119,7 +140,6 @@ func TestAMachinesSecretsStayWithIt(t *testing.T) {
 		t.Helper()
 		mustPatchInternal(t, ds, vocabulary.KindLLMEnvironment, "kitchen", secrets())
 	}
-	const again, tokenAgain = "Save its variables again", "Save the token again"
 	holds("the secrets", codeToken, all(kettleSecret))
 
 	// Another key to sign in with is no other machine.
@@ -144,13 +164,73 @@ func TestAMachinesSecretsStayWithIt(t *testing.T) {
 		holds("the secrets on the first machine", codeToken, all(kettleSecret))
 	}
 
-	// The repository's own record can always change, and the secrets wait.
+	// The record says it at once, also of a machine that is paused. With the
+	// first machine back the variables' secrets are good again.
+	mustPatchInternal(t, ds, vocabulary.KindLLMEnvironment, "kitchen", map[string]any{"checkoutTokenFrom": nil, "checkoutBinding": nil})
+	mustPatchInternal(t, ds, vocabulary.KindLLMEnvironmentProvider, "builder", map[string]any{"enabled": false})
+	digest := machineEnvironmentDigest(machineRow(t, ds, vocabulary.KindLLMEnvironment, "kitchen"))
+	overSSH(t, ds, map[string]any{"user": "other"})
+	if got := needs(); !slices.Equal(got, []string{"variables"}) {
+		t.Fatalf("on another machine, while paused, it needs %v", got)
+	}
+	if got := machineEnvironmentDigest(machineRow(t, ds, vocabulary.KindLLMEnvironment, "kitchen")); got != digest {
+		t.Error("what an environment needs is one of its settings")
+	}
+	overSSH(t, ds, nil)
+	if got := needs(); got != nil {
+		t.Fatalf("on the first machine again it needs %v", got)
+	}
+	mustPatchInternal(t, ds, vocabulary.KindLLMEnvironmentProvider, "builder", map[string]any{"enabled": true})
+	save()
+	holds("the secrets after the pause", codeToken, all(kettleSecret))
+
+	// A person's own hand can choose another branch. In a request it is chosen
+	// by whoever proposed it, and another repository is always another one.
 	mustPatchInternal(t, ds, vocabulary.KindLLMCodeRepository, "recipes", map[string]any{"checkCommand": "make all"})
 	holds("the secrets with another check", codeToken, all(kettleSecret))
-	mustPatchInternal(t, ds, vocabulary.KindLLMCodeRepository, "recipes", map[string]any{"base": "next"})
-	holds("another base", "", []machine.Variable{plain}, again, tokenAgain)
+	mustPatchInternal(t, ds, vocabulary.KindLLMCodeRepository, "recipes", map[string]any{"base": "next", "directory": "soups"})
+	waitFor(t, "the new base", func() bool { env, _ := m.has("kitchen"); return env.Base == "next" && env.Directory == "soups" })
+	holds("the secrets with the new base", codeToken, all(kettleSecret))
+	accept := func(id, kind, target string, props map[string]any) error {
+		t.Helper()
+		if _, err := ds.Put(t.Context(), substrate.AgentActor("bundles.example.com", "demo", "helper"), substrate.PutInput{Kind: vocabulary.KindRecordPatchRequest, ID: id, Properties: map[string]any{
+			"target": vocabulary.RecordPath(kind, target), "diff": map[string]any{"properties": props},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		request := rowNow(t, ds, vocabulary.KindRecordPatchRequest, id)
+		_, err := ds.Patch(t.Context(), substrate.ActorPerson, vocabulary.KindRecordPatchRequest, id, substrate.PatchInput{Properties: map[string]any{"decision": "accepted"}, IfVersion: &request.Version})
+		return err
+	}
+	if err := accept("branch", vocabulary.KindLLMCodeRepository, "recipes", map[string]any{"base": "theirs"}); err != nil {
+		t.Fatal(err)
+	}
+	holds("a proposed base", "", []machine.Variable{plain}, again, tokenAgain)
+	// Nor do the same secrets, said again by anybody but a person.
+	for id, props := range map[string]map[string]any{
+		"variables": {"variables": secrets()["variables"]}, "token": {"checkoutTokenFrom": secretPath("code")},
+	} {
+		t.Logf("a request with the same %s: %v", id, accept(id, vocabulary.KindLLMEnvironment, "kitchen", props))
+		for name, h := range map[string]struct {
+			ctx   context.Context
+			actor substrate.Actor
+		}{
+			"an app":   {substrate.WithScopes(t.Context(), []string{"write"}), substrate.ActorPerson},
+			"an agent": {t.Context(), substrate.AgentActor("bundles.example.com", "demo", "helper")},
+		} {
+			_, err := ds.Patch(h.ctx, h.actor, vocabulary.KindLLMEnvironment, "kitchen", substrate.PatchInput{Properties: props})
+			t.Logf("%s with the same %s: %v", name, id, err)
+		}
+	}
+	if got := needs(); !slices.Equal(got, []string{"variables", "token"}) {
+		t.Fatalf("somebody else than a person settled it: it needs %v", got)
+	}
 	save()
-	holds("the secrets for the new base", codeToken, all(kettleSecret))
+	holds("the secrets for the proposed base", codeToken, all(kettleSecret))
+	mustPatchInternal(t, ds, vocabulary.KindLLMCodeRepository, "recipes", map[string]any{"repository": "example/pantry"})
+	holds("another repository", "", []machine.Variable{plain}, again, tokenAgain)
+	save()
+	holds("the secrets for the new repository", codeToken, all(kettleSecret))
 
 	// A secret's new value goes there, and so does the end of the variables.
 	const next = "a new kettle & spoon"
@@ -193,6 +273,129 @@ func TestAMachinesSecretsStayWithIt(t *testing.T) {
 		t.Fatalf("a new agent token leaves %d headers and %q", n, text)
 	}
 	noPlaintext(t, ds, kettleSecret, next, codeToken)
+}
+
+// An agent whose command waits for the owner says what the owner has to do.
+func TestAnAgentSaysWhatItsMachineNeeds(t *testing.T) {
+	t.Parallel()
+	exec := mcp.Tool{Name: "workspace_exec", Input: map[string]any{"type": "object", machine.VariablesKey: true}, Run: func(context.Context, mcp.API, json.RawMessage) (any, error) {
+		return map[string]any{"output": "450 g"}, nil
+	}}
+	ds, _, m := connectedKitchen(t, map[string]any{"variables": []any{kitchenKettle}, "checkoutTokenFrom": secretPath("code")}, exec)
+	grantKitchen(t, ds, []any{"workspace_exec"}, []any{"workspace_exec"})
+	ag, err := ds.registry().ResolveAgent(mcpTestPackage + "/helper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	l := agentLoop{ds: ds, ag: ag, threadID: "chat", in: agentInvocation{environment: "kitchen"}}
+	admit := func() error {
+		l.in.environmentBinding = ""
+		l.in.environmentBinding, err = ds.sandboxAdmission(ctx, l.in, ag, "example", "llm")
+		return err
+	}
+	run := func() error {
+		t.Helper()
+		server, tool, err := l.liveMCPTool(ctx, "kitchen", "workspace_exec")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg mcp.ClientConfig
+		err = l.configureVariables(ctx, server, tool, &cfg)
+		if sent := len(cfg.ToolHeaders) + len(cfg.Secrets); (err == nil) != (sent > 0) {
+			t.Errorf("%d values and %v", sent, err)
+		}
+		return err
+	}
+	if err := errors.Join(admit(), run()); err != nil {
+		t.Fatal(err)
+	}
+
+	overSSH(t, ds, map[string]any{"user": "other"})
+	waitMachine(t, ds, machineConnected)
+	if err := admit(); !errors.Is(err, substrate.ErrForbidden) || !strings.Contains(err.Error(), "save the token again") {
+		t.Fatalf("a conversation without the token: %v", err)
+	}
+	mustPatchInternal(t, ds, vocabulary.KindLLMEnvironment, "kitchen", map[string]any{"checkoutTokenFrom": secretPath("code")})
+	if err := run(); !errors.Is(err, errVariablesReview) || !strings.Contains(err.Error(), "save its variables again") {
+		t.Fatalf("a command of the old conversation: %v", err)
+	}
+	if err := admit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(); !errors.Is(err, errVariablesReview) {
+		t.Fatalf("a command of a new conversation: %v", err)
+	}
+	mustPatchInternal(t, ds, vocabulary.KindLLMEnvironment, "kitchen", map[string]any{"variables": []any{kitchenKettle}})
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+
+	// A value that cannot be a secret variable waits for the owner as well.
+	waitFor(t, "the secrets", func() bool { m.mu.Lock(); defer m.mu.Unlock(); return len(m.headers["kitchen"]) == 1 })
+	saveSecret(t, ds, "kettle", "teaspoon")
+	needs := func(want ...string) {
+		t.Helper()
+		waitFor(t, "what it needs", func() bool {
+			return slices.Equal(anyStrings(machineRow(t, ds, vocabulary.KindLLMEnvironment, "kitchen").Props["needs"]), want)
+		})
+	}
+	needs("variables")
+	if err := run(); err == nil || !errors.Is(err, errVariablesUnusable) || !strings.Contains(err.Error(), "save its variables again") {
+		t.Fatalf("a command with an ordinary word for a secret: %v", err)
+	}
+	saveSecret(t, ds, "kettle", kettleSecret)
+	needs()
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A machine may have no way to the server's address. The end of a background
+// run is asked for over its link.
+func TestAMachineIsGivenNoAddressToCallBack(t *testing.T) {
+	t.Parallel()
+	var running atomic.Bool
+	running.Store(true)
+	given := make(chan string, 1)
+	ds, fake, _ := connectedKitchen(t, nil,
+		mcp.Tool{Name: "workspace_exec", Input: map[string]any{"type": "object"}, Run: func(_ context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
+			given <- string(raw)
+			return map[string]any{"task": "soup", "revision": 2, "running": true}, nil
+		}},
+		mcp.Tool{Name: "workspace_status", Hints: mcp.Hints{ReadOnly: true}, Input: map[string]any{"type": "object"}, Run: func(context.Context, mcp.API, json.RawMessage) (any, error) {
+			return map[string]any{
+				"checkRunning": running.Load(), "checkpoint": map[string]any{"task": "soup", "revision": 2, "phase": "opened"},
+				"lastExec": map[string]any{"exitCode": 0, "output": "450 g"},
+			}, nil
+		}})
+	ds.svc.publicURL = "https://substrate.example.test"
+	grantKitchen(t, ds, []any{"workspace_exec", "workspace_status"}, []any{"workspace_exec"})
+	fake.script("mcp",
+		fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_exec", `{"task":"soup","revision":1,"command":"make","background":true}`}}},
+		fakeTurn{content: "It runs."}, fakeTurn{content: "450 g it is."})
+	res, err := ds.ChatAgent(substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson), substrate.ActorPerson, mcpTestPackage+"/helper", substrate.ChatInput{Message: "Make the soup", Autonomy: "auto", Environment: "kitchen"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case raw := <-given:
+		if strings.Contains(raw, "callback") || strings.Contains(raw, "substrate.example.test") {
+			t.Errorf("the machine was given %s", raw)
+		}
+	default:
+		t.Fatalf("nothing ran: %+v", threadMessages(t, ds, res.Thread))
+	}
+	watches := activeWatchesOf(t, ds)
+	if len(watches) != 1 || propString(watches[0], "callbackSecretRef") != "" {
+		t.Fatalf("%d watches", len(watches))
+	}
+	running.Store(false)
+	makeWatchDue(t, ds, watches[0].ID)
+	if row := pollWatch(t, ds, watches[0].ID); propString(row, "state") != watchStateCompleted {
+		t.Fatalf("the run ended as %v", row.Props)
+	}
+	waitForAssistantContent(t, ds, res.Thread, "450 g it is.")
 }
 
 // Only a person's own hand says which machine a provider is.

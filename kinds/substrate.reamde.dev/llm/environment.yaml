@@ -6,7 +6,8 @@ data:
   package: llm
   # Version 23 adds variables, and what an environment on a machine is made of.
   # Version 24 keeps which connection the variables were saved for.
-  # Version 25 adds the commit that a machine prepared an environment from.
+  # Version 25 adds the commit that a machine prepared an environment from, and
+  # what its owner has to save again.
   version: 25
   description: >-
     A named configuration an agent can use. Its id matches its dedicated worker
@@ -147,6 +148,16 @@ data:
       type: text
       writer: system
       description: what the preparation said last, or why it failed
+    needs:
+      type: enum
+      repeated: true
+      writer: system
+      values:
+        - variables
+        - token
+      description: what a person has to save again before commands run on
+        the machine, because it was saved for another machine or repository
+        or its secret cannot be used; absent when nothing is missing
     statusAt:
       type: datetime
       writer: system

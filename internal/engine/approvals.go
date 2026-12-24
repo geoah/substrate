@@ -24,6 +24,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/geoah/substrate/internal/machine"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
@@ -123,6 +124,9 @@ func (t *txn) guardApproval(sp *applySpec) error {
 			if err := t.guardWorkerApproval(sp.existing); err != nil {
 				return err
 			}
+			if err := t.guardApprovalReach(sp.existing); err != nil {
+				return err
+			}
 		}
 		id := sp.id
 		ds := t.ds
@@ -131,6 +135,52 @@ func (t *txn) guardApproval(sp *applySpec) error {
 		if !t.approvalRun {
 			return fmt.Errorf("%w: an approved call moves to %s by the engine's run of it, never by a write", substrate.ErrForbidden, target)
 		}
+	}
+	return nil
+}
+
+// stillWaits ends the refusal of a yes that could not have run anything.
+const stillWaits = "Nothing ran, and this request still waits for your answer"
+
+// guardApprovalReach refuses a yes while the call's connection is known to be
+// away, so that the approval waits instead of failing. The call never runs
+// later by itself: the owner approves again. What can never run any more is let
+// through, and the run says why.
+func (t *txn) guardApprovalReach(row *erow) error {
+	target, _ := row.Props["mcp"].(map[string]any)
+	if target == nil {
+		return nil
+	}
+	server, err := t.loadRow(eref{Kind: vocabulary.KindLLMMCPServer, ID: propRefID(target["server"])}, false)
+	if err != nil || server == nil || server.DeletedAt != nil {
+		return err
+	}
+	if !machine.IsURL(propString(server, "url")) {
+		if mcpServerEnabled(server) && propString(server, "status") == mcpStatusError {
+			return noLinkError{fmt.Sprintf("the connection %q did not work when it was last tried. %s. Refresh the connection, then approve again", rowLabel(server), stillWaits)}
+		}
+		return nil
+	}
+	env, err := t.loadRow(eref{Kind: vocabulary.KindLLMEnvironment, ID: server.ID}, false)
+	if err != nil || env == nil || env.DeletedAt != nil {
+		return err
+	}
+	thread, err := t.loadRow(eref{Kind: typeThread, ID: propRefID(row.Props[msgRelThread])}, false)
+	if err != nil {
+		return err
+	}
+	onMachine, err := t.ds.machinePinOn(t.ctx, t.tx, env)
+	if err != nil {
+		return err
+	}
+	if thread != nil {
+		if bound, _, _ := boundTo(propString(thread, "environmentBinding")); bound != "" && bound != onMachine {
+			return nil
+		}
+	}
+	var away noLinkError
+	if _, err = t.ds.machineLinkOn(t.ctx, t.tx, server.ID); errors.As(err, &away) {
+		return noLinkError{fmt.Sprintf("%s. %s. Approve it again when the machine is back", away.text, stillWaits)}
 	}
 	return nil
 }
@@ -480,12 +530,25 @@ func (ds *dataset) runApprovedCall(ctx context.Context, row *erow) (out string, 
 func (l *agentLoop) runApprovedMCPCall(ctx context.Context, mcpObj, args map[string]any) (string, bool) {
 	serverID := propRefID(mcpObj["server"])
 	remoteTool, _ := mcpObj["tool"].(string)
+	if mcpObj["sandbox"] == true && remoteTool == "workspace_publish" {
+		// The account can be gone by now, which also changes the target.
+		server, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: serverID})
+		if err == nil && server != nil {
+			err = l.publishRefusal(ctx, server)
+		}
+		if err != nil {
+			return toolError(err.Error()), false
+		}
+	}
 	row, tool, err := l.liveMCPTool(ctx, serverID, remoteTool)
 	if err != nil {
 		return toolError(err.Error()), false
 	}
 	// Old cards have no verifiable destination. Ask for a fresh call.
 	if target, _ := mcpObj["targetDigest"].(string); target != tool.targetDigest {
+		if tool.sandbox {
+			return toolError("something about this environment changed since this was asked, so it did not run. Propose it again, and the owner gets a new request"), false
+		}
 		return toolError("MCP target or policy changed after the approval was requested. Request a new approval."), false
 	}
 	return l.callMCPTool(ctx, row, tool, args)

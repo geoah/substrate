@@ -159,12 +159,11 @@ func (p *fakePull) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 }
 
-// openPullWatchTest opens a conversation of a person with an agent that may
-// publish to org/project, on a worker with these tools.
-func openPullWatchTest(t *testing.T, tools ...mcp.Tool) *pullWatchTest {
+// connectGitHubAccount installs the kind of a GitHub account and connects the
+// account "owner".
+func connectGitHubAccount(t *testing.T, ds *dataset) {
 	t.Helper()
-	ds, fake, _ := provisionMCPAgent(t)
-	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	ctx := t.Context()
 	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
 		{
 			"kind":     kindPackage,
@@ -208,6 +207,15 @@ func openPullWatchTest(t *testing.T, tools ...mcp.Tool) *pullWatchTest {
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// openPullWatchTest opens a conversation of a person with an agent that may
+// publish to org/project, on a worker with these tools.
+func openPullWatchTest(t *testing.T, tools ...mcp.Tool) *pullWatchTest {
+	t.Helper()
+	ds, fake, _ := provisionMCPAgent(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	connectGitHubAccount(t, ds)
 
 	mountTestSandbox(t, ds, tools...)
 	fake.script("mcp", fakeTurn{content: "Hello."})

@@ -1,7 +1,10 @@
 package engine
 
 import (
+	"cmp"
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -199,7 +202,7 @@ func (t *txn) stampMachine(sp *applySpec, before, row *erow, accepted []string, 
 		clear("machine", "lastSeen", "tokenHash")
 	}
 	if !isMachine(row) {
-		clear("status", "statusDetail", "offeredHostKey")
+		clear("status", "statusDetail", "offeredHostKey", "removing")
 		return accepted
 	}
 	if moved || !jsonEqual(old, next) || before.Props["enabled"] != row.Props["enabled"] {
@@ -218,13 +221,13 @@ func (t *txn) environmentsOf(property, id string) ([]string, error) {
 	rows, err := t.machineEnvironments(property, id)
 	names := make([]string, 0, len(rows))
 	for _, row := range rows {
-		name := propString(row, "label")
-		if name == "" {
-			name = row.ID
-		}
-		names = append(names, fmt.Sprintf("%q", name))
+		names = append(names, environmentName(row))
 	}
 	return names, err
+}
+
+func environmentName(env *erow) string {
+	return fmt.Sprintf("%q", cmp.Or(propString(env, "label"), env.ID))
 }
 
 func (t *txn) machineEnvironments(property, id string) ([]*erow, error) {
@@ -247,8 +250,22 @@ func (t *txn) fillMachineEnvironment(sp *applySpec, prop func(string) any) (bool
 	if err != nil {
 		return true, err
 	}
-	if repo == nil || repo.DeletedAt != nil {
+	kept := sp.existing != nil && !sp.resurrect
+	var checkout map[string]any
+	switch {
+	case repo != nil && repo.DeletedAt == nil:
+		checkout = repo.Props
+	case kept && propString(sp.existing, "repository") != "" && jsonEqual(prop("codeRepository"), sp.existing.Props["codeRepository"]):
+		// The repository's record is gone, and the environment goes on with
+		// what it has.
+		checkout = sp.existing.Props
+	default:
 		return true, fmt.Errorf("%w: choose the code repository that this environment prepares", substrate.ErrValidation)
+	}
+	if kept && jsonEqual(prop("environmentProvider"), sp.existing.Props["environmentProvider"]) && anotherCheckout(sp.existing.Props, checkout) {
+		if err := t.guardOpenDrafts([]*erow{sp.existing}, checkout); err != nil {
+			return true, err
+		}
 	}
 	if sp.props == nil {
 		sp.props = map[string]any{}
@@ -268,8 +285,8 @@ func (t *txn) fillMachineEnvironment(sp *applySpec, prop func(string) any) (bool
 		sp.props["lifecycle"] = "ondemand"
 	}
 	sp.props["provider"] = referenceValueOf(vocabulary.RecordPath(vocabulary.KindLLMMCPServer, sp.id))
-	for _, name := range []string{"repository", "base", "directory"} {
-		sp.props[name] = repo.Props[name]
+	for _, name := range checkoutNames {
+		sp.props[name] = checkout[name]
 	}
 	label, _ := prop("label").(string)
 	return true, t.keepMachineConnection(sp.id, label)
@@ -277,8 +294,8 @@ func (t *txn) fillMachineEnvironment(sp *applySpec, prop func(string) any) (bool
 
 func guardMachineSettings(prop func(string) any, runtime string) error {
 	image, _ := prop("image").(string)
-	if image != "" && runtime != string(machine.RuntimeDocker) {
-		return fmt.Errorf("%w: only environments in Docker have an image", substrate.ErrValidation)
+	if image != "" && runtime == string(machine.RuntimeHost) {
+		return fmt.Errorf("%w: an environment that runs directly on the machine has no image", substrate.ErrValidation)
 	}
 	if image != "" && !machineImage.MatchString(image) {
 		return fmt.Errorf("%w: enter the image as its registry shows it, for example debian:13", substrate.ErrValidation)
@@ -372,7 +389,7 @@ func (t *txn) guardMachineConnection(sp *applySpec, prop func(string) any) error
 
 // guardMachineCheckout binds a checkout token to the environment's own
 // connection when a person saves it. The engine takes the binding back where
-// the connection leads to another machine (unbindCheckouts) or the repository
+// the connection leads to another machine (unbindMachine) or the repository
 // is another one. An owner who changes either in the environment gives the
 // token again.
 func (t *txn) guardMachineCheckout(sp *applySpec, prop func(string) any, server *erow) error {
@@ -394,10 +411,11 @@ func (t *txn) guardMachineCheckout(sp *applySpec, prop func(string) any, server 
 	switch {
 	case prop("checkoutToken") == nil && prop("checkoutTokenFrom") == nil:
 		sp.props["checkoutBinding"] = nil
-	case writes || writesFrom:
+	case (writes || writesFrom) && t.choosesSecrets():
 		sp.props["checkoutBinding"] = propString(server, "grantBinding")
 	default:
-		// Nobody but this function says what a token is bound to here.
+		// Nobody but this function says what a token is bound to here, and it
+		// takes only a person's own word for that, also for the same token.
 		delete(sp.props, "checkoutBinding")
 		for _, name := range []string{"environmentProvider", "codeRepository"} {
 			if sp.existing != nil && !jsonEqual(prop(name), sp.existing.Props[name]) {
@@ -408,27 +426,125 @@ func (t *txn) guardMachineCheckout(sp *applySpec, prop func(string) any, server 
 	return nil
 }
 
-// unbindCheckouts keeps the checkout tokens on a machine from the one that is
-// there now, until a person saves them again. Their variables' secrets are
-// bound to the machine's pin and need no such word.
-func (t *txn) unbindCheckouts(provider string) error {
+// unbindMachine keeps the secrets of a machine's environments from the one
+// that is there now, until a person saves them again. The variables' are bound
+// to the machine's pin: with the first machine back they are good again.
+func (t *txn) unbindMachine(provider string) error {
 	envs, err := t.machineEnvironments("environmentProvider", provider)
 	if err != nil {
 		return err
 	}
 	for _, env := range envs {
-		if propString(env, "checkoutBinding") == "" {
+		if !holdsSecret(env, "checkoutToken") && !hasSecretVariables(env) {
 			continue
 		}
-		if err := t.noteMachine(env, map[string]any{"checkoutBinding": nil}); err != nil {
+		delete(env.Props, "checkoutBinding")
+		needs, err := t.ds.environmentNeeds(t.ctx, t.tx, env)
+		if err != nil {
+			return err
+		}
+		if err := t.noteMachine(env, map[string]any{"checkoutBinding": nil, "needs": needs}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// noteMachine writes what the engine itself keeps on a record of a machine or
-// of an environment there.
+const (
+	needsVariables = "variables"
+	needsToken     = "token"
+)
+
+// What an environment's statusDetail says for each of its needs.
+const (
+	saveVariablesAgain = "The secrets of its variables were saved for another machine or repository and were not sent. Save its variables again."
+	saveTokenAgain     = "The token for its repository was saved for another machine or repository and was not sent. Save the token again."
+)
+
+// environmentNeeds is what a person has to save again before commands run in
+// an environment on a machine, nil for nothing.
+func (ds *dataset) environmentNeeds(ctx context.Context, q dbx, env *erow) (any, error) {
+	provider, err := ds.loadRowOn(ctx, q, eref{Kind: vocabulary.KindLLMEnvironmentProvider, ID: propRefID(env.Props["environmentProvider"])})
+	if err != nil || !isMachine(provider) {
+		return nil, err
+	}
+	server, err := ds.loadRowOn(ctx, q, eref{Kind: vocabulary.KindLLMMCPServer, ID: env.ID})
+	if err != nil {
+		return nil, err
+	}
+	var needs []any
+	if hasSecretVariables(env) {
+		if _, err := ds.variablesOn(ctx, q, env, server); lacksSecret(err) {
+			needs = append(needs, needsVariables)
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	if holdsSecret(env, "checkoutToken") {
+		bound := propString(env, "checkoutBinding") != "" && server != nil && propString(env, "checkoutBinding") == propString(server, "grantBinding")
+		if from := env.Props["checkoutTokenFrom"]; bound && from != nil {
+			token, err := ds.openSavedSecret(ctx, q, from)
+			if err != nil && !lacksSecret(err) {
+				return nil, err
+			}
+			bound = err == nil && validCheckoutToken(token)
+		}
+		if !bound {
+			needs = append(needs, needsToken)
+		}
+	}
+	if needs == nil {
+		return nil, nil
+	}
+	return needs, nil
+}
+
+// lacksSecret tells what a person settles by saving again from a failure.
+func lacksSecret(err error) bool {
+	return errors.Is(err, errVariablesReview) || errors.Is(err, errVariablesUnusable) || errors.Is(err, errSavedSecret)
+}
+
+// stampNeeds keeps needs what the record's other properties make it, whoever
+// writes them. What is settled leaves statusDetail in the same write.
+func (t *txn) stampNeeds(row *erow, accepted []string, deleted map[string]bool) ([]string, error) {
+	needs, err := t.ds.environmentNeeds(t.ctx, t.tx, row)
+	if err != nil {
+		return nil, err
+	}
+	set := func(name string, value any) {
+		old, has := row.Props[name]
+		if value == nil && !has || has && jsonEqual(old, value) {
+			return
+		}
+		if value == nil {
+			delete(row.Props, name)
+			deleted[name] = true
+		} else {
+			row.Props[name] = value
+			delete(deleted, name)
+		}
+		if !slices.Contains(accepted, name) {
+			accepted = append(accepted, name)
+		}
+	}
+	set("needs", needs)
+	left, _ := needs.([]any)
+	detail := propString(row, "statusDetail")
+	for need, says := range map[string]string{needsVariables: saveVariablesAgain, needsToken: saveTokenAgain} {
+		if !slices.Contains(left, any(need)) {
+			detail = strings.TrimSpace(strings.Replace(detail, says, "", 1))
+		}
+	}
+	if detail == "" {
+		set("statusDetail", nil)
+	} else {
+		set("statusDetail", detail)
+	}
+	return accepted, nil
+}
+
+// noteMachine writes what the engine itself keeps on a record of a machine, of
+// an environment there or of a grant on one.
 func (t *txn) noteMachine(row *erow, props map[string]any) error {
 	was := t.exempt
 	t.exempt = exemptMachine
@@ -439,8 +555,118 @@ func (t *txn) noteMachine(row *erow, props map[string]any) error {
 	})
 }
 
-// guardMachineDelete keeps a machine for as long as something runs there.
+// checkoutNames are what an environment on a machine takes from its
+// repository's record. A draft stands on them.
+var checkoutNames = []string{"repository", "base", "directory"}
+
+func anotherCheckout(a, b map[string]any) bool {
+	return slices.ContainsFunc(checkoutNames, func(name string) bool { return !jsonEqual(a[name], b[name]) })
+}
+
+// openDrafts are the drafts that the machines of envs still have, as far as
+// the records say: each llm/task record with the id of its environment.
+func (t *txn) openDrafts(envs []*erow) (map[string]string, error) {
+	if len(envs) == 0 {
+		return nil, nil
+	}
+	paths := make([]string, 0, len(envs))
+	for _, env := range envs {
+		paths = append(paths, vocabulary.RecordPath(env.Kind, env.ID))
+	}
+	b := &builder{}
+	rows, err := t.tx.QueryContext(t.ctx, `
+		SELECT d.id, `+referencePathSQL("w.props", "environment")+`, d.props->>'expiresAt'
+		FROM records w JOIN records d ON `+referencePathSQL("d.props", "workspace")+` = w.kind || '/' || w.id
+		WHERE w.kind = `+b.arg(vocabulary.KindLLMWorkspace)+` AND w.deleted_at IS NULL
+			AND `+referencePathSQL("w.props", "environment")+` = ANY(`+b.textArray(paths)+`)
+			AND d.kind = `+b.arg(vocabulary.KindLLMTask)+` AND d.deleted_at IS NULL
+			AND d.props->>'operation' = 'workspace_open'
+			AND NOT d.props->>'phase' = ANY(`+b.textArray([]string{draftClosed, draftMerged})+`)`, b.args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	open := map[string]string{}
+	for rows.Next() {
+		var draft, env string
+		var expires sql.NullString
+		if err := rows.Scan(&draft, &env, &expires); err != nil {
+			return nil, err
+		}
+		// A draft that nobody knows the end of must not hold its owner up.
+		if end, ok := parseWatchTime(expires.String); ok && t.now.Before(end) {
+			open[draft] = strings.TrimPrefix(env, vocabulary.KindLLMEnvironment+"/")
+		}
+	}
+	return open, rows.Err()
+}
+
+// guardOpenDrafts keeps the checkout of envs while drafts stand on it. Their
+// machine would refuse another one and leave the environment without work. One
+// that the machine still has, as the connection's tools say, is what the drafts
+// began with, and putting it back is the way on after such a refusal.
+func (t *txn) guardOpenDrafts(envs []*erow, checkout map[string]any) error {
+	var moves []*erow
+	for _, env := range envs {
+		server, err := t.loadRow(eref{Kind: vocabulary.KindLLMMCPServer, ID: env.ID}, false)
+		if err != nil {
+			return err
+		}
+		if server != nil {
+			if had, _ := checkoutDescriptor(server); had != nil && !anotherCheckout(had, checkout) {
+				continue
+			}
+		}
+		moves = append(moves, env)
+	}
+	envs = moves
+	open, err := t.openDrafts(envs)
+	if err != nil || len(open) == 0 {
+		return err
+	}
+	held := map[string]bool{}
+	for _, env := range open {
+		held[env] = true
+	}
+	var names []string
+	for _, env := range envs {
+		if held[env.ID] {
+			names = append(names, environmentName(env))
+		}
+	}
+	return fmt.Errorf("%w: drafts are open in %s, and they need the repository, branch and directory that they began with. Publish what you need of them and close them before you make this change. If the machine is gone for good, remove the environment instead: that ends its drafts",
+		substrate.ErrGuard, strings.Join(names, ", "))
+}
+
+// endDrafts records that the drafts of an environment ended with its folder.
+func (t *txn) endDrafts(env *erow) error {
+	open, err := t.openDrafts([]*erow{env})
+	if err != nil {
+		return err
+	}
+	was := t.exempt
+	t.exempt = exemptConversation
+	defer func() { t.exempt = was }()
+	return t.asActor(substrate.ActorSystem, func() error {
+		for _, draft := range slices.Sorted(maps.Keys(open)) {
+			if _, err := t.patch(eref{Kind: vocabulary.KindLLMTask, ID: draft}, substrate.PatchInput{Properties: map[string]any{"phase": draftClosed}}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// guardMachineDelete keeps a machine for as long as something runs there, and
+// a connection for as long as its environment on a machine needs it.
 func (t *txn) guardMachineDelete(kind string, row *erow) error {
+	if kind == vocabulary.KindLLMMCPServer && machine.IsURL(propString(row, "url")) {
+		env, err := t.loadRow(eref{Kind: vocabulary.KindLLMEnvironment, ID: row.ID}, false)
+		if err != nil || env == nil || env.DeletedAt != nil {
+			return err
+		}
+		return fmt.Errorf("%w: this connection belongs to the environment %s on a machine. Remove or pause the environment instead", substrate.ErrForbidden, environmentName(env))
+	}
 	if kind != vocabulary.KindLLMEnvironmentProvider || !isMachine(row) {
 		return nil
 	}
@@ -457,16 +683,28 @@ func (t *txn) guardMachineDelete(kind string, row *erow) error {
 func (t *txn) settleMachineRecords(kind string, before, row *erow) error {
 	switch kind {
 	case vocabulary.KindLLMEnvironmentProvider, vocabulary.KindLLMCodeRepository, vocabulary.KindLLMEnvironment:
+	case kindSecret:
+		if isOwnersSecret(row.ID) {
+			t.afterCommit = append(t.afterCommit, t.ds.machines.changed)
+		}
+		return nil
 	default:
 		return nil
 	}
 	if t.exempts(kind) {
 		return nil
 	}
+	if last := cmp.Or(before, row); kind == vocabulary.KindLLMEnvironmentProvider && !isMachine(row) {
+		// Before the pass, which would end the link at once.
+		t.afterCommit = append(t.afterCommit, func() { t.ds.machines.leave(row.ID, anyStrings(last.Props["removing"])) })
+	}
 	t.afterCommit = append(t.afterCommit, t.ds.machines.changed)
 	if kind == vocabulary.KindLLMEnvironment {
+		if err := t.leaveMachine(before, row); err != nil {
+			return err
+		}
 		if row.DeletedAt == nil {
-			return nil
+			return t.askOnMachine(before, row)
 		}
 		server, err := t.loadRow(eref{Kind: vocabulary.KindLLMMCPServer, ID: row.ID}, false)
 		if err != nil || server == nil || server.DeletedAt != nil || !machine.IsURL(propString(server, "url")) {
@@ -485,31 +723,125 @@ func (t *txn) settleMachineRecords(kind string, before, row *erow) error {
 	if err != nil {
 		return err
 	}
+	// Another branch or folder keeps the secrets only where a person's own hand
+	// chose it: in an accepted request it is the proposer's code that gets them.
+	keeps := t.choosesSecrets()
+	var changed []*erow
 	for _, env := range envs {
 		provider, err := t.loadRow(eref{Kind: vocabulary.KindLLMEnvironmentProvider, ID: propRefID(env.Props["environmentProvider"])}, false)
 		if err != nil {
 			return err
 		}
-		if !isMachine(provider) {
-			continue
+		if isMachine(provider) && anotherCheckout(env.Props, row.Props) {
+			changed = append(changed, env)
 		}
+	}
+	if err := t.guardOpenDrafts(changed, row.Props); err != nil {
+		return err
+	}
+	for _, env := range changed {
 		change := map[string]any{}
-		for _, name := range []string{"repository", "base", "directory"} {
+		for _, name := range checkoutNames {
 			if !jsonEqual(env.Props[name], row.Props[name]) {
 				change[name] = row.Props[name]
 			}
 		}
-		if len(change) == 0 {
-			continue
+		if _, another := change["repository"]; another || !keeps {
+			change["checkoutBinding"], change[propVariablesBinding] = nil, nil
 		}
-		// What another checkout holds runs with these secrets. A person saves
-		// them for it again, and the repository's record can change meanwhile.
-		change["checkoutBinding"], change[propVariablesBinding] = nil, nil
 		if err := t.noteMachine(env, change); err != nil {
 			return fmt.Errorf("environment %s: %w", env.ID, err)
 		}
 	}
 	return nil
+}
+
+// askOnMachine takes back what may run without a question in an environment
+// whose commands now run on the machine itself. The owner allowed it for a
+// container. A person's own hand can keep it, as they choose both. The grant's
+// binding stays as it is, so that this renews none.
+func (t *txn) askOnMachine(before, row *erow) error {
+	host := func(env *erow) bool {
+		return env != nil && env.DeletedAt == nil && propString(env, "runtime") == string(machine.RuntimeHost)
+	}
+	if !host(row) || host(before) || t.choosesSecrets() {
+		return nil
+	}
+	grants, err := t.ds.liveRowsOn(t.ctx, t.tx, vocabulary.KindLLMGrant)
+	if err != nil {
+		return err
+	}
+	for _, grant := range grants {
+		if propRefID(grant.Props["provider"]) != row.ID {
+			continue
+		}
+		had := anyStrings(grant.Props["automatic"])
+		left := slices.DeleteFunc(slices.Clone(had), func(name string) bool {
+			return name == "workspace_open" || name == "workspace_check" || name == "workspace_exec"
+		})
+		if len(left) == len(had) {
+			continue
+		}
+		if err := t.noteMachine(grant, map[string]any{"automatic": listOrNil(left)}); err != nil {
+			return fmt.Errorf("grant %s: %w", grant.ID, err)
+		}
+	}
+	return nil
+}
+
+// leaveMachine keeps on a machine's record which environments were taken off
+// it and wait to be removed there, and ends their drafts. Nothing else is
+// removed from a machine: what no record names can be another server's.
+func (t *txn) leaveMachine(before, row *erow) error {
+	provider := func(env *erow) string {
+		if env == nil || env.DeletedAt != nil {
+			return ""
+		}
+		return propRefID(env.Props["environmentProvider"])
+	}
+	now, was := provider(row), provider(before)
+	if row.DeletedAt != nil {
+		was = propRefID(row.Props["environmentProvider"])
+	}
+	note := func(id string, waits bool) error {
+		if id == "" {
+			return nil
+		}
+		on, err := t.loadRow(eref{Kind: vocabulary.KindLLMEnvironmentProvider, ID: id}, false)
+		if err != nil || !isMachine(on) {
+			return err
+		}
+		if waits {
+			if err := t.endDrafts(row); err != nil {
+				return err
+			}
+			// A machine that never answered was never asked for anything.
+			waits = propString(on, "lastSeen") != "" || propString(cmp.Or(before, row), "status") != ""
+		}
+		waiting := anyStrings(on.Props["removing"])
+		if slices.Contains(waiting, row.ID) == waits {
+			return nil
+		}
+		if waits {
+			waiting = append(waiting, row.ID)
+		} else {
+			waiting = slices.DeleteFunc(waiting, func(id string) bool { return id == row.ID })
+		}
+		return t.noteMachine(on, map[string]any{"removing": listOrNil(waiting)})
+	}
+	if was != now {
+		if err := note(was, true); err != nil {
+			return err
+		}
+	}
+	return note(now, false)
+}
+
+func listOrNil(names []string) any {
+	if len(names) == 0 {
+		return nil
+	}
+	return anyList(names)
 }
 
 // settleMachine carries a change of a machine to its environments.
@@ -518,7 +850,7 @@ func (t *txn) settleMachine(before, row *erow) error {
 		return nil
 	}
 	if before != nil && pinOfMachine(before) != pinOfMachine(row) {
-		if err := t.unbindCheckouts(row.ID); err != nil {
+		if err := t.unbindMachine(row.ID); err != nil {
 			return err
 		}
 	}
@@ -558,7 +890,7 @@ var errMachineAway = errors.New("the machine is not connected")
 // nothing that an owner approved.
 func machineEnvironmentDigest(env *erow) string {
 	settings := maps.Clone(env.Props)
-	for _, name := range []string{"status", "statusDetail", "statusAt", "commit"} {
+	for _, name := range []string{"status", "statusDetail", "statusAt", "needs", "commit"} {
 		delete(settings, name)
 	}
 	raw, _ := json.Marshal(settings)
