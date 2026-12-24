@@ -1488,7 +1488,7 @@ llm:
     wire: anthropic
     apiKey: {env: OPERATOR_ANTHROPIC_KEY}
     models:
-      - {model: claude-sonnet-5-5, inputPer1M: "3", outputPer1M: "15"}
+      - {model: claude-sonnet-5-5, inputPer1M: "2", outputPer1M: "10"}
     maxOutputTokens: 8000
 functionSecrets:
   providers.substrate.reamde.dev/firecrawl:
