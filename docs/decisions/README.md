@@ -499,3 +499,4 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0356](0356-a-merge-ends-the-draft-of-its-pull-request.md) | A merge ends the draft of its pull request | accepted |
 | [0357](0357-openais-own-endpoint-is-spoken-to-over-the-responses-api.md) | OpenAI's own endpoint is spoken to over the Responses API | accepted |
 | [0358](0358-a-persons-word-starts-the-hours-resumes-anew.md) | A person's word starts the hour's resumes anew | accepted |
+| [0359](0359-the-reviewer-reads-the-draft-of-the-agent-that-calls-it.md) | The reviewer reads the draft of the agent that calls it | accepted |

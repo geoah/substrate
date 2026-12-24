@@ -196,7 +196,7 @@ func (d workspaceClose) discard(ctx context.Context, ds *dataset) error {
 	}
 	remote, _ := findDiscoveredMCPTool(server, "workspace_close")
 	owner := mcpServerForAgent(server, ag)
-	if ag.Identity() == vocabulary.PackageAssistant+"/helper" && d.thread.ID != d.root {
+	if ag.Identity() == helperAgent && d.thread.ID != d.root {
 		// Helpers deliberately cannot request disposal. This selector lives
 		// in this owner's request only, and still applies the worker policy.
 		owner.entries = []vocabulary.MCPToolsFrom{{Tools: []string{"workspace_close"}, Effect: []string{vocabulary.FunctionEffectExternal}}}

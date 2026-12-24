@@ -430,8 +430,8 @@ func TestMossPlanningSkillsAndHelpers(t *testing.T) {
 		t.Fatal("helper exceeded scoped tools")
 	}
 	reviewer, err := ds.registry().ResolveAgent(vocabulary.PackageAssistant + "/reviewer")
-	if err != nil || len(reviewer.Emit)+len(reviewer.Tools)+len(reviewer.MCPFrom) != 0 {
-		t.Fatal("reviewer must have no tools or writes")
+	if err != nil || len(reviewer.Emit)+len(reviewer.Tools) != 0 || len(reviewer.MCPFrom) != 1 || !slices.Equal(reviewer.MCPFrom[0].Tools, reviewerTools) {
+		t.Fatal("reviewer must have no writes, and no tools but to read a draft")
 	}
 	scopes := map[string]bool{}
 	for _, row := range rows[len(rows)-2:] {
@@ -454,7 +454,7 @@ func TestMossPlanningSkillsAndHelpers(t *testing.T) {
 	}
 	reqs = fake.requestsOf("claude-sonnet-5-5")
 	if len(reqs) != 3 || len(toolNamesSent(t, reqs[2])) != 0 {
-		t.Fatal("independent review must have no tools")
+		t.Fatal("a review outside a sandbox must have no tools")
 	}
 	rows = toolRows(t, ds, res.Thread)
 	if !strings.Contains(toolJSON(rows[len(rows)-1]), "Timetable evidence missing") {

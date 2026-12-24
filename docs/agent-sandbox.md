@@ -1060,10 +1060,20 @@ Moss can assign independent work to `assistant/helper`. Each call starts
 a separate thread and draft unless it explicitly resumes its own thread.
 For sandbox work, grant that agent only the required status, preflight,
 open, read, search, edit, check and diff tools on the selected connection.
-No helper can publish. The separate `assistant/reviewer` receives the
-goal, proposed diff and evidence without tools. The parent compares
-results, resolves overlapping changes, tests the combined draft and
-requests publication approval. Helpers share the root cost accounting.
+No helper can publish.
+
+The separate `assistant/reviewer` judges a result against its goal. In a
+sandbox it reads the draft of the agent that calls it, with the status,
+diff, read and search tools and no other. Of those four it has the ones
+that its caller has, by the caller's grant. A grant of its own changes
+nothing. Its reads are not part of the draft's history. The caller leaves
+the draft alone until the review is in, because an edit advances the
+revision and refuses the next read. Outside a sandbox the reviewer has no
+tools and judges what its caller supplies.
+
+The parent compares results, resolves overlapping changes, tests the
+combined draft and requests publication approval. Helpers and the reviewer
+share the root cost accounting.
 
 ## Run a project on Agent Substrate
 

@@ -503,6 +503,7 @@ type agentMCPServer struct {
 	prefix             string
 	policy             map[string]any
 	entries            []vocabulary.MCPToolsFrom
+	within             *agentMCPServer // for a review, the connection as its caller has it
 }
 
 func mcpServerForAgent(row *erow, ag *vocabulary.Agent) agentMCPServer {
@@ -531,6 +532,9 @@ func (s agentMCPServer) names(rt mcp.RemoteTool) bool {
 // A missing selector is not an entry without an effect ceiling.
 func (s agentMCPServer) resolve(rt mcp.RemoteTool) *resolvedMCPTool {
 	if s.requiresGrant && (s.grant == nil || !slices.Contains(anyStrings(s.grant.Props["tools"]), rt.Name)) {
+		return nil
+	}
+	if s.within != nil && s.within.resolve(rt) == nil {
 		return nil
 	}
 	// A session can start only while an immediate stop is possible.

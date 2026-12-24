@@ -3,8 +3,6 @@ package engine
 import (
 	"slices"
 	"strings"
-
-	"github.com/geoah/substrate/internal/vocabulary"
 )
 
 // engineGuidance is the substrate's own block under every agent's prompt and
@@ -49,7 +47,8 @@ func (l *agentLoop) guidance() string {
 
 // sandboxGuidance is the <sandbox> block, or "" for a run that holds no tool it
 // is about. A draft's tools that only choose_sandbox brings are not held yet,
-// and the shipped helper's own prompt says what its part of a draft is.
+// and the shipped helper's and reviewer's own prompts say what their part of a
+// draft is.
 func (l *agentLoop) sandboxGuidance() string {
 	holds := func(on int) bool {
 		return slices.ContainsFunc(l.offers, func(o toolOffer) bool {
@@ -57,7 +56,7 @@ func (l *agentLoop) sandboxGuidance() string {
 		})
 	}
 	var parts []string
-	if holds(onDraft) && l.ag.Identity() != vocabulary.PackageAssistant+"/helper" {
+	if agent := l.ag.Identity(); holds(onDraft) && agent != helperAgent && agent != reviewerAgent {
 		parts = append(parts, draftGuidance)
 	}
 	if holds(onImage) {
