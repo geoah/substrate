@@ -1496,16 +1496,22 @@ export function Conversation({
   useEffect(() => {
     const el = scrollRef.current
     if (!el || !content || typeof ResizeObserver === "undefined") return
+    let top = el.scrollTop
     const onScroll = () => {
       const distanceFromBottom =
         el.scrollHeight - (el.scrollTop + el.clientHeight)
-      stickRef.current = distanceFromBottom <= 48
-      setScrolledUp(distanceFromBottom > 160)
+      // The view's own scroll reports here too, a frame late, and a fast
+      // reply has grown past it by then. Only a move up is the reader's.
+      if (distanceFromBottom <= 48) stickRef.current = true
+      else if (el.scrollTop < top) stickRef.current = false
+      top = el.scrollTop
+      setScrolledUp(!stickRef.current && distanceFromBottom > 160)
     }
     const follow = new ResizeObserver(() => {
-      if (stickRef.current) el.scrollTop = el.scrollHeight
       // What arrived may be out of view without the reader having scrolled.
-      else onScroll()
+      if (!stickRef.current) return onScroll()
+      el.scrollTop = el.scrollHeight
+      top = el.scrollTop
     })
     el.addEventListener("scroll", onScroll, { passive: true })
     follow.observe(content)
