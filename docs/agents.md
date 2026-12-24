@@ -1378,7 +1378,7 @@ the tool still resolves to the same function declaration and that each
 parent still delegates to the asking agent. A changed or unverifiable
 function needs a fresh approval. The engine runs the function under the
 asking agent's actor with only the writes allowed both when it asked and
-when it runs, and ends it
+when it runs, for as long as the same call may take in a turn, and ends it
 `done` with `output` or `failed` with `error`. Then it writes one `system`
 row into the thread, `{event: "approvalDecided", approval, decision, tool,
 callable, agent, ok, output|error}`, and resumes the thread as a background

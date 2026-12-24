@@ -311,6 +311,9 @@ type dataset struct {
 	// failedSettleTimeout is set only by tests: the budget of the settle
 	// after a failed write (zero is agentChatWriteTimeout).
 	failedSettleTimeout time.Duration
+	// approvedCallTimeout is set only by tests: the budget of an approved
+	// call (zero is the constant of the same name).
+	approvedCallTimeout time.Duration
 	// spoolCopy pairs a copy of the webhook spool with the snapshot read
 	// after it: the archive pass and an export share it from before they
 	// read the spool until their snapshot is taken, and a compaction holds

@@ -12,8 +12,11 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/geoah/substrate/internal/mcp"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
@@ -425,6 +428,82 @@ func TestInterruptedApprovalSettlesFailedAndNeverRuns(t *testing.T) {
 	}
 	if envs := decidedRows(t, ds, res.Thread); len(envs) != 1 {
 		t.Fatalf("a second sweep reported again: %v", envs)
+	}
+}
+
+// heldCommand has an agent ask for one sandbox command and returns the
+// conversation and the approval it waits on. The model answers "waiting" to
+// the held call and then to its outcome with reply.
+func heldCommand(t *testing.T, ds *dataset, fake *fakeLLM, reply string, run func(context.Context) (any, error)) (thread, approval string) {
+	t.Helper()
+	mountTestSandbox(t, ds, mcp.Tool{
+		Name: "workspace_exec", Input: map[string]any{"type": "object"},
+		Run: func(ctx context.Context, _ mcp.API, _ json.RawMessage) (any, error) { return run(ctx) },
+	})
+	fake.script("mcp",
+		fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_exec", `{"task":"draft","revision":1,"command":"go test"}`}}},
+		fakeTurn{content: "waiting"}, fakeTurn{content: reply})
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, mcpTestPackage+"/helper", substrate.ChatInput{Message: "run the tests"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := approvalsOf(t, ds, res.Thread)
+	if len(held) != 1 {
+		t.Fatalf("%d approvals, want 1", len(held))
+	}
+	return res.Thread, held[0].ID
+}
+
+// An approved call that uses up its time is reported like any other: the
+// approval ends failed and its conversation goes on. A report on what the
+// call has left would leave the approval `running` until the next open.
+func TestAnApprovedCallThatUsesUpItsTimeIsReported(t *testing.T) {
+	ds, fake, _ := provisionMCPAgent(t)
+	ds.approvedCallTimeout = 200 * time.Millisecond
+	thread, approval := heldCommand(t, ds, fake, "it ran out of time", func(ctx context.Context) (any, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	if err := decideApproval(t, ds, substrate.ActorPerson, approval, approvalApproved); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the conversation to hear of the call", func() bool {
+		_, props := threadStatusOf(t, ds, thread)
+		return props[propThreadLastReply] == "it ran out of time"
+	})
+	got := approvalRow(t, ds, approval)
+	if got.States[propApprovalState] != approvalFailed || propString(got, "error") == "" || propString(got, "reportedAt") == "" {
+		t.Fatalf("approval of a call that ran out of time %v %v", got.States, got.Props)
+	}
+	if envs := decidedRows(t, ds, thread); len(envs) != 1 || envs[0]["ok"] != false {
+		t.Fatalf("approvalDecided rows %v", envs)
+	}
+}
+
+// An approved call has as long as its connection allows, as the same call
+// has in a turn.
+func TestAnApprovedCallHasTheTimeItsConnectionAllows(t *testing.T) {
+	ds, fake, _ := provisionMCPAgent(t)
+	const allowed = 300
+	mustPatchInternal(t, ds, vocabulary.KindLLMMCPServer, "demo", map[string]any{
+		"policy": map[string]any{"mode": "readwrite", "timeoutSeconds": allowed},
+	})
+	var left atomic.Int64
+	thread, approval := heldCommand(t, ds, fake, "done", func(ctx context.Context) (any, error) {
+		deadline, _ := ctx.Deadline()
+		left.Store(int64(time.Until(deadline)))
+		return map[string]any{"revision": 2, "exitCode": 0, "output": "ok"}, nil
+	})
+	if err := decideApproval(t, ds, substrate.ActorPerson, approval, approvalApproved); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the conversation to hear of the call", func() bool {
+		_, props := threadStatusOf(t, ds, thread)
+		return props[propThreadLastReply] == "done"
+	})
+	if got := time.Duration(left.Load()); got < (allowed-30)*time.Second || got > allowed*time.Second {
+		t.Fatalf("the call had %s, its connection allows %ds", got, allowed)
 	}
 }
 
