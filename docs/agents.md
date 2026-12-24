@@ -1150,9 +1150,13 @@ thread's own agent performed never resumes that thread, a question dismissed
 while a chat turn already answers its person's later message starts no turn
 of its own ([below](#a-message-that-answers-a-question)), and a per-thread
 budget caps resumes at 20 resolutions an hour, past which the sweep or the
-next continuation picks the rows up. A thread that is mid-turn refuses the
-lease and picks the decision up on its next continuation, and a request no
-thread proposed (a human's, a function's) reports and resumes nothing.
+next continuation picks the rows up. The count starts anew when a person
+writes into the chat or answers an [approval](#approvals), so it holds what
+turns without them, not a chat whose every step they approve
+([decision 0358](decisions/0358-a-persons-word-starts-the-hours-resumes-anew.md)).
+A thread that is mid-turn refuses the lease and picks the decision up on its
+next continuation, and a request no thread proposed (a human's, a function's)
+reports and resumes nothing.
 
 A chat thread's resumed run is a chat turn like one a message starts
 ([decision 0317](decisions/0317-streamed-text-says-where-it-belongs-and-a-resumed-chat-run-streams.md)):

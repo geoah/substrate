@@ -342,10 +342,10 @@ func erefsInOrder(refs ...eref) []eref {
 	return refs
 }
 
-// The five reads that find a thread's messages: the transcript a run and a
+// The six reads that find a thread's messages: the transcript a run and a
 // compaction replay, the next turn ordinal a decision writes under the
-// changelog lock, the resume budget, the settle-time re-check and the
-// judge's recent prose.
+// changelog lock, the resume budget and the word of a person it starts anew
+// at, the settle-time re-check and the judge's recent prose.
 func TestReadPlanThreadReadsSeekTheRefsIndex(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -412,11 +412,20 @@ func TestReadPlanThreadReadsSeekTheRefsIndex(t *testing.T) {
 	}
 	resolutions := func() int {
 		t.Helper()
-		n, err := ds.systemRowsInLastHour(ctx, thread)
+		n, err := ds.systemRowsSince(ctx, thread, time.Now().Add(-time.Hour))
 		if err != nil {
 			t.Fatalf("resolutions: %v", err)
 		}
 		return n
+	}
+	word := func() time.Time {
+		t.Helper()
+		row := &erow{ID: thread, Props: map[string]any{"mode": agentModeChat}}
+		at, err := ds.lastWord(ctx, row, time.Now().Add(-time.Hour))
+		if err != nil {
+			t.Fatalf("a person's last word: %v", err)
+		}
+		return at
 	}
 	prose := func() string {
 		t.Helper()
@@ -453,6 +462,9 @@ func TestReadPlanThreadReadsSeekTheRefsIndex(t *testing.T) {
 		if got := resolutions(); got != 1 {
 			t.Fatalf("%s: %d resolutions in the last hour, want 1", when, got)
 		}
+		if got := time.Since(word()); got > time.Minute {
+			t.Fatalf("%s: the person's message is %s old, want the one just written", when, got)
+		}
 		if got := prose(); got != wantProse {
 			t.Fatalf("%s: the recent prose is %q, want %q", when, got, wantProse)
 		}
@@ -473,6 +485,7 @@ func TestReadPlanThreadReadsSeekTheRefsIndex(t *testing.T) {
 		{"the transcript", "SELECT e.id, e.props FROM records e", func() { transcript() }, 0},
 		{"the next turn", "max((e.props->>'turn')::bigint)", func() { nextTurn() }, 0},
 		{"the resume budget", "SELECT count(*) FROM records e", func() { resolutions() }, 4},
+		{"a person's last word", "SELECT greatest(", func() { word() }, 4},
 		{"what a settle leaves unread", "ORDER BY e.created_at, e.id LIMIT 1", func() { unread() }, 4},
 		{"the recent prose", "SELECT e.props->>'role', e.props->>'content' FROM records e", func() { prose() }, 2},
 	} {
