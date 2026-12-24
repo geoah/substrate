@@ -60,6 +60,13 @@ type pendingWatchCallback struct {
 	received atomic.Bool
 }
 
+// runStop is a call of workspace_cancel. The worker may report the end of the
+// run before it answers the call, so a poll waits for the answer.
+type runStop struct {
+	answered chan struct{}
+	stopped  bool // set before answered is closed
+}
+
 type pendingWatchEntry struct {
 	ds      *dataset
 	watchID string
@@ -327,6 +334,51 @@ func (l *agentLoop) prepareSandboxWatchCallback(srvRow *erow, args map[string]an
 	cbArgs["callbackUrl"] = l.ds.svc.publicURL + "/webhooks/sandbox/" + l.ds.info.ID + "/" + watchID
 	cbArgs["callbackToken"] = secret
 	return &pendingWatchEntry{ds: l.ds, watchID: watchID, cb: cb}, cbArgs
+}
+
+// stopRun notes that this thread is about to have the worker stop what runs on
+// a draft. The returned func takes whether the worker did.
+func (l *agentLoop) stopRun(ctx context.Context, task string) func(stopped bool) {
+	stop := &runStop{answered: make(chan struct{})}
+	var watches []string
+	rows, err := l.ds.liveRowsOf(ctx, vocabulary.KindLLMWatch)
+	if err != nil {
+		l.ds.svc.log.Warn("substrate: the watch of a run to stop was not found", "error", err)
+	}
+	for _, row := range rows {
+		if propString(row, "state") != watchStateActive || propString(row, "kind") == watchKindGitHubCI ||
+			propRefID(row.Props["thread"]) != l.threadID || propString(row, "remoteTask") != task {
+			continue
+		}
+		if _, asked := l.ds.runStops.LoadOrStore(row.ID, stop); !asked {
+			watches = append(watches, row.ID)
+		}
+	}
+	return func(stopped bool) {
+		stop.stopped = stopped
+		close(stop.answered)
+		if !stopped {
+			for _, id := range watches {
+				l.ds.runStops.CompareAndDelete(id, stop)
+			}
+		}
+	}
+}
+
+// stoppedByItsThread says whether the worker stopped a watch's run because the
+// watch's own thread asked it to.
+func (ds *dataset) stoppedByItsThread(ctx context.Context, watchID string) bool {
+	v, _ := ds.runStops.Load(watchID)
+	stop, _ := v.(*runStop)
+	if stop == nil {
+		return false
+	}
+	select {
+	case <-stop.answered:
+		return stop.stopped
+	case <-ctx.Done():
+		return false
+	}
 }
 
 func (l *agentLoop) registerWorkspaceWatches(ctx context.Context, srvRow *erow, tool *resolvedMCPTool, args map[string]any, rawContent string, pendingCB *pendingWatchEntry) string {
@@ -716,6 +768,13 @@ func (ds *dataset) pollSandboxWatch(wctx, sysCtx context.Context, l *agentLoop, 
 		phase = "check interrupted"
 	}
 
+	// The thread that stopped its run has the worker's answer already. A run
+	// that ended by itself first has an exit code, which is news.
+	if !hasExit && ds.stoppedByItsThread(wctx, row.ID) {
+		ds.settleWatch(sysCtx, row, watchStateCanceled, "Stopped by its conversation", "", nil)
+		return
+	}
+
 	watchState := watchStateCompleted
 	summary := fmt.Sprintf("Finished (%s, exit %d)", phase, exitCode)
 	if !hasExit || phase == "interrupted" || phase == "check interrupted" {
@@ -840,6 +899,9 @@ func (ds *dataset) saveWatch(ctx context.Context, row *erow, props, ev, held map
 		told = id
 		return err
 	})
+	if state, _ := props["state"].(string); err == nil && state != "" && state != watchStateActive {
+		ds.runStops.Delete(row.ID)
+	}
 	switch {
 	case errors.Is(err, substrate.ErrConflict):
 		// A newer poll, cancellation or registration superseded this one.
@@ -900,11 +962,13 @@ func sandboxBackoff(attempts int) time.Duration {
 // whether some is left out: the beginning, and more of the end, where a tool
 // says what failed. The worker may have left some out before, so what is
 // missing here is not counted.
-func watchOutput(s string) (string, bool) {
-	if len(s) <= watchOutputHead+watchOutputTail {
+func watchOutput(s string) (string, bool) { return cutOutput(s, watchOutputHead, watchOutputTail) }
+
+func cutOutput(s string, first, last int) (string, bool) {
+	if len(s) <= first+last {
 		return s, false
 	}
-	head, end := clampWatchUTF8(s, watchOutputHead), len(s)-watchOutputTail
+	head, end := clampWatchUTF8(s, first), len(s)-last
 	for !utf8.RuneStart(s[end]) {
 		end++
 	}

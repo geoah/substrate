@@ -103,10 +103,20 @@ type pullSnapshot struct {
 	// failed names the failing checks, and failedNotes says what each reports.
 	failed      []string
 	failedNotes []string
+	// failedLogs are what the logs of failed jobs say, and logsUnread how many
+	// were left out, in a reading that asked for them.
+	failedLogs []pullLog
+	logsUnread int
+	// checksError says why the checks of a merged or closed pull request could
+	// not be read.
+	checksError string
 	// talk is the newest reviews and comments, nil in a reading that left
 	// them out.
 	talk []pullTalk
 }
+
+// pullLog is what the log of a failed job says, or why it could not be read.
+type pullLog struct{ check, log, failure string }
 
 // pullTalk is one review or comment.
 type pullTalk struct {
@@ -157,9 +167,10 @@ func (s pullSnapshot) total() int { return s.passing + s.failing + s.pending }
 // countsRead says whether the check counts are something a reading found. A
 // merged or closed pull request's answer may carry no checks at all, and
 // zero then means "not read", never "none passed".
-func (s pullSnapshot) countsRead() bool {
-	return s.total() > 0 || (s.state == "open" && !s.merged)
-}
+func (s pullSnapshot) countsRead() bool { return s.total() > 0 || !s.ended() }
+
+// ended says that the pull request was merged or closed.
+func (s pullSnapshot) ended() bool { return s.merged || s.state != "open" }
 
 func (s pullSnapshot) finished() bool { return s.total() > 0 && s.pending == 0 }
 
@@ -173,6 +184,8 @@ func readPullSnapshot(ci map[string]any) pullSnapshot {
 	snap.branch, _ = pr["branch"].(string)
 	snap.head, _ = pr["commit"].(string)
 	snap.base, _ = ci["publishedBase"].(string)
+	snap.logsUnread = intFrom(ci["logsUnread"])
+	snap.checksError, _ = ci["checksError"].(string)
 	if known, ok := ci["conflict"].(bool); ok {
 		snap.conflict = &known
 	}
@@ -197,6 +210,11 @@ func readPullSnapshot(ci map[string]any) pullSnapshot {
 				}
 			}
 			snap.failedNotes = append(snap.failedNotes, label)
+			log, _ := c["log"].(string)
+			failure, _ := c["logError"].(string)
+			if log != "" || failure != "" {
+				snap.failedLogs = append(snap.failedLogs, pullLog{name, log, failure})
+			}
 		default:
 			snap.passing++
 		}
@@ -401,14 +419,16 @@ func pullDigest(items []string) string {
 
 // summary is the pull request in one line, which the clients show too.
 func (s pullSnapshot) summary(conflict bool) string {
+	stands := "open"
 	switch {
 	case s.merged:
-		return fmt.Sprintf("PR #%d merged", s.number)
+		stands = "merged"
 	case s.state != "open":
-		return fmt.Sprintf("PR #%d closed without being merged", s.number)
+		stands = "closed without being merged"
 	}
-	parts := []string{fmt.Sprintf("PR #%d open", s.number)}
+	parts := []string{fmt.Sprintf("PR #%d %s", s.number, stands)}
 	switch total := s.total(); {
+	case !s.countsRead():
 	case total == 0:
 		parts = append(parts, "no checks yet")
 	case s.passing == total:
@@ -421,6 +441,9 @@ func (s pullSnapshot) summary(conflict bool) string {
 		if s.pending > 0 {
 			parts = append(parts, fmt.Sprintf("%d not finished", s.pending))
 		}
+	}
+	if s.ended() {
+		return strings.Join(parts, ", ")
 	}
 	if conflict {
 		parts = append(parts, "in conflict with its base branch")
@@ -677,11 +700,13 @@ func pullNext(news pullNews, s pullSnapshot, done, last bool) string {
 			say = append(say, "Every check has finished. Tell the owner if they wait for it.")
 		case pullMerged:
 			say = append(say, "Finish the plan's remaining steps and tell the owner.")
+			say = append(say, s.lastChecks()...)
 			if news.draft != "" {
 				say = append(say, news.draft)
 			}
 		case pullClosed:
 			say = append(say, "It was closed without being merged. Ask the owner before you open another.")
+			say = append(say, s.lastChecks()...)
 		}
 	}
 	if len(news.talk) > 0 {
@@ -704,6 +729,49 @@ func pullNext(news pullNews, s pullSnapshot, done, last bool) string {
 		say = append(say, "You are woken again when something changes.")
 	}
 	return strings.Join(say, " ")
+}
+
+// lastChecks says what to do about the checks of a merged or closed pull
+// request, which nobody hears of again.
+func (s pullSnapshot) lastChecks() []string {
+	var say []string
+	switch {
+	case s.checksError != "":
+		return []string{"How its checks stood could not be read, so say that if the owner waits for them."}
+	case s.total() == 0:
+		return nil
+	case s.passing == s.total():
+		return []string{"Every check had passed. Say so if the owner waits for them."}
+	}
+	if s.failing > 0 {
+		say = append(say, "Tell the owner which checks failed. Name one that has nothing to do with the change, and do not look for its cause. If the change caused it, offer a next change that fixes it.")
+	}
+	if s.pending > 0 {
+		say = append(say, "Some checks had not finished, and they are followed no longer. Tell the owner that too.")
+	}
+	return append(say, "This is all there is to know of the checks here, so do not read GitHub by hand.")
+}
+
+// lastLogs are the failed jobs' logs as the event of the end shows them. They
+// share the room that the output of one command has.
+func (s pullSnapshot) lastLogs() []map[string]any {
+	n := 0
+	for _, l := range s.failedLogs {
+		if l.log != "" {
+			n++
+		}
+	}
+	var logs []map[string]any
+	for _, l := range s.failedLogs {
+		shown := map[string]any{"check": l.check}
+		if l.log != "" {
+			shown["log"], _ = cutOutput(l.log, watchOutputHead/n, watchOutputTail/n)
+		} else {
+			shown["logError"] = l.failure
+		}
+		logs = append(logs, shown)
+	}
+	return logs
 }
 
 // pullEvent is what the conversation is told of a pull request. Its reason is
@@ -735,6 +803,18 @@ func pullEvent(row *erow, news pullNews, s pullSnapshot, conflict, done, last bo
 	}
 	if len(s.failedNotes) > 0 {
 		ev["failedChecks"] = s.failedNotes
+	}
+	// While it is open workspace_ci shows them.
+	if s.ended() {
+		if logs := s.lastLogs(); logs != nil {
+			ev["failedLogs"] = logs
+		}
+		if s.logsUnread > 0 {
+			ev["logsUnread"] = s.logsUnread
+		}
+		if s.checksError != "" {
+			ev["checksError"] = s.checksError
+		}
 	}
 	const shown = 10
 	var reviews, comments []string
@@ -950,7 +1030,7 @@ func (l *agentLoop) readPull(ctx context.Context, row *erow, includeReviews bool
 	if err != nil {
 		return nil, err
 	}
-	checks, err := client.ChecksDetailed(ctx, task, base, agentgithub.Detail{Reviews: includeReviews})
+	checks, err := client.ChecksDetailed(ctx, task, base, agentgithub.Detail{Reviews: includeReviews, LastLogs: true})
 	if err != nil {
 		return nil, err
 	}

@@ -810,3 +810,104 @@ func TestARunThatWaitsInLineIsFollowed(t *testing.T) {
 		t.Errorf("the conversation was told %v", events)
 	}
 }
+
+// An agent that stops its own run has the worker's answer, so the end of the
+// run is no news. Any other end is.
+func TestAStoppedRunWakesNobodyWhoStoppedIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		canceled bool // what the worker answers
+		fails    bool // it does not
+		exits    bool // the run had ended by itself
+		other    bool // another thread stops it
+		early    bool // the run's end is polled before the worker answers
+		state    string
+		told     int
+	}{
+		"stopped":                             {canceled: true, state: watchStateCanceled},
+		"stopped, its end known first":        {canceled: true, early: true, state: watchStateCanceled},
+		"over before the call":                {exits: true, state: watchStateCompleted, told: 1},
+		"over as the call came":               {canceled: true, exits: true, early: true, state: watchStateCompleted, told: 1},
+		"lost, with nothing to stop":          {state: watchStateFailed, told: 1},
+		"lost, with nothing to stop, at once": {early: true, state: watchStateFailed, told: 1},
+		"the worker did not answer":           {fails: true, state: watchStateFailed, told: 1},
+		"stopped by another thread":           {canceled: true, other: true, state: watchStateFailed, told: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			arrived, answer := make(chan struct{}, 1), make(chan struct{})
+			p := openPullWatchTest(t,
+				mcp.Tool{Name: "workspace_exec", Input: map[string]any{"type": "object"}, Run: func(context.Context, mcp.API, json.RawMessage) (any, error) {
+					return map[string]any{"task": pullTestTask, "revision": 2, "running": true}, nil
+				}},
+				mcp.Tool{Name: "workspace_cancel", Input: map[string]any{"type": "object"}, Run: func(context.Context, mcp.API, json.RawMessage) (any, error) {
+					arrived <- struct{}{}
+					<-answer
+					if tc.fails {
+						return nil, errors.New("away")
+					}
+					return map[string]any{"task": pullTestTask, "revision": 2, "canceled": tc.canceled, "running": false}, nil
+				}},
+				pullTool("workspace_status", func(map[string]any) (any, error) {
+					status := map[string]any{"checkRunning": false, "checkpoint": map[string]any{"task": pullTestTask, "revision": 2, "phase": "interrupted"}}
+					if tc.exits {
+						status["lastExec"] = map[string]any{"exitCode": 0, "output": "done"}
+					}
+					return status, nil
+				}),
+			)
+			tool := func(name string) *resolvedMCPTool {
+				_, found, err := p.loop.mcpTool(p.ctx, "demo", name, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return found
+			}
+			if out, ok := p.loop.callMCPTool(p.ctx, p.server, tool("workspace_exec"), map[string]any{"task": pullTestTask, "revision": 1, "command": "make", "background": true}); !ok {
+				t.Fatal(out)
+			}
+			id := activeWatchesOf(t, p.dataset)[0].ID
+
+			by := p.loop
+			if tc.other {
+				by = &agentLoop{ds: p.dataset, ag: p.loop.ag, actor: p.loop.actor, threadID: "another", in: agentInvocation{root: p.thread}}
+			}
+			cancel, called := tool("workspace_cancel"), make(chan struct{})
+			go func() {
+				defer close(called)
+				by.callMCPTool(p.ctx, p.server, cancel, map[string]any{"task": pullTestTask, "revision": 2})
+			}()
+			waitArrived(t, arrived, "the worker to be asked")
+			polled := make(chan struct{})
+			poll := func() {
+				defer close(polled)
+				p.pollWorkspaceWatch(t.Context(), id)
+			}
+			if tc.early {
+				go poll()
+				if !tc.exits {
+					select {
+					case <-polled:
+						t.Error("the poll did not wait for what the call comes to")
+					case <-time.After(300 * time.Millisecond):
+					}
+				}
+			}
+			close(answer)
+			<-called
+			if !tc.early {
+				poll()
+			}
+			<-polled
+			if w := watchRow(t, p.dataset, id); propString(w, "state") != tc.state || w.Props["finishedAt"] == nil || propString(w, "lastSummary") == "" {
+				t.Errorf("the watch ended as %v", w.Props)
+			}
+			if events := watchEventsOf(t, p.dataset, p.thread); len(events) != tc.told {
+				t.Errorf("the conversation was told %v", events)
+			}
+			p.runStops.Range(func(watch, _ any) bool {
+				t.Errorf("the stop of %v is still known", watch)
+				return true
+			})
+		})
+	}
+}

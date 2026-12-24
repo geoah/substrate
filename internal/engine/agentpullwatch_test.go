@@ -584,8 +584,11 @@ func TestPullSummaryIsOneSentence(t *testing.T) {
 		"PR #12 open, all 2 checks passing, 1 comment":                                    {answer: commented(green, 1)},
 		"PR #12 open, all 2 checks passing, 3 reviews, 45 comments":                       {answer: with(commented(green, 1), map[string]any{"reviewCount": 3, "commentCount": 45})},
 		"PR #12 open, all 2 checks passing, in conflict with its base branch, 2 comments": {answer: commented(green, 1, 2), conflict: true},
-		"PR #12 merged":                      {answer: pullEnded(green, true)},
-		"PR #12 closed without being merged": {answer: pullEnded(green, false)},
+		"PR #12 merged":                       {answer: pullEnded(pullReading("a"), true)},
+		"PR #12 merged, all 2 checks passing": {answer: pullEnded(commented(green, 1), true), conflict: true},
+		"PR #12 merged, 1 of 3 checks passing, 1 failing, 1 not finished":      {answer: pullEnded(pullReading("a", "build:success", "lint:failure", "e2e:running"), true)},
+		"PR #12 closed without being merged":                                   {answer: pullEnded(pullReading("a"), false)},
+		"PR #12 closed without being merged, 0 of 1 checks passing, 1 failing": {answer: pullEnded(pullReading("a", "lint:failure"), false)},
 	} {
 		if got := readPullSnapshot(c.answer).summary(c.conflict); got != want {
 			t.Errorf("summary = %q, want %q", got, want)
@@ -620,6 +623,10 @@ func TestPullNewsSaysWhatToDoAndWhenItGoesOn(t *testing.T) {
 	red := readPullSnapshot(pullReading("a", "build:success", "lint:failure"))
 	green := readPullSnapshot(pullReading("a", "build:success"))
 	merged := readPullSnapshot(pullEnded(pullReading("a"), true))
+	ended := func(merged bool, checks ...string) pullSnapshot {
+		return readPullSnapshot(pullEnded(pullReading("a", checks...), merged))
+	}
+	const failed, unfinished, byHand = "which checks failed", "had not finished", "do not read GitHub by hand"
 	talk := []pullTalk{{id: "comment:1", note: "ann: Rename it."}}
 	for name, c := range map[string]struct {
 		news       pullNews
@@ -634,8 +641,16 @@ func TestPullNewsSaysWhatToDoAndWhenItGoesOn(t *testing.T) {
 		"checks that passed":              {news: pullNews{reasons: []string{pullChecksPassed}}, s: green, says: []string{"Every check has finished", again}, not: []string{data}},
 		"the end of a watch on checks":    {news: pullNews{reasons: []string{pullChecksPassed}}, s: green, done: true, says: []string{"This watch ends here"}, not: []string{again}},
 		"news of a watch whose time ends": {news: pullNews{reasons: []string{pullReviewed}, talk: talk}, s: green, last: true, says: []string{data, pullNoLonger}, not: []string{again}},
-		"a merge":                         {news: pullNews{reasons: []string{pullMerged}}, s: merged, done: true, says: []string{"plan's remaining steps"}, not: []string{again, data, "ends here"}},
-		"a merge with a comment":          {news: pullNews{reasons: []string{pullMerged}, talk: talk}, s: merged, done: true, says: []string{"plan's remaining steps", "Tell the owner what was written", data}, not: []string{"publish"}},
+		"a merge":                         {news: pullNews{reasons: []string{pullMerged}}, s: merged, done: true, says: []string{"plan's remaining steps"}, not: []string{again, data, "ends here", "check"}},
+		"a merge with checks that passed": {news: pullNews{reasons: []string{pullMerged}}, s: ended(true, "build:success"), done: true, says: []string{"plan's remaining steps", "Every check had passed"}, not: []string{failed, unfinished, data}},
+		"a merge over a failed check":     {news: pullNews{reasons: []string{pullMerged}}, s: ended(true, "build:success", "lint:failure"), done: true, says: []string{"plan's remaining steps", failed, "do not look for its cause", byHand, data}, not: []string{unfinished, "workspace_ci", again}},
+		"a merge while checks ran":        {news: pullNews{reasons: []string{pullMerged}}, s: ended(true, "build:success", "lint:running"), done: true, says: []string{unfinished, "followed no longer", byHand}, not: []string{failed, data, again}},
+		"a merge whose checks are not known": {
+			news: pullNews{reasons: []string{pullMerged}}, s: readPullSnapshot(with(pullEnded(pullReading("a"), true), map[string]any{"checksError": "GitHub GET returned HTTP 502"})), done: true,
+			says: []string{"plan's remaining steps", "could not be read"}, not: []string{failed, unfinished, again},
+		},
+		"closed over a failed check": {news: pullNews{reasons: []string{pullClosed}}, s: ended(false, "lint:failure"), done: true, says: []string{"Ask the owner before you open another", failed, byHand}, not: []string{"plan's remaining steps", again}},
+		"a merge with a comment":     {news: pullNews{reasons: []string{pullMerged}, talk: talk}, s: merged, done: true, says: []string{"plan's remaining steps", "Tell the owner what was written", data}, not: []string{"publish"}},
 	} {
 		got := pullNext(c.news, c.s, c.done, c.last)
 		for _, want := range c.says {
@@ -742,5 +757,42 @@ func TestMergedPullEventLeavesOutCountsItDidNotRead(t *testing.T) {
 	ev = pullEvent(&erow{}, pullNews{reasons: []string{pullMerged}}, read, false, true, false)
 	if ev["passing"] != 1 || ev["total"] != 1 {
 		t.Errorf("counts read were not reported: %v", ev)
+	}
+}
+
+// The end is the last that a conversation hears of the checks, so its event
+// has what the failed jobs printed. Before it workspace_ci shows that.
+func TestTheEventOfTheEndHasTheLogsOfFailedJobs(t *testing.T) {
+	long := "the first line\n" + strings.Repeat("noise\n", 4<<10) + "the last line"
+	reading := pullReading("a", "build:success", "test:failure", "e2e:failure", "lint:failure", "coverage:failure")
+	checks := reading["checks"].([]any)
+	checks[1].(map[string]any)["log"] = long
+	checks[2].(map[string]any)["log"] = "--- FAIL: TestTotal"
+	checks[3].(map[string]any)["logError"] = "GitHub has no log of this job"
+	reading["logsUnread"] = 2
+	for reason, answer := range map[string]map[string]any{
+		pullMerged: pullEnded(reading, true), pullClosed: pullEnded(reading, false), pullChecksFailed: reading,
+	} {
+		ev := pullEvent(&erow{}, pullNews{reasons: []string{reason}}, readPullSnapshot(answer), false, reason != pullChecksFailed, false)
+		if notes, _ := ev["failedChecks"].([]string); !slices.Equal(notes, []string{"test", "e2e", "lint", "coverage"}) || ev["failing"] != 4 {
+			t.Errorf("%s: failed checks %v, %v", reason, notes, ev["failing"])
+		}
+		logs, _ := ev["failedLogs"].([]map[string]any)
+		if reason == pullChecksFailed {
+			if logs != nil || ev["logsUnread"] != nil {
+				t.Errorf("an open pull request came with %v", logs)
+			}
+			continue
+		}
+		if len(logs) != 3 || ev["logsUnread"] != 2 {
+			t.Fatalf("%s: logs %v, %v unread", reason, logs, ev["logsUnread"])
+		}
+		cut, _ := logs[0]["log"].(string)
+		if logs[0]["check"] != "test" || !strings.HasPrefix(cut, "the first line\n") || !strings.HasSuffix(cut, "\nthe last line") || len(cut) > (watchOutputHead+watchOutputTail)/2+100 {
+			t.Errorf("%s: %d bytes of the long log: %v", reason, len(cut), logs[0]["check"])
+		}
+		if logs[1]["check"] != "e2e" || logs[1]["log"] != "--- FAIL: TestTotal" || logs[2]["check"] != "lint" || logs[2]["log"] != nil || logs[2]["logError"] != "GitHub has no log of this job" {
+			t.Errorf("%s: logs %v", reason, logs[1:])
+		}
 	}
 }

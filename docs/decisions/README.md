@@ -508,3 +508,4 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0365](0365-the-server-keeps-a-link-to-each-machine-and-calls-go-over-it-alone.md) | The server keeps a link to each machine, and calls go over it alone | accepted |
 | [0366](0366-in-agent-substrate-a-prepared-image-becomes-a-template-and-each-draft-an-actor.md) | In Agent Substrate, a prepared image becomes a template and each draft an actor | accepted |
 | [0367](0367-the-agent-of-a-machine-comes-from-its-server.md) | The agent of a machine comes from its server | accepted |
+| [0368](0368-the-end-of-a-pull-request-brings-the-logs-of-its-failed-jobs.md) | The end of a pull request brings the logs of its failed jobs | accepted |

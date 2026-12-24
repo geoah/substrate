@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -680,8 +681,9 @@ type checkRun struct {
 
 // Detail is what a CI read answers with beside the state of the checks.
 type Detail struct {
-	Reviews bool // the pull request's newest reviews and comments
-	Logs    bool // what failed jobs of GitHub Actions say in their logs
+	Reviews  bool // the pull request's newest reviews and comments
+	Logs     bool // what failed jobs of GitHub Actions say in their logs
+	LastLogs bool // the same, once the pull request is merged or closed
 }
 
 // What a pull request's reviews and comments say of their authors: how GitHub
@@ -741,7 +743,8 @@ const (
 
 // ChecksDetailed reads a task's pull request with the check runs and commit
 // statuses of its head, and what detail asks for. An open pull request that
-// conflicts with its base says so.
+// conflicts with its base says so. A merged or closed one whose checks could
+// not be read says why in checksError.
 func (c *Client) ChecksDetailed(ctx context.Context, task, base string, detail Detail) (any, error) {
 	if !taskName.MatchString(task) || !commitID.MatchString(base) {
 		return nil, errors.New("invalid task or base")
@@ -797,24 +800,17 @@ func (c *Client) ChecksDetailed(ctx context.Context, task, base string, detail D
 	out := map[string]any{"pullRequest": pr, "checks": []checkRun{}, "total": 0, "partial": false}
 	if gone {
 		out["branchDeleted"] = true
-	} else {
-		checks, total, err := c.checkRuns(ctx, head)
-		if err != nil {
+	}
+	if pr.State == "open" {
+		if err := c.readChecks(ctx, head, detail.Logs, out); err != nil {
 			return nil, err
 		}
-		statuses, partial, err := c.commitStatuses(ctx, head)
-		if err != nil {
+	} else if err := c.readLastChecks(ctx, head, detail, out); err != nil {
+		// The end of the pull request is told whatever became of its checks.
+		if ctx.Err() != nil {
 			return nil, err
 		}
-		if detail.Logs {
-			if unread := c.readLogs(ctx, checks); unread > 0 {
-				out["logsUnread"] = unread
-			}
-		}
-		out["checks"], out["total"], out["partial"] = checks, total, partial || len(checks) < total
-		if statuses != nil {
-			out["status"] = statuses
-		}
+		out["checksError"] = err.Error()
 	}
 	// GitHub works out in the background whether an open pull request still
 	// merges, and answers null until it has.
@@ -830,6 +826,40 @@ func (c *Client) ChecksDetailed(ctx context.Context, task, base string, detail D
 		}
 	}
 	return out, nil
+}
+
+// readChecks adds the check runs and commit statuses of head to out, all of
+// them or none.
+func (c *Client) readChecks(ctx context.Context, head string, logs bool, out map[string]any) error {
+	checks, total, err := c.checkRuns(ctx, head)
+	if err != nil {
+		return err
+	}
+	statuses, partial, err := c.commitStatuses(ctx, head)
+	if err != nil {
+		return err
+	}
+	if logs {
+		if unread := c.readLogs(ctx, checks); unread > 0 {
+			out["logsUnread"] = unread
+		}
+	}
+	out["checks"], out["total"], out["partial"] = checks, total, partial || len(checks) < total
+	if statuses != nil {
+		out["status"] = statuses
+	}
+	return nil
+}
+
+// readLastChecks is readChecks for a merged or closed pull request. It takes at
+// most half of the time that is left, so the end can still be told.
+func (c *Client) readLastChecks(ctx context.Context, head string, detail Detail, out map[string]any) error {
+	if end, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Until(end)/2)
+		defer cancel()
+	}
+	return c.readChecks(ctx, head, detail.Logs || detail.LastLogs, out)
 }
 
 func (c *Client) checkRuns(ctx context.Context, head string) (checks []checkRun, total int, err error) {

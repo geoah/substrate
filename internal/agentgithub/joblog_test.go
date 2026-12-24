@@ -493,6 +493,82 @@ func TestReadingLogsLeavesTimeForTheRest(t *testing.T) {
 	}
 }
 
+// Its watch reads a pull request that has ended this once, so what its checks
+// came to is in the answer, with its branch or without, and nothing about them
+// keeps the end from being told.
+func TestAnEndedPullRequestIsReadWithItsChecks(t *testing.T) {
+	const unread = "GitHub GET returned HTTP 502"
+	for name, tc := range map[string]struct {
+		open    bool
+		deleted bool
+		fails   string // the request that GitHub does not answer
+		hangs   bool   // so does the storage of the logs
+		checks  int
+		log     string
+		failure string // of the log
+		err     string // checksError, or the whole reading's of an open one
+		takes   time.Duration
+	}{
+		"with its branch":      {checks: 3, log: "Run make 3\nerror: broke in job 3\n##[error]Process completed with exit code 1."},
+		"without its branch":   {deleted: true, checks: 3, log: "Run make 3\nerror: broke in job 3\n##[error]Process completed with exit code 1."},
+		"without the checks":   {deleted: true, fails: "/check-runs", err: unread},
+		"without the statuses": {fails: "/status", err: "read the commit statuses: " + unread},
+		"without the log":      {deleted: true, fails: "/logs", checks: 3, failure: "GitHub returned HTTP 502 for the log"},
+		"a log that hangs":     {deleted: true, hangs: true, checks: 3, failure: "reading the log took too long", takes: 2 * time.Second},
+		"open":                 {open: true, checks: 3},
+		"open without checks":  {open: true, fails: "/check-runs", err: unread},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, a := setup(t)
+				p := openCIPull(a)
+				p.deleted = tc.deleted
+				if !tc.open {
+					p.State, p.MergedAt = "closed", "2026-06-13T10:00:00Z"
+				}
+				running := passed("deploy")
+				running["status"], running["conclusion"] = "in_progress", nil
+				p.runs = []map[string]any{passed("build"), failedJob(3, "test", ""), running}
+				p.comments = []map[string]any{written(1, "maintainer", "OWNER", "Thanks.")}
+				a.keepsLogs(c).hangs = tc.hangs
+				answers := a.fault
+				a.fault = func(r *http.Request, key string) (int, any) {
+					if tc.fails != "" && strings.HasSuffix(key, tc.fails) {
+						return http.StatusBadGateway, nil
+					}
+					return answers(r, key)
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+				defer cancel()
+				began := time.Now()
+				raw, err := c.ChecksDetailed(ctx, taskID, baseSHA, Detail{Reviews: true, LastLogs: true})
+				if tc.open && tc.err != "" {
+					if err == nil || err.Error() != tc.err {
+						t.Fatalf("an open one without its checks: %v, %v", raw, err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if took := time.Since(began); took != tc.takes {
+					t.Errorf("took %v, want %v", took, tc.takes)
+				}
+				got := raw.(map[string]any)
+				said, _ := got["checksError"].(string)
+				checks := got["checks"].([]checkRun)
+				if pr := got["pullRequest"].(PullRequest); pr.Merged == tc.open || len(got["comments"].([]prComment)) != 1 ||
+					said != tc.err || len(checks) != tc.checks || got["total"] != tc.checks || got["partial"] != false {
+					t.Fatalf("read %v", got)
+				}
+				if tc.checks > 0 && (checks[1].Log != tc.log || checks[1].LogError != tc.failure) {
+					t.Errorf("the failed job says %q, %q", checks[1].Log, checks[1].LogError)
+				}
+			})
+		})
+	}
+}
+
 func TestLogsAreFollowedToGitHubsStorage(t *testing.T) {
 	for _, at := range []string{
 		"https://logs1.blob.core.windows.net/a?sig=1",

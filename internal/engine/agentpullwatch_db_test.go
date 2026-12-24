@@ -53,6 +53,7 @@ type fakePull struct {
 	under    string // a commit in the history of head
 	conflict bool
 	down     bool
+	fails    string // the end of the requests that GitHub does not answer
 	checks   []map[string]any
 	statuses []map[string]any
 	reviews  []map[string]any
@@ -100,7 +101,7 @@ func (p *fakePull) RoundTrip(r *http.Request) (*http.Response, error) {
 		raw, _ := json.Marshal(v)
 		return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(raw)), Request: r}, nil
 	}
-	if p.down {
+	if p.down || p.fails != "" && strings.HasSuffix(r.URL.Path, p.fails) {
 		return reply(502, map[string]any{"message": "Bad gateway"})
 	}
 	if r.URL.Host == "logs1.blob.core.windows.net" {
@@ -260,6 +261,26 @@ func (p *pullWatchTest) write(t *testing.T, kind, id string, props map[string]an
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// saveDraft writes the record of the draft that a watch's pull request came
+// from.
+func (p *pullWatchTest) saveDraft(t *testing.T, watch, workspace string) (id string) {
+	t.Helper()
+	id = workerTaskID(workspace, pullTestTask)
+	if err := p.runRecordTx(p.ctx, substrate.ActorSystem, exemptConversation, func(tx *txn) error {
+		if _, err := tx.put(substrate.PutInput{Kind: vocabulary.KindLLMWorkspace, ID: workspace, Properties: map[string]any{"thread": p.thread, "agent": pullTestAgent, "environment": "demo"}}); err != nil {
+			return err
+		}
+		_, err := tx.put(substrate.PutInput{Kind: vocabulary.KindLLMTask, ID: id, Properties: map[string]any{
+			"thread": p.thread, "agent": pullTestAgent, "workspace": workspace, "goal": "Fix", "operation": "workspace_open", "phase": "published", "revision": 6, "remoteId": pullTestTask,
+		}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p.write(t, vocabulary.KindLLMWatch, watch, map[string]any{"task": id})
+	return id
 }
 
 func pullTool(name string, run func(args map[string]any) (any, error)) mcp.Tool {
@@ -456,20 +477,7 @@ func TestAMergeEndsTheDraftOfItsPullRequest(t *testing.T) {
 				})
 			}
 			id, _ := p.publish(t, 88, 4, true)["watch"].(string)
-			wid := workerWorkspaceID("scope")
-			draft := workerTaskID(wid, pullTestTask)
-			if err := p.runRecordTx(p.ctx, substrate.ActorSystem, exemptConversation, func(tx *txn) error {
-				if _, err := tx.put(substrate.PutInput{Kind: vocabulary.KindLLMWorkspace, ID: wid, Properties: map[string]any{"thread": p.thread, "agent": pullTestAgent, "environment": "demo"}}); err != nil {
-					return err
-				}
-				_, err := tx.put(substrate.PutInput{Kind: vocabulary.KindLLMTask, ID: draft, Properties: map[string]any{
-					"thread": p.thread, "agent": pullTestAgent, "workspace": wid, "goal": "Fix", "operation": "workspace_open", "phase": "published", "revision": 6, "remoteId": pullTestTask,
-				}})
-				return err
-			}); err != nil {
-				t.Fatal(err)
-			}
-			p.write(t, vocabulary.KindLLMWatch, id, map[string]any{"task": draft})
+			draft := p.saveDraft(t, id, workerWorkspaceID("scope"))
 
 			p.pull.set(func(f *fakePull) {
 				f.state, f.merged, f.deleted = "closed", !tc.unmerged, true
@@ -489,14 +497,187 @@ func TestAMergeEndsTheDraftOfItsPullRequest(t *testing.T) {
 	}
 }
 
+// failedJobRun is a job of GitHub Actions that failed, whose log fakePull has.
+func failedJobRun(name string) map[string]any {
+	job := ranCheck(name, "failure")
+	job["id"], job["app"] = 7, map[string]string{"slug": "github-actions"}
+	return job
+}
+
+// Somebody merges while the agent waits for the checks: what it hears of the
+// merge says how they stood, as far as GitHub answers.
+func TestTheMergeIsToldWithItsChecks(t *testing.T) {
+	const failing = "PR #88 merged, 1 of 3 checks passing, 1 failing, 1 not finished"
+	for name, tc := range map[string]struct {
+		unmerged bool
+		kept     bool   // the branch is still there
+		fails    string // the requests that GitHub does not answer
+		summary  string
+		log      string
+		logError string
+		unread   string // checksError
+	}{
+		"merged":                   {summary: failing, log: "exit 1"},
+		"merged, branch kept":      {kept: true, summary: failing, log: "exit 1"},
+		"merged, log not read":     {fails: "/logs", summary: failing, logError: "GitHub returned HTTP 502 for the log"},
+		"merged, checks not read":  {fails: "/check-runs", summary: "PR #88 merged", unread: "GitHub GET returned HTTP 502"},
+		"closed without the merge": {unmerged: true, summary: strings.Replace(failing, "merged", "closed without being merged", 1), log: "exit 1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := openPullWatchTest(t, workerAway(t))
+			id, _ := p.publish(t, 88, 4, true)["watch"].(string)
+			p.pull.set(func(f *fakePull) {
+				f.state, f.merged, f.deleted, f.fails, f.log = "closed", !tc.unmerged, !tc.kept, tc.fails, "exit 1"
+				f.checks = []map[string]any{ranCheck("build", "success"), failedJobRun("race"), {"name": "e2e", "status": "in_progress"}}
+			})
+			if w := pollWatch(t, p.dataset, id); propString(w, "state") != watchStateCompleted || propString(w, "lastSummary") != tc.summary {
+				t.Fatalf("the watch ended as %v", w.Props)
+			}
+			events := watchEventsOf(t, p.dataset, p.thread)
+			if len(events) != 1 {
+				t.Fatalf("the conversation was told %v", events)
+			}
+			ev := events[0]
+			next, _ := ev["next"].(string)
+			unread, _ := ev["checksError"].(string)
+			if ev["summary"] != tc.summary || ev["merged"] == tc.unmerged || unread != tc.unread {
+				t.Fatalf("the conversation was told %v", ev)
+			}
+			if tc.unread != "" {
+				if ev["total"] != nil || ev["failedChecks"] != nil || ev["failedLogs"] != nil || !strings.Contains(next, "could not be read") {
+					t.Fatalf("told of checks that were not read: %v", ev)
+				}
+				return
+			}
+			logs, _ := ev["failedLogs"].([]any)
+			if ev["passing"] != 1.0 || ev["failing"] != 1.0 || ev["pending"] != 1.0 || len(logs) != 1 || !strings.Contains(next, "had not finished") {
+				t.Fatalf("the conversation was told %v", ev)
+			}
+			shown, _ := logs[0].(map[string]any)
+			log, _ := shown["log"].(string)
+			failure, _ := shown["logError"].(string)
+			if shown["check"] != "race" || log != tc.log || failure != tc.logError {
+				t.Fatalf("the failed job says %v", shown)
+			}
+		})
+	}
+}
+
+// The merge took the draft, so the worker no longer knows it. The server still
+// reads its pull request, for those the worker would have answered.
+func TestTheChecksOfAMergedDraftAreReadWithoutTheWorker(t *testing.T) {
+	t.Parallel()
+	const stale = "task missing, expired or changed"
+	var asked atomic.Int32
+	p := openPullWatchTest(t, pullTool("workspace_ci", func(map[string]any) (any, error) {
+		asked.Add(1)
+		return nil, errors.New(stale)
+	}), pullTool("workspace_status", func(map[string]any) (any, error) {
+		return map[string]any{"checkpoint": map[string]any{
+			"task": pullTestTask, "revision": 4, "phase": "published",
+			"pullRequest": map[string]any{"number": 88, "state": "open", "commit": strings.Repeat("2", 40)},
+		}}, nil
+	}), mcp.Tool{
+		Name: "workspace_close", Input: map[string]any{"type": "object", "properties": map[string]any{"idleOnly": map[string]any{"type": "boolean"}}},
+		Run: func(context.Context, mcp.API, json.RawMessage) (any, error) {
+			return map[string]any{"discarded": true}, nil
+		},
+	})
+	id, _ := p.publish(t, 88, 4, true)["watch"].(string)
+	scope, err := p.loop.workerScope(p.ctx, p.server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := p.saveDraft(t, id, workerWorkspaceID(scope))
+	ci := func(l *agentLoop, args map[string]any) (answer map[string]any, failure string) {
+		t.Helper()
+		row, tool, err := l.mcpTool(p.ctx, "demo", "workspace_ci", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if args["task"] == nil {
+			args["task"] = pullTestTask
+		}
+		args["revision"] = 4
+		raw, failed, ok := l.invokeRawMCPTool(p.ctx, row, tool, args)
+		if !ok {
+			return nil, toolErrorText(failed)
+		}
+		answer, _, _ = decodeWorkspaceResult(l.registerWorkspaceWatches(p.ctx, row, tool, args, raw, nil))
+		return answer, ""
+	}
+	workerAnswers := func(when string, l *agentLoop, args map[string]any) {
+		t.Helper()
+		before := asked.Load()
+		if answer, failure := ci(l, args); !strings.Contains(failure, stale) || asked.Load() != before+1 {
+			t.Fatalf("%s: answered %v, %q", when, answer, failure)
+		}
+	}
+
+	workerAnswers("before the merge", p.loop, map[string]any{})
+	p.pull.set(func(f *fakePull) {
+		f.state, f.merged, f.deleted, f.log = "closed", true, true, "exit 1"
+		f.checks = []map[string]any{ranCheck("build", "success"), failedJobRun("race")}
+		f.comments = []map[string]any{commentBy(1, "OWNER", "Thanks.")}
+	})
+	pollWatch(t, p.dataset, id)
+	if row, err := p.loadRowDB(p.ctx, eref{Kind: vocabulary.KindLLMTask, ID: draft}); err != nil || propString(row, "phase") != draftMerged {
+		t.Fatalf("the draft's record says %v, %v", row.Props, err)
+	}
+
+	before := asked.Load()
+	for _, args := range []map[string]any{{}, {"includeReviews": true}, {"watch": true}} {
+		answer, failure := ci(p.loop, args)
+		checks, _ := answer["checks"].([]any)
+		if failure != "" || answer["summary"] != "PR #88 merged, 1 of 2 checks passing, 1 failing" || len(checks) != 1 || answer["watch"] != nil {
+			t.Fatalf("%v answered %v, %q", args, answer, failure)
+		}
+		if check, _ := checks[0].(map[string]any); check["name"] != "race" || check["log"] != "exit 1" {
+			t.Fatalf("the failed job says %v", check)
+		}
+		comments, _ := answer["comments"].([]any)
+		if note, _ := answer["note"].(string); (len(comments) == 1) != (args["includeReviews"] == true) || !strings.Contains(note, "merged") {
+			t.Fatalf("%v answered %v", args, answer)
+		}
+	}
+	if asked.Load() != before {
+		t.Fatal("the worker was asked for a draft that it no longer has")
+	}
+
+	// Another conversation has another scope, and another task no record.
+	other := &agentLoop{ds: p.dataset, ag: p.loop.ag, actor: p.loop.actor, threadID: "another", in: agentInvocation{root: "another"}}
+	workerAnswers("another conversation", other, map[string]any{})
+	workerAnswers("another task", p.loop, map[string]any{"task": strings.Repeat("a", 32)})
+	// The worker still has a draft that outlived the merge.
+	p.write(t, vocabulary.KindLLMTask, draft, map[string]any{"phase": "published"})
+	workerAnswers("a draft that was kept", p.loop, map[string]any{})
+	p.write(t, vocabulary.KindLLMTask, draft, map[string]any{"phase": draftMerged})
+
+	unread := func(when, why string, l *agentLoop, reads bool) {
+		t.Helper()
+		before := p.pull.read()
+		answer, failure := ci(l, map[string]any{})
+		if answer != nil || !strings.Contains(failure, "PR #88 merged, 1 of 2 checks passing, 1 failing") || !strings.Contains(failure, why) || (p.pull.read() != before) != reads {
+			t.Fatalf("%s: answered %v, %q", when, answer, failure)
+		}
+	}
+	p.pull.set(func(f *fakePull) { f.down = true })
+	unread("GitHub is away", "HTTP 502", p.loop, true)
+	p.pull.set(func(f *fakePull) { f.down = false })
+	restricted := &agentLoop{ds: p.dataset, ag: p.loop.ag, actor: p.loop.actor, threadID: p.thread, in: agentInvocation{root: p.thread, accountsRestricted: true}}
+	unread("a conversation without the account", errAccountUnavailable.Error(), restricted, false)
+	p.svc.workspaceGitHub.Project = "org/another"
+	unread("the sandbox has another repository", "another repository", p.loop, false)
+}
+
 // A poll says which jobs failed. Their logs are read once the agent asks.
 func TestAnAgentReadsWhyAJobFailed(t *testing.T) {
 	t.Parallel()
 	var p *pullWatchTest
 	p = openPullWatchTest(t, workerCI(&p))
 	const verdict = "--- FAIL: TestTotal (0.02s)\n    cart_test.go:41: total = 12, want 10\n"
-	job := ranCheck("test", "failure")
-	job["id"], job["app"] = 7, map[string]string{"slug": "github-actions"}
+	job := failedJobRun("test")
 	p.pull.set(func(f *fakePull) {
 		f.checks = []map[string]any{ranCheck("build", "success"), job}
 		f.log = "##[group]Run make test\nshell: /usr/bin/bash -e {0}\n##[endgroup]\n" + verdict + "##[error]Process completed with exit code 1.\n"

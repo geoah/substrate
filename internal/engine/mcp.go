@@ -1105,10 +1105,32 @@ const (
 	sandboxAway   = "the sandbox does not answer, so nothing of this call ran. Try again in a moment"
 )
 
+// mcpTimeout is how long one call of a connected server's tool may take.
+func (l *agentLoop) mcpTimeout(tool *resolvedMCPTool) time.Duration {
+	timeout := time.Duration(tool.timeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = mcpDefaultTimeoutSec * time.Second
+	}
+	if agSec := l.ag.Budgets.ToolTimeoutSeconds; agSec > 0 {
+		timeout = min(timeout, time.Duration(agSec)*time.Second)
+	}
+	return timeout
+}
+
 func (l *agentLoop) invokeRawMCPTool(ctx context.Context, row *erow, tool *resolvedMCPTool, args map[string]any) (string, string, bool) {
 	args, err := l.workerArgs(ctx, row, tool.remoteName, args)
 	if err != nil {
 		return "", toolError(err.Error()), false
+	}
+	timeout := l.mcpTimeout(tool)
+	if propString(row, "preset") == "sandbox" && tool.remoteName == "workspace_ci" {
+		cctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		if answer, err := l.mergedDraftCI(cctx, row, args); err != nil {
+			return "", toolError(err.Error()), false
+		} else if answer != "" {
+			return answer, "", true
+		}
 	}
 	cfg, secrets, err := l.ds.buildMCPClientConfig(ctx, row, l.ds.mcpHTTPClient())
 	if err != nil {
@@ -1133,15 +1155,6 @@ func (l *agentLoop) invokeRawMCPTool(ctx context.Context, row *erow, tool *resol
 		return "", toolError(scrubSecretStrings(err.Error(), secrets)), false
 	}
 
-	timeout := time.Duration(tool.timeoutSeconds) * time.Second
-	if timeout <= 0 {
-		timeout = mcpDefaultTimeoutSec * time.Second
-	}
-	if agSec := l.ag.Budgets.ToolTimeoutSeconds; agSec > 0 {
-		if agTimeout := time.Duration(agSec) * time.Second; agTimeout < timeout {
-			timeout = agTimeout
-		}
-	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -1206,7 +1219,14 @@ func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMC
 			defer pendingCB.cleanup()
 		}
 	}
+	stopped := func(bool) {}
+	if propString(row, "preset") == "sandbox" && tool.remoteName == "workspace_cancel" {
+		task, _ := args["task"].(string)
+		stopped = l.stopRun(ctx, task)
+	}
 	rawContent, errOut, ok := l.invokeRawMCPTool(ctx, row, tool, wireInput)
+	answer, _, _ := decodeWorkspaceResult(rawContent)
+	stopped(ok && answer["canceled"] == true)
 	if !ok {
 		return errOut, false
 	}

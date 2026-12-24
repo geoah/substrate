@@ -2,6 +2,7 @@
 status: accepted
 date: 2026-12-24
 decision-makers: George Antoniadis
+amended-by: 0368
 ---
 
 # 0355. An agent reads why a check failed in the job's log

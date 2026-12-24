@@ -3,10 +3,12 @@ package engine
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"regexp"
 	"time"
 
+	"github.com/geoah/substrate/internal/agentgithub"
 	"github.com/geoah/substrate/internal/machine"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
@@ -349,6 +351,81 @@ func (l *agentLoop) endMergedDraft(ctx context.Context, watch *erow, merged stri
 		}
 	}
 	return mergeEndedDraft
+}
+
+// mergedDraftCI answers workspace_ci for a draft that ended when its pull
+// request was merged, or "" for any other draft, which its worker answers for.
+// The draft's record is found by the scope its worker knew it by, so nobody
+// reads a pull request here that the worker would not have named to them.
+func (l *agentLoop) mergedDraftCI(ctx context.Context, server *erow, args map[string]any) (string, error) {
+	scope, _ := args["_scope"].(string)
+	task, _ := args["task"].(string)
+	if scope == "" || !workerDraftID.MatchString(task) {
+		return "", nil
+	}
+	id := workerTaskID(workerWorkspaceID(scope), task)
+	draft, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMTask, ID: id})
+	if err != nil {
+		return "", err
+	}
+	if draft == nil || draft.DeletedAt != nil || propString(draft, "phase") != draftMerged {
+		return "", nil
+	}
+	rows, err := l.ds.liveRowsOf(ctx, vocabulary.KindLLMWatch)
+	if err != nil {
+		return "", err
+	}
+	var watch *erow
+	for _, row := range rows {
+		last, _ := row.Props["lastChecks"].(map[string]any)
+		if propRefID(row.Props["task"]) == id && propRefID(row.Props["server"]) == server.ID &&
+			propString(row, "kind") == watchKindGitHubCI && last["merged"] == true {
+			watch = row
+		}
+	}
+	if watch == nil {
+		return "", nil
+	}
+	answer, err := l.readMergedPull(ctx, server, watch, args["includeReviews"] == true)
+	if err != nil {
+		return "", fmt.Errorf("the draft ended when its pull request was merged. What was last read of it is %q, and it cannot be read again: %w. Tell the owner that, and do not read GitHub by hand", propString(watch, "lastSummary"), err)
+	}
+	answer["note"] = "The draft ended when this pull request was merged. " +
+		"Tell the owner how its checks stand, and do not look for the cause of one that has nothing to do with the change. " +
+		"workspace_open starts a draft for a next change."
+	return toolJSON(answer), nil
+}
+
+// readMergedPull reads the pull request that a watch followed to its merge, in
+// the repository it was followed in.
+func (l *agentLoop) readMergedPull(ctx context.Context, server, watch *erow, reviews bool) (map[string]any, error) {
+	if _, err := l.workerScope(ctx, server); err != nil {
+		return nil, err
+	}
+	grant := l.githubGrant(ctx, server)
+	if grant == nil {
+		return nil, errAccountUnavailable
+	}
+	if grant.Project != propString(watch, "repository") {
+		return nil, errors.New("the sandbox is bound to another repository now")
+	}
+	base := propString(watch, "baseSha")
+	if base == "" {
+		return nil, errors.New("only the draft's sandbox knew what it was published on")
+	}
+	client, err := l.githubReader(ctx, server)
+	if err != nil {
+		return nil, err
+	}
+	read, err := client.ChecksDetailed(ctx, propString(watch, "remoteTask"), base, agentgithub.Detail{Reviews: reviews, Logs: true})
+	if err != nil {
+		return nil, err
+	}
+	answer, _ := read.(map[string]any)
+	if pr, _ := answer["pullRequest"].(agentgithub.PullRequest); pr.Number != intFrom(watch.Props["prNumber"]) {
+		return nil, errors.New("GitHub did not answer with this pull request")
+	}
+	return answer, nil
 }
 
 // mergeHas says whether what was merged has the published commit. Somebody may

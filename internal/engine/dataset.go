@@ -175,6 +175,9 @@ type dataset struct {
 	jobs agentJobs
 	// runningWatches prevents concurrent poll passes from overlapping one watch.
 	runningWatches sync.Map
+	// runStops maps the watch of a run that its conversation asked the worker
+	// to stop to the *runStop, until the watch ends.
+	runStops sync.Map
 	// pendingWatchCallbacks maps in-flight pre-minted watch IDs to secrets during dial.
 	pendingWatchCallbacks sync.Map
 	// chatTurns counts the detached chat turns this process runs for each

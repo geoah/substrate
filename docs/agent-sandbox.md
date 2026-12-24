@@ -470,7 +470,7 @@ persisting it. A different task cannot replace a live draft.
 | `workspace_checkpoint` | Save completed steps, supporting evidence and the next step. |
 | `workspace_check` | Run the configured command and image offline after approval or standing consent. Pass `background: true` for long runs watched automatically via `llm/watch`. Retain the result, and a build artifact by SHA-256 on success. |
 | `workspace_exec` | When `"allowExec": true` (and optional `"allowedExecPrefixes"`), run an offline command against current edits without changing check verification. Supports `background: true` with durable watch wakeup. In a [prepared sandbox](#prepare-a-sandbox-with-a-repositorys-tools), `keep: true` takes the files that the command changed into the draft. |
-| `workspace_cancel` | Cancel a running background check or command on the task without discarding draft edits or closing the workspace. |
+| `workspace_cancel` | Cancel a running background check or command on the task without discarding draft edits or closing the workspace. The conversation that cancelled it is not woken for it. |
 | `workspace_ci` | Read GitHub check runs, commit statuses and PR state, plus the newest reviews and comments with `includeReviews: true`. A failed job of GitHub Actions comes with what its log says of why. A published PR is followed without it. Pass `watch: true` with `on` (`ci\|reviews\|all`) and `timeoutMinutes` to follow one again. |
 | `workspace_publish` | Review the base, context-bounded patch, title and body in chat. Approving creates a PR or pushes a follow-up commit to an open task PR, with the title as its message. With `retitle: true` the PR itself gets this title and body too. The conversation is told how the PR goes until it is merged or closed. |
 | `workspace_close` | Approve deletion of the private draft and artifacts. In **Auto** a draft that holds nothing [ends without a card](#register-an-environment). The remote branch and PR remain. The draft of a merged PR [ends without it](#when-the-pull-request-is-merged). |
@@ -641,7 +641,13 @@ A draft stays while it may hold anything that was not merged:
 So does the draft of a PR that was closed without a merge, and one whose worker
 was away at that moment. Each ends at its deadline or with `workspace_close`.
 The message that tells the conversation of the merge says whether the draft
-ended.
+ended, and [how the checks stood](agents.md#following-a-pull-request).
+
+`workspace_ci` still answers for a draft that ended this way. The server reads
+the PR from GitHub itself and writes nothing. It answers only the person, the
+agent and the conversation that had the draft, over the same connection and
+while that is bound to the same repository. Where it cannot read the PR again,
+it says what the watch last read of it.
 
 ### Limits
 
@@ -1421,6 +1427,11 @@ resumes automatically without polling `workspace_status`. The message holds the
 first 2 KiB and the last 4 KiB of the output, and `workspace_status` holds more
 of it. Stopping a thread
 cancels these watches and issues `workspace_cancel` to the broker.
+
+A conversation that calls `workspace_cancel` itself has the broker's answer
+already, so it is not woken for that run. Its watch ends as `canceled`. It is
+woken as before for a run that finished first, ran out of time or was cancelled
+elsewhere, and when the server restarted before the run ended.
 
 A published PR is followed until it is merged or closed
 ([Following a pull request](agents.md#following-a-pull-request)). The

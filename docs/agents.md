@@ -3094,7 +3094,7 @@ two of them fail:
 | `ci_passed` | every check has finished and none failed. A check that GitHub adds later is told as well |
 | `review_activity` | an owner, member or collaborator of the repository, or an app, wrote a review or a comment |
 | `pr_conflict` | GitHub reports a conflict with the base branch. A base that only moved on is no news |
-| `pr_merged`, `pr_closed` | the pull request ended, and the watch with it. A merge [ends the draft](agent-sandbox.md#when-the-pull-request-is-merged) too, and `next` says whether it did |
+| `pr_merged`, `pr_closed` | the pull request ended, and the watch with it. A merge [ends the draft](agent-sandbox.md#when-the-pull-request-is-merged) too, and `next` says whether it did. The row says how the checks stood |
 | `poll_failed` | GitHub answered nothing for six hours, and the watch ended |
 | `access_lost` | the watch may no longer act for whoever asked, as when an app's token was revoked, and ended |
 
@@ -3123,8 +3123,21 @@ all the jobs that failed the first four are read, and `logsUnread` counts the
 others. A job over its time limit ends like one that somebody stopped, so those
 are read where nothing else failed. Logs take the room that the rest of the
 answer leaves, and `omitted.log` counts the lines that found none. `logError`
-says why a log could not be read. A watch names the checks that failed and shows
-no logs.
+says why a log could not be read. While a pull request is open, a watch names
+the checks that failed and shows no logs.
+
+The row of a merge or a closing also says how the checks stood, as in
+`PR #12 merged, 1 of 3 checks passing, 1 failing, 1 not finished`. It is the
+last one, so it has the logs of the failed jobs too:
+
+| Field | Holds |
+| --- | --- |
+| `failedLogs` | for each job read, the `check` with its `log`, or the `logError` that says why it could not be read. All the logs together are at most 6 KiB |
+| `logsUnread` | how many failed jobs were not read |
+| `checksError` | why the checks could not be read. The row then has no counts |
+
+A check or a log that cannot be read never holds the row back. A check that had
+not finished is followed no longer.
 
 A watch whose time runs out reads once more. With nothing new to tell, it
 writes `workspaceWatchExpired` with the same `kind`, `prNumber` and `prUrl`.
