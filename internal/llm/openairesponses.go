@@ -195,6 +195,22 @@ func responsesTurn(m Message) []any {
 	return out
 }
 
+// responsesTurnBytes is Message.SentBytes of a turn that carries output items.
+func responsesTurnBytes(m Message) int {
+	n := 0
+	for _, item := range responsesTurn(m) {
+		switch it := item.(type) {
+		case json.RawMessage:
+			n += len(it)
+		case responsesMessage:
+			n += len(m.Content)
+		case responsesCall:
+			n += len(it.CallID) + len(it.Name) + len(it.Arguments)
+		}
+	}
+	return n
+}
+
 // responsesItem is what the adapter reads of one output item.
 type responsesItem struct {
 	Type      string `json:"type"`

@@ -777,3 +777,19 @@ func TestCompactionCountsNewToolDefinitions(t *testing.T) {
 		t.Fatal("ignored the card a load brought into the next request")
 	}
 }
+
+// A reply's kept output items repeat its text and its calls. Weighing both
+// would fold a conversation at half of its window.
+func TestAReplyWithItsOutputItemsIsWeighedOnce(t *testing.T) {
+	arguments := `{"text":"` + strings.Repeat("word ", 800) + `"}`
+	quoted, err := json.Marshal(arguments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "call_1", Name: "get", Arguments: arguments}}}
+	kept := plain
+	kept.ReasoningBlocks = json.RawMessage(`[{"type":"reasoning","encrypted_content":"sealed"},{"type":"function_call","call_id":"call_1","name":"get","arguments":` + string(quoted) + `}]`)
+	if got, once := messageTokens(kept), messageTokens(plain); got < once || got > once+once/10 {
+		t.Fatalf("with its items the reply weighs %d tokens, and %d without", got, once)
+	}
+}

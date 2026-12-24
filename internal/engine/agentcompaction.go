@@ -378,11 +378,7 @@ func (l *agentLoop) replaysTools() bool {
 // few for the wire's per-message framing. A replayed call's id, name and
 // arguments are sent too, so they count.
 func messageTokens(m llm.Message) int {
-	n := len(m.Content) + len(m.Context) + len(m.Reasoning) + len(m.ReasoningBlocks)
-	for _, tc := range m.ToolCalls {
-		n += len(tc.ID) + len(tc.Name) + len(tc.Arguments)
-	}
-	return (n+3)/4 + 4
+	return (m.SentBytes()+3)/4 + 4
 }
 
 func messagesTokens(msgs []llm.Message) int {

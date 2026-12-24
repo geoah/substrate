@@ -154,6 +154,34 @@ type Message struct {
 	ReasoningBlocks json.RawMessage
 }
 
+// SentBytes is about how much of a request the message takes. Beside blocks
+// no wire sends the reasoning's text, and what they repeat of the turn's text
+// and calls goes out once.
+func (m Message) SentBytes() int {
+	n := len(m.Content) + len(m.Context)
+	for _, tc := range m.ToolCalls {
+		n += len(tc.ID) + len(tc.Name) + len(tc.Arguments)
+	}
+	if len(m.ReasoningBlocks) == 0 {
+		return n + len(m.Reasoning)
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	// Blocks that do not parse are weighed whole.
+	_ = json.Unmarshal(m.ReasoningBlocks, &blocks)
+	for _, b := range blocks {
+		switch b.Type {
+		case "reasoning", "message", "function_call":
+			return responsesTurnBytes(m)
+		case "text":
+			n -= len(b.Text)
+		}
+	}
+	return n + len(m.ReasoningBlocks)
+}
+
 // maxResponseBytes bounds what one completion accumulates in memory: text,
 // reasoning, tool arguments and reasoning blocks together. The base URL is
 // repository-chosen, so the endpoint is not trusted to stop sending.
