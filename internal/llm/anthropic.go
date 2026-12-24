@@ -212,7 +212,7 @@ func (c *anthropicClient) Complete(ctx context.Context, req Request, onDelta fun
 		req.Tools, loads = undeferred(req.Tools), false
 	}
 	msg, dropped, err := c.complete(ctx, anthropicParams(req), onDelta)
-	if loads && refusedUnread(err) {
+	if loads && refusedUnread(err) && !refusesThinking(err.Error()) {
 		// An older model does not take the form, and nothing promises the words
 		// it says so in. So the call is made once more without the form, and
 		// where that is answered the form was at fault.
@@ -602,24 +602,7 @@ func anthropicBlocks(m Message) (string, []any) {
 			IsError:   m.Failed,
 		}}
 	case RoleAssistant:
-		var blocks []any
-		// The signed thinking goes back first and unchanged: the API refuses
-		// a tool result whose assistant turn dropped or edited it.
-		var reasoning []json.RawMessage
-		if len(m.ReasoningBlocks) > 0 && json.Unmarshal(m.ReasoningBlocks, &reasoning) == nil {
-			for _, b := range reasoning {
-				blocks = append(blocks, b)
-			}
-		}
-		if m.Content != "" {
-			blocks = append(blocks, newAnthropicText(m.Content))
-		}
-		for _, tc := range m.ToolCalls {
-			blocks = append(blocks, anthropicToolUse{
-				Type: "tool_use", ID: tc.ID, Name: tc.Name, Input: toolInput(tc.Arguments),
-			})
-		}
-		return RoleAssistant, blocks
+		return RoleAssistant, assistantBlocks(m)
 	default:
 		var blocks []any
 		if m.Content != "" {
@@ -630,6 +613,51 @@ func anthropicBlocks(m Message) (string, []any) {
 		}
 		return RoleUser, blocks
 	}
+}
+
+// assistantBlocks are one assistant turn in the order the model wrote it. The API
+// refuses signed thinking that was edited or moved, and a model may refuse it
+// where the text or the calls before it in its own turn did. What the turn
+// itself no longer says is left out, and what no block names goes last.
+func assistantBlocks(m Message) []any {
+	var held []json.RawMessage
+	if len(m.ReasoningBlocks) > 0 {
+		// Blocks that do not parse leave the turn without its thinking.
+		_ = json.Unmarshal(m.ReasoningBlocks, &held)
+	}
+	var blocks []any
+	text, calls := m.Content, slices.Clone(m.ToolCalls)
+	use := func(tc ToolCall) {
+		blocks = append(blocks, anthropicToolUse{
+			Type: "tool_use", ID: tc.ID, Name: tc.Name, Input: toolInput(tc.Arguments),
+		})
+	}
+	for _, raw := range held {
+		var b anthropicContent
+		if json.Unmarshal(raw, &b) != nil {
+			continue
+		}
+		switch b.Type {
+		case "text":
+			if rest, ok := strings.CutPrefix(text, b.Text); ok {
+				blocks, text = append(blocks, newAnthropicText(b.Text)), rest
+			}
+		case "tool_use":
+			if i := slices.IndexFunc(calls, func(tc ToolCall) bool { return tc.ID == b.ID }); i >= 0 {
+				use(calls[i])
+				calls = slices.Delete(calls, i, i+1)
+			}
+		default:
+			blocks = append(blocks, raw)
+		}
+	}
+	if text != "" {
+		blocks = append(blocks, newAnthropicText(text))
+	}
+	for _, tc := range calls {
+		use(tc)
+	}
+	return blocks
 }
 
 // toolInput carries the call's arguments through as the JSON the model wrote.
@@ -1428,25 +1456,34 @@ func anthropicResult(msg *anthropicMessage) *Result {
 	res := &Result{Usage: anthropicUsageOf(msg), Stop: anthropicStop(msg.StopReason)}
 	var content, reasoning strings.Builder
 	var blocks []any
+	// The blocks end at the last thinking: what follows it has no place to
+	// keep.
+	thinking := 0
 	for _, block := range msg.Content {
 		switch block.Type {
 		case "redacted_thinking":
 			blocks = append(blocks, map[string]any{"type": block.Type, "data": block.Data})
+			thinking = len(blocks)
 		case "thinking":
 			reasoning.WriteString(block.Thinking)
 			blocks = append(blocks, map[string]any{"type": block.Type, "thinking": block.Thinking, "signature": block.Signature})
+			thinking = len(blocks)
 		case "text":
 			content.WriteString(block.Text)
+			if block.Text != "" {
+				blocks = append(blocks, map[string]any{"type": block.Type, "text": block.Text})
+			}
 		case "tool_use":
 			res.ToolCalls = append(res.ToolCalls, ToolCall{
 				ID: block.ID, Name: block.Name, Arguments: string(block.Input),
 			})
+			blocks = append(blocks, map[string]any{"type": block.Type, "id": block.ID})
 		}
 	}
 	res.Content = content.String()
 	res.Reasoning = reasoning.String()
-	if len(blocks) > 0 {
-		res.ReasoningBlocks, _ = json.Marshal(blocks)
+	if thinking > 0 {
+		res.ReasoningBlocks, _ = json.Marshal(blocks[:thinking])
 	}
 	return res
 }

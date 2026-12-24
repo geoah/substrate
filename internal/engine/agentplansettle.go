@@ -75,19 +75,20 @@ func (l *agentLoop) askForPlanAgain(ctx context.Context, plan string, messages [
 	defer cancel()
 	// The run's own request otherwise, so that it is read from the cache. It
 	// streams to nobody: a provider may refuse a long answer in one piece.
-	ask := func() (*llm.Result, error) {
-		return l.client.Complete(ctx, l.turnRequest(l.fitToolResults(messages), false), func(llm.Delta) {})
-	}
-	res, err := ask()
-	if errors.Is(err, llm.ErrThinkingRefused) && dropThinking(messages) {
-		res, err = ask()
-	}
-	if res != nil {
-		// Usage beside a failure was billed all the same.
-		l.charge(res.Usage)
-	}
-	if err != nil {
-		return err
+	var res *llm.Result
+	for {
+		var err error
+		res, err = l.client.Complete(ctx, l.turnRequest(l.fitToolResults(messages), false), func(llm.Delta) {})
+		if res != nil {
+			// Usage beside a failure was billed all the same.
+			l.charge(res.Usage)
+		}
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, llm.ErrThinkingRefused) || !l.dropThinking(messages) {
+			return err
+		}
 	}
 	for _, call := range res.ToolCalls {
 		c := &toolRun{call: call, tool: l.byName[call.Name]}

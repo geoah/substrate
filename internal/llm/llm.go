@@ -268,6 +268,10 @@ var ErrThinkingRefused = errors.New("llm: signed thinking refused")
 // matched in lower case. It has no error code of its own.
 const thinkingRefusedMarker = "the block is bound to a different conversation"
 
+func refusesThinking(text string) bool {
+	return strings.Contains(strings.ToLower(text), thinkingRefusedMarker)
+}
+
 // rateLimitMarkers veto the classification: "too many tokens" and "request
 // too large" also appear in rate-limit refusals, and compacting a thread
 // because a minute's quota ran out would throw its history away for nothing.
@@ -284,7 +288,7 @@ var rateLimitStatus = regexp.MustCompile(`\b429\b`)
 // scrubbed, so nothing here can reach the key.
 func providerError(scrubbed string) error {
 	lower := strings.ToLower(scrubbed)
-	if strings.Contains(lower, thinkingRefusedMarker) {
+	if refusesThinking(lower) {
 		// Before the rate limit's status: it names the message, which may be
 		// the 429th.
 		return fmt.Errorf("%w: %s", ErrThinkingRefused, scrubbed)
@@ -416,10 +420,11 @@ type Result struct {
 	Reasoning string
 	// ReasoningBlocks are what a reply wants back verbatim, as a JSON array:
 	// Anthropic content blocks (`thinking` with its `thinking` and
-	// `signature`, `redacted_thinking` with its `data`), or from OpenAI's
-	// Responses API the reply's whole `output` where it holds a reasoning
-	// item or a message with a `phase`. Empty when the wire returned none. A
-	// caller echoes them on the turn's Message.
+	// `signature`, `redacted_thinking` with its `data`) and, to keep their
+	// places, each text and the id of each call before the last of them, or
+	// from OpenAI's Responses API the reply's whole `output` where it holds a
+	// reasoning item or a message with a `phase`. Empty when the wire returned
+	// no thinking. A caller echoes them on the turn's Message.
 	ReasoningBlocks json.RawMessage
 }
 
