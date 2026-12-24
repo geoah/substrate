@@ -332,12 +332,17 @@ func (ds *dataset) runJob(bg context.Context, j *agentJob, jl *agentLoop, p *pen
 	}
 	// The job and its end are held to its tool row's `heldTo` (heldto.go),
 	// never the thread's. Unread, nothing is written for no one: the row
-	// stays `working` for the next open, and a sub-agent's thread followed.
+	// stays `working` for the next open.
 	raw, cancel := context.WithCancel(bg)
 	defer cancel()
 	jctx, err := ds.heldBy(raw, typeMessage, j.row)
 	if err != nil {
 		ds.svc.log.Error("substrate: a background job did not start", "thread", j.thread, "call", j.callID, "error", err)
+		if bg.Err() == nil {
+			// The server goes on, and no job follows the sub-agent's thread:
+			// what is reported goes to the conversation.
+			ds.jobs.unfollow(p.child)
+		}
 		ds.spend.finish(jl.in.tally.spend)
 		ds.jobs.remove(j)
 		close(j.done)
