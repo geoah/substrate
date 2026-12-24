@@ -413,6 +413,10 @@ each kind's `EFFECTIVE` retention.
   [transitions](data-model.md#validation-and-state-machines) (apply cannot
   move a state), `--prop` for properties, `--label` for labels, and `-p` for a
   raw JSON patch, where a null value deletes a key.
+  It prints a `patched (version N)` line, and the record's states where its kind
+  declares any. With `-o yaml` or `-o json` it reads the record back and prints
+  it as `get` does instead, `status.properties` included; if that read fails,
+  the error says the patch landed.
 - `pin <kind> <id> <property>...` keeps the named properties' values against
   sync, and `release <kind> <id> <property>...` hands them back to it, which
   picks each value again among what its source records offer. A write by a
