@@ -181,13 +181,30 @@ func TestSessionModelAndReasoningEffortOverride(t *testing.T) {
 		t.Fatalf("idempotent opening retry failed: thread=%q err=%v", retryOpenThread, err)
 	}
 
-	// Changing Model on continuation is refused; changing ReasoningEffort between idle turns works.
+	// Changing Model on continuation between idle turns works and sticks;
+	// so does changing ReasoningEffort.
+	fake.script("model-a", fakeTurn{content: "turn-alpha"})
 	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, sessPkg+"/worker", substrate.ChatInput{
 		Thread:  res.Thread,
 		Message: "switch model",
 		Model:   "m-alpha",
-	}, nil); !errors.Is(err, substrate.ErrValidation) {
-		t.Fatalf("expected ErrValidation when switching Model on existing thread, got %v", err)
+	}, nil); err != nil {
+		t.Fatalf("switching Model on existing thread: %v", err)
+	}
+	if len(fake.requestsOf("model-a")) != 1 {
+		t.Fatalf("expected the switched turn on model-a, got %d requests", len(fake.requestsOf("model-a")))
+	}
+	if trow, err = ds.loadRowDB(ctx, eref{Kind: typeThread, ID: res.Thread}); err != nil || propString(trow, "modelRecord") != "m-alpha" {
+		t.Fatalf("thread not moved to m-alpha: %v %+v", err, trow)
+	}
+
+	fake.script("model-b", fakeTurn{content: "turn-beta"})
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, sessPkg+"/worker", substrate.ChatInput{
+		Thread:  res.Thread,
+		Message: "switch back",
+		Model:   "m-beta",
+	}, nil); err != nil {
+		t.Fatalf("switching Model back: %v", err)
 	}
 
 	fake.script("model-b", fakeTurn{content: "turn2"})
@@ -199,7 +216,7 @@ func TestSessionModelAndReasoningEffortOverride(t *testing.T) {
 	}, nil); err != nil {
 		t.Fatalf("continue thread updating reasoningEffort: %v", err)
 	}
-	if reqs := fake.requestsOf("model-b"); len(reqs) != 2 || reqs[1]["reasoning_effort"] != "minimal" {
+	if reqs := fake.requestsOf("model-b"); len(reqs) != 3 || reqs[2]["reasoning_effort"] != "minimal" {
 		t.Fatalf("expected second request with reasoning_effort=minimal, got %+v", reqs)
 	}
 	// Idempotent retry on continued thread omitting optional fields succeeds.
