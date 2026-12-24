@@ -629,7 +629,7 @@ func (t *txn) openDrafts(envs []*erow) (map[string]string, error) {
 			AND `+referencePathSQL("w.props", "environment")+` = ANY(`+b.textArray(paths)+`)
 			AND d.kind = `+b.arg(vocabulary.KindLLMTask)+` AND d.deleted_at IS NULL
 			AND d.props->>'operation' = 'workspace_open'
-			AND NOT d.props->>'phase' = ANY(`+b.textArray([]string{draftClosed, draftMerged})+`)`, b.args...)
+			AND NOT d.props->>'phase' = ANY(`+b.textArray(goneDrafts)+`)`, b.args...)
 	if err != nil {
 		return nil, err
 	}

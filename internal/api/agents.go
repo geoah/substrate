@@ -137,7 +137,7 @@ func (h *handler) postWorkspaceClose(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	if err := DatasetFrom(ctx).CloseAgentWorkspace(ctx, ActorFrom(ctx), pathParam(r, "id"), req.IfVersion); err != nil {
-		writeSubstrateError(w, r, err)
+		writeSubstrateError(w, r, plainRefusal{err})
 		return
 	}
 	writeJSON(w, http.StatusOK, substrate.WorkspaceCloseResult{Discarded: true})

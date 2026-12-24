@@ -74,6 +74,6 @@ func (t *txn) endTakenDraft(scope, remote string) error {
 	if err != nil || draft == nil || draft.DeletedAt != nil || draftGone(draft) {
 		return err
 	}
-	_, err = t.patch(ref, substrate.PatchInput{Properties: map[string]any{"phase": draftClosed}})
+	_, err = t.patch(ref, substrate.PatchInput{Properties: map[string]any{"phase": draftTaken}})
 	return err
 }

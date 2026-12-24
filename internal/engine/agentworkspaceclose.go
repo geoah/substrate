@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/geoah/substrate/internal/agentgithub"
@@ -20,11 +21,13 @@ var workerDraftID = regexp.MustCompile(`^[a-f0-9]{32}$`)
 const (
 	draftClosed = "closed" // discarded
 	draftMerged = "merged" // ended with its pull request
+	draftTaken  = "taken"  // ended when the helper's caller took its changes
 )
 
+var goneDrafts = []string{draftClosed, draftMerged, draftTaken}
+
 func draftGone(draft *erow) bool {
-	phase := propString(draft, "phase")
-	return phase == draftClosed || phase == draftMerged
+	return slices.Contains(goneDrafts, propString(draft, "phase"))
 }
 
 func workerWorkspaceID(scope string) string {
@@ -57,26 +60,34 @@ func (ds *dataset) CloseAgentWorkspace(ctx context.Context, actor substrate.Acto
 	}); err != nil {
 		return err
 	}
-	if err := draft.discard(ctx, ds); err != nil {
-		return err
+	refused := draft.discard(ctx, ds)
+	now := map[string]any{"phase": draftClosed}
+	if refused != nil {
+		if draft.unseen == 0 {
+			return refused
+		}
+		// The owner sees what the refusal is about, and can decide again.
+		now = map[string]any{"phase": "edited", "revision": draft.unseen}
 	}
 
 	// Once the worker confirms disposal the result belongs in history even
 	// if the requesting browser disconnects before the patch commits.
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	return ds.runRecordTx(recordCtx, actor, exemptConversation, func(t *txn) error {
-		_, err := t.patch(eref{Kind: vocabulary.KindLLMTask, ID: taskID}, substrate.PatchInput{
-			IfVersion: &ifVersion, Properties: map[string]any{"phase": draftClosed},
-		})
+	if err := ds.runRecordTx(recordCtx, actor, exemptConversation, func(t *txn) error {
+		_, err := t.patch(eref{Kind: vocabulary.KindLLMTask, ID: taskID}, substrate.PatchInput{IfVersion: &ifVersion, Properties: now})
 		return err
-	})
+	}); err != nil {
+		return err
+	}
+	return refused
 }
 
 type workspaceClose struct {
 	task, thread *erow
 	root, env    string
 	reserved     bool
+	unseen       int // the worker's revision, where its files may differ from the recorded one's
 }
 
 func (d *workspaceClose) reserve(t *txn, taskID string, version int64) error {
@@ -94,8 +105,8 @@ func (d *workspaceClose) reserve(t *txn, taskID string, version int64) error {
 	if err != nil {
 		return err
 	}
-	if err := checkCAS(task, &version); err != nil {
-		return err
+	if checkCAS(task, &version) != nil {
+		return fmt.Errorf("%w: the draft changed since you looked at it. Look at it again, then decide", substrate.ErrConflict)
 	}
 	remote := propString(task, "remoteId")
 	wid := propRefID(task.Props["workspace"])
@@ -149,7 +160,7 @@ func (d *workspaceClose) reserve(t *txn, taskID string, version int64) error {
 	return nil
 }
 
-func (d workspaceClose) discard(ctx context.Context, ds *dataset) error {
+func (d *workspaceClose) discard(ctx context.Context, ds *dataset) error {
 	// An approved operation can outlive the turn that requested it.
 	for _, filter := range []substrate.Filter{
 		{Kinds: []string{vocabulary.KindLLMApproval}, Properties: map[string]substrate.Cond{
@@ -198,20 +209,63 @@ func (d workspaceClose) discard(ctx context.Context, ds *dataset) error {
 		return fmt.Errorf("%w: update the sandbox worker and refresh its tools", substrate.ErrConflict)
 	}
 	remote, _ := findDiscoveredMCPTool(server, "workspace_close")
-	owner := mcpServerForAgent(server, ag)
+	tool := mcpServerForAgent(server, ag).resolve(remote)
 	if ag.Identity() == helperAgent && d.thread.ID != d.root {
-		// Helpers deliberately cannot request disposal. This selector lives
-		// in this owner's request only, and still applies the worker policy.
-		owner.entries = []vocabulary.MCPToolsFrom{{Tools: []string{"workspace_close"}, Effect: []string{vocabulary.FunctionEffectExternal}}}
+		tool = ownersTool(server, "workspace_close") // Helpers deliberately cannot request disposal.
 	}
-	tool := owner.resolve(remote)
 	if tool == nil || tool.approval != vocabulary.FunctionApprovalRequired {
 		return fmt.Errorf("%w: sandbox disposal blocked by policy", substrate.ErrForbidden)
 	}
-	if _, closed := l.closeIdle(ctx, server, tool, propString(d.task, "remoteId"), intFrom(d.task.Props["revision"])); !closed {
+	revision, err := d.currentRevision(ctx, l, server)
+	if err != nil {
+		return err
+	}
+	if _, closed := l.closeIdle(ctx, server, tool, propString(d.task, "remoteId"), revision); !closed {
 		return fmt.Errorf("%w: sandbox disposal was not confirmed, check the current draft", substrate.ErrConflict)
 	}
 	return nil
+}
+
+// ownersTool is a sandbox's tool for what its owner decided, whatever the agent
+// may ask for. The connection's policy still applies.
+func ownersTool(server *erow, name string) *resolvedMCPTool {
+	remote, found := findDiscoveredMCPTool(server, name)
+	if !found {
+		return nil
+	}
+	return agentMCPServer{
+		row: server, prefix: mcpServerPrefix(server), policy: mcpPolicyMap(server),
+		entries: []vocabulary.MCPToolsFrom{{Tools: []string{name}}},
+	}.resolve(remote)
+}
+
+// currentRevision is the revision to discard the draft at. A run that was cut
+// off leaves the worker at a later one than the record. The worker answers a
+// read at an earlier revision only while the files are the same, so anything
+// else may be an edit that the owner was never shown, and is refused once.
+func (d *workspaceClose) currentRevision(ctx context.Context, l *agentLoop, server *erow) (int, error) {
+	task, known := propString(d.task, "remoteId"), intFrom(d.task.Props["revision"])
+	status, read := ownersTool(server, "workspace_status"), ownersTool(server, "workspace_read")
+	if status == nil {
+		return known, nil
+	}
+	raw, _, ok := l.invokeRawMCPTool(ctx, server, status, map[string]any{})
+	answer, _, _ := decodeWorkspaceResult(raw)
+	draft, _ := answer["checkpoint"].(map[string]any)
+	current := intFrom(draft["revision"])
+	if !ok || draft["task"] != task || current <= known {
+		return known, nil // The worker decides.
+	}
+	if answer["checkRunning"] == true {
+		return 0, fmt.Errorf("%w: a check or command still runs in this draft. Stop it or wait for its end, then try again", substrate.ErrConflict)
+	}
+	if read != nil {
+		if _, _, same := l.invokeRawMCPTool(ctx, server, read, map[string]any{"task": task, "revision": known}); same {
+			return current, nil
+		}
+	}
+	d.unseen = current
+	return 0, fmt.Errorf("%w: nothing was discarded. The draft may hold changes that this page did not show. To discard them too, end the sandbox again", substrate.ErrConflict)
 }
 
 // connection is where the draft is discarded. A machine knows a draft by its

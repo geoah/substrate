@@ -1722,7 +1722,7 @@ func TestWorktreeFullWorkerFreesAPublishedDraft(t *testing.T) {
 			t.Fatalf("opening draft %d kept draft %d", n, want)
 		}
 	}
-	if _, err := f.call(strings.Repeat("a", 64), "workspace_open", workspaceArgs{Goal: "One more", Criteria: "None"}); err == nil || !strings.Contains(err.Error(), "capacity") {
+	if _, err := f.call(strings.Repeat("a", 64), "workspace_open", workspaceArgs{Goal: "One more", Criteria: "None"}); err == nil || !strings.Contains(err.Error(), "has 16 drafts, which is its limit") || !strings.Contains(err.Error(), "End sandbox") {
 		t.Fatalf("opened past capacity: %v", err)
 	}
 	for i := edited; i <= maxTasks; i++ {

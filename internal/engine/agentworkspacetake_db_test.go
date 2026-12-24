@@ -189,7 +189,7 @@ func TestMossTakesTheDraftOfItsHelper(t *testing.T) {
 			if own := d.row(t, d.own, closeTestRemote); propString(own, "phase") != "edited" || intFrom(own.Props["revision"]) != 4 {
 				t.Errorf("the draft's history says %v", own.Props)
 			}
-			if theirs := d.row(t, d.theirs, takeTestHelperTask); propString(theirs, "phase") != draftClosed {
+			if theirs := d.row(t, d.theirs, takeTestHelperTask); propString(theirs, "phase") != draftTaken {
 				t.Errorf("the helper's draft did not end in the history: %v", theirs.Props)
 			}
 			// The shipped helper declares its tools, and this is none of them.
@@ -356,7 +356,7 @@ func TestTheHistoryOfATake(t *testing.T) {
 		if d.row(t, d.own, closeTestRemote).Version != own {
 			t.Error("a take without a change is in the draft's history")
 		}
-		if row := d.row(t, d.theirs, takeTestHelperTask); propString(row, "phase") != draftClosed || row.Version != theirs+1 {
+		if row := d.row(t, d.theirs, takeTestHelperTask); propString(row, "phase") != draftTaken || row.Version != theirs+1 {
 			t.Errorf("the helper's draft is %v", row.Props)
 		}
 	}

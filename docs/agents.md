@@ -3066,7 +3066,10 @@ server then asks the worker itself before it writes the row. A conversation
 waits for 4 checks and commands at most, and a repository for 16.
 
 The person a watch acts for ends it by patching `{cancelRequested: true}` onto
-the record. Stopping the thread, `POST
+the record. A check or command is `canceled` only once its worker confirms the
+stop. Where it does not, `cancelRequested` is `false` again, `lastSummary`
+begins with `Could not be stopped, still running`, and the same patch tries
+again. Stopping the thread, `POST
 /api/v1/substrate.reamde.dev/llm/thread/{id}/stop`, cancels its sandbox work.
 It goes on following its pull requests: a change is then written to the
 thread, starts no run, and is read with the person's next message.

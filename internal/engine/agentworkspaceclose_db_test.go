@@ -24,6 +24,13 @@ type closeTestDraft struct {
 	thread    string
 	calls     atomic.Int32
 	confirmed atomic.Bool
+
+	// What the worker says of the draft.
+	revision atomic.Int32
+	running  atomic.Bool
+	edited   atomic.Bool // since the revision that the server knows
+	stops    atomic.Bool // whether a cancel ends the run
+	cancels  atomic.Int32
 }
 
 func openCloseTestDraft(t *testing.T, mode string) *closeTestDraft {
@@ -36,6 +43,7 @@ func openCloseTestDraft(t *testing.T, mode string) *closeTestDraft {
 		})
 	}
 	d := &closeTestDraft{dataset: ds, ctx: ctx, fake: fake}
+	d.revision.Store(3)
 	properties := map[string]any{}
 	if mode != "old worker" {
 		properties["idleOnly"] = map[string]any{"type": "boolean"}
@@ -55,13 +63,35 @@ func openCloseTestDraft(t *testing.T, mode string) *closeTestDraft {
 			return map[string]any{"task": closeTestRemote, "revision": 3, "phase": "opened", "evidence": "saved", "expiresAt": expiry}, nil
 		}},
 		mcp.Tool{Name: "workspace_status", Input: map[string]any{"type": "object"}, Run: func(context.Context, mcp.API, json.RawMessage) (any, error) {
-			t.Error("owner disposal unexpectedly ran a separate status call")
-			return nil, nil
+			return map[string]any{"checkRunning": d.running.Load(), "checkpoint": map[string]any{
+				"task": closeTestRemote, "revision": d.revision.Load(), "phase": "check interrupted",
+			}}, nil
+		}},
+		mcp.Tool{Name: "workspace_read", Input: map[string]any{"type": "object"}, Run: func(_ context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
+			var args map[string]any
+			if err := json.Unmarshal(raw, &args); err != nil || args["_scope"] != scope.Load() || args["task"] != closeTestRemote || intFrom(args["revision"]) != 3 {
+				t.Errorf("the files were asked for with %v, %v", args, err)
+			}
+			if d.edited.Load() {
+				return nil, errors.New("stale task or revision")
+			}
+			return map[string]any{"content": "a.txt"}, nil
+		}},
+		mcp.Tool{Name: "workspace_cancel", Input: map[string]any{"type": "object"}, Run: func(_ context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
+			d.cancels.Add(1)
+			var args map[string]any
+			if err := json.Unmarshal(raw, &args); err != nil || args["_scope"] != scope.Load() || args["task"] != closeTestRemote || intFrom(args["revision"]) != 3 {
+				t.Errorf("the run was to be canceled with %v, %v", args, err)
+			}
+			if d.stops.Load() {
+				d.running.Store(false)
+			}
+			return map[string]any{"task": closeTestRemote, "revision": 3, "canceled": true, "running": d.running.Load()}, nil
 		}},
 		mcp.Tool{Name: "workspace_close", Input: map[string]any{"type": "object", "properties": properties}, Run: func(ctx context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
 			d.calls.Add(1)
 			var args map[string]any
-			if err := json.Unmarshal(raw, &args); err != nil || len(args) != 4 || args["_scope"] != scope.Load() || args["task"] != closeTestRemote || intFrom(args["revision"]) != 3 || args["idleOnly"] != true {
+			if err := json.Unmarshal(raw, &args); err != nil || len(args) != 4 || args["_scope"] != scope.Load() || args["task"] != closeTestRemote || intFrom(args["revision"]) != int(d.revision.Load()) || args["idleOnly"] != true {
 				t.Error("close did not use the original scope, task, revision and idle check")
 			}
 			loop := agentLoop{ds: ds, in: agentInvocation{threadID: d.thread}, actor: substrate.ActorPerson}
@@ -236,6 +266,86 @@ func TestWorkspaceCloseOwnerCanDiscardHelperDraft(t *testing.T) {
 				t.Fatal("helper gained access to workspace_close")
 			}
 		}
+	}
+}
+
+// A server that restarts during a check leaves the worker one revision ahead.
+func TestWorkspaceCloseOfADraftWhoseCheckWasCutOff(t *testing.T) {
+	d := openCloseTestDraft(t, "helper")
+	d.confirmed.Store(true)
+	d.revision.Store(4)
+	d.running.Store(true)
+	end := func() error { return d.CloseAgentWorkspace(d.ctx, substrate.ActorPerson, d.task.ID, d.task.Version) }
+	if err := end(); !errors.Is(err, substrate.ErrConflict) || !strings.Contains(err.Error(), "still runs") || d.calls.Load() != 0 {
+		t.Fatalf("ended a draft in use: %v", err)
+	}
+	d.running.Store(false)
+	if err := end(); err != nil || d.calls.Load() != 1 {
+		t.Fatalf("a draft whose check was cut off: %v", err)
+	}
+}
+
+func TestWorkspaceCloseSaysThatADraftHasOtherChanges(t *testing.T) {
+	d := openCloseTestDraft(t, "ordinary")
+	d.confirmed.Store(true)
+	d.revision.Store(5)
+	d.edited.Store(true)
+	err := d.CloseAgentWorkspace(d.ctx, substrate.ActorPerson, d.task.ID, d.task.Version)
+	if !errors.Is(err, substrate.ErrConflict) || !strings.Contains(err.Error(), "may hold changes") || d.calls.Load() != 0 {
+		t.Fatalf("changes that the owner did not see: %v", err)
+	}
+	task, err := d.loadRowDB(d.ctx, d.task.ref())
+	if err != nil || propString(task, "phase") != "edited" || intFrom(task.Props["revision"]) != 5 {
+		t.Fatalf("the draft's record: %v, %v", task, err)
+	}
+	// The page as it was cannot decide again.
+	if err := d.CloseAgentWorkspace(d.ctx, substrate.ActorPerson, d.task.ID, d.task.Version); !errors.Is(err, substrate.ErrConflict) || d.calls.Load() != 0 {
+		t.Fatalf("an earlier look at the draft: %v", err)
+	}
+	if err := d.CloseAgentWorkspace(d.ctx, substrate.ActorPerson, d.task.ID, task.Version); err != nil || d.calls.Load() != 1 {
+		t.Fatalf("ending it all the same: %v", err)
+	}
+}
+
+// A helper has no tool to cancel, and its person can.
+func TestAHelpersRunIsCanceledOnlyOnceItStopped(t *testing.T) {
+	for _, by := range []string{"its person", "a stop of the conversation"} {
+		t.Run(by, func(t *testing.T) {
+			t.Parallel()
+			d := openCloseTestDraft(t, "helper")
+			d.running.Store(true)
+			if err := d.persistWorkspaceWatch(d.ctx, "check", false, map[string]any{
+				"thread": propRefID(d.task.Props[msgRelThread]), "rootThread": d.thread, "agent": helperAgent, "kind": watchKindSandboxCheck,
+				"server": "demo", "environment": "demo", "remoteTask": closeTestRemote, "revision": 3, "state": watchStateActive,
+				"expiresAt": watchTime(nowUTC().Add(time.Hour)), "nextCheckAt": watchTime(nowUTC().Add(time.Hour)),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			cancel := func() {
+				t.Helper()
+				if by != "its person" {
+					d.cancelThreadWatches(d.ctx, d.thread)
+				} else if _, err := d.Patch(d.ctx, substrate.ActorPerson, vocabulary.KindLLMWatch, "check", substrate.PatchInput{Properties: map[string]any{"cancelRequested": true}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			idle := func() bool { _, polled := d.runningWatches.Load("check"); return !polled }
+			cancel()
+			waitFor(t, "the watch to say that the check goes on", func() bool {
+				row := watchRow(t, d.dataset, "check")
+				return idle() && row.Props["cancelRequested"] == false && strings.HasPrefix(propString(row, "lastSummary"), watchNotStopped+" (")
+			})
+			if row := watchRow(t, d.dataset, "check"); propString(row, "state") != watchStateActive || d.cancels.Load() != 1 {
+				t.Fatalf("the check goes on, and its watch is %v after %d cancels", row.Props, d.cancels.Load())
+			}
+			d.fake.script("claude-sonnet-5-5", fakeTurn{content: "It was canceled."})
+			d.stops.Store(true)
+			cancel()
+			waitFor(t, "the watch to end", func() bool { return propString(watchRow(t, d.dataset, "check"), "state") == watchStateCanceled })
+			if d.running.Load() || d.cancels.Load() != 2 {
+				t.Fatalf("canceled while it runs, after %d cancels", d.cancels.Load())
+			}
+		})
 	}
 }
 
