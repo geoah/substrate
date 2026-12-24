@@ -167,12 +167,16 @@ func testAgent(t *testing.T, version string) Programs {
 	return programOf(slices.Concat(self, []byte(versionMark+version)))
 }
 
+type seekNopCloser struct{ io.ReadSeeker }
+
+func (seekNopCloser) Close() error { return nil }
+
 func programOf(content []byte) Programs {
-	return func(string, string) (Program, error) {
+	return func(string, string) (machine.Program, error) {
 		sum := sha256.Sum256(content)
-		return Program{
+		return machine.Program{
 			SHA256: hex.EncodeToString(sum[:]), Size: int64(len(content)),
-			Open: func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(content)), nil },
+			Open: func() (io.ReadSeekCloser, error) { return seekNopCloser{bytes.NewReader(content)}, nil },
 		}, nil
 	}
 }
@@ -680,7 +684,7 @@ func TestADamagedProgramIsNotUsed(t *testing.T) {
 	m := newFakeMachine(t, nil)
 	program, _ := programOf([]byte("#!/bin/sh\necho another\n"))("", "")
 	program.SHA256 = strings.Repeat("0", 64)
-	_, err := Open(t.Context(), m.config, "test", func(string, string) (Program, error) { return program, nil })
+	_, err := Open(t.Context(), m.config, "test", func(string, string) (machine.Program, error) { return program, nil })
 	if err == nil || !strings.Contains(err.Error(), "damaged") {
 		t.Fatalf("got %v", err)
 	}

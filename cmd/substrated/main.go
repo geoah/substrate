@@ -34,6 +34,7 @@ import (
 	"github.com/geoah/substrate/internal/config"
 	"github.com/geoah/substrate/internal/domains"
 	"github.com/geoah/substrate/internal/engine"
+	"github.com/geoah/substrate/internal/machine"
 	"github.com/geoah/substrate/internal/metrics"
 	"github.com/geoah/substrate/internal/operatordefaults"
 	"github.com/geoah/substrate/internal/push"
@@ -438,6 +439,10 @@ func run() error {
 	// Closed by the server's shutdown (newServer), so the streams it would
 	// otherwise wait on end first.
 	draining := make(chan struct{})
+	agentPrograms := machine.NewPrograms(cfg.AgentDir)
+	if len(agentPrograms.Systems()) == 0 {
+		slog.Info("no builds of the agent in SUBSTRATE_AGENT_DIR: this server cannot install it on a machine", "dir", cfg.AgentDir)
+	}
 	apiCfg := api.Config{
 		Service:          svc,
 		WebDir:           cfg.WebDir,
@@ -446,6 +451,7 @@ func run() error {
 		Catalog:          cat,
 		ConsoleURL:       cfg.ConsoleURL,
 		PublicURL:        cfg.PublicURL,
+		AgentPrograms:    agentPrograms,
 		OperatorDefaults: operatorDefaults != nil,
 		PushOff:          !cfg.Push,
 		PushDocuments:    reader,

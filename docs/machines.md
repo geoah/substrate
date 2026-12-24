@@ -18,17 +18,99 @@ then it installs and updates the agent by itself.
 ## Connect with an install command
 
 The Console shows a command with a token. Run it on the machine as the user
-that agents shall work as, not as root. The agent then opens a connection to
-the server and keeps it open. After a break it comes back by itself, first
-after a second, later after up to a minute.
+that agents shall work as:
+
+```sh
+curl -fsSL https://substrate.example.com/agent/install.sh | sh -s -- --token <token>
+```
+
+It needs Linux, Git and `curl` or `wget`. If something is missing, it says what
+and how to install it, and changes nothing. Otherwise it downloads the agent
+from your server, compares its hash, starts it and says what it did. The agent
+then opens a connection to the server and keeps it open. After a break it comes
+back by itself, first after a second, later after up to a minute.
 
 The token belongs to this one machine and does nothing else. The agent sends it
 only over HTTPS. When you make a new command in the Console, the old token
 ends, and an agent that still has it stops and says so.
 
+A command with a token stays in the history of your shell, and `sudo` writes it
+to the system's log. Leave out `--token` and the script asks for the token
+instead. It also takes one from the variable `SUBSTRATE_AGENT_TOKEN`.
+
+### What the command changes
+
+| | As an ordinary user | As root |
+| --- | --- | --- |
+| Program | in `~/.local/share/substrate-agent/bin/` | `/usr/local/bin/substrate-agent` |
+| Token and environments | `~/.local/share/substrate-agent/` | `/var/lib/substrate-agent/` |
+| Service | `~/.config/systemd/user/substrate-agent.service` | `/etc/systemd/system/substrate-agent.service` |
+| The agent runs as | you | a new user, `substrate-agent`, in the group `docker` if there is one |
+
+For an ordinary user it also turns on lingering, so that the service starts
+with the machine and does not end when you sign out. Where the machine does not
+allow that, the script prints the command for it.
+
+Only the user of the agent can read the token. On a machine that you use
+yourself, take root: the agent is then another user than you. If that user may
+use Docker, this is no protection, as the right to use Docker is worth as much
+as root.
+
+Without systemd nothing can start the agent, so the script prints the command
+that does. After a restart of the machine you have to run it again.
+
+`--name <name>` installs another agent beside the first, for a second server or
+a second machine in the Console. The names above then have `@<name>` after
+`substrate-agent`. One agent cannot change to another server or another
+machine: a server removes environments that it does not know, and their drafts
+would go with them.
+
+### Update it
+
+Run the command again, without a token:
+
+```sh
+curl -fsSL https://substrate.example.com/agent/install.sh | sh
+```
+
+If the server has another program, the agent restarts with it. Commands that
+run at that moment end, and drafts stay. A new token goes in the same way, with
+`--token`.
+
+### Remove the agent
+
+[Remove its environments](#remove-it) in the Console first. Then run this as
+the user that installed it:
+
+```sh
+curl -fsSL https://substrate.example.com/agent/install.sh | sh -s -- --uninstall
+```
+
+It ends the service and removes everything in the table. If environments with
+drafts are left, it asks before it removes them, and keeps them when nobody can
+answer. Lingering stays on, as other services may need it.
+
+### A proxy, or no way to the server
+
+If the machine reaches the internet through a proxy, set `https_proxy` before
+you run the command. The script uses it and notes it for the service in the file
+`environment` beside the token. To change it, run the command again with another
+value, or edit the file and restart the service.
+
 A proxy in front of the server has to pass WebSockets on. The connection is
 never silent for longer than 20 seconds, so an ordinary limit for silent
 connections does not end it.
+
+A machine that cannot reach the server at all can be [reached over
+SSH](#connect-over-ssh). The server then brings the program along.
+
+### For the server's operator
+
+The server's image has the program for Linux on x86-64 and ARM64. The script
+names the address in [`SUBSTRATE_PUBLIC_URL`](operations.md), and installs
+nothing while that is not set. A server that you build from source hands out
+the programs in the folder `SUBSTRATE_AGENT_DIR`. `mise run machine:agent`
+makes them, and `mise run dev` finds them there.
 
 ## Connect over SSH
 
@@ -50,7 +132,8 @@ The server refuses to dial private addresses unless its operator allows them
 with [`SUBSTRATE_EGRESS_ALLOW`](operations.md). A machine in your own network
 needs that.
 
-The server puts the agent in `~/.substrate-agent/` and needs no root for it.
+The server puts the agent in `~/.substrate-agent/` and needs no root for it. Its
+image has the program for Linux on x86-64 and ARM64.
 The folder holds one folder for each provider: the program in `bin`, the
 environments in `state`, and the socket that only this user can open.
 

@@ -99,6 +99,17 @@ run = "go build -trimpath -o bin/substrate ./cmd/substrated"
 description = "Build the CLI -> bin/substratectl"
 run = "go build -trimpath -o bin/substratectl ./cmd/substratectl"
 
+[tasks."machine:agent"]
+description = "Build the agent that a server installs on machines, for both architectures -> bin/agent"
+# `mise run dev` hands them out when they are there. The image has its own.
+run = '''
+    set -e
+    for arch in amd64 arm64; do
+      CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags="-s -w" \
+        -o "bin/agent/linux-$arch/substrate-sandbox" ./cmd/substrate-sandbox
+    done
+    '''
+
 # Synthetic provider data for one invented person (internal/synth): mock
 # recordings, webhook requests and hand-entered records in the shapes the
 # shipped provider functions read. `generate` writes them under .dev/synth;

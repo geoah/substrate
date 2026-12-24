@@ -472,6 +472,14 @@ var featureTable = []feature{
 		"POST /api/v1/mcp/servers/{id}/refresh",
 		"POST /api/v1/mcp/servers/{id}/oauth/start",
 	}},
+	// The agent that a machine downloads from its server, and the script that
+	// installs it (decision record 0367). No credential: nothing in it is
+	// secret, and a machine that asks has none yet.
+	{name: "machineAgent", stability: substrate.StabilityExperimental, revision: 1, surfaces: []string{surfaceREST}, routes: []string{
+		"GET /agent/install.sh",
+		"GET /agent/{system}/substrate-sandbox",
+		"GET /agent/{system}/substrate-sandbox.sha256",
+	}},
 	// Full-duplex low-latency live audio conversation with voice-enabled
 	// agents, sharing standard chat threads and async control events.
 	// Revision 4 lists each live provider's voices and adds the openailive wire.

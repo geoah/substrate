@@ -123,10 +123,30 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
       -X github.com/geoah/substrate/internal/build.commit=${COMMIT}" \
       -o /out/substratectl ./cmd/substratectl
 
+# ---- the agent for machines ---------------------------------------------
+# A server hands the agent to machines of either architecture (docs/machines.md),
+# so every image has both builds whatever its own is. No TARGETARCH here: one
+# build serves every platform of a multi-arch image.
+FROM go-tools AS agent-build
+ARG VERSION=""
+ARG COMMIT=""
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN for arch in amd64 arm64; do \
+      CGO_ENABLED=0 GOOS=linux GOARCH=$arch \
+      go build -trimpath -ldflags="-s -w \
+        -X github.com/geoah/substrate/internal/build.version=${VERSION} \
+        -X github.com/geoah/substrate/internal/build.commit=${COMMIT}" \
+        -o /out/linux-$arch/substrate-sandbox ./cmd/substrate-sandbox || exit 1; \
+    done
+
 # ---- artifacts: source --------------------------------------------------
-# What the two stages above built, in the one layout the runtime copies from.
+# What the stages above built, in the one layout the runtime copies from.
 FROM scratch AS source
 COPY --from=build /out/substrate /out/substratectl /out/
+COPY --from=agent-build /out /agent
 COPY --from=web /web/console/dist /web
 
 # ---- artifacts: prebuilt ------------------------------------------------
@@ -135,11 +155,13 @@ COPY --from=web /web/console/dist /web
 # under emulation would only be slower and less reproducible. It lays the
 # binaries out under <os>/<arch>/, which is exactly what TARGETPLATFORM
 # spells, and stages the console beside them (its extra_files). Both binaries
-# are here because .goreleaser.yaml's image names both build ids.
+# are here because .goreleaser.yaml's image names both build ids. The agent
+# comes in its folder for both architectures, whichever platform this is.
 FROM scratch AS prebuilt
 ARG TARGETPLATFORM
 COPY --chmod=0755 $TARGETPLATFORM/substrated /out/substrate
 COPY --chmod=0755 $TARGETPLATFORM/substratectl /out/substratectl
+COPY --chmod=0755 dist/agent /agent
 COPY web/console/dist /web
 
 FROM ${ARTIFACTS} AS artifacts
@@ -279,19 +301,10 @@ ENTRYPOINT ["/usr/local/bin/substrate-push-relay"]
 # ---- sandbox ------------------------------------------------------------
 # Standalone sandbox worker (cmd/substrate-sandbox), built optionally via
 # `docker build --target sandbox .`.
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS sandbox-build
-ARG TARGETOS TARGETARCH
-WORKDIR /src
-COPY go.mod go.sum ./
-RUN go mod download
-COPY . .
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags="-s -w" \
-      -o /out/substrate-sandbox ./cmd/substrate-sandbox
-
 FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6 AS sandbox
+ARG TARGETARCH
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates
-COPY --from=sandbox-build /out/substrate-sandbox /usr/local/bin/substrate-sandbox
+COPY --from=agent-build /out/linux-$TARGETARCH/substrate-sandbox /usr/local/bin/substrate-sandbox
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/substrate-sandbox"]
 
@@ -351,6 +364,7 @@ ENV HOME=/home/substrate
 COPY --from=artifacts /out/substrate /usr/local/bin/substrate
 COPY --from=artifacts /out/substratectl /usr/local/bin/substratectl
 COPY --from=artifacts /web /web
+COPY --from=artifacts /agent /usr/share/substrate/agent
 # The binary binds loopback unless told otherwise, and a container's loopback
 # is unreachable from the port mapping, so the image binds every interface of
 # the container and says so with SUBSTRATE_INSECURE_ALLOW_CLEARTEXT. What
@@ -361,6 +375,7 @@ COPY --from=artifacts /web /web
 # and the reverse proxy"). Go opens 0.0.0.0 as its dual-stack wildcard, the
 # socket the old ":8080" was, so IPv6 still reaches it where the host has it.
 ENV WEB_DIR=/web \
+    SUBSTRATE_AGENT_DIR=/usr/share/substrate/agent \
     PORT=8080 \
     SUBSTRATE_BIND_ADDRESS=0.0.0.0 \
     SUBSTRATE_INSECURE_ALLOW_CLEARTEXT=true

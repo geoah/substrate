@@ -120,6 +120,9 @@ cred_key() {
 # Built by `mise run console:build`. Absent means the server serves no console
 # at / — the API is still whole, and `mise run console:dev` proxies to it.
 readonly WEB_DIR="web/console/dist"
+# Built by `mise run machine:agent`. Absent means the server cannot install
+# its agent on a machine.
+readonly AGENT_DIR="bin/agent"
 
 # ---------------------------------------------------------------------------
 # the database
@@ -435,6 +438,7 @@ server_start() {
 	# env -S is not portable enough to be worth it; the list is short.
 	local web=()
 	[ -d "$WEB_DIR" ] && web=("WEB_DIR=${WEB_DIR}")
+	[ -d "$AGENT_DIR" ] && web+=("SUBSTRATE_AGENT_DIR=${AGENT_DIR}")
 	# Egress stays default-closed; the variable passes through only when the
 	# caller set one. The e2e suite needs loopback open, because its
 	# llm/provider rows point at a stub the test process hosts.
@@ -517,6 +521,7 @@ cmd_run() {
 	urls
 	local web=()
 	[ -d "$WEB_DIR" ] && web=("WEB_DIR=${WEB_DIR}")
+	[ -d "$AGENT_DIR" ] && web+=("SUBSTRATE_AGENT_DIR=${AGENT_DIR}")
 	local egress=()
 	[ -n "${SUBSTRATE_EGRESS_ALLOW:-}" ] && egress=("SUBSTRATE_EGRESS_ALLOW=${SUBSTRATE_EGRESS_ALLOW}")
 	local tick=()

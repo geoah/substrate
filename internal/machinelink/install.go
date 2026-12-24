@@ -13,15 +13,9 @@ import (
 	"github.com/geoah/substrate/internal/machine"
 )
 
-// Program is a build of the agent for one system.
-type Program struct {
-	SHA256 string // lowercase hex
-	Size   int64
-	Open   func() (io.ReadCloser, error)
-}
-
-// Programs finds the agent's build for a system, by Go's names for them.
-type Programs func(goos, goarch string) (Program, error)
+// Programs finds the agent's build for a system, by Go's names for them, as
+// machine.Programs does.
+type Programs func(goos, goarch string) (machine.Program, error)
 
 // installed is an agent that runs on a machine.
 type installed struct {
@@ -367,7 +361,7 @@ func (s *SSH) waitUntilUp(ctx context.Context, name string, at installed) error 
 	}
 }
 
-func (s *SSH) upload(ctx context.Context, name, file string, program Program, freeKiB string) error {
+func (s *SSH) upload(ctx context.Context, name, file string, program machine.Program, freeKiB string) error {
 	if free, err := strconv.ParseInt(freeKiB, 10, 64); err == nil && free*1024 < program.Size+program.Size/10 {
 		return noSpace(s.user, nil)
 	}

@@ -28,6 +28,7 @@ import (
 	"github.com/geoah/substrate/internal/build"
 	"github.com/geoah/substrate/internal/catalog"
 	"github.com/geoah/substrate/internal/domains"
+	"github.com/geoah/substrate/internal/machine"
 	"github.com/geoah/substrate/internal/mcp"
 	"github.com/geoah/substrate/internal/metrics"
 	"github.com/geoah/substrate/internal/push"
@@ -156,6 +157,9 @@ type Config struct {
 	// fetches its server.json through the confined client, which never dials
 	// a loopback or private address; a test answers from memory.
 	ServerInstances serverInstances
+	// AgentPrograms are the builds of the agent that the server hands to
+	// machines (machineagent.go). Nil has none.
+	AgentPrograms *machine.Programs
 	// TrustedProxies contains only active proxies. The server passes an
 	// empty list unless SUBSTRATE_TRUST_FORWARDED_FOR is enabled.
 	TrustedProxies []netip.Prefix
@@ -235,6 +239,7 @@ type handler struct {
 	voiceTickets      *voiceTicketStore
 	sandboxWatchRate  *rateLimiter
 	sandboxWatchSlots *repoSlots
+	agentPrograms     *machine.Programs
 }
 
 // New builds the router. Every route it registers is in exactly one feature
@@ -274,6 +279,7 @@ func New(cfg Config) http.Handler {
 		voiceTickets:      newVoiceTicketStore(now),
 		sandboxWatchRate:  newRateLimiter(sandboxWatchRateInterval, now),
 		sandboxWatchSlots: newRepoSlots(maxSandboxWatchPerRepo, maxSandboxWatchGlobal),
+		agentPrograms:     cfg.AgentPrograms,
 
 		authPeerLimits:     cfg.AuthPeerLimits,
 		bearerRate:         newRateLimiter(interval, now),
@@ -413,6 +419,11 @@ func New(cfg Config) http.Handler {
 	// address the authority's `_substrate` record names.
 	r.Get(publishedPrefix+"/{repository}/{authority}", h.getPublishedDocument)
 	r.Get(publishedPrefix+"/{repository}/{authority}/{package}/{version}", h.getPublishedClosure)
+	// The agent for a machine and the script that installs it, which a machine
+	// asks for before it has anything to identify itself with.
+	r.Get(agentScriptRoute, h.getAgentScript)
+	r.Get(agentProgramRoute, h.getAgentProgram)
+	r.Get(agentHashRoute, h.getAgentHash)
 
 	r.Route("/api/"+APIVersion, h.mountResources)
 

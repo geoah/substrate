@@ -48,6 +48,10 @@ type Config struct {
 	// WebDir is the built SPA served at /; empty disables static serving
 	// (dev mode, where Vite proxies the API).
 	WebDir string `envconfig:"WEB_DIR" default:""`
+	// AgentDir holds the builds of the agent that machines download from this
+	// server (internal/machine). The image sets it. Empty has none: the server
+	// says so to a machine that asks, and works on.
+	AgentDir string `envconfig:"SUBSTRATE_AGENT_DIR" default:""`
 	// SiteDir is the deployer's site directory: a site.yaml naming the brand
 	// the console's doors show, and the files the server serves at /site/
 	// (internal/site). Unset is no site and no change to anything; set, it

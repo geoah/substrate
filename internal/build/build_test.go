@@ -104,15 +104,16 @@ func TestStampedSymbolsAreTheOnesShipped(t *testing.T) {
 	// bridge. The Dockerfile stamps both binaries of the source image, which
 	// `image:push` and the latest workflow ship, the `slack-socket` and
 	// `beeper-socket` bridges, the `push-relay` and the Home Assistant
-	// Voice PE bridge its `voice-pe` target builds.
+	// Voice PE bridge its `voice-pe` target builds. Both stamp the agent for
+	// machines.
 	//
 	// The COUNT is the guard, not mere presence. Each file builds several binaries,
 	// so "the symbol appears somewhere" passes while one of the builds
 	// stamps nothing and ships a binary reporting "dev". Raise the number with
 	// the build, or the new artifact is unstamped and silent about it.
 	for name, builds := range map[string]int{
-		"../../.goreleaser.yaml": 3,
-		"../../Dockerfile":       6,
+		"../../.goreleaser.yaml": 4,
+		"../../Dockerfile":       7,
 	} {
 		b, err := os.ReadFile(name)
 		if err != nil {
@@ -181,6 +182,60 @@ func TestReleaseImageIDsCoverEveryPlatform(t *testing.T) {
 						img.ID, platform, id)
 				}
 			}
+		}
+	}
+}
+
+// Every server image has the agent for machines of both architectures. Only an
+// image's own platform is laid out for it, so the agent's builds go in as a
+// folder, and the build has to write them to that folder.
+func TestReleaseImageHasTheAgentForEveryMachine(t *testing.T) {
+	type build struct {
+		ID        string   `yaml:"id"`
+		Binary    string   `yaml:"binary"`
+		PlainPath bool     `yaml:"no_unique_dist_dir"`
+		Goos      []string `yaml:"goos"`
+		Goarch    []string `yaml:"goarch"`
+	}
+	var release struct {
+		Builds []build `yaml:"builds"`
+		Images []struct {
+			ID         string   `yaml:"id"`
+			ExtraFiles []string `yaml:"extra_files"`
+		} `yaml:"dockers_v2"`
+	}
+	b, err := os.ReadFile("../../.goreleaser.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(b, &release); err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(release.Builds, func(b build) bool { return b.ID == "substrate-sandbox" })
+	if i < 0 {
+		t.Fatal(".goreleaser.yaml does not build the agent")
+	}
+	want := build{"substrate-sandbox", "agent/linux-{{ .Arch }}/substrate-sandbox", true, []string{"linux"}, []string{"amd64", "arm64"}}
+	if got := release.Builds[i]; !reflect.DeepEqual(got, want) {
+		t.Errorf("the agent's build is %+v, want %+v", got, want)
+	}
+	for _, img := range release.Images {
+		if img.ID == "substrate" && !slices.Contains(img.ExtraFiles, "dist/agent") {
+			t.Errorf("the server's image gets %v, without dist/agent", img.ExtraFiles)
+		}
+	}
+	df, err := os.ReadFile("../../Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		"COPY --from=agent-build /out /agent\n",
+		"COPY --chmod=0755 dist/agent /agent\n",
+		"COPY --from=artifacts /agent /usr/share/substrate/agent\n",
+		"SUBSTRATE_AGENT_DIR=/usr/share/substrate/agent",
+	} {
+		if !strings.Contains(string(df), line) {
+			t.Errorf("the Dockerfile lacks %q", line)
 		}
 	}
 }

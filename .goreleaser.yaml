@@ -23,7 +23,7 @@ before:
     - mise run console:build
 
 builds:
-  # All three binaries learn their version the same way: the linker writes it into
+  # Every binary learns its version the same way: the linker writes it into
   # internal/build, which `substratectl version` prints and which discovery
   # serves as `server.version`. The symbol path is a string to the linker, so
   # a typo (or a rename of that package) is a flag it silently drops and a
@@ -77,6 +77,23 @@ builds:
         }} -X github.com/geoah/substrate/internal/build.commit={{ .FullCommit
         }}
 
+  # The agent that the server hands to machines, of both architectures in each
+  # image (docs/machines.md). goreleaser lays out only a platform's own
+  # binaries for its image, so these go to dist/agent under names of our own
+  # and into the image as an extra file. They are published nowhere else.
+  - id: substrate-sandbox
+    binary: agent/linux-{{ .Arch }}/substrate-sandbox
+    no_unique_dist_dir: true
+    main: ./cmd/substrate-sandbox
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X github.com/geoah/substrate/internal/build.version={{ .Tag
+        }} -X github.com/geoah/substrate/internal/build.commit={{ .FullCommit
+        }}
+
 archives:
   # Only the CLI ships as a standalone archive.
   - id: substratectl
@@ -107,6 +124,7 @@ dockers_v2:
       ARTIFACTS: prebuilt
     extra_files:
       - web/console/dist
+      - dist/agent
     # No SBOM or provenance attestations: one manifest per platform and nothing
     # else, matching `mise run image:push` so the two paths produce the same
     # shape. (They are NOT why the first release failed to push — that was a

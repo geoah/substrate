@@ -19,6 +19,8 @@
 #   GET /.well-known/substrate/server.json names a version
 #   uv runs, and is a static binary: Alpine's dynamically linked package
 #   aborts in jemalloc on 16 KB page kernels (arm64, the Raspberry Pi 5)
+#   the agent for machines of both architectures is there, with the hash that
+#   its install script holds
 #   the console renders in headless Chrome: / sends a stranger to /login, the
 #   sign-in and register pages paint, the register form creates a repository,
 #   and All data and History show their headings and content, with no page
@@ -161,9 +163,23 @@ doc="$(curl -fsS "${base}/.well-known/substrate/server.json")"
 version="$(printf '%s' "$doc" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')"
 [ -n "$version" ] || fail "server.json names no version: ${doc}"
 
+# A machine asks for the agent of its own architecture, whatever the image's is.
+script="$(curl -fsS "${base}/agent/install.sh")"
+[[ "$script" == *$'\nserver=\'http'* ]] ||
+  fail "the agent's install script names no server: ${script:0:200}"
+for system in linux-amd64 linux-arm64; do
+  want="$(curl -fsS "${base}/agent/${system}/substrate-sandbox.sha256")" ||
+    fail "the image has no agent for ${system}"
+  got="$(curl -fsS "${base}/agent/${system}/substrate-sandbox" | shasum -a 256)"
+  [ "${got%% *}" = "${want%% *}" ] ||
+    fail "the agent for ${system} has the hash ${got%% *}, but the server says ${want%% *}"
+  [[ "$script" == *"${system}=${want%% *}"* ]] ||
+    fail "the install script has another hash for ${system}"
+done
+
 # Last, because it registers a repository: every check above reads a store
 # nobody has written to.
 node web/console/scripts/render-smoke.mjs "$base" ||
   fail "the console did not render; the lines above name each route that failed"
 
-echo "image:smoke: ${image} boots as uid 65532, owns its data root, minted a key, reports ${version}, runs a static ${uv_version} at ${uv_path}, renders the console"
+echo "image:smoke: ${image} boots as uid 65532, owns its data root, minted a key, reports ${version}, runs a static ${uv_version} at ${uv_path}, hands out the agent, renders the console"
