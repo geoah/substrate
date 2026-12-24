@@ -291,6 +291,9 @@ export interface AccountView {
    * and when (`tokenErrorAt`); absent while the sign-in works. */
   tokenError?: string
   tokenErrorAt?: string
+  /** What its sign-in may do. An entry with commas may be a provider's whole
+   * answer (GitHub joins its scopes with them) or one scope: it is here as it
+   * is and in its parts. */
   grantedScopes: string[]
   syncFrequency?: string
   backfillDepth?: string
@@ -316,9 +319,9 @@ export function accountViewOf(
   const tokenStatus = str(p.tokenStatus)
   const legacy = str(p.syncStatus)
   const scopes = Array.isArray(p.grantedScopes)
-    ? (p.grantedScopes as unknown[]).filter(
-        (s): s is string => typeof s === "string"
-      )
+    ? (p.grantedScopes as unknown[])
+        .filter((s): s is string => typeof s === "string")
+        .flatMap((s) => (s.includes(",") ? [s, ...s.split(",")] : [s]))
     : []
   return {
     record,

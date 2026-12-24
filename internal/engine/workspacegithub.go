@@ -106,7 +106,7 @@ var errAccountUnavailable = errors.New("the bound GitHub account is unavailable,
 func (g *workspaceGrant) account(ctx context.Context, ds *dataset) (string, error) {
 	row, err := ds.loadRowDB(ctx, eref{Kind: githubAccountKind, ID: g.Account})
 	if err != nil || row == nil || row.DeletedAt != nil || propString(row, propTokenStatus) != tokenStatusConnected || propString(row, propTokenRef) == "" ||
-		!slices.Contains(anyStrings(row.Props["grantedScopes"]), "repo") {
+		!slices.Contains(splitScopes(anyStrings(row.Props[propGrantedScopes]), nil), "repo") {
 		return "", errAccountUnavailable
 	}
 	return propString(row, propTokenRef), nil

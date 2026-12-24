@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -280,6 +281,34 @@ func oauthScopesForAccount(meta *vocabulary.BundleOAuth2, row *erow) []string {
 		out = append(out, s)
 	}
 	sort.Strings(out)
+	return out
+}
+
+// featureScopes is every scope the manifest names, whatever its toggle.
+func featureScopes(meta *vocabulary.BundleOAuth2) []string {
+	var out []string
+	for _, scopes := range meta.FeatureScopes {
+		out = append(out, scopes...)
+	}
+	return out
+}
+
+// splitScopes reads the scopes of a provider's answer, or of an account's
+// grantedScopes, which may hold such an answer unread. The standard separates
+// scopes with a space and lets a scope contain a comma (RFC 6749, section
+// 3.3); GitHub separates them with a comma. So a comma separates too, except
+// in a scope that is known to contain it.
+func splitScopes(entries, known []string) []string {
+	out := []string{}
+	for _, entry := range entries {
+		for _, scope := range strings.Fields(entry) {
+			if slices.Contains(known, scope) {
+				out = append(out, scope)
+				continue
+			}
+			out = append(out, strings.FieldsFunc(scope, func(r rune) bool { return r == ',' })...)
+		}
+	}
 	return out
 }
 

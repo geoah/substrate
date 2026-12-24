@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -57,6 +58,8 @@ type fakeProvider struct {
 	refreshes int
 	revoked   []string
 	expiresIn int
+	// scope is the scope a code exchange answers, left out while empty.
+	scope string
 	// refuseRefresh answers every refresh with an RFC 6749 `invalid_grant`
 	// whose description echoes the client secret, as a provider may.
 	refuseRefresh bool
@@ -102,6 +105,9 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 			p.current, p.issued = "rt-1", 1
 			out["access_token"] = "at-1"
 			out["refresh_token"] = "rt-1"
+			if p.scope != "" {
+				out["scope"] = p.scope
+			}
 		case "refresh_token":
 			p.refreshCalls++
 			p.sent = append(p.sent, r.Form.Get("refresh_token"))
@@ -1112,6 +1118,40 @@ func TestOAuthScopesComeFromTheAccountToggles(t *testing.T) {
 	}
 	if scope := scopeOf(t, consent); scope != "" {
 		t.Fatalf("a disabled toggle still requested scope %q", scope)
+	}
+}
+
+// A provider separates the scopes it granted with spaces, as the standard
+// says, or with commas, as GitHub does. An account keeps each on its own, and
+// one that kept a whole answer as one scope reads the same to a function.
+func TestOAuthGrantedScopesAreReadWithSpacesAndCommas(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc, ds, p, account := installOAuthBundle(t)
+	want := []any{"read:user", "repo"}
+	for _, answer := range []string{"read:user,repo", "read:user repo", "read:user, repo"} {
+		p.scope = answer
+		connectOAuthAccount(t, svc, ds, account)
+		if got := mustGet(t, ds, account.Kind, account.ID).Properties["grantedScopes"]; !reflect.DeepEqual(got, want) {
+			t.Fatalf("the answer %q is stored as %v, want %v", answer, got, want)
+		}
+	}
+
+	mustPatch(t, ds, substrate.ActorSystem, account.Kind, account.ID, substrate.PatchInput{
+		Properties: map[string]any{"grantedScopes": []any{"read:user,repo"}},
+	})
+	out, _, err := ds.CallFunction(ctx, substrate.ActorPerson, mbEchoFn, map[string]any{})
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	cfg, _ := out.(map[string]any)["config"].(map[string]any)
+	accounts, _ := cfg["accounts"].([]any)
+	if len(accounts) != 1 {
+		t.Fatalf("accounts: %v", cfg["accounts"])
+	}
+	props, _ := accounts[0].(map[string]any)["properties"].(map[string]any)
+	if got := props["grantedScopes"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("a function reads the kept answer as %v, want %v", got, want)
 	}
 }
 

@@ -116,7 +116,7 @@ func TestFinishWorkspaceDeltaLargePayloadAndBaseAdvance(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := ds.Put(ctx, substrate.ActorSystem, substrate.PutInput{
-		Kind: githubAccountKind, ID: "owner", Properties: map[string]any{"label": "GitHub", "grantedScopes": []any{"repo"}},
+		Kind: githubAccountKind, ID: "owner", Properties: map[string]any{"label": "GitHub", "grantedScopes": []any{"read:user,repo"}},
 	}); err != nil {
 		t.Fatal(err)
 	}

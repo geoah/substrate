@@ -323,7 +323,7 @@ func (s *service) ReviewOAuth(ctx context.Context, state, code string) (string, 
 	}
 	f.Token, f.Verifier, f.Scopes = tok, "", target.ep.Scopes
 	if granted, ok := tok.Extra("scope").(string); ok {
-		f.Scopes = strings.Fields(granted)
+		f.Scopes = splitScopes([]string{granted}, target.ep.Scopes)
 	}
 	if meta := target.meta; meta != nil && meta.EmailEndpoint != "" && meta.EmailProperty != "" {
 		f.Email, err = s.oauth.AccountEmail(ctx, meta.EmailEndpoint, tok.AccessToken)

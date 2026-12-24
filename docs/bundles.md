@@ -409,7 +409,8 @@ compares an account's `grantedScopes` with what it has turned on.
 **The requested scope set is derived per consent from the account's enabled
 toggles**, unioned through `featureScopes`. A toggle that maps to no scope
 requests nothing, which is exactly how a declared-but-unwired feature stays off
-the wire. The scopes actually granted persist on the account as
+the wire. The scopes actually granted, which the provider's answer separates
+with spaces or, as GitHub's does, with commas, persist on the account as
 `grantedScopes`, so enabling a further stream after the grant landed does not
 widen it: the account needs a reconnect before that stream can succeed.
 

@@ -369,6 +369,15 @@ describe("accountViewOf", () => {
     expect(v.syncable).toBe(true)
     expect(v.health).toBe("healthy")
   })
+  it("reads scopes that were kept as one, joined with commas", () => {
+    const v = accountViewOf(
+      record("george-code", { grantedScopes: ["read:user,repo"] }),
+      kinds
+    )
+    expect(v.grantedScopes).toEqual(
+      expect.arrayContaining(["read:user", "repo"])
+    )
+  })
   it("falls back through displayName, login and the provider's name, and is not syncable without the trait", () => {
     const plain = [kind(ACCOUNT, ["accountconfig"])]
     expect(

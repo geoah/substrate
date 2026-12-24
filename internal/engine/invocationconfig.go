@@ -153,6 +153,9 @@ func (ds *dataset) resolveFunctionConfig(ctx context.Context, fn *vocabulary.Fun
 			entry, esecrets := ds.injectedRecordConfig(ctx, t, row)
 			secrets = append(secrets, esecrets...)
 			if oauthEnabled {
+				if granted := anyStrings(row.Props[propGrantedScopes]); len(granted) > 0 {
+					entry["properties"].(map[string]any)[propGrantedScopes] = stringsToAny(splitScopes(granted, featureScopes(b.OAuth2)))
+				}
 				ref := propString(row, propTokenRef)
 				account := eref{Kind: t.Identity, ID: row.ID}
 				switch {
