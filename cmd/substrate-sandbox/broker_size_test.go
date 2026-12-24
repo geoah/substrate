@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -11,30 +12,41 @@ import (
 	"github.com/geoah/substrate/internal/mcp"
 )
 
-// The diff is one line, but the broker needs both complete versions to
-// validate the base and reconstruct the approved review.
+var tooLargeText = regexp.MustCompile(`This one takes 546\d KiB, and 3071 KiB fit\. The largest: MORE\.md \(2730 KiB\), README\.md \(2730 KiB\)\.`)
+
+// The diff is one line a file, but the broker needs both complete versions to
+// validate the base and reconstruct the approved review. The largest file a
+// draft may change fits. What does not fit is refused by the names and sizes of
+// its files, before the draft is frozen.
 func TestBrokerLargeFileRoundTrip(t *testing.T) {
+	// 16 bytes a line, so just under agentgithub.MaxFileBytes.
+	text := strings.Repeat("0123456789abcde\n", agentgithub.MaxFileBytes/16-1)
 	for _, tc := range []struct {
 		name  string
-		lines int
+		files []string
 		fits  bool
-	}{{"large", 21000, true}, {"oversized", 25000, false}} {
+	}{{"the largest file", []string{"README.md"}, true}, {"two of them", []string{"README.md", "MORE.md"}, false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newWorktreeFixture(t, true, ".")
-			text := strings.Repeat("0123456789abcde\n", tc.lines)
-			if err := os.WriteFile(filepath.Join(f.remote, "README.md"), []byte(text+"base\n"), 0o644); err != nil {
-				t.Fatal(err)
+			for _, name := range tc.files {
+				if err := os.WriteFile(filepath.Join(f.remote, name), []byte(text+"base\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
 			}
-			runTestGit(t, f.remote, "commit", "-am", "large source")
+			runTestGit(t, f.remote, "add", ".")
+			runTestGit(t, f.remote, "commit", "-m", "large source")
 			f.baseSHA = runTestGit(t, f.remote, "rev-parse", "HEAD")
 			scope := strings.Repeat("a", 64)
 			cp := f.open(scope)
 			before, after := "base\n", "next\n"
-			raw, err := f.call(scope, "workspace_edit", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: "README.md", Replace: &before, Content: &after})
-			if err != nil {
-				t.Fatal(err)
+			for _, name := range tc.files {
+				raw, err := f.call(scope, "workspace_edit", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: name, Replace: &before, Content: &after})
+				if err != nil {
+					t.Fatal(err)
+				}
+				cp = raw.(checkpoint)
 			}
-			cp = f.check(scope, raw.(checkpoint))
+			cp = f.check(scope, cp)
 			args := map[string]any{"_scope": scope, "task": cp.Task, "revision": cp.Revision}
 			diff, err := f.call(scope, "workspace_diff", workspaceArgs{Task: cp.Task, Revision: cp.Revision})
 			if err != nil {
@@ -64,13 +76,13 @@ func TestBrokerLargeFileRoundTrip(t *testing.T) {
 						IsError bool
 					}
 				}
-				if code != 200 || len(body) > 1<<20 || json.Unmarshal(body, &res) != nil || len(res.Result.Content) != 1 {
+				if code != 200 || len(body) > mcp.DefaultClientMaxBytes || json.Unmarshal(body, &res) != nil || len(res.Result.Content) != 1 {
 					t.Fatalf("%s: status %d, bytes %d", op, code, len(body))
 				}
 				msg := res.Result.Content[0].Text
 				if !tc.fits {
-					if !res.Result.IsError || !strings.Contains(msg, "maximum MCP payload") {
-						t.Fatalf("oversized: %.150s", msg)
+					if !res.Result.IsError || !tooLargeText.MatchString(msg) {
+						t.Fatalf("oversized: %.300s", msg)
 					}
 					w, err := f.store.load(scope)
 					if err != nil || w.PublishIntent != "" || w.PublishAttempts != 0 || !w.Verified {
@@ -79,7 +91,7 @@ func TestBrokerLargeFileRoundTrip(t *testing.T) {
 					return
 				}
 				var payload struct{ GithubDelta agentgithub.Delta }
-				if res.Result.IsError || len(msg) <= mcp.MaxLargeResult || json.Unmarshal([]byte(msg), &payload) != nil {
+				if res.Result.IsError || len(msg) <= mcp.MaxResultTextLen || json.Unmarshal([]byte(msg), &payload) != nil {
 					t.Fatalf("%s: %.150s", op, msg)
 				}
 				if got, err := payload.GithubDelta.Review(); err != nil || got != review {

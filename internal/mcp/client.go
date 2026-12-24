@@ -59,7 +59,9 @@ type ClientConfig struct {
 	Secrets     []string
 	Timeout     time.Duration
 	MaxBytes    int64
-	HTTPClient  *http.Client
+	// MaxText bounds the text one call answers, MaxResultTextLen unless set.
+	MaxText    int
+	HTTPClient *http.Client
 }
 
 // RemoteServerInfo holds metadata returned by MCP `initialize`.
@@ -258,6 +260,9 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	}
 	if cfg.MaxBytes <= 0 {
 		cfg.MaxBytes = DefaultClientMaxBytes
+	}
+	if cfg.MaxText <= 0 {
+		cfg.MaxText = MaxResultTextLen
 	}
 	var rt http.RoundTripper
 	if cfg.HTTPClient != nil {
@@ -646,8 +651,8 @@ func (c *Client) parseCallResult(raw json.RawMessage) (*CallResult, error) {
 		}
 	}
 	text := c.scrub(strings.Join(parts, "\n"))
-	if len(text) > MaxResultTextLen {
-		text = text[:MaxResultTextLen]
+	if len(text) > c.cfg.MaxText {
+		text = text[:c.cfg.MaxText]
 	}
 	return &CallResult{Content: text, IsError: parsed.IsError}, nil
 }

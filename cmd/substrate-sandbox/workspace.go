@@ -7,6 +7,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1280,6 +1282,32 @@ func (s *workspaceStore) finishCheck(scope string, w *workspace, out result, bui
 	return res, nil
 }
 
+// brokerRoom is what one publication may hold. The rest of MaxBrokerResult is
+// for what workspace_ci adds when it repeats one whose answer was lost: the
+// task, the base SHA and the review flag.
+const brokerRoom = mcp.MaxBrokerResult - 1024
+
+// tooLarge says why a delta that takes size bytes does not fit one publication.
+// It carries both versions of every file it changes, so a small diff of large
+// files can miss, and nothing in the diff shows it.
+func tooLarge(d agentgithub.Delta, size int) error {
+	sizes := map[string]int{}
+	for _, files := range []agentgithub.Files{d.OriginalChanged, d.Changed} {
+		for name, f := range files {
+			sizes[name] += base64.StdEncoding.EncodedLen(len(f.Data))
+		}
+	}
+	names := slices.SortedFunc(maps.Keys(sizes), func(a, b string) int {
+		return cmp.Or(sizes[b]-sizes[a], strings.Compare(a, b))
+	})
+	largest := make([]string, 0, 3)
+	for _, name := range names[:min(len(names), cap(largest))] {
+		largest = append(largest, fmt.Sprintf("%s (%d KiB)", name, sizes[name]>>10))
+	}
+	return fmt.Errorf("a publication carries both versions of every file it changes, as base64. This one takes %d KiB, and %d KiB fit. The largest: %s. Publish the change in parts that touch fewer of them",
+		size>>10+1, brokerRoom>>10, strings.Join(largest, ", "))
+}
+
 func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *workspace, locked *bool) (any, error) {
 	// Whether the check has passed is no condition: the approved review says
 	// so in its header, and it is the person who decides on it.
@@ -1372,15 +1400,17 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 			payload["expectedHead"] = w.PublishedHead
 		}
 		raw, err := json.Marshal(payload)
-		// The transport quotes the JSON payload as a text field. Check that
-		// size before freezing the draft, including room for workspace_ci's
-		// task, base SHA and review flag if the first response is lost.
-		if err != nil || len(raw) > mcp.MaxBrokerResult {
-			return nil, errors.New("workspace delta exceeds maximum MCP payload. Split the task into smaller changes")
+		if err != nil {
+			return nil, err
 		}
+		// The transport quotes the JSON payload as a text field. Check that
+		// size before freezing the draft.
 		quoted, err := json.Marshal(string(raw))
-		if err != nil || len(quoted) > mcp.MaxBrokerResult-1024 {
-			return nil, errors.New("workspace delta exceeds maximum MCP payload. Split the task into smaller changes")
+		if err != nil {
+			return nil, err
+		}
+		if len(quoted) > brokerRoom {
+			return nil, tooLarge(delta, len(quoted))
 		}
 		frozen, err := json.Marshal(delta)
 		if err != nil {

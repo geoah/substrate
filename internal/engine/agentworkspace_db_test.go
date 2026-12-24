@@ -170,6 +170,44 @@ func TestNoPublicationIsAskedForWhileItsDraftIsBusy(t *testing.T) {
 	}
 }
 
+// A publication and its recovery bring whole files for this server to publish,
+// more than one answer of the connection may otherwise be.
+func TestAPublicationMayBeLargerThanWhatAModelReads(t *testing.T) {
+	ds, _, _ := provisionMCPAgent(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	const limit = 300 << 10
+	answer := map[string]int{"workspace_publish": 2 << 20, "workspace_ci": 2 << 20, "workspace_read": limit + 1<<10}
+	var tools []mcp.Tool
+	for name, size := range answer {
+		tools = append(tools, mcp.Tool{Name: name, Input: map[string]any{"type": "object"}, Run: func(context.Context, mcp.API, json.RawMessage) (any, error) {
+			return mcp.LargeResult{Value: map[string]any{"pullRequest": map[string]int{"number": 1}, "files": strings.Repeat("p", size)}}, nil
+		}})
+	}
+	mountTestSandbox(t, ds, tools...)
+	ref := eref{Kind: vocabulary.KindLLMMCPServer, ID: "demo"}
+	mustPatchInternal(t, ds, ref.Kind, ref.ID, map[string]any{"policy": map[string]any{"mode": "readwrite", "maxResultBytes": limit}})
+	row, err := ds.loadRowDB(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ag, err := ds.registry().ResolveAgent(mcpTestPackage + "/helper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loop := &agentLoop{ds: ds, ag: ag, threadID: "chat"}
+	for name, size := range answer {
+		content, failure, ok := loop.invokeRawMCPTool(ctx, row, &resolvedMCPTool{remoteName: name}, map[string]any{"task": "draft"})
+		switch {
+		case name == "workspace_read":
+			if ok || !strings.Contains(failure, "response exceeded") {
+				t.Errorf("%s passed the connection's limit: %v, %.200s", name, ok, failure)
+			}
+		case !ok || len(content) < size || !json.Valid([]byte(content)):
+			t.Errorf("%s: %v, %d bytes, %.200s", name, ok, len(content), failure)
+		}
+	}
+}
+
 // Under a low cap on tool results the part of a guide that came along is named,
 // and the call keeps its own answer. Another server's guide is data like any.
 func TestAGuideGivesWayToTheResultCap(t *testing.T) {
