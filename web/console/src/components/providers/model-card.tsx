@@ -35,6 +35,7 @@ import {
 } from "@/components/providers/model-key-form"
 import { ProviderLogo } from "@/components/providers/provider-marks"
 import { writeError } from "@/components/property-sheet/use-record-patch"
+import { MoveSecretDialog } from "@/components/secrets/move-secret"
 import { Button } from "@/components/ui/button"
 import {
   Collapsible,
@@ -45,6 +46,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { providerInfo } from "@/lib/actor-identity"
 import { scrollIntoPage } from "@/hooks/use-page-scroll"
+import { useSavedSecrets } from "@/hooks/use-saved-secrets"
 import { CORE_AUTHORITY, LLM_PACKAGE_NAME } from "@/lib/api/http"
 import { operatorDefaultsQueryOptions } from "@/lib/api/operator"
 import { patchRecord, putRecord, recordWriteReaches } from "@/lib/api/records"
@@ -67,6 +69,7 @@ import {
   type ModelState,
   type OperatorWords,
 } from "@/lib/operator-defaults"
+import { heldValue } from "@/lib/secrets"
 import { cn } from "@/lib/utils"
 
 const STATE: Record<ModelState, { word: string; tone: PillTone }> = {
@@ -143,6 +146,28 @@ function RecordLink({ id }: { id: string }) {
     >
       Open record
     </Link>
+  )
+}
+
+/** The key this row holds becomes one of the owner's secrets. */
+function SaveKeyAsSecret({ row }: { row: SubstrateRecord }) {
+  const saved = useSavedSecrets()
+  const [open, setOpen] = useState(false)
+  const held = heldValue(row, "apiKey")
+  if (!held || !saved.supported) return null
+  return (
+    <>
+      <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+        Save as a secret
+      </Button>
+      {open && (
+        <MoveSecretDialog
+          value={held}
+          secrets={saved.secrets}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </>
   )
 }
 
@@ -498,6 +523,7 @@ export function ModelCard({
               >
                 <KeyRoundIcon /> {action.label}
               </Button>
+              <SaveKeyAsSecret row={row} />
               {key.source === "own" && key.operatorOffers && (
                 <UseOperatorAgain row={row} name={name} words={words} />
               )}

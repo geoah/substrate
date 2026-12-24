@@ -48,17 +48,29 @@ it("reads text and saved secrets off an environment", () => {
 it("refuses the names and values the server refuses", () => {
   expect(problem(text(1, "PATH", "/usr/bin"))).toBeUndefined()
   expect(problem(text(1, "_a1"))).toBeUndefined()
-  for (const name of ["", "1A", "A-B", "A B", "HOME", "_", "IFS"])
+  for (const name of [
+    "",
+    "1A",
+    "A-B",
+    "A B",
+    "HOME",
+    "_",
+    "IFS",
+    "OPTIND",
+    "SUBSTRATE_ROOM",
+  ])
     expect(problem(text(1, name)), name).toBeTruthy()
   expect(problem(text(1, "A", "a\0b"))).toBeTruthy()
   expect(problem({ ...text(1, "A"), kind: "secret" })).toMatch(/secret/)
   const typed = (value: string) => ({ ...NOTHING_TYPED, value })
-  expect(
-    problem({ ...text(1, "A"), kind: "secret", secret: typed("abc") })
-  ).toMatch(/short/)
-  expect(
-    problem({ ...text(1, "A"), kind: "secret", secret: typed("abcd") })
-  ).toBeUndefined()
+  const secret = (value: string) =>
+    problem({ ...text(1, "A"), kind: "secret", secret: typed(value) })
+  for (const short of ["demo-12", "demonstration", " demo-12 \n"])
+    expect(secret(short), short).toMatch(
+      /^The secret value of A cannot be told/
+    )
+  for (const good of ["demo-123", "é".repeat(16)])
+    expect(secret(good), good).toBeUndefined()
   const twice = variableProblems([text(1, "A"), text(2, "A")])
   expect([twice.get(1), twice.get(2)]).toEqual([
     undefined,

@@ -6,11 +6,10 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
   NEW_HEADER,
-  secretNames,
   type ConnectionSecrets,
   type HeaderDraft,
 } from "@/hooks/use-connection-secrets"
-import { NOTHING_TYPED } from "@/lib/secret-choice"
+import { connectionSecretNames, heldValue } from "@/lib/secrets"
 
 const KEPT = "The one saved with this connection"
 
@@ -29,8 +28,9 @@ export function BearerField({
       saved={form.saved}
       choice={form.bearer}
       onChange={form.setBearer}
-      proposed={secretNames(label).bearer}
+      proposed={connectionSecretNames(label).bearer}
       kept={form.record?.properties.authToken ? KEPT : undefined}
+      held={heldValue(form.record, "authToken")}
       placeholder={form.record ? "Paste a new token" : "Paste API token"}
       required={!form.record}
     />
@@ -51,8 +51,9 @@ export function ClientSecretField({
       saved={form.saved}
       choice={form.clientSecret}
       onChange={form.setClientSecret}
-      proposed={secretNames(label).clientSecret}
+      proposed={connectionSecretNames(label).clientSecret}
       kept={form.record?.properties.oauthClientSecret ? KEPT : undefined}
+      held={heldValue(form.record, "oauthClientSecret")}
       placeholder={form.record ? "Paste a new secret" : "Optional"}
     />
   )
@@ -72,26 +73,30 @@ export function HeaderFields({
     form.setCustom((held) =>
       held.map((header, i) => (i === index ? { ...header, ...part } : header))
     )
-  const stored = form.record?.properties.authSecretHeaders
   return (
     <div className="space-y-4">
-      {headers.map((header) => (
-        <SecretPicker
-          key={header.name}
-          id={`mcp-header-${header.name}`}
-          label={header.label}
-          saved={form.saved}
-          choice={form.named[header.name] ?? NOTHING_TYPED}
-          onChange={(choice) => form.setHeader(header.name, choice)}
-          proposed={secretNames(label).header(header.name)}
-          kept={stored ? KEPT : undefined}
-          placeholder={
-            form.record
-              ? "Paste a new value"
-              : header.description || header.name
-          }
-        />
-      ))}
+      {headers.map((header) => {
+        // Only a header that is no saved secret can have one here.
+        const held = heldValue(form.record, "authSecretHeaders", header.name)
+        return (
+          <SecretPicker
+            key={header.name}
+            id={`mcp-header-${header.name}`}
+            label={header.label}
+            saved={form.saved}
+            choice={form.header(header.name)}
+            onChange={(choice) => form.setHeader(header.name, choice)}
+            proposed={connectionSecretNames(label).header(header.name)}
+            kept={held && KEPT}
+            held={held}
+            placeholder={
+              form.record
+                ? "Paste a new value"
+                : header.description || header.name
+            }
+          />
+        )
+      })}
       {form.custom.map((header, index) => (
         <div key={index} className="flex flex-wrap items-start gap-2">
           <div className="min-w-0 flex-1 basis-40">
@@ -122,7 +127,7 @@ export function HeaderFields({
                 saved={form.saved}
                 choice={header.secret}
                 onChange={(secret) => change(index, { secret })}
-                proposed={secretNames(label).header(header.name)}
+                proposed={connectionSecretNames(label).header(header.name)}
                 placeholder="Value"
               />
             ) : (

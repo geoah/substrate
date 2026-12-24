@@ -286,6 +286,7 @@ function VariableFields({
               proposed={row.name}
               placeholder="Paste the value"
               mustSave
+              lines
               accepts="any"
             />
           )}

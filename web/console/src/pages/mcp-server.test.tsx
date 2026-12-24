@@ -728,6 +728,42 @@ describe("MCPServerDetailPage", () => {
     expect(writes[0].body).not.toHaveProperty("properties.oauthClientSecret")
   })
 
+  it("checks the token URL of a client whose secret is a saved one", async () => {
+    const tokenURL = "https://auth.example.com/token"
+    Object.assign(serverRecord.properties, {
+      auth: { type: "oauth2", oauth: { clientId: "demo" } },
+      oauthClientSecretFrom: {
+        ref: "substrate.reamde.dev/core/secret/shop-client-secret",
+      },
+      oauthRefreshToken: "<redacted>",
+      oauthSession: {
+        tokenURL,
+        authorizeURL: "https://auth.example.com/authorize",
+      },
+    })
+    delete serverRecord.properties.preset
+    renderPage(<MCPServerDetailPage />)
+    await screen.findByText(/enter the token URL from your provider/)
+    const field = screen.getByLabelText("Token URL")
+    const save = screen.getByRole("button", { name: "Save connection" })
+    fireEvent.change(field, {
+      target: { value: "https://auth.example.com/tokn" },
+    })
+    fireEvent.click(save)
+    await screen.findByText(/settings differ from the saved grant/)
+    expect(writes).toHaveLength(0)
+    fireEvent.change(field, { target: { value: tokenURL } })
+    fireEvent.click(save)
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0].body).toMatchObject({
+      properties: {
+        auth: { type: "oauth2", oauth: { clientId: "demo", tokenURL } },
+      },
+    })
+    for (const name of ["preset", "oauthClientSecretFrom"])
+      expect(writes[0].body).not.toHaveProperty(`properties.${name}`)
+  })
+
   it("shows reads and approvals in read-write mode and saves connection details separately", async () => {
     Object.assign(serverRecord.properties, {
       policy: {

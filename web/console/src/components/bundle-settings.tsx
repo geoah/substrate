@@ -9,10 +9,11 @@
  * the record, and a blank secret is never sent, because that would seal an
  * empty string over the stored one. */
 
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 
 import { PropertyField } from "@/components/record/property-field"
+import { writeError } from "@/components/property-sheet/use-record-patch"
 import { SecretPicker } from "@/components/secrets/secret-picker"
 import { Button } from "@/components/ui/button"
 import { FieldGroup } from "@/components/ui/field"
@@ -23,6 +24,7 @@ import { useSecretMutation } from "@/hooks/use-secret-mutation"
 import { saveSetting } from "@/lib/api/settings"
 import type { FormValue } from "@/lib/record-form"
 import { storedChoice, writes, type SecretChoice } from "@/lib/secret-choice"
+import { heldValue } from "@/lib/secrets"
 import { unset, type SettingField } from "@/lib/settings"
 
 /** The value a control holds, as the record stores it: `value` is a string on
@@ -104,6 +106,21 @@ export function BundleSettingsForm({ fields }: { fields: SettingField[] }) {
 
   // A secret's value is among the writes, so they go through
   // useSecretMutation and nothing of them stays in the mutation cache.
+  // A save that stops half way leaves the records it wrote at a newer
+  // version than the form was opened with.
+  const wrote = useRef(new Map<string, number>())
+  const write = async (
+    field: SettingField,
+    properties: Parameters<typeof saveSetting>[1]
+  ) => {
+    const { record } = field
+    const saved = await saveSetting(
+      record,
+      properties,
+      Math.max(record.version, wrote.current.get(field.key) ?? 0)
+    )
+    wrote.current.set(field.key, saved.version)
+  }
   const save = useSecretMutation({
     mutationKey: ["bundle-settings"],
     mutationFn: async (
@@ -111,15 +128,15 @@ export function BundleSettingsForm({ fields }: { fields: SettingField[] }) {
     ) => {
       for (const { field, choice, value } of changes) {
         if (!choice) {
-          await saveSetting(field.record, { value })
+          await write(field, { value })
           continue
         }
         const settled = await saved.settle(choice, field.field.label, (next) =>
           choose(field.key, next)
         )
         if (settled)
-          await saveSetting(
-            field.record,
+          await write(
+            field,
             "ref" in settled ? { valueFrom: settled.ref } : settled
           )
       }
@@ -138,7 +155,7 @@ export function BundleSettingsForm({ fields }: { fields: SettingField[] }) {
       toast.add({
         type: "error",
         title: "Saving the settings failed",
-        description: error.message,
+        description: writeError(error),
       })
     },
   })
@@ -176,6 +193,8 @@ export function BundleSettingsForm({ fields }: { fields: SettingField[] }) {
                     ? "The value saved here"
                     : undefined
                 }
+                held={heldValue(field.record, "value")}
+                lines
                 placeholder={
                   field.set
                     ? "Saved. Paste a new value to replace it"

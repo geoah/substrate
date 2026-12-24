@@ -34,6 +34,7 @@ import {
   writes,
   type SecretChoice,
 } from "@/lib/secret-choice"
+import { heldValue, SecretNameError } from "@/lib/secrets"
 import { refId } from "@/lib/tools"
 
 const quiet = "text-[13px] text-muted-foreground"
@@ -185,6 +186,10 @@ function RepositoryAccess({
     },
     // The server's own words could repeat what was typed.
     onError: (cause) => {
+      if (cause instanceof SecretNameError) {
+        setError(cause.message)
+        return
+      }
       setChoice((held) =>
         held.from === "typed" ? { ...held, value: "" } : held
       )
@@ -277,6 +282,7 @@ function RepositoryAccess({
                 ? "The token saved here"
                 : undefined
             }
+            held={stale ? undefined : heldValue(env, "checkoutToken")}
             disabled={write.isPending || changed}
           />
           <p className={quiet}>

@@ -8,10 +8,13 @@ import { createSecret, secretsQueryOptions } from "@/lib/api/secrets"
 import type { SubstrateRecord } from "@/lib/api/types"
 import type { SecretChoice } from "@/lib/secret-choice"
 import {
+  cleanSecretValue,
+  freeSecretName,
   isOwnSecret,
   savesSecrets,
-  secretIdFor,
+  secretCalled,
   secretName,
+  SecretNameError,
   secretRef,
 } from "@/lib/secrets"
 
@@ -35,33 +38,46 @@ export interface SavedSecrets {
   ) => Promise<SettledSecret>
 }
 
+function ownSecrets(records: SubstrateRecord[] = []): SubstrateRecord[] {
+  return records
+    .filter((record) => isOwnSecret(record) && !record.deletedAt)
+    .sort((a, b) => secretName(a).localeCompare(secretName(b)))
+}
+
 export function useSavedSecrets(): SavedSecrets {
   const client = useQueryClient()
   const discovery = useQuery(discoveryQueryOptions)
   const supported = savesSecrets(discovery.data)
   const read = useQuery({ ...secretsQueryOptions, enabled: supported })
-  const secrets = (read.data ?? [])
-    .filter((record) => isOwnSecret(record) && !record.deletedAt)
-    .sort((a, b) => secretName(a).localeCompare(secretName(b)))
   return {
     supported,
-    secrets,
+    secrets: ownSecrets(read.data),
     settle: async (choice, proposed, chosen) => {
       if (choice.from === "kept") return undefined
       if (choice.from === "saved") return { ref: secretRef(choice.id) }
-      const value = choice.value.trim()
+      const value = cleanSecretValue(choice.value)
       if (!value) return undefined
       if (!supported || !choice.save) return { value }
-      const name = (choice.name ?? proposed).trim()
-      if (!name) throw new Error("Give the secret a name.")
-      const saved = await createSecret({
-        id: secretIdFor(
-          name,
-          secrets.map((record) => record.id)
-        ),
-        name,
-        value,
-      })
+      // The list now: one form can save several, each with a name of its own.
+      const secrets = ownSecrets(
+        client.getQueryData(secretsQueryOptions.queryKey)
+      )
+      const name = (choice.name ?? freeSecretName(proposed, secrets)).trim()
+      if (!name) throw new SecretNameError("Give the secret a name.")
+      const used = () =>
+        new SecretNameError(
+          `You already have a secret called ${name}. Choose it from the list, or give this one another name.`
+        )
+      if (secretCalled(name, secrets)) throw used()
+      const saved = await createSecret({ name, value }, secrets).catch(
+        async (error: unknown) => {
+          if (!(error instanceof SecretNameError)) throw error
+          await client.invalidateQueries({
+            queryKey: secretsQueryOptions.queryKey,
+          })
+          throw used()
+        }
+      )
       chosen({ from: "saved", id: saved.id })
       await client.invalidateQueries({ queryKey: secretsQueryOptions.queryKey })
       return { ref: secretRef(saved.id) }

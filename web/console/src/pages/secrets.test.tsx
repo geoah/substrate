@@ -22,6 +22,7 @@ import { expectNoTrace } from "@/hooks/use-secret-mutation.test-fixtures"
 import { discoveryQueryOptions } from "@/lib/api/discovery"
 import { clearSession, saveSession } from "@/lib/api/session"
 import type { SubstrateRecord } from "@/lib/api/types"
+import { tableDateTime } from "@/lib/format"
 import { router } from "@/router"
 
 vi.mock("@/hooks/use-live-records", () => ({ useLiveRecords: vi.fn() }))
@@ -105,6 +106,11 @@ interface Write {
   body: { properties?: Record<string, unknown> } & Record<string, unknown>
 }
 
+/** What the changelog answers. */
+let changes: unknown[] = []
+/** Holds that answer back until it settles. */
+let changesHeld: Promise<void> | undefined
+
 async function show(
   path: string,
   records = repository(),
@@ -112,6 +118,7 @@ async function show(
   saves = true
 ) {
   await saveSession("session", "ada.example.com", "token-1")
+  window.location.hash = path.split("#")[1] ?? ""
   const writes: Write[] = []
   vi.stubGlobal(
     "fetch",
@@ -147,6 +154,20 @@ async function show(
             publicKey: "ssh-ed25519 AAAAmade",
           })
         }
+        if (at.endsWith("/secrets/move")) {
+          const { kind, id, property, secret, displayName } =
+            write.body as Record<string, string>
+          const from = records.find((r) => r.kind === kind && r.id === id)!
+          delete from.properties[property]
+          from.properties[`${property}From`] = ref(`${CORE}/secret`, secret)
+          from.version++
+          const known = records.find((r) => r.id === secret)
+          const made =
+            known ??
+            record(`${CORE}/secret`, secret, { displayName, value: REDACTED })
+          if (!known) records.push(made)
+          return Response.json(made)
+        }
         const [, kind, id] = /\/api\/v1\/([^/]+\/[^/]+\/[^/]+)\/?(.*)$/.exec(
           at
         )!
@@ -159,12 +180,26 @@ async function show(
         records[records.indexOf(target)] = next
         return Response.json(next)
       }
-      if (at.endsWith("/changes"))
-        return Response.json({ changes: [], head: 1 })
+      if (at.endsWith("/changes")) {
+        await changesHeld
+        return Response.json({ changes, head: 1 })
+      }
       if (one) return Response.json(one)
       const filter = JSON.parse(url.searchParams.get("filter") ?? "{}") as {
         kinds?: string[]
+        referencing?: { ref: string }
       }
+      const { referencing } = filter
+      if (referencing)
+        return Response.json({
+          records: records.filter((r) =>
+            JSON.stringify(r.properties).includes(`"${referencing.ref}"`)
+          ),
+          matches: {
+            "example.com/post/printer/office": [{ property: "pinFrom" }],
+          },
+          head: 1,
+        })
       return Response.json({
         records: records.filter((r) => filter.kinds?.includes(r.kind)),
         presets: [],
@@ -204,7 +239,15 @@ async function choose(label: string, option: string) {
   fireEvent.click(await screen.findByRole("option", { name: option }))
 }
 
+const conflict = () =>
+  Response.json(
+    { error: { code: "conflict", message: "exists" } },
+    { status: 409 }
+  )
+
 beforeEach(() => {
+  changes = []
+  changesHeld = undefined
   Element.prototype.scrollIntoView = vi.fn()
 })
 afterEach(() => {
@@ -218,14 +261,89 @@ describe("the Secrets page", () => {
     await show("/secrets")
     const row = await screen.findByRole("link", { name: /GitHub token/ })
     expect(row.textContent).toContain("Used by GitHub tools")
-    expect(row.textContent).toContain("Agents: Helper")
-    expect(
-      screen.getByRole("link", { name: /Deploy key/ }).textContent
-    ).toContain("Not used yet")
+    expect(row.textContent).toContain(
+      "Agents: Any agent that may use this connection"
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole("link", { name: /Deploy key/ }).textContent
+      ).toContain("Not used yet")
+    )
     expect(
       screen.getByRole("link", { name: /Weather key/ }).getAttribute("href")
     ).toBe("/providers/example.com/weather#settings")
     expect(document.body.innerHTML).not.toContain(REDACTED)
+  })
+
+  it("says when a value was last saved, or nothing where it can’t tell", async () => {
+    const change = (recordId: string, ts: string, properties: string[]) => ({
+      recordId,
+      ts,
+      payload: { properties },
+    })
+    changes = [
+      change("github-token", "2026-03-05T10:00:00Z", ["displayName"]),
+      change("github-token", "2026-03-04T10:00:00Z", ["value"]),
+      change("github-token", "2026-03-03T10:00:00Z", ["displayName", "value"]),
+      change("deploy-key", "2026-03-02T10:00:00Z", ["displayName"]),
+    ]
+    await show("/secrets")
+    await waitFor(() =>
+      expect(
+        screen.getByRole("link", { name: /GitHub token/ }).textContent
+      ).toContain(`Value saved ${tableDateTime("2026-03-04T10:00:00Z")}`)
+    )
+    expect(
+      screen.getByRole("link", { name: /Deploy key/ }).textContent
+    ).not.toContain("Value saved")
+  })
+
+  it("lists the secrets that older ids and command lines made", async () => {
+    const { writes } = await show("/secrets", [
+      ...repository(),
+      record(`${CORE}/secret`, "GitHub_Webhook", { value: REDACTED }),
+      record(`${CORE}/secret`, "hooks/shop", { value: REDACTED }),
+    ])
+    expect(
+      await screen.findByRole("link", { name: /GitHub_Webhook/ })
+    ).toBeTruthy()
+    expect(screen.getByText("Made for one use")).toBeTruthy()
+    fireEvent.click(screen.getByRole("link", { name: /hooks\/shop/ }))
+    await press("Replace value")
+    type("New value", "example-new-value")
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Replace value",
+      })
+    )
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0].path).toBe(`/api/v1/${CORE}/secret/hooks/shop`)
+  })
+
+  it("gives a deleted secret’s name to a new one", async () => {
+    // The server counts the versions of the deleted one.
+    const { writes } = await show("/secrets", repository(), (write) =>
+      write.path.endsWith("/npm-token") ? conflict() : undefined
+    )
+    await press("Add secret")
+    type("Name", "npm token")
+    type("Value", "example-npm-value")
+    await press("Save secret")
+    const row = await screen.findByRole("link", { name: /npm token/ })
+    expect(row.getAttribute("href")).toBe("/secrets/npm-token-2")
+    expect(writes).toHaveLength(2)
+  })
+
+  it("does not call two secrets the same", async () => {
+    const { writes } = await show("/secrets")
+    await press("Add secret")
+    type("Name", "github TOKEN")
+    type("Value", "example-npm-value")
+    await press("Save secret")
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "You already have a secret called GitHub token. Choose another name."
+    )
+    expect(writes).toHaveLength(0)
   })
 
   it("adds a secret and keeps nothing of its value", async () => {
@@ -272,6 +390,96 @@ describe("the Secrets page", () => {
     ).toBe(true)
   })
 
+  it("names a webhook and a package's own record that use it", async () => {
+    await show("/secrets/deploy-key", [
+      ...repository(),
+      record(`${CORE}/trigger`, "example.com/post/delivery", {
+        source: {
+          webhook: { signature: { secret: `${CORE}/secret/deploy-key` } },
+        },
+      }),
+      record("example.com/post/printer", "office", {
+        title: "Office printer",
+        pinFrom: ref(`${CORE}/secret`, "deploy-key"),
+      }),
+    ])
+    const printer = await screen.findByRole("link", { name: "Office printer" })
+    expect(printer.getAttribute("href")).toBe(
+      "/data/example.com/post/printer/office"
+    )
+    expect(screen.getByText("Pin")).toBeTruthy()
+    expect(screen.getByRole("link", { name: "Delivery" })).toBeTruthy()
+    expect(screen.getByText("Webhook signature")).toBeTruthy()
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Delete secret" })
+        .disabled
+    ).toBe(true)
+  })
+
+  it("says in the list that only a package's own record uses it", async () => {
+    await show("/secrets", [
+      ...repository(),
+      record("example.com/post/printer", "office", {
+        title: "Office printer",
+        pinFrom: ref(`${CORE}/secret`, "deploy-key"),
+      }),
+    ])
+    await waitFor(() =>
+      expect(
+        screen.getByRole("link", { name: /Deploy key/ }).textContent
+      ).toContain("Used by Office printer")
+    )
+  })
+
+  it.each([
+    ["Add secret", "Save secret"],
+    ["Make an SSH key", "Make key"],
+  ])(
+    "does not call its own new secret a second one: %s",
+    async (open, save) => {
+      const { records } = await show("/secrets")
+      await press(open)
+      type("Name", "npm token")
+      if (open === "Add secret") type("Value", "example-npm-value")
+      let answer = () => {}
+      changesHeld = new Promise((resolve) => {
+        answer = resolve
+      })
+      await press(save)
+      await waitFor(() =>
+        expect(records.some((r) => r.id === "npm-token")).toBe(true)
+      )
+      // The list below the dialog has it while the rest is still read.
+      await screen.findByText("npm token")
+      expect(screen.getByRole("dialog")).toBeTruthy()
+      expect(screen.queryByRole("alert")).toBeNull()
+      answer()
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    }
+  )
+
+  it("finds a secret of the same name that another tab just made", async () => {
+    const records = repository()
+    const { writes } = await show("/secrets", records, (write) => {
+      if (!write.path.endsWith("/npm-token")) return undefined
+      records.push(
+        record(`${CORE}/secret`, "npm-token", {
+          displayName: " npm Token ",
+          value: REDACTED,
+        })
+      )
+      return conflict()
+    })
+    await press("Add secret")
+    type("Name", "npm token")
+    type("Value", "example-npm-value")
+    await press("Save secret")
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "You already have a secret called npm token. Choose another name."
+    )
+    expect(writes).toHaveLength(1)
+  })
+
   it("deletes one that nothing uses, after a second look", async () => {
     const { writes, app } = await show("/secrets/deploy-key")
     await press("Delete secret")
@@ -282,6 +490,31 @@ describe("the Secrets page", () => {
     )
     await waitFor(() => expect(app.state.location.pathname).toBe("/secrets"))
     expect(writes.map((w) => w.method)).toEqual(["DELETE"])
+  })
+
+  it("says that something uses it by now when the server keeps it", async () => {
+    await show("/secrets/deploy-key", repository(), conflict)
+    await press("Delete secret")
+    const dialog = within(await screen.findByRole("dialog"))
+    fireEvent.click(dialog.getByRole("button", { name: "Delete secret" }))
+    expect(await dialog.findByText(/look under Used by/)).toBeTruthy()
+  })
+
+  it("shows the package's record that began to use it meanwhile", async () => {
+    const records = repository()
+    await show("/secrets/deploy-key", records, () => {
+      records.push(
+        record("example.com/post/printer", "office", {
+          title: "Office printer",
+          pinFrom: ref(`${CORE}/secret`, "deploy-key"),
+        })
+      )
+      return conflict()
+    })
+    await press("Delete secret")
+    const dialog = within(await screen.findByRole("dialog"))
+    fireEvent.click(dialog.getByRole("button", { name: "Delete secret" }))
+    expect(await screen.findByText("Office printer")).toBeTruthy()
   })
 
   it("replaces a value under the version it was read at", async () => {
@@ -298,6 +531,34 @@ describe("the Secrets page", () => {
       properties: { value: "example-new-value" },
     })
     expectNoTrace(client, "example-new-value")
+  })
+
+  it("refuses a new value that a command’s answer could not hide", async () => {
+    const { writes } = await show("/secrets/deploy-key", [
+      ...repository(),
+      record(`${LLM}/environment`, "stock", {
+        label: "Stock",
+        variables: [
+          { name: "STOCK_TOKEN", from: ref(`${CORE}/secret`, "deploy-key") },
+        ],
+      }),
+    ])
+    await press("Replace value")
+    const replace = () =>
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Replace value",
+        })
+      )
+    type("New value", "short")
+    replace()
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "The secret value of STOCK_TOKEN cannot be told from ordinary words"
+    )
+    expect(writes).toHaveLength(0)
+    type("New value", "example-new-value-1")
+    replace()
+    await waitFor(() => expect(writes).toHaveLength(1))
   })
 
   it("says that an older server can’t save secrets", async () => {
@@ -408,11 +669,231 @@ describe("a connection's token", () => {
     ])
   })
 
+  it("keeps the secret of a header whose new value was left empty", async () => {
+    const records = repository()
+    const tools = records.find((r) => r.id === "tools")!
+    tools.properties = {
+      ...tools.properties,
+      auth: { type: "headers", secretHeaderNames: ["X-Key"] },
+      authTokenFrom: undefined,
+      secretHeadersFrom: [
+        { name: "X-Key", secret: ref(`${CORE}/secret`, "github-token") },
+      ],
+    }
+    const { writes } = await show("/providers/mcp/tools", records)
+    await screen.findByRole("link", { name: "Open GitHub token" })
+    await choose("X-Key", "Type a new value")
+    await press("Save connection")
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0].body.properties).not.toHaveProperty("secretHeadersFrom")
+    // It is named again with one that is added.
+    await screen.findByRole("link", { name: "Open GitHub token" })
+    await choose("X-Key", "Type a new value")
+    await press("Add secret header")
+    type("Header name 1", "X-Other")
+    await choose("Header value 1", "GitHub token")
+    await press("Save connection")
+    await waitFor(() => expect(writes).toHaveLength(2))
+    expect(writes[1].body.properties?.secretHeadersFrom).toEqual([
+      { name: "X-Key", secret: `${CORE}/secret/github-token` },
+      { name: "X-Other", secret: `${CORE}/secret/github-token` },
+    ])
+  })
+
+  it("keeps the headers that only the command line set up", async () => {
+    const records = repository()
+    const tools = records.find((r) => r.id === "tools")!
+    tools.properties = {
+      ...tools.properties,
+      auth: { type: "headers" },
+      authTokenFrom: undefined,
+      authSecretHeaders: REDACTED,
+      secretHeadersFrom: [
+        { name: "X-Key", secret: ref(`${CORE}/secret`, "github-token") },
+      ],
+    }
+    const { writes } = await show("/providers/mcp/tools", records)
+    await screen.findByRole("link", { name: "Open GitHub token" })
+    // The value saved with the connection is another header's.
+    await press("X-Key")
+    await screen.findByRole("option", { name: "Type a new value" })
+    expect(
+      screen.queryByRole("option", { name: /The one saved with/ })
+    ).toBeNull()
+    fireEvent.change(screen.getByDisplayValue("GitHub tools"), {
+      target: { value: "Tools" },
+    })
+    await press("Save connection")
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0].body.properties).toMatchObject({
+      label: "Tools",
+      auth: { type: "headers" },
+    })
+    expect(writes[0].body.properties?.auth).toEqual({ type: "headers" })
+    expect(writes[0].body.properties).not.toHaveProperty("secretHeadersFrom")
+  })
+
+  it("knows a header by its name in any case", async () => {
+    const records = repository()
+    const tools = records.find((r) => r.id === "tools")!
+    tools.properties = {
+      ...tools.properties,
+      auth: { type: "headers", secretHeaderNames: ["X-Key"] },
+      authTokenFrom: undefined,
+      secretHeadersFrom: [
+        { name: "x-key", secret: ref(`${CORE}/secret`, "github-token") },
+      ],
+    }
+    const { writes } = await show("/providers/mcp/tools", records)
+    expect(
+      await screen.findAllByRole("link", { name: "Open GitHub token" })
+    ).toHaveLength(1)
+    await press("Save connection")
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0].body.properties).not.toHaveProperty("secretHeadersFrom")
+  })
+
+  it("proposes a free name for a typed token, and refuses one in use", async () => {
+    const records = repository()
+    records.find((r) => r.id === "deploy-key")!.properties = {
+      displayName: "GitHub tools token",
+      value: REDACTED,
+    }
+    const { writes } = await show("/providers/mcp/tools", records)
+    await choose("Bearer token", "Type a new value")
+    type("Bearer token: new value", "example-other-token")
+    const name = screen.getByDisplayValue("GitHub tools token 2")
+    fireEvent.change(name, { target: { value: "GitHub token" } })
+    expect(screen.getByRole("alert").textContent).toBe(
+      "You already have a secret called GitHub token. Choose it from the list, or give this one another name."
+    )
+    await press("Save connection")
+    await waitFor(() =>
+      expect(screen.getAllByText(/You already have a secret/)).toHaveLength(2)
+    )
+    expect(writes).toHaveLength(0)
+  })
+
+  it("does not join the lines of what they paste", async () => {
+    await show("/providers/mcp/tools")
+    await choose("Bearer token", "Type a new value")
+    const field = screen.getByLabelText("Bearer token: new value")
+    const paste = (text: string) =>
+      fireEvent.paste(field, { clipboardData: { getData: () => text } })
+    // Answers whether the browser may paste.
+    expect(paste("example-token\n")).toBe(true)
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(paste("example\nvalue")).toBe(false)
+    expect(screen.getByRole("alert").textContent).toContain("Add secret")
+  })
+
   it("does not offer an SSH key as a token", async () => {
     await show("/providers/mcp/tools")
     await press("Bearer token")
     await screen.findByRole("option", { name: /GitHub token/ })
     expect(screen.queryByRole("option", { name: /Deploy key/ })).toBeNull()
+  })
+})
+
+describe("a value that a record already holds", () => {
+  const MOVE = "/api/v1/secrets/move"
+
+  it("becomes a secret from the Secrets page, without its value", async () => {
+    const { writes } = await show("/secrets")
+    await press("Save as a secret: Bearer token of Shop worker")
+    const dialog = await screen.findByRole("dialog")
+    expect(dialog.textContent).toContain("Chats that have it open can’t go on")
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Save as a secret" })
+    )
+    const row = await screen.findByRole("link", { name: /Shop worker token/ })
+    expect(row.textContent).toContain("Used by Shop worker")
+    expect(screen.queryByText("Saved in one place only")).toBeNull()
+    expect(writes).toEqual([
+      {
+        method: "POST",
+        path: MOVE,
+        body: {
+          kind: `${LLM}/mcpserver`,
+          id: "shop",
+          property: "authToken",
+          secret: "shop-worker-token",
+          displayName: "Shop worker token",
+        },
+      },
+    ])
+  })
+
+  it("becomes one from the connection, without saving the form", async () => {
+    const { writes } = await show("/providers/mcp/shop#authentication")
+    await press("Save as a secret")
+    const dialog = within(await screen.findByRole("dialog"))
+    fireEvent.change(dialog.getByLabelText("Name"), {
+      target: { value: "Shop access" },
+    })
+    fireEvent.click(dialog.getByRole("button", { name: "Save as a secret" }))
+    expect(
+      (
+        await screen.findByRole("link", { name: "Open Shop access" })
+      ).getAttribute("href")
+    ).toBe("/secrets/shop-access")
+    expect(writes.map((w) => w.path)).toEqual([MOVE])
+  })
+
+  it("joins a secret of the same name, or says that the values differ", async () => {
+    const { writes } = await show("/secrets", repository(), () =>
+      Response.json(
+        { error: { code: "conflict", message: "exists" } },
+        { status: 409 }
+      )
+    )
+    await press("Save as a secret: Bearer token of Shop worker")
+    type("Name", "github token")
+    const dialog = screen.getByRole("dialog")
+    expect(dialog.textContent).toContain("You have a secret with this name")
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Save as a secret" })
+    )
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "GitHub token holds another value. Choose another name."
+    )
+    expect(writes[0].body).toMatchObject({ secret: "github-token" })
+    expect(writes[0].body).not.toHaveProperty("displayName")
+  })
+
+  it("says that a header has no value to save", async () => {
+    const records = repository()
+    records.find((r) => r.id === "shop")!.properties = {
+      label: "Shop tools",
+      auth: { type: "headers", secretHeaderNames: ["X-Key"] },
+      authSecretHeaders: REDACTED,
+    }
+    await show("/secrets", records, () =>
+      Response.json(
+        { error: { code: "validation", message: "holds no value" } },
+        { status: 422 }
+      )
+    )
+    await press("Save as a secret: Header X-Key of Shop tools")
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Save as a secret",
+      })
+    )
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "No value is saved for X-Key yet. Type one in the connection’s settings."
+    )
+  })
+
+  it("stays where it is on an older server", async () => {
+    await show(
+      "/providers/mcp/shop#authentication",
+      repository(),
+      undefined,
+      false
+    )
+    await screen.findByRole("button", { name: "Save connection" })
+    expect(screen.queryByText("Save as a secret")).toBeNull()
   })
 })
 
@@ -436,6 +917,37 @@ describe("an environment's variables", () => {
       },
     })
     expect(client.getMutationCache().getAll()).toHaveLength(0)
+  })
+
+  it("saves two new secrets at once, one of them with several lines", async () => {
+    const { writes, records } = await show("/sandboxes/environments/shop")
+    const values = ["example-value-1", "line one of it\nline two of it"]
+    for (const [i, name] of ["API_KEY", "api_key"].entries()) {
+      await press("Add variable")
+      fireEvent.change(screen.getAllByLabelText("Name")[i + 1], {
+        target: { value: name },
+      })
+      fireEvent.click(screen.getAllByRole("radio", { name: "Secret" })[i + 1])
+      type(`Secret for ${name}: new value`, values[i])
+    }
+    await press("Save variables")
+    await waitFor(() => expect(writes).toHaveLength(3))
+    expect(
+      writes
+        .slice(0, 2)
+        .map((w) => [w.path.split("/").at(-1), w.body.properties?.value])
+    ).toEqual([
+      ["api-key", values[0]],
+      ["api-key-2", values[1]],
+    ])
+    expect(
+      records.find((r) => r.id === "api-key-2")?.properties.displayName
+    ).toBe("api_key 2")
+    expect(writes[2].body.properties?.variables).toEqual([
+      { name: "NODE_ENV", value: "test" },
+      { name: "API_KEY", from: `${CORE}/secret/api-key` },
+      { name: "api_key", from: `${CORE}/secret/api-key-2` },
+    ])
   })
 
   it("says when the worker is too old, and keeps the list in sight", async () => {

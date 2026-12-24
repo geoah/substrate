@@ -18,6 +18,7 @@ import { PageHeader } from "@/components/identity/page-header"
 import { DocPage } from "@/components/identity/page-layout"
 import { Pill } from "@/components/identity/pill"
 import { SectionHead } from "@/components/identity/section-head"
+import { writeError } from "@/components/property-sheet/use-record-patch"
 import { ConnectionAccess } from "@/components/providers/connection-access"
 import {
   BearerField,
@@ -53,6 +54,8 @@ import {
   useConnectionSecrets,
   type HeaderDraft,
   type SettledConnection,
+  headersFromSecrets,
+  secretHeaderFields,
 } from "@/hooks/use-connection-secrets"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
 import { secretProperties } from "@/hooks/use-saved-secrets"
@@ -82,7 +85,6 @@ import {
   mcpServerDetails,
   mcpServerStanding,
 } from "@/lib/mcp-providers"
-import { writes } from "@/lib/secret-choice"
 import { mcpServerNewRoute, mcpServerRoute } from "@/router"
 
 function splitPatterns(raw: string): string[] {
@@ -162,10 +164,11 @@ function buildMCPPayload({
   deniedRaw,
   timeoutSeconds,
   isCreate,
-  hadSavedHeaders = false,
+  record,
 }: {
   label: string
-  preset: string
+  /** The template, of a new connection. */
+  preset?: string
   url: string
   transport: string
   toolPrefix: string
@@ -181,16 +184,18 @@ function buildMCPPayload({
   deniedRaw: string
   timeoutSeconds: number
   isCreate: boolean
-  /** The connection has headers from saved secrets now. */
-  hadSavedHeaders?: boolean
+  /** The connection as it is stored. */
+  record?: SubstrateRecord
 }): Record<string, unknown> {
   const auth: Record<string, unknown> = { type: authType }
   const properties: Record<string, unknown> = {
     label: label.trim(),
-    preset: preset || "custom",
     url: url.trim(),
     transport,
   }
+  // Nobody changes the template of a connection that exists, and naming one
+  // where it has none would count as another connection.
+  if (isCreate) properties.preset = preset || "custom"
   // Saving connection details must never apply unsaved policy changes.
   if (isCreate) {
     properties.enabled = true
@@ -234,6 +239,13 @@ function buildMCPPayload({
     const declaredSecretNames: string[] = []
     const plainHeaders: Array<{ name: string; value: string }> = []
     const saved: Array<{ name: string; secret: string }> = []
+    // A saved secret stands without its header being declared. Declaring one
+    // that isn't would hide the connection's own headers that aren't either.
+    const undeclared = new Set(
+      record && headersFromSecrets(record).map((h) => h.name.toLowerCase())
+    )
+    for (const name of record ? mcpServerDetails(record).secretHeaderNames : [])
+      undeclared.delete(name.toLowerCase())
     for (const header of headers) {
       const name = header.name.trim()
       if (!name) continue
@@ -242,7 +254,12 @@ function buildMCPPayload({
           plainHeaders.push({ name, value: header.text.trim() })
         continue
       }
-      if (!declaredSecretNames.includes(name)) declaredSecretNames.push(name)
+      const saves = !!header.secret && "ref" in header.secret
+      if (
+        !declaredSecretNames.includes(name) &&
+        !(saves && undeclared.has(name.toLowerCase()))
+      )
+        declaredSecretNames.push(name)
       if (!header.secret) continue
       if ("ref" in header.secret)
         saved.push({ name, secret: header.secret.ref })
@@ -259,7 +276,10 @@ function buildMCPPayload({
     }
     // The whole list, so a header that no longer comes from a saved secret
     // leaves it.
-    if (!sameSavedHeaders && (saved.length > 0 || hadSavedHeaders))
+    if (
+      !sameSavedHeaders &&
+      (saved.length > 0 || Array.isArray(record?.properties.secretHeadersFrom))
+    )
       properties.secretHeadersFrom = saved
   }
 
@@ -859,6 +879,10 @@ function ConfiguredMCPServerView({
   )
   const [oauthTokenURL, setOauthTokenURL] = useState(details.oauthTokenURL)
   const secrets = useConnectionSecrets(record)
+  const headerFields = useMemo(
+    () => secretHeaderFields(matchedPreset?.secretHeaders ?? [], record),
+    [matchedPreset, record]
+  )
 
   const [mode, setMode] = useState<"readonly" | "readwrite">(
     details.policy.mode
@@ -976,9 +1000,7 @@ function ConfiguredMCPServerView({
       await invalidate()
     },
     onError: (err) => {
-      setActionError(
-        err instanceof Error ? err.message : "Could not update server state."
-      )
+      setActionError(writeError(err))
     },
   })
 
@@ -987,16 +1009,10 @@ function ConfiguredMCPServerView({
       const settled = await secrets.settle(
         authType,
         label,
-        Array.from(
-          new Set([
-            ...details.secretHeaderNames,
-            ...(matchedPreset?.secretHeaders ?? []).map((h) => h.name),
-          ])
-        )
+        headerFields.map((header) => header.name)
       )
       const properties = buildMCPPayload({
         label,
-        preset: details.preset,
         url,
         transport,
         toolPrefix,
@@ -1012,13 +1028,13 @@ function ConfiguredMCPServerView({
         deniedRaw,
         timeoutSeconds,
         isCreate: false,
-        hadSavedHeaders: Array.isArray(record.properties.secretHeadersFrom),
+        record,
       })
       if (
         details.oauthTokenURLToConfirm &&
         authType === "oauth2" &&
         oauthTokenURL.trim() &&
-        !writes(secrets.clientSecret)
+        !secrets.newClientSecret
       ) {
         if (
           oauthTokenURL.trim() !== details.oauthTokenURLToConfirm ||
@@ -1042,7 +1058,6 @@ function ConfiguredMCPServerView({
             tokenURL: oauthTokenURL.trim(),
           },
         }
-        delete properties.preset
         delete properties.transport
       }
       return patchRecord(
@@ -1067,9 +1082,7 @@ function ConfiguredMCPServerView({
       })
     },
     onError: (err) => {
-      setActionError(
-        err instanceof Error ? err.message : "Could not save connection."
-      )
+      setActionError(writeError(err))
     },
   })
 
@@ -1100,9 +1113,7 @@ function ConfiguredMCPServerView({
       })
     },
     onError: (err) => {
-      setActionError(
-        err instanceof Error ? err.message : "Could not save policy."
-      )
+      setActionError(writeError(err))
     },
   })
 
@@ -1118,28 +1129,10 @@ function ConfiguredMCPServerView({
       void navigate({ to: "/providers", search: {}, replace: true })
     },
     onError: (err) => {
-      setActionError(
-        err instanceof Error ? err.message : "Could not remove MCP server."
-      )
+      setActionError(writeError(err))
       setConfirmRemove(false)
     },
   })
-
-  const headerFields = useMemo(() => {
-    const byName = new Map<
-      string,
-      { name: string; label: string; description?: string }
-    >()
-    for (const h of matchedPreset?.secretHeaders ?? []) {
-      byName.set(h.name, h)
-    }
-    for (const name of details.secretHeaderNames) {
-      if (!byName.has(name)) {
-        byName.set(name, { name, label: name })
-      }
-    }
-    return [...byName.values()]
-  }, [matchedPreset, details.secretHeaderNames])
 
   const visibleTools = useMemo(
     () =>

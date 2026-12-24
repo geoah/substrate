@@ -1350,14 +1350,15 @@ no key says "Needs a key" beside **Add key**, never the server's sentence
 about the row; one whose own key is stored but whose row does not resolve
 (no `wire`, no `baseURL`) shows the server's reason. The read is asked whatever
 `server.json` lists; only a server older than it (`404`, `405`, `501`) falls
-back to each row's own `apiKey`. Its key form opens in place and
-writes the row's sealed `apiKey`: **Use your own key** over the operator's,
+back to each row's own `apiKey`. Its key form opens in place and takes a
+key from [Secrets](#secrets) or a new one, which it saves there unless you
+say otherwise: **Use your own key** over the operator's,
 **Replace key** over your own, **Add key** where there is none, and **Use
 _Site_'s key again** where your key replaced one the operator still offers,
 which asks first and deletes your key. The key is written under the version
 the row had when the form opened, so a key written elsewhere meanwhile is
-refused rather than overwritten, and the typed key is kept nowhere once it is
-sent. Where the operator serves a row, the card names the models its key
+refused rather than overwritten, and the browser keeps the typed key nowhere
+once it is sent. **Save as a secret** moves a key that the row holds itself. Where the operator serves a row, the card names the models its key
 allows: "Using _Site_'s key, for gpt-6.2-sol and gpt-6.1-terra." The card that search by meaning runs
 through adds "Search by meaning: _Site_'s key" or "Search by meaning: your
 key"; choosing another row for it is done on the row's record. A seeded row
@@ -1479,6 +1480,64 @@ open Providers,
 `/registry/{bundle id}` that bundle's page (a shipped sample's opens All
 data), `/connections/{authority}/{package}/{kind}/{id}` its provider's page at
 that account, and `/settings/{bundle id}` that page's Settings.
+
+## Secrets
+
+**Secrets** (`/secrets`) holds every token, key and password you saved, so
+that you type each one once and replace it in one place. No page shows a
+saved value again, because the server never answers with one. The page is
+there when the server lists the `secrets` feature.
+
+- **Your secrets**, one row each: its name, what uses it, which agents reach
+  it through that, and when its value was last saved. A secret with a public
+  key says **SSH key**.
+- **Saved in one place only**: values that a connection, an AI model provider
+  or an environment keeps to itself. **Save as a secret** moves one here. The
+  server moves it, so you don't type it again, and what used it goes on using
+  it. Give it the name of a secret you already have and both use that one, as
+  long as the two values are the same; if they differ, nothing changes.
+- **Made for one use**: secrets that something else made under an id of its
+  own, such as the command line's. You can replace the value of one, but not
+  choose it for something else.
+- **Asked for by packages**: the secrets of the packages you added, each with
+  whether it is set. A row opens the package's **Settings**, where you choose
+  one of yours or type a value.
+
+**Add secret** asks for a name and a value. **Make an SSH key** asks for a
+name: the server makes the key pair, keeps the private half and shows the
+public half, with a copy button, to put on a machine or in GitHub.
+
+A secret's own page (`/secrets/{id}`) lists everything that uses it, each
+linking to the place where you choose another, and has **Replace value**,
+**Rename** and **Delete secret**. Everything that uses the secret gets the
+replaced value from then on. A secret in use can't be deleted: choose
+something else in each place first.
+
+### Choosing a secret
+
+Every form that needs a token, a key or a password has the same field: an MCP
+connection's bearer token, client secret and secret headers, an AI model
+provider's key, an environment's repository token and secret variables, and a
+package's settings. It offers your saved secrets, and **Type a new value**. A
+value you type is saved as a secret under the name the form proposes, which
+you can change. No two secrets have the same name. Clear **Save it in Secrets** to keep it in that one place.
+SSH keys are left out where a token is asked for. A value the record
+already holds has **Save as a secret** beneath it.
+
+**Save as a secret** reads the page's form again from what is stored, so save
+your other changes there first. Move the token of a sandbox, or of an
+environment's repository, when no agent works there. Chats that have the
+sandbox open can't go on afterwards, and their open work can't be found
+again. Start a new chat.
+
+### An environment's variables
+
+An environment's page (`/sandboxes/environments/{id}`) holds the variables
+its commands run with. Each has a name and either text, which you can read
+again, or one of your secrets. **Save variables** writes the whole list, and
+a name or value the server refuses says why beside its row. The page says so
+where the environment's worker is too old for variables. An agent's commands
+can read every variable, so give an environment only what its work needs.
 
 ## Observations
 

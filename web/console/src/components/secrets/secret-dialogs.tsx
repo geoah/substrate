@@ -17,12 +17,13 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
-import { Textarea } from "@/components/ui/textarea"
+import { SecretTextarea } from "@/components/secrets/secret-textarea"
 import { useSecretMutation } from "@/hooks/use-secret-mutation"
 import { createSecret, createSSHKey, patchSecret } from "@/lib/api/secrets"
 import type { SubstrateRecord } from "@/lib/api/types"
 import { ApiError } from "@/lib/api/types"
-import { secretIdFor, secretName } from "@/lib/secrets"
+import { weakSecret } from "@/lib/environment-variables"
+import { cleanSecretValue, secretCalled, secretName } from "@/lib/secrets"
 
 export type SecretDialogState =
   | { what: "add" | "ssh" }
@@ -30,7 +31,7 @@ export type SecretDialogState =
 
 /** A field and the button that sends it, as a dialog that stays while the
  * write runs. */
-function FormDialog({
+export function FormDialog({
   title,
   description,
   action,
@@ -52,7 +53,15 @@ function FormDialog({
   return (
     <Dialog open onOpenChange={(open) => !open && !pending && onClose()}>
       <DialogContent className="sm:max-w-md">
-        <form className="contents" autoComplete="off" onSubmit={onSubmit}>
+        <form
+          className="contents"
+          autoComplete="off"
+          onSubmit={(event) => {
+            // The dialog may stand inside another form's tree.
+            event.stopPropagation()
+            onSubmit(event)
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
             {description && (
@@ -101,25 +110,19 @@ function ValueField({
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id}>{label}</Label>
-      {/* A key can have many lines, which a password field would join. */}
-      <Textarea
+      <SecretTextarea
         id={id}
         rows={3}
         required
         autoFocus={autoFocus}
-        autoComplete="off"
-        autoCapitalize="none"
-        autoCorrect="off"
-        spellCheck={false}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="max-h-48 font-mono text-base break-all [-webkit-text-security:disc] md:text-sm"
       />
     </div>
   )
 }
 
-function NameField({
+export function NameField({
   value,
   onChange,
   placeholder,
@@ -153,13 +156,16 @@ function reason(error: Error | null): string | undefined {
 
 export function SecretDialog({
   state,
-  taken,
+  secrets,
+  variable,
   onClose,
   onMade,
 }: {
   state: SecretDialogState
-  /** The ids already in use. */
-  taken: string[]
+  /** The owner's own secrets. */
+  secrets: SubstrateRecord[]
+  /** An environment's variable that takes the secret's value. */
+  variable?: string
   onClose: () => void
   /** A new secret was made; hears its id. */
   onMade: (id: string) => void
@@ -170,6 +176,8 @@ export function SecretDialog({
     state.what === "rename" && secret ? secretName(secret) : ""
   )
   const [value, setValue] = useState("")
+  const [weak, setWeak] = useState<string>()
+  const same = state.what !== "replace" && secretCalled(name, secrets)
   const save = useSecretMutation({
     mutationKey: ["secret", state.what],
     mutationFn: async (input: { name: string; value: string }) => {
@@ -182,10 +190,9 @@ export function SecretDialog({
         )
         return undefined
       }
-      const id = secretIdFor(input.name, taken)
-      if (state.what === "ssh") await createSSHKey({ id, name: input.name })
-      else await createSecret({ id, ...input })
-      return id
+      return state.what === "add"
+        ? (await createSecret(input, secrets)).id
+        : createSSHKey(input.name, secrets)
     },
     onSuccess: async (id) => {
       await client.invalidateQueries({ queryKey: ["records"] })
@@ -197,19 +204,26 @@ export function SecretDialog({
     event.preventDefault()
     if (save.isPending) return
     const cleanName = name.trim()
-    // The line break a paste ends with is no part of a token. A private key
-    // needs its last one.
-    const cleanValue = value.includes("PRIVATE KEY")
-      ? value.trim() + "\n"
-      : value.trim()
+    const cleanValue = cleanSecretValue(value)
     if (state.what !== "replace" && !cleanName) return
-    if ((state.what === "add" || state.what === "replace") && !value.trim())
+    if ((state.what === "add" || state.what === "replace") && !cleanValue)
       return
+    if (same && same.id !== secret?.id) return
+    const problem =
+      state.what === "replace" && variable
+        ? weakSecret(variable, cleanValue)
+        : undefined
+    setWeak(problem && `${problem}.`)
+    if (problem) return
     save.mutate({ name: cleanName, value: cleanValue })
   }
   const shared = {
     pending: save.isPending,
-    error: reason(save.error),
+    // The list has the new secret before the dialog closes.
+    error:
+      same && same.id !== secret?.id && !save.isPending
+        ? `You already have a secret called ${secretName(same)}. Choose another name.`
+        : (weak ?? reason(save.error)),
     onSubmit: submit,
     onClose,
   }

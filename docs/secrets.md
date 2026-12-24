@@ -33,6 +33,25 @@ Only you write or delete a secret of your own: in the console, with
 scopes. A package, a function, an agent and an assistant cannot. Neither can a
 change request that you accept, because somebody else chose what is in it.
 
+## In the console
+
+1. Open **Secrets** and choose **Add secret**. Give it a name you will
+   recognise, such as `Example service`, and paste the value.
+2. Where something asks for a token, a key or a password, choose that secret.
+   If you type a new value there instead, it is saved as a secret too, unless
+   you clear **Save it in Secrets**.
+3. For the values you gave before, look under **Saved in one place only** and
+   choose **Save as a secret** beside each. You don't type them again. If two
+   places hold the same token, give both the same name, and they share one
+   secret.
+4. When a value changes, open the secret and choose **Replace value**. The page
+   lists everything that uses it, and which agents reach it through that.
+
+To reach a machine over SSH, choose **Make an SSH key**
+and copy the public half it shows to the machine.
+
+[The console's page on Secrets](console.md#secrets) describes each control.
+
 ## What uses one
 
 Beside the property that holds a value of its own, a record has a second one

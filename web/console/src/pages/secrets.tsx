@@ -3,7 +3,12 @@
  * the server never answers with one. */
 
 import { useState, type ReactNode } from "react"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
 import { Link, useNavigate, useParams } from "@tanstack/react-router"
 import { ChevronRightIcon, KeyRoundIcon, PlusIcon } from "lucide-react"
 
@@ -14,6 +19,7 @@ import { DocPage } from "@/components/identity/page-layout"
 import { Pill } from "@/components/identity/pill"
 import { SectionHead } from "@/components/identity/section-head"
 import { RowList } from "@/components/providers/provider-marks"
+import { MoveSecretDialog } from "@/components/secrets/move-secret"
 import {
   SecretDialog,
   type SecretDialogState,
@@ -32,6 +38,8 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { useLiveRecords } from "@/hooks/use-live-records"
 import { discoveryQueryOptions } from "@/lib/api/discovery"
+import { splitKind } from "@/lib/api/http"
+import { referencingInfiniteOptions, referencingRows } from "@/lib/api/records"
 import {
   SECRET_USER_KINDS,
   secretChangesQueryOptions,
@@ -39,22 +47,29 @@ import {
 } from "@/lib/api/secrets"
 import { SECRET_KIND } from "@/lib/api/settings"
 import { deleteRecord } from "@/lib/api/sync"
-import type { SubstrateRecord } from "@/lib/api/types"
+import { ApiError, type SubstrateRecord } from "@/lib/api/types"
 import {
   ENVIRONMENT_KIND,
   ENVIRONMENT_PROVIDER_KIND,
   MCP_SERVER_KIND,
   MODEL_PROVIDER_KIND,
+  TRIGGER_KIND,
 } from "@/lib/core-kinds"
-import { tableDateTime } from "@/lib/format"
+import { recordTitle, tableDateTime } from "@/lib/format"
+import { displayName } from "@/lib/kind-names"
+import { humanizeName } from "@/lib/record-schema"
 import {
+  heldValues,
   isOwnSecret,
+  otherSecrets,
   packageSecrets,
   publicKeyOf,
   savesSecrets,
   secretAgents,
   secretName,
+  secretRef,
   secretUses,
+  type HeldValue,
   type PackageSecret,
   type SecretUse,
 } from "@/lib/secrets"
@@ -83,10 +98,16 @@ function useSecrets() {
     own: rows
       .filter(isOwnSecret)
       .sort((a, b) => secretName(a).localeCompare(secretName(b))),
+    others: otherSecrets(rows),
     packages: packageSecrets(rows),
     uses: secretUses(records.data ?? []),
-    changed: (record: SubstrateRecord) =>
-      changes.data?.[record.id] ?? record.createdAt,
+    // A package's own are listed as the package's.
+    held: (records.data ?? [])
+      .filter((r) => r.kind !== SECRET_KIND && !r.deletedAt)
+      .flatMap(heldValues)
+      .sort((a, b) => a.label.localeCompare(b.label)),
+    /** When its value was last saved, where that is known. */
+    changed: (record: SubstrateRecord) => changes.data?.[record.id],
   }
 }
 
@@ -117,7 +138,8 @@ export function SecretsPage() {
   const state = useSecrets()
   const navigate = useNavigate()
   const [dialog, setDialog] = useState<SecretDialogState>()
-  const { own, packages, uses } = state
+  const [moving, setMoving] = useState<HeldValue>()
+  const { own, others, packages, uses, held } = state
   const wait = waiting(state)
   const add = (
     <Button size="sm" onClick={() => setDialog({ what: "add" })}>
@@ -178,6 +200,43 @@ export function SecretsPage() {
               </EmptyContent>
             </Empty>
           )}
+          {others.length > 0 && (
+            <>
+              <SectionHead title="Made for one use" hint={others.length} />
+              <p className={quiet + " mb-3"}>
+                You can replace the value of one here, but not choose it for
+                something else.
+              </p>
+              <RowList>
+                {others.map((secret) => (
+                  <SecretRow
+                    key={secret.id}
+                    secret={secret}
+                    uses={uses.get(secret.id) ?? []}
+                    changed={state.changed(secret)}
+                  />
+                ))}
+              </RowList>
+            </>
+          )}
+          {held.length > 0 && (
+            <>
+              <SectionHead title="Saved in one place only" hint={held.length} />
+              <p className={quiet + " mb-3"}>
+                Save one as a secret to use it elsewhere too, and to replace it
+                here when it changes.
+              </p>
+              <RowList>
+                {held.map((value) => (
+                  <HeldRow
+                    key={`${value.kind}/${value.id}/${value.as}`}
+                    value={value}
+                    onMove={() => setMoving(value)}
+                  />
+                ))}
+              </RowList>
+            </>
+          )}
           {packages.length > 0 && (
             <>
               <SectionHead
@@ -193,10 +252,17 @@ export function SecretsPage() {
           )}
         </>
       )}
+      {moving && (
+        <MoveSecretDialog
+          value={moving}
+          secrets={own}
+          onClose={() => setMoving(undefined)}
+        />
+      )}
       {dialog && (
         <SecretDialog
           state={dialog}
-          taken={own.map((secret) => secret.id)}
+          secrets={own}
           onClose={() => setDialog(undefined)}
           onMade={(id) =>
             // An SSH key is of use only once its public half is copied, and
@@ -212,7 +278,7 @@ export function SecretsPage() {
 
 function usedBy(uses: readonly SecretUse[]): string {
   const names = [...new Set(uses.map((use) => use.label))]
-  return names.length ? `Used by ${cappedListWords(names, 3)}` : "Not used yet"
+  return `Used by ${cappedListWords(names, 3)}`
 }
 
 function SecretRow({
@@ -222,9 +288,11 @@ function SecretRow({
 }: {
   secret: SubstrateRecord
   uses: SecretUse[]
-  changed: string
+  changed?: string
 }) {
-  const agents = secretAgents(uses)
+  const others = useOtherUses(secret.id, !uses.length)
+  const used = uses.length ? uses : others.uses
+  const agents = secretAgents(uses, 4)
   return (
     <Link
       to="/secrets/$id"
@@ -240,16 +308,39 @@ function SecretRow({
             </Pill>
           )}
         </div>
-        <p className={quiet}>{usedBy(uses)}</p>
-        {agents.length > 0 && (
-          <p className={quiet}>Agents: {cappedListWords(agents)}</p>
+        {used.length > 0 ? (
+          <p className={quiet}>{usedBy(used)}</p>
+        ) : (
+          others.read && <p className={quiet}>Not used yet</p>
         )}
-        <p className="text-[12.5px] text-faint">
-          Value saved {tableDateTime(changed)}
-        </p>
+        {agents && <p className={quiet}>Agents: {agents}</p>}
+        {!secret.properties.value && <p className={quiet}>No value yet</p>}
+        {changed && (
+          <p className="text-[12.5px] text-faint">
+            Value saved {tableDateTime(changed)}
+          </p>
+        )}
       </div>
       <ChevronRightIcon aria-hidden className="size-4 shrink-0 text-faint" />
     </Link>
+  )
+}
+
+/** A value that one record keeps to itself. */
+function HeldRow({ value, onMove }: { value: HeldValue; onMove: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 bg-background px-4 py-3">
+      <div className="min-w-0 flex-1 basis-48 text-sm [overflow-wrap:anywhere]">
+        <UseLink use={value} />
+        <p className={quiet}>{value.as}</p>
+      </div>
+      <Button size="sm" variant="outline" onClick={onMove}>
+        Save as a secret
+        <span className="sr-only">
+          : {value.as} of {value.label}
+        </span>
+      </Button>
+    </div>
   )
 }
 
@@ -290,10 +381,11 @@ const USE_KIND: Record<string, string> = {
   [ENVIRONMENT_KIND]: "Environment",
   [ENVIRONMENT_PROVIDER_KIND]: "Machine",
   [SECRET_KIND]: "Package",
+  [TRIGGER_KIND]: "Trigger",
 }
 
 /** The place where the owner chose this secret, and can choose another. */
-function UseLink({ use }: { use: SecretUse }) {
+function UseLink({ use }: { use: Pick<SecretUse, "kind" | "id" | "label"> }) {
   switch (use.kind) {
     case MCP_SERVER_KIND:
       return (
@@ -332,7 +424,7 @@ function UseLink({ use }: { use: SecretUse }) {
           {use.label}
         </Link>
       )
-    default: {
+    case SECRET_KIND: {
       const [authority, pkg] = bundleIdOf(use.id).split("/")
       return (
         <Link
@@ -345,7 +437,42 @@ function UseLink({ use }: { use: SecretUse }) {
         </Link>
       )
     }
+    default: {
+      const { authority, pkg, name } = splitKind(use.kind)
+      return (
+        <Link
+          to="/data/$authority/$pkg/$name/$id"
+          params={{ authority, pkg, name, id: use.id }}
+          className={link}
+        >
+          {use.label}
+        </Link>
+      )
+    }
   }
+}
+
+/** What uses a secret and is of none of the kinds this page knows: a record
+ * of a kind that a package declares. */
+function useOtherUses(
+  id: string,
+  enabled: boolean
+): { uses: SecretUse[]; read: boolean } {
+  const read = useInfiniteQuery({
+    ...referencingInfiniteOptions(secretRef(id), 200),
+    enabled,
+  })
+  const uses = (read.data?.pages ?? [])
+    .flatMap(referencingRows)
+    .filter((row) => !SECRET_USER_KINDS.includes(row.record.kind))
+    .map(({ record, property }) => ({
+      kind: record.kind,
+      id: record.id,
+      label: recordTitle(record.properties) || humanizeName(record.id),
+      as: humanizeName(property.replace(/From$/, "")),
+      agents: [],
+    }))
+  return { uses, read: read.isSuccess }
 }
 
 function Uses({ uses }: { uses: SecretUse[] }) {
@@ -359,12 +486,12 @@ function Uses({ uses }: { uses: SecretUse[] }) {
           <div className="flex flex-wrap items-baseline justify-between gap-x-3">
             <UseLink use={use} />
             <span className="text-[12.5px] text-faint">
-              {USE_KIND[use.kind]}
+              {USE_KIND[use.kind] ?? displayName(use.kind)}
             </span>
           </div>
           <p className={quiet}>{use.as}</p>
-          {use.agents.length > 0 && (
-            <p className={quiet}>Agents: {cappedListWords(use.agents, 6)}</p>
+          {secretAgents([use], 6) && (
+            <p className={quiet}>Agents: {secretAgents([use], 6)}</p>
           )}
         </div>
       ))}
@@ -379,14 +506,22 @@ export function SecretPage() {
   const navigate = useNavigate()
   const [dialog, setDialog] = useState<SecretDialogState>()
   const [deleting, setDeleting] = useState(false)
-  const secret = state.own.find((s) => s.id === id)
-  const uses = state.uses.get(id) ?? []
+  const secret = [...state.own, ...state.others].find((s) => s.id === id)
+  const others = useOtherUses(id, !!secret && state.supported)
+  const uses = [...(state.uses.get(id) ?? []), ...others.uses]
+  const reread = () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: ["records"] }),
+      client.invalidateQueries({ queryKey: ["referencing"] }),
+    ])
   const remove = useMutation({
     mutationFn: (record: SubstrateRecord) => deleteRecord(record),
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["records"] })
+      await reread()
       void navigate({ to: "/secrets", replace: true })
     },
+    // Something may use it by now.
+    onError: reread,
   })
   const wait = waiting(state)
   if (wait || !secret)
@@ -404,7 +539,8 @@ export function SecretPage() {
       </DocPage>
     )
   const publicKey = publicKeyOf(secret)
-  const agents = secretAgents(uses)
+  const agents = secretAgents(uses, 6)
+  const changed = state.changed(secret)
   return (
     <DocPage>
       <PageHeader
@@ -430,13 +566,20 @@ export function SecretPage() {
       <div className="mt-6">
         <Facts
           rows={[
-            ["Value", "Saved and never shown again"],
-            ["Last changed", tableDateTime(state.changed(secret))],
+            [
+              "Value",
+              secret.properties.value
+                ? "Saved and never shown again"
+                : "None yet. Add one with Replace value.",
+            ],
+            ...(changed
+              ? [["Last changed", tableDateTime(changed)] as [string, string]]
+              : []),
             [
               "Agents",
-              agents.length
-                ? `${cappedListWords(agents, 6)}, through what uses it`
-                : "None",
+              agents && !uses.some((use) => use.anyAgent)
+                ? `${agents}, through what uses it`
+                : agents || "None",
             ],
           ]}
         />
@@ -488,7 +631,11 @@ export function SecretPage() {
         confirm="Delete secret"
         destructive
         pending={remove.isPending}
-        error={remove.error?.message}
+        error={
+          remove.error instanceof ApiError && remove.error.code === "conflict"
+            ? "Something uses this secret now, or it changed. Close this and look under Used by."
+            : remove.error?.message
+        }
         onConfirm={() => remove.mutate(secret)}
         onClose={() => {
           remove.reset()
@@ -498,7 +645,8 @@ export function SecretPage() {
       {dialog && (
         <SecretDialog
           state={dialog}
-          taken={[]}
+          secrets={state.own}
+          variable={uses.find((use) => use.variable)?.variable}
           onClose={() => setDialog(undefined)}
           onMade={() => {}}
         />

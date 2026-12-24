@@ -710,6 +710,24 @@ describe("an AI model card", () => {
     })
   })
 
+  it("does not write a key over one that changed while the form stood open", async () => {
+    const client = renderPage()
+    const openai = await openModelCard("OpenAI")
+    fireEvent.click(
+      within(openai).getByRole("button", { name: "Use your own key" })
+    )
+    rows = rows.map((r) => (r.id === "openai" ? { ...r, version: 4 } : r))
+    await client.invalidateQueries()
+    fireEvent.change(within(openai).getByLabelText("Your OpenAI API key"), {
+      target: { value: "sk-mine" },
+    })
+    fireEvent.click(within(openai).getByRole("button", { name: "Save key" }))
+    expect(await within(openai).findByRole("alert")).toBeTruthy()
+    expect(writes.map((w) => w.body)).toEqual([
+      { properties: { apiKey: "sk-mine" }, ifVersion: 3 },
+    ])
+  })
+
   it("replaces the reader's own key, and offers the operator's back only where it is offered", async () => {
     answer = {
       operator: { name: "Crane" },

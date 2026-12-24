@@ -105,14 +105,14 @@ describe("BundleSettingsForm", () => {
     await waitFor(() => expect(patches()).toHaveLength(1))
     expect(patches()[0]).toEqual([
       `${SETTINGS_PATH}/ada.example.com%2Ffirecrawl%2FbaseURL`,
-      { properties: { value: "https://crawl.example.com" } },
+      { properties: { value: "https://crawl.example.com" }, ifVersion: 1 },
     ])
   })
 
   it("shows a secret write-only: blank, said to be unsaved, and never sent empty", async () => {
     renderForm([BASE_URL, API_KEY])
     const secret = await screen.findByLabelText(/API key/)
-    expect(secret.getAttribute("type")).toBe("password")
+    expect(secret.className).toContain("text-security:disc")
     expect((secret as HTMLInputElement).value).toBe("")
     expect(screen.getByPlaceholderText("Not saved yet")).toBeTruthy()
     expect(
@@ -136,9 +136,10 @@ describe("BundleSettingsForm", () => {
     fireEvent.change(secret, { target: { value: "fc-refused-secret" } })
     fireEvent.click(save)
     expect(await screen.findByText("Saving the settings failed")).toBeTruthy()
+    expect(screen.getByText(/changed since you opened it/)).toBeTruthy()
     expect(patches()[0]).toEqual([
       `${SECRETS_PATH}/ada.example.com%2Ffirecrawl%2FapiKey`,
-      { properties: { value: "fc-refused-secret" } },
+      { properties: { value: "fc-refused-secret" }, ifVersion: 1 },
     ])
     expectNoTrace(client, "fc-refused-secret")
 
@@ -152,6 +153,33 @@ describe("BundleSettingsForm", () => {
     unmount()
     expect(patches()).toHaveLength(2)
     expectNoTrace(client, "fc-left-secret")
+  })
+
+  it("saves the rest after a refusal, under the versions it knows", async () => {
+    renderForm([BASE_URL, API_KEY])
+    fireEvent.change(await screen.findByLabelText(/Base URL/), {
+      target: { value: "https://crawl.example.com" },
+    })
+    fireEvent.change(screen.getByLabelText(/API key/), {
+      target: { value: "fc-new-secret" },
+    })
+    fetchMock.mockImplementationOnce(async () =>
+      Response.json({ ...BASE_URL, version: 2 })
+    )
+    fetchMock.mockImplementationOnce(async () =>
+      Response.json(
+        { error: { code: "internal", message: "no" } },
+        { status: 500 }
+      )
+    )
+    const save = screen.getByRole("button", { name: "Save" })
+    fireEvent.click(save)
+    expect(await screen.findByText("Saving the settings failed")).toBeTruthy()
+    fireEvent.click(save)
+    await waitFor(() => expect(patches()).toHaveLength(4))
+    expect(
+      patches().map(([, body]) => (body as { ifVersion: number }).ifVersion)
+    ).toEqual([1, 1, 2, 1])
   })
 
   it("never writes a secret into the plain setting of the same name", async () => {
@@ -173,7 +201,7 @@ describe("BundleSettingsForm", () => {
     await waitFor(() => expect(patches()).toHaveLength(1))
     expect(patches()[0]).toEqual([
       `${SECRETS_PATH}/ada.example.com%2Ffirecrawl%2FapiKey`,
-      { properties: { value: "sk-live-secret" } },
+      { properties: { value: "sk-live-secret" }, ifVersion: 1 },
     ])
     expect(screen.getByLabelText<HTMLInputElement>(/Key hint/).value).toBe(
       "hint"

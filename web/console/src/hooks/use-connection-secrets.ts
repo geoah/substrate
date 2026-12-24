@@ -10,9 +10,10 @@ import { mcpServerDetails } from "@/lib/mcp-providers"
 import {
   NOTHING_TYPED,
   storedChoice,
+  writes,
   type SecretChoice,
 } from "@/lib/secret-choice"
-import { secretRef } from "@/lib/secrets"
+import { connectionSecretNames, secretRef } from "@/lib/secrets"
 import { refId } from "@/lib/tools"
 
 /** One header added by hand. */
@@ -41,19 +42,47 @@ export const NEW_HEADER: HeaderDraft = {
   secret: NOTHING_TYPED,
 }
 
-/** The secret headers of a stored connection, by name. */
+/** Two spellings of a header's name are one header. */
+const headerKey = (name: string) => name.trim().toLowerCase()
+
+/** The headers of a connection that come from saved secrets. */
+export function headersFromSecrets(
+  record: SubstrateRecord
+): { name: string; id: string }[] {
+  const from = record.properties.secretHeadersFrom
+  return (Array.isArray(from) ? (from as unknown[]) : []).flatMap((item) => {
+    if (!item || typeof item !== "object") return []
+    const { name, secret } = item as Record<string, unknown>
+    const id = refId(secret)
+    return typeof name === "string" && id ? [{ name, id }] : []
+  })
+}
+
+/** The secret headers of a stored connection, by key. */
 function storedHeaders(record: SubstrateRecord): Record<string, SecretChoice> {
   const out: Record<string, SecretChoice> = {}
   for (const name of mcpServerDetails(record).secretHeaderNames)
-    out[name] = { from: "kept" }
-  const from = record.properties.secretHeadersFrom
-  for (const item of Array.isArray(from) ? (from as unknown[]) : []) {
-    if (!item || typeof item !== "object") continue
-    const { name, secret } = item as Record<string, unknown>
-    const id = refId(secret)
-    if (typeof name === "string" && id) out[name] = { from: "saved", id }
-  }
+    out[headerKey(name)] = { from: "kept" }
+  for (const { name, id } of headersFromSecrets(record))
+    out[headerKey(name)] = { from: "saved", id }
   return out
+}
+
+/** The secret headers a form asks for: those its template names, then those
+ * the connection has. */
+export function secretHeaderFields<T extends { name: string; label: string }>(
+  template: readonly T[],
+  record: SubstrateRecord
+): (T | { name: string; label: string })[] {
+  const out = new Map<string, T | { name: string; label: string }>()
+  for (const header of template) out.set(headerKey(header.name), header)
+  for (const name of [
+    ...mcpServerDetails(record).secretHeaderNames,
+    ...headersFromSecrets(record).map((header) => header.name),
+  ])
+    if (!out.has(headerKey(name)))
+      out.set(headerKey(name), { name, label: name })
+  return [...out.values()]
 }
 
 function plainHeaders(record: SubstrateRecord): HeaderDraft[] {
@@ -68,7 +97,7 @@ function savedHeaders(headers: SettledHeader[]): string[][] {
   return headers
     .flatMap((h) =>
       "secret" in h && h.secret && "ref" in h.secret
-        ? [[h.name, h.secret.ref]]
+        ? [[headerKey(h.name), h.secret.ref]]
         : []
     )
     .sort()
@@ -92,6 +121,7 @@ export function useConnectionSecrets(
   const [custom, setCustom] = useState<HeaderDraft[]>(() =>
     record ? plainHeaders(record) : headers
   )
+  /** What is chosen, unless the connection uses that saved secret already. */
   const changed = (choice: SecretChoice, property: string): SecretChoice => {
     const stored = record && storedChoice(record, property)
     return choice.from === "saved" &&
@@ -107,9 +137,11 @@ export function useConnectionSecrets(
     setBearer,
     clientSecret,
     setClientSecret,
-    named,
+    /** Saving gives the connection another client secret. */
+    newClientSecret: writes(changed(clientSecret, "oauthClientSecret")),
+    header: (name: string) => named[headerKey(name)] ?? NOTHING_TYPED,
     setHeader: (name: string, choice: SecretChoice) =>
-      setNamed((held) => ({ ...held, [name]: choice })),
+      setNamed((held) => ({ ...held, [headerKey(name)]: choice })),
     custom,
     setCustom,
     /** Back to an empty form, for another template. */
@@ -138,13 +170,21 @@ export function useConnectionSecrets(
     ): Promise<SettledConnection> => {
       const headers: SettledHeader[] = []
       if (authType === "headers") {
+        const stored = record ? storedHeaders(record) : {}
+        // The list of headers is written whole, so one left empty is named
+        // as it stands.
+        const chosen = (key: string): SecretChoice => {
+          const choice = named[key] ?? NOTHING_TYPED
+          return writes(choice) ? choice : (stored[key] ?? choice)
+        }
         for (const name of headerNames)
           headers.push({
             name,
             secret: await saved.settle(
-              named[name] ?? NOTHING_TYPED,
-              secretNames(label).header(name),
-              (choice) => setNamed((held) => ({ ...held, [name]: choice }))
+              chosen(headerKey(name)),
+              connectionSecretNames(label).header(name),
+              (choice) =>
+                setNamed((held) => ({ ...held, [headerKey(name)]: choice }))
             ),
           })
         for (const [index, header] of custom.entries()) {
@@ -156,7 +196,7 @@ export function useConnectionSecrets(
                   name,
                   secret: await saved.settle(
                     header.secret,
-                    secretNames(label).header(name),
+                    connectionSecretNames(label).header(name),
                     (secret) =>
                       setCustom((held) =>
                         held.map((h, i) => (i === index ? { ...h, secret } : h))
@@ -172,7 +212,7 @@ export function useConnectionSecrets(
           authType === "bearer"
             ? await saved.settle(
                 changed(bearer, "authToken"),
-                secretNames(label).bearer,
+                connectionSecretNames(label).bearer,
                 setBearer
               )
             : undefined,
@@ -180,7 +220,7 @@ export function useConnectionSecrets(
           authType === "oauth2"
             ? await saved.settle(
                 changed(clientSecret, "oauthClientSecret"),
-                secretNames(label).clientSecret,
+                connectionSecretNames(label).clientSecret,
                 setClientSecret
               )
             : undefined,
@@ -201,13 +241,3 @@ export function useConnectionSecrets(
 }
 
 export type ConnectionSecrets = ReturnType<typeof useConnectionSecrets>
-
-/** What the form proposes to call each secret of a connection. */
-export function secretNames(label: string) {
-  const name = label.trim() || "Connection"
-  return {
-    bearer: `${name} token`,
-    clientSecret: `${name} client secret`,
-    header: (header: string) => `${name} ${header}`.trim(),
-  }
-}

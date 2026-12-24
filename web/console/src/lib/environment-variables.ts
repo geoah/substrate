@@ -21,8 +21,21 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 const MAX = 64
 const MAX_BYTES = 32 * 1024
 
-/** The shortest secret that can be kept out of an answer. */
-const MIN_SECRET_BYTES = 4
+/** How long a secret must be to be kept out of an answer without taking
+ * ordinary words with it, and how long when it has only letters. */
+const MIN_SECRET = 8
+const MIN_SECRET_WORD = 16
+
+/** Why the worker refuses a value as the secret of a variable. */
+export function weakSecret(name: string, value: string): string | undefined {
+  const characters = [...value.trim()]
+  const min = characters.every((c) => /\p{L}/u.test(c))
+    ? MIN_SECRET_WORD
+    : MIN_SECRET
+  return characters.length < min
+    ? `The secret value of ${name} cannot be told from ordinary words, so it cannot be kept out of an answer. Use a random one of ${MIN_SECRET} characters or more, ${MIN_SECRET_WORD} when it has only letters`
+    : undefined
+}
 
 /** The names that the worker, its container or the shell sets. */
 const RESERVED = new Set([
@@ -35,6 +48,7 @@ const RESERVED = new Set([
   "TMPDIR",
   "_",
   "IFS",
+  "OPTIND",
   "PPID",
   "UID",
   "EUID",
@@ -42,6 +56,9 @@ const RESERVED = new Set([
   "BASHOPTS",
   "BASH_VERSINFO",
 ])
+
+/** Begins the names that the worker uses for itself. */
+const RESERVED_PREFIX = "SUBSTRATE_"
 
 export function variableRows(env: SubstrateRecord): VariableRow[] {
   const stored = env.properties.variables
@@ -77,21 +94,24 @@ export function variableProblems(
     else if (!NAME.test(name))
       out.set(
         row.key,
-        "Use letters, digits and underscores, and don’t start with a digit."
+        "A variable’s name starts with a letter or an underscore and has only letters, digits and underscores, 128 at most."
       )
-    else if (RESERVED.has(name))
-      out.set(row.key, `The sandbox sets ${name} itself. Choose another name.`)
+    else if (RESERVED.has(name) || name.startsWith(RESERVED_PREFIX))
+      out.set(
+        row.key,
+        `${name} is set by the sandbox itself. Choose another name.`
+      )
     else if (seen.has(name)) out.set(row.key, `${name} is in the list twice.`)
     else if (row.kind === "secret" && !writes(row.secret))
       out.set(row.key, "Choose a secret or type a value.")
     else if (
       row.kind === "secret" &&
       row.secret.from === "typed" &&
-      encoder.encode(row.secret.value.trim()).length < MIN_SECRET_BYTES
+      weakSecret(name, row.secret.value)
     )
       out.set(
         row.key,
-        "Too short to be kept out of what an agent sees. Use at least 4 characters."
+        `${weakSecret(name, row.secret.value)}, or enter it as a plain value.`
       )
     else if (row.kind === "text" && row.text.includes("\0"))
       out.set(row.key, "A value can’t hold a null character.")
