@@ -42,7 +42,7 @@ func (g *workspaceSource) Checks(_ context.Context, task, sha string) (any, erro
 	return map[string]any{"pullRequest": agentgithub.PullRequest{Number: 12, Commit: sha, Branch: "substrate/" + task}, "checks": []any{}}, nil
 }
 
-func (g *workspaceSource) ChecksDetailed(ctx context.Context, task, sha string, _ bool) (any, error) {
+func (g *workspaceSource) ChecksDetailed(ctx context.Context, task, sha string, _ agentgithub.Detail) (any, error) {
 	return g.Checks(ctx, task, sha)
 }
 
@@ -522,7 +522,7 @@ type iterativeGitHub struct {
 	commit1, commit2 string
 	updateCalls      int
 	gotExpectedHead  string
-	gotIncludeRev    bool
+	gotDetail        agentgithub.Detail
 }
 
 func (g *iterativeGitHub) Publish(_ context.Context, task, sha string, _, _ agentgithub.Files, _, _ string) (agentgithub.PullRequest, error) {
@@ -539,8 +539,8 @@ func (g *iterativeGitHub) UpdatePullRequest(_ context.Context, task, _, expected
 	return agentgithub.PullRequest{Number: 77, State: "open", Branch: "substrate/" + task, Commit: g.commit2}, nil
 }
 
-func (g *iterativeGitHub) ChecksDetailed(_ context.Context, task, _ string, includeReviews bool) (any, error) {
-	g.gotIncludeRev = includeReviews
+func (g *iterativeGitHub) ChecksDetailed(_ context.Context, task, _ string, detail agentgithub.Detail) (any, error) {
+	g.gotDetail = detail
 	return map[string]any{
 		"pullRequest": agentgithub.PullRequest{Number: 77, State: "open", Branch: "substrate/" + task, Commit: g.commit2},
 		"checks":      []any{},
@@ -767,8 +767,8 @@ func TestWorkspaceReadRangeSearchExecAndDockerPRIteration(t *testing.T) {
 	}
 
 	ci := f.call("ci", workspaceArgs{Scope: a.Scope, Task: a.Task, Revision: a.Revision, IncludeReviews: true}).(mcp.LargeResult).Value.(map[string]any)
-	if !iterGit.gotIncludeRev || len(ci["reviews"].([]any)) != 1 {
-		t.Fatalf("ci includeReviews mismatch: gotIncludeRev=%v ci=%+v", iterGit.gotIncludeRev, ci)
+	if (iterGit.gotDetail != agentgithub.Detail{Reviews: true, Logs: true}) || len(ci["reviews"].([]any)) != 1 {
+		t.Fatalf("ci includeReviews mismatch: gotDetail=%+v ci=%+v", iterGit.gotDetail, ci)
 	}
 	if len(ranCommands) < 4 {
 		t.Fatalf("expected exec + check runs, got %v", ranCommands)

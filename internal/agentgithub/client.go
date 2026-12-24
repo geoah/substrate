@@ -37,6 +37,7 @@ type Client struct {
 	tokenFile  string
 	credential func(context.Context) (string, error)
 	http       *http.Client
+	logs       logMemory
 }
 
 // New pins the operator's owner/repo and base branch. Supply an absolute
@@ -104,7 +105,8 @@ func (c *Client) token() (string, error) {
 
 // Use only fixed REST paths and validated identifiers. Do not follow URLs
 // from GitHub payloads or include response bodies, credentials or file paths
-// in errors returned to the model.
+// in errors returned to the model. The address of a job's log is the one that
+// is followed (jobLog).
 func (c *Client) request(ctx context.Context, route string, in, out any) error {
 	method, status := http.MethodGet, http.StatusOK
 	if in != nil {
@@ -138,6 +140,28 @@ func (c *Client) requestPage(ctx context.Context, route string, out any) (pages 
 var lastPageLink = regexp.MustCompile(`[?&]page=([0-9]{1,9})[^>]*>; rel="last"`)
 
 func (c *Client) send(ctx context.Context, method string, status int, route string, in, out any) (http.Header, error) {
+	res, err := c.do(ctx, method, route, in)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return nil, errMissing
+	}
+	if res.StatusCode != status {
+		return nil, fmt.Errorf("GitHub %s returned HTTP %d", method, res.StatusCode)
+	}
+	const limit = 2 << 20
+	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil || len(raw) > limit || json.Unmarshal(raw, out) != nil {
+		return nil, errors.New("invalid or oversized GitHub response")
+	}
+	return res.Header, nil
+}
+
+// do sends one request with the credential, and leaves the answer to its
+// caller.
+func (c *Client) do(ctx context.Context, method, route string, in any) (*http.Response, error) {
 	var body io.Reader
 	if in != nil {
 		data, err := json.Marshal(in)
@@ -172,19 +196,7 @@ func (c *Client) send(ctx context.Context, method string, status int, route stri
 		}
 		return nil, errors.New("GitHub request failed")
 	}
-	defer res.Body.Close()
-	if res.StatusCode == http.StatusNotFound {
-		return nil, errMissing
-	}
-	if res.StatusCode != status {
-		return nil, fmt.Errorf("GitHub %s returned HTTP %d", method, res.StatusCode)
-	}
-	const limit = 2 << 20
-	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if err != nil || len(raw) > limit || json.Unmarshal(raw, out) != nil {
-		return nil, errors.New("invalid or oversized GitHub response")
-	}
-	return res.Header, nil
+	return res, nil
 }
 
 type object struct {

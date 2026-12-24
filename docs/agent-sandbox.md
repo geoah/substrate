@@ -381,7 +381,8 @@ credential for the entire configured project.
 
 1. Install a GitHub App only on the selected repository. Give it Contents
    read access. To enable publishing, give it Contents and Pull requests
-   write access, and Checks and Commit statuses read access. Avoid workflow
+   write access, and Checks and Commit statuses read access. With Actions
+   read access the agent also sees why a job failed. Avoid workflow
    permissions. Use a separate service to
    atomically rotate its short-lived installation token in a private file.
    The worker reads that file for each request. Neither the worker token
@@ -446,7 +447,7 @@ persisting it. A different task cannot replace a live draft.
 | `workspace_check` | Run the configured command and image offline after approval or standing consent. Pass `background: true` for long runs watched automatically via `llm/watch`. Retain the result, and a build artifact by SHA-256 on success. |
 | `workspace_exec` | When `"allowExec": true` (and optional `"allowedExecPrefixes"`), run an offline command against current edits without changing check verification. Supports `background: true` with durable watch wakeup. In a [prepared sandbox](#prepare-a-sandbox-with-a-repositorys-tools), `keep: true` takes the files that the command changed into the draft. |
 | `workspace_cancel` | Cancel a running background check or command on the task without discarding draft edits or closing the workspace. |
-| `workspace_ci` | Read GitHub check runs, commit statuses and PR state, plus the newest reviews and comments with `includeReviews: true`. A published PR is followed without it. Pass `watch: true` with `on` (`ci\|reviews\|all`) and `timeoutMinutes` to follow one again. |
+| `workspace_ci` | Read GitHub check runs, commit statuses and PR state, plus the newest reviews and comments with `includeReviews: true`. A failed job of GitHub Actions comes with what its log says of why. A published PR is followed without it. Pass `watch: true` with `on` (`ci\|reviews\|all`) and `timeoutMinutes` to follow one again. |
 | `workspace_publish` | Review the base, context-bounded patch, title and body in chat. Approving creates a PR or pushes a follow-up commit to an open task PR, with the title as its message. With `retitle: true` the PR itself gets this title and body too. The conversation is told how the PR goes until it is merged or closed. |
 | `workspace_close` | Approve deletion of the private draft and artifacts. The remote branch and PR remain. |
 

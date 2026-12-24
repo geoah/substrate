@@ -206,7 +206,7 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	add("workspace_cancel", "Cancel a running background check or command on this task without discarding draft edits.", current, "", false)
 	add("workspace_diff", diffDesc, current, diffOpts, true)
 	if s.config.AllowPullRequests {
-		add("workspace_ci", "Read GitHub check runs (and reviews/comments with includeReviews=true) for this task's published branch and commit. Do not poll it: the answer of workspace_publish says whether the pull request is followed for you until it is merged or closed. Pass watch=true to follow it again, with on=all (the default), reviews, or ci to wait for the checks alone. A base that only moved on needs nothing. A conflict does.", current, "includeReviews watch on timeoutMinutes", true)
+		add("workspace_ci", "Read GitHub check runs (and reviews/comments with includeReviews=true) for this task's published branch and commit. A failed job of GitHub Actions comes with what its log says of why. Do not poll it: the answer of workspace_publish says whether the pull request is followed for you until it is merged or closed. Pass watch=true to follow it again, with on=all (the default), reviews, or ci to wait for the checks alone. A base that only moved on needs nothing. A conflict does.", current, "includeReviews watch on timeoutMinutes", true)
 		add("workspace_publish", "Open or update the task pull request. Run workspace_check first. A draft whose check has not passed goes out only if the owner asks for that, and its body says what was not tested. Give the title the form that the repository's guide or latest commits have. On an open pull request, a new revision becomes a commit with the title as its message. Pass retitle=true to give the pull request itself this title and body too, also where it has the revision already. The server attaches the exact diff to the approval. Call it again to finish a publication that was cut off, in the same words or others. Nothing is made twice, and a pull request that the first try opened gets this title and body.", current+" title body", "retitle", false)
 		add("workspace_confirm", "Internal: record confirmed pull request commit after broker publication.", current+" pullRequest", "", false)
 	}
@@ -588,7 +588,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		}
 		task, sha, includeReviews := w.Task, w.publishedBase(), a.IncludeReviews
 		unlock()
-		checks, err := s.github.ChecksDetailed(ctx, task, sha, includeReviews)
+		checks, err := s.github.ChecksDetailed(ctx, task, sha, agentgithub.Detail{Reviews: includeReviews, Logs: true})
 		if err != nil {
 			return nil, err
 		}

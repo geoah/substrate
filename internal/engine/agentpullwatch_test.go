@@ -478,6 +478,82 @@ func TestAPullReadingFitsTheModel(t *testing.T) {
 	}
 }
 
+// What failed jobs printed takes the room that the rest of an answer leaves,
+// from its first line on.
+func TestTheLogsOfFailedJobsTakeTheRoomThatIsLeft(t *testing.T) {
+	const limit = vocabulary.DefaultAgentToolResultBytes
+	jobs := func(size int) (checks []any, logs map[string]string) {
+		logs = map[string]string{}
+		for n := range 5 {
+			check := map[string]any{"id": 70 + n, "name": fmt.Sprintf("job %d", n), "status": "completed", "conclusion": "failure"}
+			if n < 4 {
+				var b strings.Builder
+				for line := 0; b.Len() < size; line++ {
+					fmt.Fprintf(&b, "job %d, line %d: total = 12, want 10\n", n, line)
+				}
+				logs[check["name"].(string)] = b.String() + "exit code 1"
+				check["log"] = logs[check["name"].(string)]
+			} else {
+				check["logError"] = "GitHub has no log of this job"
+			}
+			checks = append(checks, check)
+		}
+		return checks, logs
+	}
+	// read answers how many lines of the logs are shown, and checks that each
+	// is shown from its start.
+	read := func(limit int, reading map[string]any, logs map[string]string) (answer map[string]any, lines int) {
+		t.Helper()
+		answer = decodeJSON(t, reading)
+		s := readPullSnapshot(answer)
+		s.shorten(answer, limit)
+		for _, v := range answer["checks"].([]any) {
+			check := v.(map[string]any)
+			log, _ := check["log"].(string)
+			if whole := logs[check["name"].(string)]; !strings.HasPrefix(whole, log) {
+				t.Errorf("%v shows %.60q", check["name"], log)
+			}
+			if log != "" {
+				lines += len(strings.Split(strings.TrimSuffix(log, "\n"), "\n"))
+			}
+		}
+		return answer, lines
+	}
+	all := func(logs map[string]string) (lines int) {
+		for _, log := range logs {
+			lines += len(strings.Split(log, "\n"))
+		}
+		return lines
+	}
+
+	checks, logs := jobs(3 << 10)
+	answer, lines := read(limit, with(pullReading("a"), map[string]any{"checks": checks, "total": 5}), logs)
+	if lines != all(logs) || answer["omitted"] != nil || answer["checks"].([]any)[4].(map[string]any)["logError"] == nil {
+		t.Errorf("a quiet pull request shows %d of %d lines, without %v", lines, all(logs), answer["omitted"])
+	}
+
+	comments := []any{}
+	for n := range 90 {
+		comments = append(comments, map[string]any{"id": n, "author": "owner", "association": "OWNER", "body": strings.Repeat("<b>", 340)})
+	}
+	lively := func(checks []any) map[string]any {
+		return with(pullReading("a"), map[string]any{"checks": checks, "total": 5, "reviews": comments, "reviewComments": comments, "comments": comments, "commentCount": 180})
+	}
+	for _, size := range []int{3 << 10, 30 << 10} {
+		checks, logs = jobs(size)
+		answer, lines = read(limit, lively(checks), logs)
+		if shown := len(toolJSON(map[string]any{"output": wrapMCPToolResult("worker", "workspace_ci", toolJSON(answer))})); shown > limit {
+			t.Errorf("the model is shown %d bytes of %d", limit, shown)
+		}
+		if left, _ := answer["omitted"].(map[string]any); lines < 50 || lines+intFrom(left["log"]) != all(logs) {
+			t.Errorf("a lively one shows %d of %d lines, without %v", lines, all(logs), left)
+		}
+	}
+	if answer, lines = read(24, lively(checks), logs); lines != 0 || intFrom(answer["omitted"].(map[string]any)["checks"]) != 5 {
+		t.Errorf("without room %d lines are shown, without %v", lines, answer["omitted"])
+	}
+}
+
 // The comments of a lively pull request fall out of what a watch keeps, the
 // ones GitHub still shows never do.
 func TestPullWatchKeepsABoundedMemory(t *testing.T) {

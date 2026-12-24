@@ -495,3 +495,4 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0352](0352-a-run-that-ends-with-a-reply-is-asked-for-its-plan-once-more.md) | A run that ends with a reply is asked for its plan once more | accepted |
 | [0353](0353-an-agents-trigger-runs-behind-the-pass.md) | An agent's trigger runs behind the pass | accepted |
 | [0354](0354-a-person-may-publish-a-draft-whose-check-has-not-passed.md) | A person may publish a draft whose check has not passed | accepted |
+| [0355](0355-an-agent-reads-why-a-check-failed-in-the-jobs-log.md) | An agent reads why a check failed in the job's log | accepted |

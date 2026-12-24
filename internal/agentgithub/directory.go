@@ -670,6 +670,18 @@ type checkRun struct {
 	CompletedAt string          `json:"completedAt,omitempty"`
 	Output      *checkRunOutput `json:"output,omitempty"`
 	SHA         string          `json:"head_sha,omitempty"`
+	// Log is the part of a failed job's log that says why, and LogError why
+	// that could not be read.
+	Log      string `json:"log,omitempty"`
+	LogError string `json:"logError,omitempty"`
+
+	job bool // GitHub Actions ran it, so its id is the job's
+}
+
+// Detail is what a CI read answers with beside the state of the checks.
+type Detail struct {
+	Reviews bool // the pull request's newest reviews and comments
+	Logs    bool // what failed jobs of GitHub Actions say in their logs
 }
 
 // What a pull request's reviews and comments say of their authors: how GitHub
@@ -715,7 +727,7 @@ func clampUTF8(s string, maxBytes int) string {
 
 // Checks reads the PR state and check runs for the task branch.
 func (c *Client) Checks(ctx context.Context, task, base string) (any, error) {
-	return c.ChecksDetailed(ctx, task, base, false)
+	return c.ChecksDetailed(ctx, task, base, Detail{})
 }
 
 // maxPages bounds how much of one list a CI read pages through, and the
@@ -728,9 +740,9 @@ const (
 )
 
 // ChecksDetailed reads a task's pull request with the check runs and commit
-// statuses of its head, and with includeReviews its newest reviews and
-// comments. An open pull request that conflicts with its base says so.
-func (c *Client) ChecksDetailed(ctx context.Context, task, base string, includeReviews bool) (any, error) {
+// statuses of its head, and what detail asks for. An open pull request that
+// conflicts with its base says so.
+func (c *Client) ChecksDetailed(ctx context.Context, task, base string, detail Detail) (any, error) {
 	if !taskName.MatchString(task) || !commitID.MatchString(base) {
 		return nil, errors.New("invalid task or base")
 	}
@@ -770,11 +782,11 @@ func (c *Client) ChecksDetailed(ctx context.Context, task, base string, includeR
 	// The list has no mergeability and no comment counts. Its base commit is
 	// the one the branch was last pushed on, so it never tells that the base
 	// branch moved on.
-	var detail pull
-	if err := c.request(ctx, "/pulls/"+strconv.Itoa(listed.Number), nil, &detail); err != nil {
+	var whole pull
+	if err := c.request(ctx, "/pulls/"+strconv.Itoa(listed.Number), nil, &whole); err != nil {
 		return nil, err
 	}
-	pr, err := c.result(publication{branch: branch}, detail)
+	pr, err := c.result(publication{branch: branch}, whole)
 	if err != nil {
 		return nil, err
 	}
@@ -794,6 +806,11 @@ func (c *Client) ChecksDetailed(ctx context.Context, task, base string, includeR
 		if err != nil {
 			return nil, err
 		}
+		if detail.Logs {
+			if unread := c.readLogs(ctx, checks); unread > 0 {
+				out["logsUnread"] = unread
+			}
+		}
 		out["checks"], out["total"], out["partial"] = checks, total, partial || len(checks) < total
 		if statuses != nil {
 			out["status"] = statuses
@@ -801,14 +818,14 @@ func (c *Client) ChecksDetailed(ctx context.Context, task, base string, includeR
 	}
 	// GitHub works out in the background whether an open pull request still
 	// merges, and answers null until it has.
-	if pr.State == "open" && detail.Mergeable != nil {
-		out["conflict"] = !*detail.Mergeable
-		if !*detail.Mergeable {
+	if pr.State == "open" && whole.Mergeable != nil {
+		out["conflict"] = !*whole.Mergeable
+		if !*whole.Mergeable {
 			out["actionRequired"] = "Refresh the draft onto the current base, resolve the conflict, run its checks and publish the update."
 		}
 	}
-	if includeReviews {
-		if err := c.readTalk(ctx, detail, out); err != nil {
+	if detail.Reviews {
+		if err := c.readTalk(ctx, whole, out); err != nil {
 			return nil, err
 		}
 	}
@@ -830,6 +847,9 @@ func (c *Client) checkRuns(ctx context.Context, head string) (checks []checkRun,
 				CompletedAt string          `json:"completed_at"`
 				Output      *checkRunOutput `json:"output"`
 				SHA         string          `json:"head_sha"`
+				App         struct {
+					Slug string `json:"slug"`
+				} `json:"app"`
 			} `json:"check_runs"`
 		}
 		if err := c.request(ctx, fmt.Sprintf("/commits/%s/check-runs?per_page=%d&page=%d", head, size, page), nil, &got); err != nil {
@@ -845,10 +865,13 @@ func (c *Client) checkRuns(ctx context.Context, head string) (checks []checkRun,
 			if r.Output != nil {
 				r.Output.Title = clampUTF8(r.Output.Title, 256)
 				r.Output.Summary = clampUTF8(r.Output.Summary, 1024)
+				if *r.Output == (checkRunOutput{}) {
+					r.Output = nil
+				}
 			}
 			checks = append(checks, checkRun{
 				ID: r.ID, Name: r.Name, Status: r.Status, Conclusion: r.Conclusion,
-				HTMLURL: r.HTMLURL, CompletedAt: r.CompletedAt, Output: r.Output,
+				HTMLURL: r.HTMLURL, CompletedAt: r.CompletedAt, Output: r.Output, job: r.App.Slug == "github-actions",
 			})
 		}
 		total = got.Total
