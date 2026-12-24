@@ -324,6 +324,51 @@ func (ds *dataset) ensureMCPTokenFresh(ctx context.Context, row *erow) (string, 
 	return ds.refreshOneMCPOAuth(ctx, fresh, accessTok, refreshTok)
 }
 
+// renewMCPToken answers the token to use after the server refused rejected:
+// the stored one where another call has renewed it already, else a refreshed
+// one. It answers "" where the refusal stands.
+func (ds *dataset) renewMCPToken(ctx context.Context, row *erow, rejected string) (string, error) {
+	mu := ds.mcpOAuthLock(row.ID)
+	mu.Lock()
+	defer mu.Unlock()
+	// The provider may spend the refresh token it is sent, so a caller that
+	// gives up must not cut the call or the store of what it answers.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ds.oauthCallBudget()+oauthStoreBudget)
+	defer cancel()
+
+	fresh, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: row.ID})
+	if err != nil {
+		return "", err
+	}
+	// The token of another consent or another destination is not this call's.
+	if fresh == nil || fresh.DeletedAt != nil || mcpConnectionDigest(fresh) != mcpConnectionDigest(row) {
+		return "", nil
+	}
+	accessTok, err := ds.openSecretValue(ctx, propString(fresh, "oauthAccessToken"))
+	if err != nil {
+		return "", fmt.Errorf("%w: open oauthAccessToken: %w", substrate.ErrValidation, err)
+	}
+	if accessTok != "" && accessTok != rejected {
+		return accessTok, nil
+	}
+	refreshTok, err := ds.openSecretValue(ctx, propString(fresh, "oauthRefreshToken"))
+	if err != nil {
+		return "", fmt.Errorf("%w: open oauthRefreshToken: %w", substrate.ErrValidation, err)
+	}
+	if refreshTok == "" || ds.svc.oauth == nil {
+		return "", nil
+	}
+	// A refresh whose rotated token cannot be stored is not sent (#913).
+	if err := ds.oauthWriteRefusal(); err != nil {
+		return "", err
+	}
+	token, err := ds.refreshOneMCPOAuth(ctx, fresh, accessTok, refreshTok)
+	if errors.Is(err, errMCPNeedsOAuth) {
+		return "", nil
+	}
+	return token, err
+}
+
 func (ds *dataset) refreshOneMCPOAuth(ctx context.Context, row *erow, accessTok, refreshTok string) (string, error) {
 	fl := ds.svc.oauth
 	if fl == nil {

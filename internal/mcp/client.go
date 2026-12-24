@@ -62,6 +62,11 @@ type ClientConfig struct {
 	// MaxText bounds the text one call answers, MaxResultTextLen unless set.
 	MaxText    int
 	HTTPClient *http.Client
+	// Renew answers a token to use in place of a bearer token the server
+	// refused with 401, or "" when there is none and the refusal stands. An
+	// error is the renewal's own failure, and the call answers it. A client
+	// renews once and repeats the refused request once.
+	Renew func(ctx context.Context, rejected string) (string, error)
 }
 
 // RemoteServerInfo holds metadata returned by MCP `initialize`.
@@ -139,6 +144,9 @@ type Client struct {
 	sessionID       string
 	protocolVersion string
 	nextID          atomic.Int64
+
+	renewMu sync.Mutex
+	renewed bool
 }
 
 // NormalizeTransport maps accepted transport spellings onto TransportStreamableHTTP or TransportSSE.
@@ -281,10 +289,13 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 }
 
 func (c *Client) scrub(s string) string {
-	if c.scrubber == nil || s == "" {
+	c.mu.Lock()
+	scrubber := c.scrubber
+	c.mu.Unlock()
+	if scrubber == nil || s == "" {
 		return s
 	}
-	return c.scrubber.Replace(s)
+	return scrubber.Replace(s)
 }
 
 func (c *Client) scrubErr(err error) error {
@@ -305,8 +316,8 @@ func (c *Client) applyHeaders(req *http.Request, accept string) {
 		}
 		req.Header.Set(k, v)
 	}
-	if c.cfg.BearerToken != "" {
-		req.Header.Set("Authorization", "Bearer "+c.cfg.BearerToken)
+	if bearer := c.bearer(); bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
 	if accept != "" {
 		req.Header.Set("Accept", accept)
@@ -321,6 +332,65 @@ func (c *Client) applyHeaders(req *http.Request, accept string) {
 	if proto != "" {
 		req.Header.Set("MCP-Protocol-Version", proto)
 	}
+}
+
+func (c *Client) bearer() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cfg.BearerToken
+}
+
+// do sends the request newRequest builds. A server may end an access token
+// before its time, so a 401 renews the token and sends the request again. A
+// 401 refuses the request before it runs, which makes the repeat safe for a
+// tool call that writes. A 403 is about what the token may do, and a new
+// one of the same grant would not change it.
+func (c *Client) do(ctx context.Context, newRequest func() (*http.Request, error)) (*http.Response, error) {
+	req, err := newRequest()
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized || c.cfg.Renew == nil {
+		return resp, err
+	}
+	renewed, err := c.renew(ctx, strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer "))
+	if err == nil && !renewed {
+		return resp, nil
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	if req, err = newRequest(); err != nil {
+		return nil, err
+	}
+	return c.http.Do(req)
+}
+
+// renew reports whether the client now holds a token other than rejected.
+func (c *Client) renew(ctx context.Context, rejected string) (bool, error) {
+	c.renewMu.Lock()
+	defer c.renewMu.Unlock()
+	if c.bearer() != rejected {
+		return true, nil
+	}
+	if c.renewed {
+		return false, nil
+	}
+	c.renewed = true
+	token, err := c.cfg.Renew(ctx, rejected)
+	if err != nil || token == "" || token == rejected {
+		return false, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Both tokens stay out of whatever the server answers from here on.
+	c.cfg.Secrets = append(slices.Clone(c.cfg.Secrets), rejected)
+	c.cfg.BearerToken = token
+	c.scrubber = newSecretReplacer(c.cfg)
+	return true, nil
 }
 
 func (c *Client) readLimited(r io.Reader) ([]byte, error) {
@@ -669,13 +739,15 @@ func (c *Client) notifyStreamable(ctx context.Context, method string, params any
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL.String(), bytes.NewReader(payload))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	c.applyHeaders(req, "application/json, text/event-stream")
-	resp, err := c.http.Do(req)
+	resp, err := c.do(ctx, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL.String(), bytes.NewReader(payload))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		c.applyHeaders(req, "application/json, text/event-stream")
+		return req, nil
+	})
 	if err != nil {
 		return err
 	}
@@ -695,20 +767,22 @@ func (c *Client) postRPC(ctx context.Context, endpoint, method string, params an
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	c.applyHeaders(req, "application/json, text/event-stream")
-	if method == "tools/call" && endpoint == c.baseURL.String() {
-		call, _ := params.(map[string]any)
-		name, _ := call["name"].(string)
-		for key, value := range c.cfg.ToolHeaders[name] {
-			req.Header.Set(key, value)
+	resp, err := c.do(ctx, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+		if err != nil {
+			return nil, err
 		}
-	}
-	resp, err := c.http.Do(req)
+		req.Header.Set("Content-Type", "application/json")
+		c.applyHeaders(req, "application/json, text/event-stream")
+		if method == "tools/call" && endpoint == c.baseURL.String() {
+			call, _ := params.(map[string]any)
+			name, _ := call["name"].(string)
+			for key, value := range c.cfg.ToolHeaders[name] {
+				req.Header.Set(key, value)
+			}
+		}
+		return req, nil
+	})
 	if err != nil {
 		return nil, fmt.Errorf("mcp client: %s: %w", method, err)
 	}
@@ -846,13 +920,14 @@ type sseSession struct {
 
 func (c *Client) openSSE(ctx context.Context) (*sseSession, error) {
 	streamCtx, cancel := context.WithCancel(ctx)
-	req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, c.baseURL.String(), nil)
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	c.applyHeaders(req, "text/event-stream")
-	resp, err := c.http.Do(req) //nolint:bodyclose // closed in the SSE reader goroutine below
+	resp, err := c.do(ctx, func() (*http.Request, error) { //nolint:bodyclose // closed in the SSE reader goroutine below
+		req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, c.baseURL.String(), nil)
+		if err != nil {
+			return nil, err
+		}
+		c.applyHeaders(req, "text/event-stream")
+		return req, nil
+	})
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("mcp client: open sse: %w", err)
@@ -971,13 +1046,15 @@ func (s *sseSession) call(ctx context.Context, method string, params any) (json.
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.postURL, bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	s.client.applyHeaders(req, "application/json, text/event-stream")
-	resp, err := s.client.http.Do(req)
+	resp, err := s.client.do(ctx, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.postURL, bytes.NewReader(payload))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		s.client.applyHeaders(req, "application/json, text/event-stream")
+		return req, nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -1015,13 +1092,15 @@ func (s *sseSession) notify(ctx context.Context, method string, params any) {
 	if err != nil {
 		return
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.postURL, bytes.NewReader(payload))
-	if err != nil {
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	s.client.applyHeaders(req, "application/json")
-	resp, err := s.client.http.Do(req)
+	resp, err := s.client.do(ctx, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.postURL, bytes.NewReader(payload))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		s.client.applyHeaders(req, "application/json")
+		return req, nil
+	})
 	if err == nil {
 		_ = resp.Body.Close()
 	}

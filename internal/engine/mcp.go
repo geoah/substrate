@@ -338,6 +338,7 @@ func (ds *dataset) buildMCPClientConfig(ctx context.Context, row *erow, httpClie
 	headers := map[string]string{}
 	var secrets []string
 	var bearer string
+	var renew func(context.Context, string) (string, error)
 
 	authObj, _ := row.Props["auth"].(map[string]any)
 	authType, _ := authObj["type"].(string)
@@ -428,6 +429,9 @@ func (ds *dataset) buildMCPClientConfig(ctx context.Context, row *erow, httpClie
 		}
 		bearer = accessTok
 		secrets = append(secrets, accessTok)
+		renew = func(ctx context.Context, rejected string) (string, error) {
+			return ds.renewMCPToken(ctx, row, rejected)
+		}
 	default:
 		return mcp.ClientConfig{}, nil, fmt.Errorf("%w: unsupported mcp auth.type %q", substrate.ErrValidation, authType)
 	}
@@ -437,6 +441,7 @@ func (ds *dataset) buildMCPClientConfig(ctx context.Context, row *erow, httpClie
 		Transport:   transport,
 		Headers:     headers,
 		BearerToken: bearer,
+		Renew:       renew,
 		Secrets:     secrets,
 		Timeout:     time.Duration(timeoutSec) * time.Second,
 		MaxBytes:    maxBytes,

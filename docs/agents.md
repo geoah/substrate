@@ -646,6 +646,10 @@ returns a different client, issuer or endpoint, verify the new settings
 with the provider before changing the connection. An edit or refresh
 during sign-in can require another attempt.
 
+A server can end an access token before its expiry. When it answers 401, the
+token is refreshed once and the refused request is sent again, on the
+assumption that a request refused this way did not run.
+
 When a connection that has worked fails, its record keeps since when
 (`failingSince`), and the server tries it again once a minute unless it
 needs a new sign-in. It has one open
