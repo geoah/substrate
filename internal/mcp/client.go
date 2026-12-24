@@ -64,8 +64,8 @@ type ClientConfig struct {
 	HTTPClient *http.Client
 	// Renew answers a token to use in place of a bearer token the server
 	// refused with 401, or "" when there is none and the refusal stands. An
-	// error is the renewal's own failure, and the call answers it. A client
-	// renews once and repeats the refused request once.
+	// error is the renewal's own failure, and the call answers ErrRenewFailed.
+	// A client renews once and repeats the refused request once.
 	Renew func(ctx context.Context, rejected string) (string, error)
 }
 
@@ -302,6 +302,9 @@ func (c *Client) scrubErr(err error) error {
 	if err == nil {
 		return nil
 	}
+	if errors.Is(err, ErrRenewFailed) {
+		return ErrRenewFailed
+	}
 	var authErr *AuthChallengeError
 	if errors.As(err, &authErr) {
 		return &AuthChallengeError{Status: authErr.Status, WWWAuthenticate: bounded(c.scrub(authErr.WWWAuthenticate), maxCursorLen)}
@@ -340,12 +343,18 @@ func (c *Client) bearer() string {
 	return c.cfg.BearerToken
 }
 
+// ErrRenewFailed is a call whose refused token could not be renewed.
+var ErrRenewFailed = errors.New("mcp: the server refused the access token and renewing it failed")
+
 // do sends the request newRequest builds. A server may end an access token
 // before its time, so a 401 renews the token and sends the request again. A
 // 401 refuses the request before it runs, which makes the repeat safe for a
 // tool call that writes. A 403 is about what the token may do, and a new
 // one of the same grant would not change it.
 func (c *Client) do(ctx context.Context, newRequest func() (*http.Request, error)) (*http.Response, error) {
+	// Taken from the client and not read back from the request, so that no
+	// header value travels on into the renewal and its errors.
+	sent := c.bearer()
 	req, err := newRequest()
 	if err != nil {
 		return nil, err
@@ -354,14 +363,16 @@ func (c *Client) do(ctx context.Context, newRequest func() (*http.Request, error
 	if err != nil || resp.StatusCode != http.StatusUnauthorized || c.cfg.Renew == nil {
 		return resp, err
 	}
-	renewed, err := c.renew(ctx, strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer "))
+	renewed, err := c.renew(ctx, sent)
 	if err == nil && !renewed {
 		return resp, nil
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
 	if err != nil {
-		return nil, err
+		// The cause stays behind: it comes from the store of the sign-in,
+		// and a call's error is logged by callers that must not see it.
+		return nil, ErrRenewFailed
 	}
 	if req, err = newRequest(); err != nil {
 		return nil, err

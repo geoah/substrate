@@ -75,8 +75,8 @@ func TestClientRenewsARefusedTokenOnce(t *testing.T) {
 					t.Fatalf("err = %v, want a %d challenge", err, tc.status)
 				}
 			case tc.err != nil:
-				if err == nil || errors.As(err, &challenge) || !strings.Contains(err.Error(), tc.err.Error()) {
-					t.Fatalf("err = %v, want the renewal's own", err)
+				if !errors.Is(err, ErrRenewFailed) || strings.Contains(err.Error(), tc.err.Error()) {
+					t.Fatalf("err = %v, want ErrRenewFailed without its cause", err)
 				}
 			default:
 				if err != nil || calls != 1 {

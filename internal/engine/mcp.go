@@ -214,6 +214,15 @@ func (ds *dataset) refreshOneMCPServer(ctx context.Context, row *erow) (*substra
 		if errors.As(err, &challenge) && mcpAuthType(row) == "oauth2" {
 			status = mcpStatusAuthorizing
 		}
+		// A refresh the provider failed has written its reason already,
+		// which says more than the client's error does.
+		if errors.Is(err, mcp.ErrRenewFailed) {
+			if now, lerr := ds.loadRowDB(ctx, row.ref()); lerr == nil && now != nil {
+				if reason := propString(now, "lastError"); strings.HasPrefix(reason, mcpRefreshFailed) {
+					clean = reason
+				}
+			}
+		}
 		_ = ds.patchMCPServerSystem(ctx, row, map[string]any{
 			"status":    status,
 			"lastError": clean,
@@ -430,7 +439,11 @@ func (ds *dataset) buildMCPClientConfig(ctx context.Context, row *erow, httpClie
 		bearer = accessTok
 		secrets = append(secrets, accessTok)
 		renew = func(ctx context.Context, rejected string) (string, error) {
-			return ds.renewMCPToken(ctx, row, rejected)
+			token, err := ds.renewMCPToken(ctx, row, rejected)
+			if err != nil {
+				ds.logMCPRenewFailure(row.ID, err)
+			}
+			return token, err
 		}
 	default:
 		return mcp.ClientConfig{}, nil, fmt.Errorf("%w: unsupported mcp auth.type %q", substrate.ErrValidation, authType)

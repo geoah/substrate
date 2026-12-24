@@ -324,6 +324,22 @@ func (ds *dataset) ensureMCPTokenFresh(ctx context.Context, row *erow) (string, 
 	return ds.refreshOneMCPOAuth(ctx, fresh, accessTok, refreshTok)
 }
 
+const mcpRefreshFailed = "oauth refresh failed: "
+
+// logMCPRenewFailure says which connection could not renew a refused token and
+// in which way. The error itself stays out of the log: it may come from the
+// store of the sign-in.
+func (ds *dataset) logMCPRenewFailure(id string, err error) {
+	reason := "refresh or store failed"
+	switch {
+	case errors.Is(err, substrate.ErrConflict):
+		reason = "the record changed before the new token was stored"
+	case errors.Is(err, ErrDirectoryReadOnly), errors.Is(err, ErrWriterLeaseLost):
+		reason = "this process cannot write"
+	}
+	ds.svc.log.Warn("substrate: mcp token renewal failed", "server", logSafeID(id), "reason", reason)
+}
+
 // renewMCPToken answers the token to use after the server refused rejected:
 // the stored one where another call has renewed it already, else a refreshed
 // one. It answers "" where the refusal stands.
@@ -385,7 +401,7 @@ func (ds *dataset) refreshOneMCPOAuth(ctx context.Context, row *erow, accessTok,
 		RefreshToken: refreshTok,
 	})
 	if err != nil {
-		failed := fmt.Errorf("oauth refresh failed: %s", scrubSecretStrings(err.Error(), secrets))
+		failed := fmt.Errorf(mcpRefreshFailed+"%s", scrubSecretStrings(err.Error(), secrets))
 		props := map[string]any{
 			"status":    mcpStatusError,
 			"lastError": failed.Error(),

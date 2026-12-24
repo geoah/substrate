@@ -111,4 +111,21 @@ func TestMCPTokenEndedEarlyIsRenewedDB(t *testing.T) {
 	if got := propString(after, "status"); got != mcpStatusAuthorizing {
 		t.Fatalf("status = %q, want %q", got, mcpStatusAuthorizing)
 	}
+
+	// Discovery keeps the provider's reason for a refresh that failed.
+	status, grant = http.StatusServiceUnavailable, `{"error":"temporarily_unavailable"}`
+	other := putConnectedMCPServer(t, ds, "down", "oauth2", "https://mcp.example.com/mcp")
+	if row, err = ds.loadRowDB(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	ds.svc.mcpHTTPClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusUnauthorized, Header: http.Header{}, Body: http.NoBody}, nil
+	})}
+	res, err := ds.refreshOneMCPServer(ctx, row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(res.LastError, mcpRefreshFailed) {
+		t.Fatalf("lastError = %q, want the refresh's reason", res.LastError)
+	}
 }
