@@ -368,11 +368,10 @@ func (ds *dataset) modelAvailable(ctx context.Context, id, model string) (string
 	if row == nil || row.DeletedAt != nil || row.Kind != typeProvider {
 		return fmt.Sprintf("llm/provider row %q does not resolve", id), nil
 	}
-	key, _ := row.Props["apiKey"].(string)
-	if key != "" {
+	if holdsSecret(row, "apiKey") {
 		return "", nil
 	}
-	entry := ds.operatorEntryFor(id, key)
+	entry := ds.operatorEntryOf(row)
 	if entry == nil {
 		return fmt.Sprintf("llm/provider row %q has no key", id), nil
 	}
@@ -423,8 +422,7 @@ func (ds *dataset) ModelOffers(ctx context.Context) (map[string][]string, error)
 	}
 	out := map[string][]string{}
 	for _, row := range providers {
-		key, _ := row.Props["apiKey"].(string)
-		if entry := ds.operatorEntryFor(row.ID, key); entry != nil {
+		if entry := ds.operatorEntryOf(row); entry != nil {
 			out[row.ID] = slices.Sorted(slices.Values(entry.ModelIDs()))
 			continue
 		}

@@ -151,18 +151,17 @@ func (ds *dataset) llmDefault(ctx context.Context, row *erow, failing string) su
 	if item.Label == "" {
 		item.Label = row.ID
 	}
-	storedKey, _ := row.Props["apiKey"].(string)
-	switch entry := ds.operatorEntryFor(row.ID, storedKey); {
+	switch entry := ds.operatorEntryOf(row); {
 	case entry != nil:
 		item.Source, item.Readiness, item.Models = substrate.SourceOperator, substrate.ReadinessReady, entry.ModelIDs()
 		if status := ds.keyStatus(operatorKeyID(entry.ID)); status != 0 {
 			failing = keyRefusedText(vendorName(propString(row, "label"), row.ID), status)
 		}
-	case storedKey != "":
+	case holdsSecret(row, "apiKey"):
 		item.Source, item.Readiness = substrate.SourceOwn, substrate.ReadinessReady
-		if _, err := ds.resolveProvider(ctx, row.ID); err != nil {
+		if pc, err := ds.resolveProvider(ctx, row.ID); err != nil {
 			item.Readiness, item.Message = substrate.ReadinessNotSetUp, refusalText(err)
-		} else if status := ds.keyStatus(ownKeyID(ds.info.ID, row.ID, storedKey)); status != 0 {
+		} else if status := ds.keyStatus(pc.key); status != 0 {
 			failing = keyRefusedText(vendorName(propString(row, "label"), row.ID), status)
 		}
 	default:
@@ -199,7 +198,7 @@ func (ds *dataset) embeddingsDefault(ctx context.Context, live map[string]bool) 
 		}
 		item.Source = substrate.SourceNone
 		if row != nil {
-			if key, _ := row.Props["apiKey"].(string); key != "" {
+			if holdsSecret(row, "apiKey") {
 				item.Source = substrate.SourceOwn
 			}
 		}

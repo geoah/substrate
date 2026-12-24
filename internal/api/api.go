@@ -666,6 +666,10 @@ func (h *handler) mountResources(r chi.Router) {
 			// actions, not the recordmerge/recordsplit collections.
 			r.Post("/merge", h.postMerges)
 			r.Post("/split", h.postSplits)
+			// A person makes one of their own secrets out of a value a record
+			// holds, or as a new key pair (decision 0360).
+			r.Post("/secrets/move", h.postSecretMove)
+			r.Post("/secrets/ssh-key", h.postSecretSSHKey)
 			// The catalog: the bundle closures shipped in the binary and the
 			// packages authority documents publish. List and detail are
 			// repository reads (installed reflects this repository); `add` is

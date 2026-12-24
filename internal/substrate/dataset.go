@@ -63,6 +63,12 @@ type Dataset interface {
 	// preconditions; a zero one is unconditional.
 	Merge(ctx context.Context, actor Actor, in MergeInput) (*Record, error)
 	Split(ctx context.Context, actor Actor, in SplitInput) (*Record, error)
+	// MoveSecret makes a value a record holds one of the owner's secrets and
+	// leaves the record a reference to it; CreateSSHKey makes a key pair whose
+	// private half is one. Both are a person's alone and answer the secret's
+	// record, which carries no value (decision 0360).
+	MoveSecret(ctx context.Context, actor Actor, in SecretMove) (*Record, error)
+	CreateSSHKey(ctx context.Context, actor Actor, in SSHKeyCreate) (*Record, error)
 	// Pin keeps each named property's current value: sync leaves it alone
 	// until it is released. Release hands each named property back to sync,
 	// which picks its value among the live offers. Both are recorded in

@@ -13,6 +13,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -242,21 +243,30 @@ func (ds *dataset) settingSetupItems(ctx context.Context, b *vocabulary.Bundle) 
 			if required, _ := row.Props[propSettingRequired].(bool); !required {
 				continue
 			}
-			if propString(row, propSettingValue) != "" {
+			if ident == kindSecret {
+				if stored, err := ds.valueRefOf(ctx, ds.db, row, propSettingValue); err != nil && !errors.Is(err, errSavedSecret) {
+					return nil, err
+				} else if stored != "" {
+					continue
+				}
+			} else if propString(row, propSettingValue) != "" {
 				continue
 			}
 			// The operator's key stands in for an empty one: a provider page
 			// never asks for what the operator covers.
-			if ident == kindSecret && ds.operatorCoversSetting(b, name) {
+			if ident == kindSecret && !holdsSecret(row, propSettingValue) && ds.operatorCoversSetting(b, name) {
 				continue
 			}
 			label := propString(row, propSettingDisplayName)
 			if label == "" {
 				label = name
 			}
+			message := fmt.Sprintf("%s is not set", label)
+			if ref, _, ok := splitReferenceValue(row.Props[propSecretValueFrom]); ok {
+				message = fmt.Sprintf("%s is not set: secret %q has no value", label, ref.ID)
+			}
 			out = append(out, substrate.SetupItem{
-				Code: substrate.SetupSetting, Kind: ident, Record: row.ID,
-				Message: fmt.Sprintf("%s is not set", label),
+				Code: substrate.SetupSetting, Kind: ident, Record: row.ID, Message: message,
 			})
 		}
 	}

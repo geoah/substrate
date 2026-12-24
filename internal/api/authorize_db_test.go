@@ -262,6 +262,8 @@ func TestAnAppGetsATokenHeldToTheScopesTheOwnerApproved(t *testing.T) {
 		{http.MethodGet, "/api/v1/catalog"},
 		{http.MethodPut, "/api/v1/blobs"},
 		{http.MethodPost, "/api/v1/merge"},
+		{http.MethodPost, "/api/v1/secrets/move"},
+		{http.MethodPost, "/api/v1/secrets/ssh-key"},
 		{http.MethodGet, "/api/v1/authorizations/" + id},
 		{http.MethodPost, "/api/v1/substrate.reamde.dev/core/function/x/call"},
 		{http.MethodGet, "/api/v1/sync/status"},

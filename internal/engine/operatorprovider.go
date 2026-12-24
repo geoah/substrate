@@ -42,6 +42,15 @@ func (ds *dataset) operatorEntryFor(id, storedKey string) *operatordefaults.LLM 
 	return op.LLM[id]
 }
 
+// operatorEntryOf is operatorEntryFor a row at hand: one of the owner's
+// secrets keys the row as a key of its own does, whether or not it opens.
+func (ds *dataset) operatorEntryOf(row *erow) *operatordefaults.LLM {
+	if holdsSecret(row, "apiKey") {
+		return nil
+	}
+	return ds.operatorEntryFor(row.ID, "")
+}
+
 // operatorOffersLLM reports whether the operator's file lists the provider
 // row id, whatever the row holds: removing the person's own key would fall
 // back to the operator's.
@@ -154,8 +163,7 @@ func (ds *dataset) operatorProviderRow(ctx context.Context, id string) (*operato
 	if row == nil || row.DeletedAt != nil || row.Kind != typeProvider {
 		return nil, nil
 	}
-	key, _ := row.Props["apiKey"].(string)
-	return ds.operatorEntryFor(id, key), nil
+	return ds.operatorEntryOf(row), nil
 }
 
 // agentProviderID is the provider row an agent's run resolves: its own

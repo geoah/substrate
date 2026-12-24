@@ -157,6 +157,15 @@
     ]
   },
   {
+    "name": "secrets",
+    "stability": "experimental",
+    "revision": 1,
+    "routes": [
+      "POST /api/v1/secrets/move",
+      "POST /api/v1/secrets/ssh-key"
+    ]
+  },
+  {
     "name": "connect",
     "stability": "beta",
     "revision": 2,

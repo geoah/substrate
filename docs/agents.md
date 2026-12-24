@@ -666,7 +666,10 @@ secret and OAuth sign-in. An OAuth client secret also goes with a new client
 ID or a token URL on another origin, and a sign-in with any change to the
 OAuth settings. The reply shows the connection as `pending`, leaves the
 cleared properties out and says so in `lastError`. Send replacement secrets
-with the edit, or enter them afterwards and reconnect OAuth.
+with the edit, or enter them afterwards and reconnect OAuth. A credential may
+also be one of your own [secrets](secrets.md), which the connection refers to.
+The reference goes in the same cases, unless you name a secret in the same
+edit.
 
 Changing the path, the transport, a label or the policy keeps the
 credentials. A new path or transport clears the cached tools, which come
@@ -2727,6 +2730,9 @@ data:
 first dispatch that resolves it, naming the row and what it lacks. The
 embeddings rules are the exception and are checked at the write, because the
 row that carries them is resolved by a background loop with nobody watching.
+
+A key that you keep as one of your own [secrets](secrets.md) goes in
+`apiKeyFrom` instead of `apiKey`.
 
 **Setting a key and rotating one are the same write.** `apiKey` is
 secret-typed: every read surface hands back `<redacted>`, there is no way to

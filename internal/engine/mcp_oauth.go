@@ -105,7 +105,7 @@ func (ds *dataset) startMCPGrant(ctx context.Context, row *erow) (*pendingMCP, e
 		return nil, err
 	}
 	clientID, _ := cfg["clientId"].(string)
-	if propString(row, "oauthClientSecret") != "" && (clientID == "" || manual.TokenURL == "") {
+	if holdsSecret(row, "oauthClientSecret") && (clientID == "" || manual.TokenURL == "") {
 		return nil, errors.New("a static MCP client secret requires a client id and token URL")
 	}
 	meta := manual
@@ -132,7 +132,7 @@ func (ds *dataset) startMCPGrant(ctx context.Context, row *erow) (*pendingMCP, e
 	var secrets []string
 	var configuredSecret, registeredSecret string
 	for _, property := range []string{"oauthAccessToken", "oauthRefreshToken", "oauthClientSecret", "oauthRegisteredClientSecret"} {
-		secret, err := ds.openSecretValue(ctx, propString(row, property))
+		secret, err := ds.openSecretProp(ctx, row, property)
 		if err != nil {
 			return nil, err
 		}
@@ -449,13 +449,13 @@ func (ds *dataset) mcpOAuthEndpoints(ctx context.Context, row *erow) (oauthflow.
 	if clientID == "" {
 		clientID, _ = sess["registeredClientId"].(string)
 		secretProp = "oauthRegisteredClientSecret"
-	} else if propString(row, secretProp) != "" && manual.TokenURL != meta.TokenURL {
+	} else if holdsSecret(row, secretProp) && manual.TokenURL != meta.TokenURL {
 		return oauthflow.Endpoints{}, nil, fmt.Errorf("%w: configure the token URL for this MCP client secret", errMCPNeedsOAuth)
 	}
 	if clientID == "" {
 		return oauthflow.Endpoints{}, nil, fmt.Errorf("%w: no MCP OAuth client", errMCPNeedsOAuth)
 	}
-	secret, err := ds.openSecretValue(ctx, propString(row, secretProp))
+	secret, err := ds.openSecretProp(ctx, row, secretProp)
 	if err != nil {
 		return oauthflow.Endpoints{}, nil, err
 	}

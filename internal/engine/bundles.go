@@ -1107,7 +1107,7 @@ func (ds *dataset) bundleStatus(ctx context.Context, b *vocabulary.Bundle, count
 		case b.OAuth2 != nil && ri.Name == b.OAuth2.ClientInput:
 			// The client resolved; mirror oauthClientOf's completeness
 			// refusal without opening the sealed secret.
-			if propString(ri.Row, "clientId") == "" || propString(ri.Row, "clientSecret") == "" {
+			if propString(ri.Row, "clientId") == "" || !holdsSecret(ri.Row, propClientSecret) {
 				st.Setup = append(st.Setup, substrate.SetupItem{
 					Code: substrate.SetupOAuthClient, Input: ri.Name, Kind: ri.Input.Kind, Record: ri.Row.ID,
 					Message: fmt.Sprintf("%s/%s is missing clientId or clientSecret", ri.Input.Kind, ri.Row.ID),

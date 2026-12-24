@@ -1208,11 +1208,16 @@ func (t *txn) copiesOf(ref eref, ids []string) ([]eref, error) {
 	for _, id := range ids {
 		paths = append(paths, vocabulary.RecordPath(ref.Kind, id))
 	}
-	out, err := t.refsOf(`
-		SELECT record_kind, record_id FROM records_derived_from($1)
-		ORDER BY record_kind COLLATE "C", record_id COLLATE "C"`, paths)
-	if err != nil {
-		return nil, err
+	var out []eref
+	var err error
+	// A mark that names one of the owner's secrets says that a person chose it
+	// there (savedsecrets.go), and the record holds no copy of it.
+	if ref.Kind != kindSecret || !isOwnersSecret(ref.ID) {
+		if out, err = t.refsOf(`
+			SELECT record_kind, record_id FROM records_derived_from($1)
+			ORDER BY record_kind COLLATE "C", record_id COLLATE "C"`, paths); err != nil {
+			return nil, err
+		}
 	}
 	// The subject each of its mappings points it at: a tombstone before
 	// the purge released the marks, and the pointer is still on its row.

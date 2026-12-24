@@ -69,6 +69,8 @@ var routeList = map[string]access{
 	"POST /api/v1/records":                                                   accessRules,
 	"POST /api/v1/repository/domain":                                         accessAdmin,
 	"POST /api/v1/repository/domain/verify":                                  accessAdmin,
+	"POST /api/v1/secrets/move":                                              accessAdmin,
+	"POST /api/v1/secrets/ssh-key":                                           accessAdmin,
 	"POST /api/v1/split":                                                     accessAdmin,
 	"GET /api/v1/speech":                                                     accessAdmin,
 	"POST /api/v1/speech/sessions":                                           accessAdmin,

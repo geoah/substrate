@@ -24,6 +24,9 @@ type document struct {
 	Metadata documentMeta    `yaml:"metadata" json:"metadata"`
 	Data     documentData    `yaml:"data" json:"data"`
 	Status   *documentStatus `yaml:"status,omitempty" json:"status,omitempty"`
+
+	// where names the document in the input it was read from (documentRef).
+	where string
 }
 
 // documentMeta is the identity block: the record id, the authored namespaced

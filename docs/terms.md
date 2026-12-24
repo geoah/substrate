@@ -132,7 +132,7 @@ display form is the kind's declared `label` (decision 0117), **incoming** → th
 | Term | What it is |
 | ---- | ---------- |
 | **sensitive** | The umbrella over `secret` and `digest`: redacted on every read surface, excluded from search, filtering, ordering, titles and change payloads. |
-| **secret** | Confidential material as a property. The record and the changelog store only an opaque ref; the material lives encrypted in the sealed store, resolved only by the host reads that spend it. Rotation deletes the old material. |
+| **secret** | Confidential material as a property. The record and the changelog store only an opaque ref; the material lives encrypted in the sealed store, resolved only by the host reads that spend it. Rotation deletes the old material. A `core/secret` whose id is one name is the owner's own, kept once and used by reference ([secrets](secrets.md)). |
 | **digest** | A one-way SHA-256 the server minted to compare, never to reveal (a token's `hash`). Redacted like a secret but stored as the value itself: auth matches it in SQL. |
 | **sealed store** | The `sealed` table, holding secret material (property secrets, OAuth tokens, the password hash, the TOTP seed) encrypted under the repository's DEK, addressed by refs. The archive keeps a copy of each row under `sealed/`, still ciphertext, which a restore reads back. |
 | **DEK** | The repository's own data-encryption key. Wrapped under the host credential key, in the control plane and in the repository's manifest, and nowhere else: a repository's secrets move to another host only with that key. |

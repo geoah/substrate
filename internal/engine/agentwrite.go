@@ -290,3 +290,11 @@ func (m *agentWriteDataset) Merge(context.Context, substrate.Actor, substrate.Me
 func (m *agentWriteDataset) Split(context.Context, substrate.Actor, substrate.SplitInput) (*substrate.Record, error) {
 	return nil, fmt.Errorf("%w: split is the owner's decision: it reverses a reviewed merge, not an agent mutation", substrate.ErrForbidden)
 }
+
+func (m *agentWriteDataset) MoveSecret(context.Context, substrate.Actor, substrate.SecretMove) (*substrate.Record, error) {
+	return nil, fmt.Errorf("%w: only a person moves a value into a saved secret", substrate.ErrForbidden)
+}
+
+func (m *agentWriteDataset) CreateSSHKey(context.Context, substrate.Actor, substrate.SSHKeyCreate) (*substrate.Record, error) {
+	return nil, fmt.Errorf("%w: only a person makes a saved secret", substrate.ErrForbidden)
+}

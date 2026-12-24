@@ -617,15 +617,18 @@ to on write â€” `string`, `url`, `int`, `bool`, or `enum` with a `values` list â
 so a value that does not parse is refused naming the property. An empty value
 is always admitted, because empty is the unfilled state every shipped setting
 starts in. A `secret` has the same fields with `value` typed `secret`: sealed
-at rest and never read back over the API. The type is a hint on a record, not
+at rest and never read back over the API. Instead of a value it may name one of
+the user's own [secrets](secrets.md) in `valueFrom`, which only the user
+chooses; the functions read the same `config.settings.<name>`. The type is a hint on a record, not
 a property type in the kind system, so a richer shape (an object, a list) is
 still a kind of the bundle's own.
 
 Every setting and secret under a bundle's prefix reaches its functions as
 `config.settings.<name>`, the secret in plaintext inside the runner boundary
 and held there by the invocation scrubber, exactly as an input's secret is
-([Functions](functions.md#the-sdk)). A `required` one whose value is still
-empty is a setup item on the bundle's status, coded `setting`, so the
+([Functions](functions.md#the-sdk)). A secret whose id is one name, without a
+package before it, is the user's own and reaches no package by itself. A
+`required` one whose value is still empty is a setup item on the bundle's status, coded `setting`, so the
 console's provider page asks for it. Purging a bundle removes its settings;
 uninstall leaves them, as it leaves every record.
 

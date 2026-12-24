@@ -70,6 +70,25 @@ type MergeInput struct {
 	LoserVersion  *int64 `json:"loserVersion,omitempty"`
 }
 
+// SecretMove names a value that a record holds in a secret property, and the
+// secret of the owner's that takes it over. Header picks one of a
+// connection's secret headers, which one property holds together.
+type SecretMove struct {
+	Kind     string `json:"kind"`
+	ID       string `json:"id"`
+	Property string `json:"property"`
+	Header   string `json:"header,omitempty"`
+
+	Secret      string `json:"secret"`
+	DisplayName string `json:"displayName,omitempty"`
+}
+
+// SSHKeyCreate names the secret of the owner's that a new key pair makes.
+type SSHKeyCreate struct {
+	Secret      string `json:"secret"`
+	DisplayName string `json:"displayName,omitempty"`
+}
+
 // SplitInput names the recordmerge record a split reverses. IfVersion holds
 // the split to that record's version, not the pair's: the winner and the
 // loser change with every edit after the merge, and a split reverts the merge

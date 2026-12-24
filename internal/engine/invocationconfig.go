@@ -239,6 +239,27 @@ func (ds *dataset) injectedRecordConfig(ctx context.Context, ty *vocabulary.Kind
 		}
 		props[k] = v
 	}
+	// A secret property whose value is one of the owner's secrets reads the
+	// same to the body as one that holds its own.
+	if ty != nil {
+		for _, name := range ty.PropOrder {
+			from := secretFromProp(ty, name)
+			if from == "" || row.Props[from] == nil {
+				continue
+			}
+			delete(props, from)
+			if isOAuthFacilitySecret(ty, name) {
+				continue
+			}
+			plain, err := ds.openSecretProp(ctx, row, name)
+			if err != nil {
+				secretErrors[name] = err.Error()
+				continue
+			}
+			props[name] = plain
+			secrets = append(secrets, plain)
+		}
+	}
 	for k, v := range row.States {
 		props[k] = v
 	}

@@ -125,6 +125,11 @@ func (t *txn) reshapeRestored(sp *applySpec, row *erow) (restoreShape, error) {
 		// together with the vectors and sealed material a write's delete of an
 		// undeclared name never reaches.
 		if declared && named(name) {
+			// One of the owner's secrets is chosen again even where the put
+			// says what the tombstone held (savedsecrets.go).
+			if spendsSecret(ty, p, held) {
+				delete(row.Props, name)
+			}
 			continue
 		}
 		if declared && !p.IsState() {
@@ -146,7 +151,10 @@ func (t *txn) reshapeRestored(sp *applySpec, row *erow) (restoreShape, error) {
 			if err != nil {
 				return s, err
 			}
-			if ok {
+			// What the tombstone holds may be a text that installed code
+			// wrote before the property became a reference, so it chooses no
+			// secret of the owner's.
+			if ok && !spendsSecret(ty, p, kept) {
 				if moved != nil {
 					if s.remapped == nil {
 						s.remapped = map[string]map[string]string{}

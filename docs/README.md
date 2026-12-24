@@ -62,6 +62,8 @@ API call that completes a task.
 
 - [The API](api.md): the records route and the record path, filters, mutations, search, errors
 - [Users, tokens, and actors](auth.md)
+- [Secrets](secrets.md): one place for a key or token, what uses it, and how
+  to replace it
 - [Authorizing apps](apps.md): how an app gets a token limited to the kinds the owner approves, with no registration
 - [The changelog and watch](changelog.md)
 - [The stored format](stored-format.md): the archive the server writes and

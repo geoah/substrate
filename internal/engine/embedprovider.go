@@ -763,7 +763,8 @@ func (t *txn) isFreshPropWrite(owner eref, written map[string]any, prop string) 
 // clearProviderBindingOnEndpointChange clears carried sealed properties on
 // llm/provider when baseURL or liveBaseURL changes origin without a fresh
 // plaintext value in the same write, preventing redirection of a stored key
-// to a new endpoint.
+// to a new endpoint. A reference to a saved secret goes with it, unless a
+// person names one in the same write.
 func (t *txn) clearProviderBindingOnEndpointChange(ty *vocabulary.Kind, owner eref, before, row *erow, written map[string]any, accepted []string, deleted map[string]bool) ([]string, error) {
 	if before == nil {
 		return accepted, nil
@@ -784,11 +785,17 @@ func (t *txn) clearProviderBindingOnEndpointChange(ty *vocabulary.Kind, owner er
 		if fresh {
 			continue
 		}
-		if _, exists := row.Props[name]; exists {
-			delete(row.Props, name)
-			deleted[name] = true
-			if !slices.Contains(accepted, name) {
-				accepted = append(accepted, name)
+		clear := []string{name}
+		if from := secretFromProp(ty, name); from != "" && (written[from] == nil || !t.choosesSecrets()) {
+			clear = append(clear, from)
+		}
+		for _, name := range clear {
+			if _, exists := row.Props[name]; exists {
+				delete(row.Props, name)
+				deleted[name] = true
+				if !slices.Contains(accepted, name) {
+					accepted = append(accepted, name)
+				}
 			}
 		}
 	}

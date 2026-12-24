@@ -291,6 +291,12 @@ var featureTable = []feature{
 		"POST /api/v1/merge",
 		"POST /api/v1/split",
 	}},
+	// The two ways to make one of the owner's secrets beside writing its
+	// record (decision 0360).
+	{name: "secrets", stability: substrate.StabilityExperimental, revision: 1, surfaces: []string{surfaceREST}, routes: []string{
+		"POST /api/v1/secrets/move",
+		"POST /api/v1/secrets/ssh-key",
+	}},
 	// The host OAuth facility that connects an account record to its
 	// provider: the start an owner calls and the callback the provider
 	// redirects to.

@@ -779,7 +779,7 @@ func (ds *dataset) webhookSigningKey(ctx context.Context, tr *trigger) (string, 
 		// (operatoroauth.go): its secret stays inside the host here too.
 		client, err := ds.oauthClientOf(ctx, b)
 		switch {
-		case errors.Is(err, substrate.ErrGuard), errors.Is(err, substrate.ErrNotFound), errors.Is(err, errSecretUnreadable):
+		case errors.Is(err, substrate.ErrGuard), errors.Is(err, substrate.ErrNotFound), errors.Is(err, errSecretUnreadable), errors.Is(err, errSavedSecret):
 			return "", signingKeyNoOAuthClient
 		case err != nil:
 			return "", err
@@ -793,10 +793,12 @@ func (ds *dataset) webhookSigningKey(ctx context.Context, tr *trigger) (string, 
 	if row == nil || row.DeletedAt != nil {
 		return "", signingKeyNoSecretRecord
 	}
-	value, err := ds.openSecretValue(ctx, propString(row, propSettingValue))
+	value, err := ds.openSecretProp(ctx, row, propSettingValue)
 	switch {
 	case errors.Is(err, errSecretUnreadable):
 		return "", signingKeySecretUnreadable
+	case errors.Is(err, errSavedSecret):
+		return "", signingKeySecretEmpty
 	case err != nil:
 		return "", err
 	}

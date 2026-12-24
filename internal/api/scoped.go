@@ -1326,6 +1326,14 @@ func (s *scopedDataset) Split(context.Context, substrate.Actor, substrate.SplitI
 	return nil, errScope("split")
 }
 
+func (s *scopedDataset) MoveSecret(context.Context, substrate.Actor, substrate.SecretMove) (*substrate.Record, error) {
+	return nil, errScope("moving a value into a saved secret")
+}
+
+func (s *scopedDataset) CreateSSHKey(context.Context, substrate.Actor, substrate.SSHKeyCreate) (*substrate.Record, error) {
+	return nil, errScope("making an SSH key")
+}
+
 // Changes is the feed held to the grant, every row carrying names alone
 // (heldChanges).
 func (s *scopedDataset) Changes(ctx context.Context, after int64, f substrate.ChangeFilter, limit int) ([]substrate.Change, error) {

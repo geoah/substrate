@@ -81,7 +81,8 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 		if sp.existing != nil && !sp.resurrect && catalogSafetyEdit(sp.props) {
 			_, a := sp.props["checkoutBinding"]
 			_, b := sp.props["checkoutToken"]
-			if a != b {
+			_, c := sp.props["checkoutTokenFrom"]
+			if a != (b || c) {
 				return fmt.Errorf("%w: clear the checkout credential and binding together", substrate.ErrValidation)
 			}
 			return nil
@@ -118,7 +119,7 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 		if sp.existing != nil && propRefID(sp.existing.Props["environmentProvider"]) != "" && propRefID(prop("environmentProvider")) == "" {
 			return fmt.Errorf("%w: choose an environment provider", substrate.ErrValidation)
 		}
-		if err = guardCheckoutSecret(sp, prop, server); err != nil {
+		if err = t.guardCheckoutSecret(sp, prop, server); err != nil {
 			return err
 		}
 		if _, err = t.checkEnvironmentProfiles(prop); err != nil {
@@ -647,9 +648,13 @@ func pinEnvironment(props map[string]any, env string) {
 func sandboxDestination(env, server *erow) string {
 	pin := []any{env.ID, propString(server, "grantBinding"), propString(env, "repository"), propString(env, "base"), propString(env, "directory"), propString(env, "runtime"), propString(env, "githubAccount"), env.Props["allowedModels"]}
 	// Attaching a catalog profile to an identical worker and checkout
-	// preserves existing threads. The sealed ref changes on token rotation.
+	// preserves existing threads. The sealed ref changes on token rotation,
+	// and a saved secret is the same one whatever its value.
 	if ref := propString(env, "checkoutToken"); ref != "" {
 		pin = append(pin, propString(env, "checkoutBinding"), ref)
+	}
+	if from := env.Props["checkoutTokenFrom"]; from != nil {
+		pin = append(pin, propString(env, "checkoutBinding"), "checkoutTokenFrom", from)
 	}
 	data, _ := json.Marshal(pin)
 	return fmt.Sprintf("%x", sha256.Sum256(data))

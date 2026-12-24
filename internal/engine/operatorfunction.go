@@ -124,7 +124,7 @@ func (ds *dataset) ownFunctionSecret(ctx context.Context, b *vocabulary.Bundle) 
 	if err != nil {
 		return false, fmt.Errorf("substrate/engine: read %s's own key: %w", b.Package, err)
 	}
-	return row != nil && row.DeletedAt == nil && propString(row, propSettingValue) != "", nil
+	return row != nil && row.DeletedAt == nil && holdsSecret(row, propSettingValue), nil
 }
 
 // operatorPaidCall answers the defaults file's entry and the price when a

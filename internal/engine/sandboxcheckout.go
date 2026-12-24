@@ -19,7 +19,7 @@ func catalogSafetyEdit(props map[string]any) bool {
 		if k == "enabled" && v == false {
 			continue
 		}
-		if (k == "checkoutToken" || k == "checkoutBinding") && v == nil {
+		if (k == "checkoutToken" || k == "checkoutTokenFrom" || k == "checkoutBinding") && v == nil {
 			continue
 		}
 		return false
@@ -74,22 +74,33 @@ func validCheckoutToken(value string) bool {
 	return len(value) >= 16 && len(value) <= 4096 && checkoutTokenPattern.MatchString(value)
 }
 
-func guardCheckoutSecret(sp *applySpec, prop func(string) any, server *erow) error {
+func (t *txn) guardCheckoutSecret(sp *applySpec, prop func(string) any, server *erow) error {
+	if t.movingSecret {
+		return nil
+	}
 	token, writesToken := sp.props["checkoutToken"]
+	from, writesFrom := sp.props["checkoutTokenFrom"]
+	writesToken = writesToken || writesFrom
 	binding, writesBinding := sp.props["checkoutBinding"]
 	if writesToken || writesBinding {
-		if !writesToken || !writesBinding || (token == nil) != (binding == nil) {
+		if !writesToken || !writesBinding || (token == nil && from == nil) != (binding == nil) {
 			return fmt.Errorf("%w: update the checkout credential and reviewed connection together", substrate.ErrValidation)
 		}
-		if token == nil {
+		if token == nil && from == nil {
 			return nil
 		}
 		raw, _ := token.(string)
+		if from != nil {
+			var err error
+			if raw, err = t.ds.openSavedSecret(t.ctx, t.tx, from); err != nil {
+				return err
+			}
+		}
 		if !validCheckoutToken(raw) || !trustedCheckout(prop, server) {
 			return fmt.Errorf("%w: supply a valid checkout token and review the matching HTTPS worker", substrate.ErrValidation)
 		}
 	}
-	if prop("checkoutToken") == nil && prop("checkoutBinding") == nil {
+	if prop("checkoutToken") == nil && prop("checkoutTokenFrom") == nil && prop("checkoutBinding") == nil {
 		return nil
 	}
 	if !writesToken && sp.existing != nil {
@@ -105,8 +116,8 @@ func guardCheckoutSecret(sp *applySpec, prop func(string) any, server *erow) err
 // Old workers have no descriptor. They can keep their existing local
 // credentials, but can never receive a checkout token from the server.
 func matchesWorker(env, server *erow) bool {
-	if propString(env, "checkoutToken") != "" || propString(env, "checkoutBinding") != "" {
-		return propString(env, "checkoutToken") != "" && trustedCheckout(func(k string) any { return env.Props[k] }, server)
+	if holdsSecret(env, "checkoutToken") || propString(env, "checkoutBinding") != "" {
+		return holdsSecret(env, "checkoutToken") && trustedCheckout(func(k string) any { return env.Props[k] }, server)
 	}
 	if propRefID(env.Props["environmentProvider"]) == "" {
 		return true
@@ -175,14 +186,13 @@ func (l *agentLoop) configureCheckout(ctx context.Context, server *erow, name st
 			return errCheckoutUnavailable
 		}
 	}
-	ref := propString(env, "checkoutToken")
-	if ref == "" {
+	if !holdsSecret(env, "checkoutToken") {
 		return nil
 	}
 	if l.in.environment != env.ID || l.in.environmentBinding != sandboxDestination(env, server) {
 		return errCheckoutUnavailable
 	}
-	token, err := l.ds.openSecretValue(ctx, ref)
+	token, err := l.ds.openSecretProp(ctx, env, "checkoutToken")
 	if err != nil || !validCheckoutToken(token) {
 		return errCheckoutUnavailable
 	}

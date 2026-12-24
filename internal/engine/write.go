@@ -48,6 +48,10 @@ type applySpec struct {
 
 	resurrect bool
 
+	// chosen is, per property, the paths of the owner's secrets that a person
+	// chose there, which its mark keeps (savedsecrets.go).
+	chosen map[string][]string
+
 	// recordRules are the wheres of the persons among the write's hands
 	// whose rules reach its kind only through one (authorizeRecordWrite):
 	// apply holds the row to each, as it was and as it becomes.
@@ -1016,6 +1020,11 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 	if err := t.guardBlobWrite(sp); err != nil {
 		return nil, err
 	}
+	// A secret is held once, by the record or by reference, and a person
+	// chooses the reference (savedsecrets.go).
+	if err := t.settleSavedSecrets(sp); err != nil {
+		return nil, err
+	}
 	// A `setting`'s value must parse as the `type` it declares (settings.go):
 	// a setting is one string, so the type is the only contract there is.
 	if err := t.guardSettingWrite(sp); err != nil {
@@ -1391,6 +1400,9 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 		if err := t.refuseOpenWebhook(tr); err != nil {
 			return nil, err
 		}
+		if err := t.admitSigningSecret(sp, before, tr); err != nil {
+			return nil, err
+		}
 	}
 
 	// An llm/provider row that names an embedModel is where this repository
@@ -1505,10 +1517,18 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 		if err != nil {
 			return nil, err
 		}
-		accepted, err = stampMCPGrantBinding(before, row, sp.resurrect, accepted)
-		if err != nil {
+		if accepted, err = t.dropReplacedHeaders(row, accepted, deleted); err != nil {
 			return nil, err
 		}
+		if !t.movingSecret || propString(row, "grantBinding") == "" {
+			accepted, err = stampMCPGrantBinding(before, row, sp.resurrect, accepted)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if sp.ty.Identity == kindSecret {
+		accepted = t.settlePublicKey(row, accepted, deleted)
 	}
 
 	// The record lands through the fold, as a delta carrying its values: the
@@ -1537,7 +1557,8 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 		// mapping fills carries none, because its declaration says which
 		// mapping fills it and only merge and split move it; recompute marks
 		// what it wrote with the sources behind it and pins nothing; and every
-		// direct write marks its own hand, pinned by the hand's type.
+		// direct write marks its own hand, pinned by the hand's type, and the
+		// saved secret it chose.
 		for _, name := range accepted {
 			p, declared := sp.ty.Prop(name)
 			switch {
@@ -1550,7 +1571,9 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 					return nil, err
 				}
 			default:
-				if err := t.setMark(sp.ref(), name, t.directMark(t.actor)); err != nil {
+				m := t.directMark(t.actor)
+				m.DerivedFrom = sp.chosen[name]
+				if err := t.setMark(sp.ref(), name, m); err != nil {
 					return nil, err
 				}
 			}
@@ -2854,7 +2877,10 @@ func refusalReason(err error) string {
 // a vanished target, an authz refusal and a divergent create all annotate
 // the request instead of failing the transaction with a bare error.
 func (t *txn) applyEditDiff(edit *erow) error {
+	was := t.materializing
+	t.materializing = true
 	err := t.materializeAccepted(edit)
+	t.materializing = was
 	if err == nil {
 		return nil
 	}
@@ -3308,6 +3334,9 @@ func (t *txn) softDeleteIf(ref eref, ifVersion *int64) (*substrate.Record, error
 	if err := t.refuseInstalledPolicyWrite(ty.Identity, substrate.OpDelete); err != nil {
 		return nil, err
 	}
+	if err := t.refuseOwnersSecret(ref); err != nil {
+		return nil, err
+	}
 	// Revoking a token is a delete; the projection prune deletes internally.
 	if !t.internal && systemKinds[ty.Identity] && ty.Identity != kindToken {
 		return nil, fmt.Errorf("%w: %s records are managed by the substrate", substrate.ErrForbidden, ty.Identity)
@@ -3352,6 +3381,9 @@ func (t *txn) softDeleteIf(ref eref, ifVersion *int64) (*substrate.Record, error
 	// compare against the write it was meant to guard. An already-deleted row
 	// fails a stale version too, exactly as a replayed put under IfVersion does.
 	if err := checkCAS(row, ifVersion); err != nil {
+		return nil, err
+	}
+	if err := t.refuseSecretInUse(ref); err != nil {
 		return nil, err
 	}
 	if row.DeletedAt == nil {

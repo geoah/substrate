@@ -1018,7 +1018,9 @@ its catalog binding. The latter requires a trusted worker with an HTTPS
 streamable HTTP connection and bearer authentication. Refresh its tools,
 link the matching code repository and provider, then add the token under
 **Credentials**. The server stores it sealed and pins the worker connection.
-Start a new chat after adding, replacing or removing the token.
+Start a new chat after adding, replacing or removing the token. With one of
+your own [secrets](secrets.md) in its place, start a new chat after choosing
+another secret. A new value of the same secret needs none.
 
 On an explicitly selected environment, the broker sends the token to
 that worker for preflight, opening the checkout and rechecking the base

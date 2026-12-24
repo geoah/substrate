@@ -530,7 +530,9 @@ request names the package it was authored as, and the server stamps the
 landed copy with it exactly as `add` would; a later `--as` apply over a
 copy you edited since is refused the same way, and `--allow-data-loss`
 confirms it. One package per run: an input carrying several package documents
-is refused, because one request names one origin.
+is refused, because one request names one origin. So is a record in it that
+refers to one of your [saved secrets](secrets.md), or that writes one: the file
+is somebody else's, and you choose what uses a secret afterwards.
 
 `substratectl bundle list` / `status` report a [bundle](bundles.md)'s computed
 state, including why a quarantined bundle was quarantined, and `disable` / `enable` / `uninstall` / `purge` move it through its

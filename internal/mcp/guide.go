@@ -222,7 +222,8 @@ func overview(ctx context.Context, api API) map[string]any {
 	providers := []map[string]any{}
 	for _, p := range page("providers", kindProvider, nil, 50) {
 		key, _ := p.Properties["apiKey"].(string)
-		providers = append(providers, map[string]any{"provider": p.ID, "keyed": key != ""})
+		saved := p.Properties["apiKeyFrom"] != nil
+		providers = append(providers, map[string]any{"provider": p.ID, "keyed": key != "" || saved})
 	}
 	out["llmProviders"] = providers
 	if !slices.ContainsFunc(providers, func(p map[string]any) bool { return p["keyed"] == true }) {

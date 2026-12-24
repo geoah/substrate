@@ -233,6 +233,57 @@ data:
 	}
 }
 
+// A rehomed file is somebody else's, and apply writes it with the owner's own
+// hand. So it may neither refer to a saved secret of the owner's nor write one,
+// and the refusal comes before the first write.
+func TestApplyAsRefusesASavedSecret(t *testing.T) {
+	sample, err := os.ReadFile(writeSampleFile(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const own = "substrate.reamde.dev/core/secret/example-key"
+	const packaged = "substrate.reamde.dev/core/secret/samples.substrate.reamde.dev/tasks/key"
+	record := func(kind, id, properties string) string {
+		return string(sample) + "---\nkind: substrate.reamde.dev/" + kind + "\nmetadata: {id: " + id + "}\ndata: {properties: " + properties + "}\n"
+	}
+	for name, tc := range map[string]struct {
+		doc     string
+		refused bool
+	}{
+		"a reference":         {record("llm/mcpserver", "demo", "{authTokenFrom: "+own+"}"), true},
+		"a stored reference":  {record("llm/provider", "demo", "{apiKeyFrom: {ref: "+own+"}}"), true},
+		"a header":            {record("llm/mcpserver", "demo", "{secretHeadersFrom: [{name: X-Key, secret: "+own+"}]}"), true},
+		"a package's secret":  {record("core/secret", "samples.substrate.reamde.dev/tasks/key", "{valueFrom: "+own+"}"), true},
+		"a trigger":           {record("core/trigger", "demo", "{source: {webhook: {signature: {secret: "+own+"}}}}"), true},
+		"a secret itself":     {record("core/secret", "example-key", "{value: theirs}"), true},
+		"the package's own":   {record("core/trigger", "demo", "{source: {webhook: {signature: {secret: "+packaged+"}}}}"), false},
+		"a text that says it": {record("llm/mcpserver", "demo", `{label: "see `+own+` for more"}`), false},
+	} {
+		for _, flags := range [][]string{{"--as", "ada.example.com"}, {"--as-mine"}, nil} {
+			h := newHarness(t)
+			h.writeConfigAuthority("ada.example.com")
+			file := filepath.Join(t.TempDir(), "theirs.yaml")
+			if err := os.WriteFile(file, []byte(tc.doc), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err := h.run(append([]string{"apply", "-f", file}, flags...)...)
+			said := err != nil && strings.Contains(err.Error(), "saved secret")
+			if !tc.refused || flags == nil {
+				if said {
+					t.Errorf("%s with %v: %v", name, flags, err)
+				}
+				continue
+			}
+			if !said || !strings.Contains(err.Error(), "theirs.yaml document 2") || !strings.Contains(err.Error(), "example-key") {
+				t.Errorf("%s with %v: err = %v, want a refusal that names the document and the secret", name, flags, err)
+			}
+			if len(h.fake.lastBody) != 0 {
+				t.Errorf("%s with %v: something was sent before the refusal", name, flags)
+			}
+		}
+	}
+}
+
 // `--as` names where a closure lands, so it is held to what a REPOSITORY may
 // own: the publisher's own name is where the shipped vocabulary lives, and the
 // server refuses a repository claiming it. Saying so here names the flag that

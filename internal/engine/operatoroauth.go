@@ -138,7 +138,7 @@ func (ds *dataset) oauthClientFrom(ctx context.Context, q dbx, b *vocabulary.Bun
 			substrate.ErrGuard, b.Package, b.OAuth2.ClientInput, ri.Detail)}
 	}
 	c := oauthClient{ID: propString(ri.Row, "clientId")}
-	if c.Secret, err = ds.openSecretValueOn(ctx, q, propString(ri.Row, propClientSecret)); err != nil {
+	if c.Secret, err = ds.openSecretPropOn(ctx, q, ri.Row, propClientSecret); err != nil {
 		return oauthClient{}, err
 	}
 	if c.ID == "" || c.Secret == "" {
@@ -458,7 +458,7 @@ func (ds *dataset) oauthDefault(ctx context.Context, pkg string, c *operatordefa
 		return item, nil
 	default:
 		item.Source = substrate.SourceOwn
-		if propString(ri.Row, "clientId") == "" || propString(ri.Row, propClientSecret) == "" {
+		if propString(ri.Row, "clientId") == "" || !holdsSecret(ri.Row, propClientSecret) {
 			item.Readiness = substrate.ReadinessNotSetUp
 			item.Message = fmt.Sprintf("%s/%s is missing clientId or clientSecret", ri.Input.Kind, ri.Row.ID)
 			return item, nil

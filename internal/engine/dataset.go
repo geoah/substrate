@@ -771,6 +771,16 @@ type txn struct {
 	// policy-gated request: the one bundle-tier hand the gated
 	// guard admits.
 	policyDecision bool
+	// materializing marks the write an accepted change request asks for: the
+	// person who accepts it writes, and whoever proposed it chose the values.
+	materializing bool
+	// movingSecret marks the change that puts a reference in place of the
+	// value it was made from (savedsecrets.go MoveSecret): the credential and
+	// its destination stay the same, so consent given to them stands.
+	movingSecret bool
+	// publicKey is the public half of the key pair whose private half this
+	// write seals (savedsecrets.go CreateSSHKey).
+	publicKey string
 	// folded holds the fold effects this transaction has applied and not yet
 	// written into an entry (fold.go). appendChange drains it, so every entry
 	// carries the delta — with values — that a rebuild replays.

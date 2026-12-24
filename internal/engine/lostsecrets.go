@@ -414,11 +414,12 @@ func dropRef(v any, ref string) (_ any, found bool) {
 // gave a value again: the owner put back what the restore left behind.
 func (t *txn) settleSecretsLeftBehind(ty *vocabulary.Kind, owner eref, row *erow, accepted []string) error {
 	for _, name := range accepted {
-		p, ok := ty.Prop(name)
-		if !ok || !p.Secret() {
-			continue
+		// Choosing one of the owner's secrets gives the property a value too.
+		if holder, ok := strings.CutSuffix(name, secretFromSuffix); ok && secretFromProp(ty, holder) == name {
+			name = holder
 		}
-		if v, ok := row.Props[name].(string); !ok || v == "" {
+		p, ok := ty.Prop(name)
+		if !ok || !p.Secret() || !holdsSecret(row, name) {
 			continue
 		}
 		if err := t.resolveAlert(substrate.ActorSystem, secretLeftBehindKey(owner, name), nil); err != nil {

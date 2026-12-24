@@ -173,6 +173,8 @@ func opMailDocs(tokenURL string, withProvenance bool) []map[string]any {
 				"clientId":     map[string]any{"type": "string"},
 				"clientSecret": map[string]any{"type": "secret"},
 				"apiBase":      map[string]any{"type": "url"},
+
+				"clientSecretFrom": map[string]any{"type": "reference", "kind": kindSecret},
 			},
 		}),
 		vocabulary.KindManifest(opMailPackage, map[string]any{"singular": "account"}, map[string]any{
@@ -428,6 +430,27 @@ func TestOperatorOAuthClientYieldsToAnOwnRecord(t *testing.T) {
 	}
 	if item := opMailItem(t, ds); item.Source != substrate.SourceOwn || !item.OperatorOffers || item.Readiness != substrate.ReadinessReady {
 		t.Fatalf("item = %+v, want own, offered, ready", item)
+	}
+}
+
+// A client whose secret is one of the owner's saved ones is a complete record:
+// the setup asks for nothing, the account is ready and the exchange carries it.
+func TestAnOwnOAuthClientUsesASavedSecret(t *testing.T) {
+	t.Parallel()
+	ds, f, account := openOpMail(t)
+	saveSecret(t, ds, "example-client", ownClientSecret)
+	opPutOwnClient(t, ds, "default", map[string]any{"clientId": ownClientID, "clientSecretFrom": secretPath("example-client")})
+	if items := opClientSetupItems(t, ds); len(items) != 0 {
+		t.Fatalf("setup items = %+v, want none", items)
+	}
+	if got := opConnect(t, ds, account); got != ownClientID {
+		t.Fatalf("the consent named client %q, want the person's own", got)
+	}
+	if exchanges, _ := f.seen(); len(exchanges) != 1 || exchanges[0] != (opClientPair{ownClientID, ownClientSecret}) {
+		t.Fatalf("the exchange carried %+v, want the person's own pair", exchanges)
+	}
+	if item := opMailItem(t, ds); item.Source != substrate.SourceOwn || item.Readiness != substrate.ReadinessReady {
+		t.Fatalf("item = %+v, want own and ready", item)
 	}
 }
 

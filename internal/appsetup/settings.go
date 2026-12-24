@@ -24,7 +24,7 @@ func (p *planner) emptySettings(ctx context.Context, b *catalog.Bundle) ([]subst
 		if err != nil && !errors.Is(err, substrate.ErrNotFound) {
 			return nil, err
 		}
-		if err == nil && rec.DeletedAt == nil && rec.Properties["value"] != nil && rec.Properties["value"] != "" {
+		if err == nil && rec.DeletedAt == nil && (rec.Properties["valueFrom"] != nil || rec.Properties["value"] != nil && rec.Properties["value"] != "") {
 			continue
 		}
 		out = append(out, s)

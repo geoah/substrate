@@ -336,6 +336,14 @@ func (a *assistantDataset) Split(ctx context.Context, actor substrate.Actor, in 
 	return withoutKey(rec), err
 }
 
+func (a *assistantDataset) MoveSecret(context.Context, substrate.Actor, substrate.SecretMove) (*substrate.Record, error) {
+	return nil, errAssistant("moving a value into a saved secret")
+}
+
+func (a *assistantDataset) CreateSSHKey(context.Context, substrate.Actor, substrate.SSHKeyCreate) (*substrate.Record, error) {
+	return nil, errAssistant("making an SSH key")
+}
+
 // --- the change feed ---
 
 func (a *assistantDataset) Changes(ctx context.Context, after int64, f substrate.ChangeFilter, limit int) ([]substrate.Change, error) {

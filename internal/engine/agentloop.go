@@ -578,7 +578,10 @@ func (ds *dataset) resolveProvider(ctx context.Context, id string) (*providerCon
 	// store, resolved here, at the one read that pays with it. An empty one
 	// on a row the operator lists is the operator's transport, taken whole:
 	// nothing else on the row is read (decision 0235).
-	storedKey, _ := row.Props["apiKey"].(string)
+	storedKey, err := ds.valueRefOf(ctx, ds.db, row, "apiKey")
+	if err != nil {
+		return nil, fmt.Errorf("substrate/engine: open llm/provider %q apiKey: %w", id, err)
+	}
 	name := vendorName(propString(row, "label"), id)
 	if entry := ds.operatorEntryFor(id, storedKey); entry != nil {
 		pc := operatorProviderConfig(entry)
@@ -596,7 +599,7 @@ func (ds *dataset) resolveProvider(ctx context.Context, id string) (*providerCon
 	pc.wire = llm.Wire(wire)
 	pc.cfg.BaseURL, _ = row.Props["baseURL"].(string)
 	pc.cfg.APIKey, err = ds.openSecretValue(ctx, storedKey)
-	if err != nil {
+	if err = namedSecretError(row.Props["apiKeyFrom"], err); err != nil {
 		return nil, fmt.Errorf("substrate/engine: open llm/provider %q apiKey: %w", id, err)
 	}
 	// headers and pricing are REPEATED OBJECTS: the substrate has no map

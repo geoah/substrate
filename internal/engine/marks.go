@@ -32,7 +32,9 @@ import (
 
 // mark is one property's stored mark. SetBy and OnBehalfOf are actor record
 // ids, DerivedFrom the record paths of the source records behind the value,
-// sorted.
+// sorted. On a direct write it is empty but for a reference to one of the
+// owner's secrets, where it names each secret that a person chose there
+// (savedsecrets.go).
 type mark struct {
 	Pinned      bool
 	SetBy       string
@@ -489,6 +491,11 @@ func markOnTheWire(m mark) substrate.PropertyMark {
 		w.OnBehalfOf = substrate.LinkTo(vocabulary.RecordPath(kindActor, m.OnBehalfOf))
 	}
 	for _, path := range m.DerivedFrom {
+		// The secret a person chose is no source that offers a value, and the
+		// value names it already.
+		if ref, _, ok := splitReferenceValue(path); ok && m.SetBy != "" && ref.Kind == kindSecret && isOwnersSecret(ref.ID) {
+			continue
+		}
 		w.DerivedFrom = append(w.DerivedFrom, substrate.RecordLink{Ref: path})
 	}
 	return w

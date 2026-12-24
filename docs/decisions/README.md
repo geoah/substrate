@@ -500,4 +500,5 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0357](0357-openais-own-endpoint-is-spoken-to-over-the-responses-api.md) | OpenAI's own endpoint is spoken to over the Responses API | accepted |
 | [0358](0358-a-persons-word-starts-the-hours-resumes-anew.md) | A person's word starts the hour's resumes anew | accepted |
 | [0359](0359-the-reviewer-reads-the-draft-of-the-agent-that-calls-it.md) | The reviewer reads the draft of the agent that calls it | accepted |
+| [0360](0360-a-secret-of-the-owners-is-kept-once-and-used-by-reference.md) | A secret of the owner's is kept once and used by reference | accepted |
 | [0363](0363-on-a-machine-of-the-owners-commands-run-as-its-user-and-the-machine-is-the-boundary.md) | On a machine of the owner's, commands run as its user and the machine is the boundary | accepted |

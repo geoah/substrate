@@ -343,7 +343,7 @@ func (ds *dataset) buildMCPClientConfig(ctx context.Context, row *erow, httpClie
 	switch authType {
 	case "none":
 	case "bearer":
-		tok, err := ds.openSecretValue(ctx, propString(row, "authToken"))
+		tok, err := ds.openSecretProp(ctx, row, "authToken")
 		if err != nil {
 			return mcp.ClientConfig{}, nil, fmt.Errorf("%w: open bearer token: %w", substrate.ErrValidation, err)
 		}
@@ -390,6 +390,17 @@ func (ds *dataset) buildMCPClientConfig(ctx context.Context, row *erow, httpClie
 				}
 			}
 		}
+		for _, item := range objectRows(row.Props[propMCPSecretHeadersFrom]) {
+			name, _ := item["name"].(string)
+			v, err := ds.openSavedSecret(ctx, ds.db, item["secret"])
+			if err != nil {
+				return mcp.ClientConfig{}, secrets, fmt.Errorf("%w: open secret header %q: %w", substrate.ErrValidation, name, err)
+			}
+			secrets = append(secrets, v)
+			name = http.CanonicalHeaderKey(name)
+			headers[name] = v
+			delete(missing, name)
+		}
 		if len(missing) != 0 {
 			return mcp.ClientConfig{}, secrets, fmt.Errorf("%w: mcpserver %s needs its secret headers", substrate.ErrValidation, row.ID)
 		}
@@ -398,7 +409,7 @@ func (ds *dataset) buildMCPClientConfig(ctx context.Context, row *erow, httpClie
 		if err := oauthflow.ValidateMCPAuth(rawURL, mcpAuthMetadata(sess)); err != nil {
 			return mcp.ClientConfig{}, nil, fmt.Errorf("%w: %w", errMCPNeedsOAuth, err)
 		}
-		if csec, err := ds.openSecretValue(ctx, propString(row, "oauthClientSecret")); err == nil && csec != "" {
+		if csec, err := ds.openSecretProp(ctx, row, "oauthClientSecret"); err == nil && csec != "" {
 			secrets = append(secrets, csec)
 		}
 		if rsec, err := ds.openSecretValue(ctx, propString(row, "oauthRegisteredClientSecret")); err == nil && rsec != "" {
@@ -605,7 +616,7 @@ func (s agentMCPServer) targetDigest(rt mcp.RemoteTool, effect, approval string)
 // Consent changes grantId. Ordinary OAuth refreshes leave it alone.
 func mcpConnectionSettings(row *erow) []any {
 	session, _ := row.Props["oauthSession"].(map[string]any)
-	return []any{
+	settings := []any{
 		propString(row, "url"), propString(row, "preset"),
 		mcp.NormalizeTransport(propString(row, "transport")), row.Props["auth"],
 		row.Props["authToken"], row.Props["authSecretHeaders"],
@@ -613,7 +624,17 @@ func mcpConnectionSettings(row *erow) []any {
 		session["issuer"], session["registeredClientId"], session["tokenURL"],
 		session["resource"], session["grantId"],
 	}
+	// Which secret is used, and only where one is: another value of it leaves
+	// the settings alone, and a connection that uses none keeps its digest.
+	for _, name := range mcpSecretReferences {
+		if v := row.Props[name]; v != nil {
+			settings = append(settings, name, v)
+		}
+	}
+	return settings
 }
+
+var mcpSecretReferences = []string{"authTokenFrom", propMCPSecretHeadersFrom, "oauthClientSecretFrom"}
 
 // Keep private worker routing and existing approval targets stable.
 func mcpConnectionDigest(row *erow) [sha256.Size]byte {
@@ -627,7 +648,7 @@ func mcpConnectionDigest(row *erow) [sha256.Size]byte {
 // second change to any credential, destination or authentication setting.
 func mcpPinsExistingTokenURL(before, row *erow) bool {
 	if before == nil || before.DeletedAt != nil || mcpAuthType(before) != "oauth2" ||
-		propString(before, "oauthClientSecret") == "" ||
+		!holdsSecret(before, "oauthClientSecret") ||
 		(propString(before, "oauthAccessToken") == "" && propString(before, "oauthRefreshToken") == "") {
 		return false
 	}
@@ -710,7 +731,9 @@ func (t *txn) withdrawMCPGrant(sp *applySpec, before, row *erow, accepted []stri
 	moved := sp.resurrect || mcpAuthType(before) != mcpAuthType(row) ||
 		urlOrigin(propString(before, "url")) != urlOrigin(propString(row, "url"))
 	// An absent block and an empty one ask for the same consent.
-	consent := moved || before.Props["oauthClientSecret"] != row.Props["oauthClientSecret"] ||
+	clientSecret := !t.movingSecret && (before.Props["oauthClientSecret"] != row.Props["oauthClientSecret"] ||
+		!jsonEqual(before.Props["oauthClientSecretFrom"], row.Props["oauthClientSecretFrom"]))
+	consent := moved || clientSecret ||
 		((len(oldOAuth) != 0 || len(newOAuth) != 0) && !jsonEqual(oldOAuth, newOAuth))
 	changed := consent || propString(before, "url") != propString(row, "url") ||
 		mcp.NormalizeTransport(propString(before, "transport")) != mcp.NormalizeTransport(propString(row, "transport")) ||
@@ -744,13 +767,24 @@ func (t *txn) withdrawMCPGrant(sp *applySpec, before, row *erow, accepted []stri
 			}
 		}
 	}
+	// A reference stays only where the person who moves the connection names
+	// it in the same write.
+	references := func(keys ...string) {
+		for _, key := range keys {
+			if sp.props[key] == nil || !t.choosesSecrets() {
+				withdrawn = clear(key) || withdrawn
+			}
+		}
+	}
 	if moved {
-		carried("authToken", "authSecretHeaders")
+		carried("authToken", propMCPSecretHeaders)
+		references("authTokenFrom", propMCPSecretHeadersFrom)
 	}
 	// A static secret belongs to one client and goes to its token endpoint.
 	if moved || oldOAuth["clientId"] != newOAuth["clientId"] ||
 		urlOrigin(mcpAuthMetadata(oldOAuth).TokenURL) != urlOrigin(mcpAuthMetadata(newOAuth).TokenURL) {
 		carried("oauthClientSecret")
+		references("oauthClientSecretFrom")
 	}
 	if consent {
 		for _, key := range []string{"oauthAccessToken", "oauthRefreshToken", "oauthRegisteredClientSecret", "oauthSession"} {

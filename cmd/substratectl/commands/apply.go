@@ -98,6 +98,9 @@ with it as an import would: the catalog then previews the copy's upgrades,
 and a later --as apply over a copy you edited since is refused until it is
 confirmed, exactly like a re-import. One package per run: an input carrying
 several package documents is refused, because one request names one origin.
+What is rehomed was written by somebody else, so it chooses none of your saved
+secrets: a record document that refers to one, or that writes one, is refused
+before anything is sent.
 
 A vocabulary change that removes values from stored records (a dropped property
 records still carry, an enum value renamed onto one the declaration keeps) is
@@ -142,6 +145,9 @@ whose source kind is present but does not fit it still refuses the batch.`,
 			var origin string
 			if as != "" {
 				if origin, err = rehomeInput(docs, vocabularyDocs, as); err != nil {
+					return err
+				}
+				if err := refuseSavedSecrets(docs); err != nil {
 					return err
 				}
 			}
@@ -250,6 +256,56 @@ func rehomeInput(docs []*document, vocabularyDocs []map[string]any, to string) (
 		d.Data.Properties, _ = out["properties"].(map[string]any)
 	}
 	return origin, nil
+}
+
+// savedSecretKind is the kind whose records of one name are the owner's saved
+// secrets (decision record 0360).
+const savedSecretKind = corePackage + "/secret"
+
+// refuseSavedSecrets holds a rehomed input to choosing none of the owner's
+// saved secrets. Apply writes with the owner's own hand, which is the one hand
+// the server lets choose what uses a secret, and the file is somebody else's:
+// one that points a connection of its own at a secret would receive it.
+func refuseSavedSecrets(docs []*document) error {
+	for _, d := range docs {
+		if d.Kind == savedSecretKind && !strings.Contains(d.Metadata.ID, "/") {
+			return fmt.Errorf("%s writes a saved secret of yours (%s %s): a rehomed file may not. Take it out of the file and save the secret yourself", d.where, d.Kind, d.Metadata.ID)
+		}
+		if name := savedSecretIn(d.Data.Properties); name != "" {
+			return fmt.Errorf("%s (%s %s) refers to your saved secret %q: a rehomed file may not choose what uses one. Take the reference out of the file and choose the secret afterwards, on the record's page", d.where, d.Kind, d.Metadata.ID, name)
+		}
+	}
+	return nil
+}
+
+// savedSecretIn is the name of the first saved secret that a value refers to
+// anywhere, or "": a reference is the record's path as text, or an object that
+// holds it.
+func savedSecretIn(v any) string {
+	switch v := v.(type) {
+	case string:
+		if name, ok := strings.CutPrefix(strings.TrimSpace(v), savedSecretKind+"/"); ok && !strings.Contains(name, "/") {
+			return name
+		}
+	case []any:
+		for _, item := range v {
+			if name := savedSecretIn(item); name != "" {
+				return name
+			}
+		}
+	case map[string]any:
+		keys := make([]string, 0, len(v))
+		for k := range v {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if name := savedSecretIn(v[k]); name != "" {
+				return name
+			}
+		}
+	}
+	return ""
 }
 
 // authoredPackage is the id of the ONE package document the input carries, as
@@ -384,6 +440,7 @@ func (a *app) readDocuments(files []string) ([]*document, []map[string]any, erro
 			if err != nil {
 				return nil, nil, err
 			}
+			d.where = documentRef(name, i)
 			docs = append(docs, d)
 		}
 	}
