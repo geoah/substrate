@@ -7,6 +7,7 @@ import { Link } from "@tanstack/react-router"
 
 import { ExternalLink } from "@/components/external-link"
 import { Pill } from "@/components/identity/pill"
+import { EnvironmentNeeds } from "@/components/machines/environment-needs"
 import { Button } from "@/components/ui/button"
 import { Callout } from "@/components/ui/callout"
 import { Spinner } from "@/components/ui/spinner"
@@ -16,6 +17,7 @@ import { prepareEnvironment } from "@/lib/api/machines"
 import type { SubstrateRecord } from "@/lib/api/types"
 import { shortDateTime } from "@/lib/format"
 import {
+  environmentNeeds,
   environmentStanding,
   machineStanding,
   preparationReport,
@@ -25,6 +27,7 @@ import {
   catalogText,
   githubCommitUrl,
 } from "@/lib/sandbox-catalog"
+import { refId } from "@/lib/tools"
 
 const quiet = "text-[13px] text-muted-foreground"
 const link = "font-medium text-primary-text hover:underline"
@@ -32,9 +35,12 @@ const link = "font-medium text-primary-text hover:underline"
 export function EnvironmentState({
   env,
   machine,
+  onEnterToken,
 }: {
   env: SubstrateRecord
   machine: SubstrateRecord
+  /** Opens the form for the repository's token on this page. */
+  onEnterToken: () => void
 }) {
   const client = useQueryClient()
   const status = catalogText(env, "status")
@@ -49,6 +55,9 @@ export function EnvironmentState({
     machine.properties.enabled === true &&
     machine.properties.status === "connected"
   const paused = env.properties.enabled !== true
+  const repository = refId(env.properties.codeRepository)
+  const needs = environmentNeeds(env).length > 0
+  const needy = status === "ready" && needs
   const prepare = useMutation({
     mutationFn: () => prepareEnvironment(env.id),
     onSettled: () => client.invalidateQueries({ queryKey: ["records"] }),
@@ -84,6 +93,7 @@ export function EnvironmentState({
         )}
       </>
     )
+  else if (needy) words = reason && <p>{reason}</p>
   else if (status === "ready")
     words = (
       <>
@@ -115,6 +125,18 @@ export function EnvironmentState({
     words = (
       <>
         <p>{reason || "The preparation failed."}</p>
+        {repository && (
+          <p>
+            The branch and the commands are settings of the repository.{" "}
+            <Link
+              className={link}
+              to="/sandboxes/repositories/$id/edit"
+              params={{ id: repository }}
+            >
+              Change them
+            </Link>
+          </p>
+        )}
         {output && <Output text={output} />}
       </>
     )
@@ -148,7 +170,7 @@ export function EnvironmentState({
         {canPrepare && !!status && (
           <Button
             size="sm"
-            variant={status === "failed" ? "default" : "outline"}
+            variant={status === "failed" && !needs ? "default" : "outline"}
             disabled={prepare.isPending}
             onClick={() => prepare.mutate()}
           >
@@ -160,6 +182,12 @@ export function EnvironmentState({
       <div className="space-y-1" role="status">
         {words}
       </div>
+      <EnvironmentNeeds
+        env={env}
+        machine={machine}
+        said={needy && standing.word !== "Paused" && !!reason}
+        onEnterToken={onEnterToken}
+      />
       {prepare.error && (
         <Callout tone="bad">
           Couldn’t start the preparation: {prepare.error.message}

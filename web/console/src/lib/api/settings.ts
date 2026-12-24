@@ -15,8 +15,8 @@ import {
   CORE_PACKAGE_NAME,
   request,
 } from "./http"
-import { fetchRecord, listPath, patchRecord, putRecord } from "./records"
-import { ApiError, type Page, type SubstrateRecord } from "./types"
+import { fetchRecordsPage, listPath, patchRecord, putRecord } from "./records"
+import type { Page, SubstrateRecord } from "./types"
 import { REPOSITORY_SPEND_CAP_ID } from "@/lib/core-kinds"
 
 export const SETTING_KIND = `${CORE_PACKAGE}/setting`
@@ -70,8 +70,28 @@ export function saveSetting(
   })
 }
 
-/** The repository's spend cap setting, or null when it has none: nothing
- * seeds it, so a 404 is the usual answer, not a failure. */
+/** One core setting, or null where nothing wrote it. Nothing seeds these, so
+ * the read is a list: an empty one is an answer, and a missing record would be
+ * an error in the browser's log. */
+export async function readSetting(
+  id: string,
+  signal?: AbortSignal,
+  /** The one that was deleted, whose words a new value keeps. */
+  deleted?: true
+): Promise<SubstrateRecord | null> {
+  const page = await fetchRecordsPage(
+    {
+      kinds: [SETTING_KIND],
+      first: 1,
+      filter: { ids: [id], ...(deleted && { deleted }) },
+    },
+    signal
+  )
+  return page.records?.[0] ?? null
+}
+
+/** The repository's spend cap setting, a deleted one with its mark, or null
+ * where there never was one. */
 export const repositorySpendCapQueryOptions = queryOptions({
   queryKey: [
     "record",
@@ -80,20 +100,9 @@ export const repositorySpendCapQueryOptions = queryOptions({
     SETTING_NAME,
     REPOSITORY_SPEND_CAP_ID,
   ],
-  queryFn: async ({ signal }) => {
-    try {
-      return await fetchRecord(
-        CORE_AUTHORITY,
-        CORE_PACKAGE_NAME,
-        SETTING_NAME,
-        REPOSITORY_SPEND_CAP_ID,
-        signal
-      )
-    } catch (error) {
-      if (error instanceof ApiError && error.code === "not_found") return null
-      throw error
-    }
-  },
+  queryFn: async ({ signal }) =>
+    (await readSetting(REPOSITORY_SPEND_CAP_ID, signal)) ??
+    (await readSetting(REPOSITORY_SPEND_CAP_ID, signal, true)),
 })
 
 /** Write the repository's cap in US cents, or no cap (`null`, an empty

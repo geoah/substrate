@@ -1,6 +1,6 @@
 import { useState, type ComponentProps } from "react"
 import { useNow } from "@/hooks/use-now"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { ChevronRightIcon, PlusIcon } from "lucide-react"
 
@@ -24,13 +24,16 @@ import {
 } from "@/components/ui/collapsible"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { useLiveRecords } from "@/hooks/use-live-records"
+import { useLiveReads } from "@/hooks/use-live-reads"
 import { agentName, threadSubject } from "@/lib/agent-chat"
 import {
   activeWatchesQueryOptions,
   cancelWorkspaceWatch,
   CHAT_AUTONOMY_REVISION,
   environmentsQueryOptions,
+  openDraftsQueryOptions,
+  recentWorkQueryOptions,
+  toolRequestsQueryOptions,
   SANDBOX_CATALOG_REVISION,
   WORKSPACE_WATCH_REVISION,
 } from "@/lib/api/agents"
@@ -63,6 +66,8 @@ import { extractPullRequestLink, safeHttpsUrl } from "@/lib/workspace-diff"
 const link = "text-[13px] font-medium text-primary-text hover:underline"
 const quiet = "text-[13px] text-muted-foreground"
 const list = "divide-y border-y text-sm [overflow-wrap:anywhere]"
+/** How many tasks the page shows before anybody asks for older ones. */
+const WORK_SHOWN = 10
 
 function RepositoryLink({ url }: { url: string }) {
   return (
@@ -91,7 +96,7 @@ export function SandboxesPage() {
         stage="alpha"
         description={
           catalog
-            ? "Each chat keeps a private workspace across turns. Commands run in isolation."
+            ? "Each chat keeps a private workspace across turns. Its commands run where its environment is."
             : "Agents can run code in isolation. Each chat has its own workspace."
         }
       />
@@ -169,13 +174,35 @@ function SandboxOverview({
   const kinds = watchesEnabled
     ? [APPROVAL_KIND, TASK_KIND, ENVIRONMENT_KIND, MCP_SERVER_KIND, WATCH_KIND]
     : [APPROVAL_KIND, TASK_KIND, ENVIRONMENT_KIND, MCP_SERVER_KIND]
-  useLiveRecords(kinds, [
-    ...kinds.map((kind) => ["records", [kind]]),
-    // The card and the page of a request read its own record.
-    ["record", CORE_AUTHORITY, LLM_PACKAGE_NAME, APPROVAL_NAME],
-  ])
+  // The reads of the parts below, so that the watch begins at the oldest.
+  const parts = useQueries({
+    queries: [
+      toolRequestsQueryOptions(),
+      recentWorkQueryOptions(WORK_SHOWN),
+      ...(watchesEnabled ? [activeWatchesQueryOptions()] : []),
+      ...(catalog ? [openDraftsQueryOptions()] : []),
+    ],
+  })
+  useLiveReads(
+    kinds,
+    [
+      ...kinds.map((kind) => ["records", [kind]]),
+      // The card and the page of a request read its own record.
+      ["record", CORE_AUTHORITY, LLM_PACKAGE_NAME, APPROVAL_NAME],
+    ],
+    [connections, environments, ...parts]
+  )
   const servers = connections.data?.records.map(mcpServerDetails) ?? []
-  const names = new Map(servers.map((s) => [s.id, s.label]))
+  const direct = new Set(
+    environments.data?.records.flatMap((e) =>
+      e.properties.runtime === "host" ? [e.id] : []
+    )
+  )
+  const place = (id: string, label: string): [string, string] => [
+    id,
+    direct.has(id) ? `${label}, directly on the machine` : label,
+  ]
+  const names = new Map(servers.map((s) => place(s.id, s.label)))
   return (
     <>
       {catalog && (
@@ -196,12 +223,14 @@ function SandboxOverview({
         <OpenDrafts
           names={
             new Map(
-              environments.data?.records.map((e) => [
-                e.id,
-                typeof e.properties.label === "string"
-                  ? e.properties.label
-                  : e.id,
-              ])
+              environments.data?.records.map((e) =>
+                place(
+                  e.id,
+                  typeof e.properties.label === "string"
+                    ? e.properties.label
+                    : e.id
+                )
+              )
             )
           }
         />
@@ -307,19 +336,7 @@ function SandboxOverview({
 
 function Requests({ names }: { names: Map<string, string> }) {
   const [expandedId, setExpandedId] = useState<string | null>(null)
-  const query = useQuery(
-    recordsQueryOptions({
-      kinds: [APPROVAL_KIND],
-      first: 100,
-      orderBy: "updatedAt:desc",
-      filter: {
-        properties: {
-          mcp: { exists: true },
-          state: { in: ["pending", "approved", "running"] },
-        },
-      },
-    })
-  )
+  const query = useQuery(toolRequestsQueryOptions())
   if (query.isError)
     return <Retry what="sandbox requests" retry={query.refetch} />
   if (!query.data) return <Skeleton className="mt-6 h-12" />
@@ -504,16 +521,8 @@ function ActiveWatches({
 }
 
 function RecentWork({ names }: { names: Map<string, string> }) {
-  const [first, setFirst] = useState(10)
-  const query = useQuery(
-    recordsQueryOptions({
-      kinds: [TASK_KIND],
-      first,
-      orderBy: "updatedAt:desc",
-      expand: ["workspace", "thread"],
-      filter: { properties: { workspace: { exists: true } } },
-    })
-  )
+  const [first, setFirst] = useState(WORK_SHOWN)
+  const query = useQuery(recentWorkQueryOptions(first))
   return (
     <section aria-labelledby="sandbox-work">
       <SectionHead

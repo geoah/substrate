@@ -62,6 +62,43 @@ export function machineStanding(machine: Row): Standing {
   }
 }
 
+/** What of an environment holds secrets that are bound to the machine and the
+ * repository they were saved for. */
+export type EnvironmentSecret = "variables" | "token"
+
+/** What the owner has to save again before commands run in an environment, as
+ * the server says it. */
+export function environmentNeeds(env: Row): EnvironmentSecret[] {
+  const { needs } = env.properties
+  return Array.isArray(needs)
+    ? (["variables", "token"] as const).filter((what) => needs.includes(what))
+    : []
+}
+
+/** What of an environment holds secrets now. */
+export function environmentSecrets(env: Row): EnvironmentSecret[] {
+  const { variables, checkoutToken, checkoutTokenFrom } = env.properties
+  const secret =
+    Array.isArray(variables) && variables.some((v) => !!object(v).from)
+  return [
+    ...(secret ? (["variables"] as const) : []),
+    ...(checkoutToken || checkoutTokenFrom ? (["token"] as const) : []),
+  ]
+}
+
+/** "its variables and its token", or for several environments "their
+ * variables and tokens". */
+export function secretsWords(each: readonly EnvironmentSecret[][]): string {
+  const all = each.flat()
+  const variables = all.includes("variables")
+  const token = all.includes("token")
+  return each.length > 1
+    ? `their ${[variables && "variables", token && "tokens"].filter(Boolean).join(" and ")}`
+    : [variables && "its variables", token && "its token"]
+        .filter(Boolean)
+        .join(" and ")
+}
+
 /** The server starts nothing on a paused machine, so its environments are
  * paused with it. */
 export function environmentStanding(env: Row, machine: Row): Standing {
@@ -71,7 +108,9 @@ export function environmentStanding(env: Row, machine: Row): Standing {
     case "preparing":
       return { word: "Preparing", tone: "accent", live: true }
     case "ready":
-      return { word: "Ready", tone: "ok" }
+      return environmentNeeds(env).length
+        ? { word: "Needs you", tone: "warn" }
+        : { word: "Ready", tone: "ok" }
     case "failed":
       return { word: "Failed", tone: "bad" }
     case "unreachable":
@@ -284,7 +323,7 @@ export function uninstallCommand(server: string): string {
  * `docs/machines.md` has them. The server put it there itself, where the
  * installer does not look. */
 export const REMOVE_OVER_SSH = `systemctl --user stop 'substrate-agent-*'
-pkill -f "$HOME/.substrate-agent/"
+pkill -f "$HOME/[.]substrate-agent/"
 rm -rf ~/.substrate-agent
 rm -f ~/.config/systemd/user/substrate-agent-* ~/.config/systemd/user/default.target.wants/substrate-agent-*`
 
@@ -320,6 +359,9 @@ const NOTES = new Set([
   "status",
   "statusDetail",
   "statusAt",
+  "needs",
+  "checkoutBinding",
+  "variablesBinding",
   "commit",
   "machine",
   "lastSeen",

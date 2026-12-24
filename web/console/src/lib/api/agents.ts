@@ -50,6 +50,7 @@ import {
   ENVIRONMENT_KIND,
   GRANT_KIND,
   LLM_MODEL_KIND,
+  APPROVAL_KIND,
   TASK_KIND,
   WATCH_KIND,
 } from "@/lib/core-kinds"
@@ -971,6 +972,48 @@ export function activeWatchesQueryOptions(enabled = true) {
       first: 50,
     }),
     enabled,
+  })
+}
+
+/** The latest tool calls that wait for their owner or run after a yes. */
+export function toolRequestsQueryOptions() {
+  return recordsQueryOptions({
+    kinds: [APPROVAL_KIND],
+    first: 100,
+    orderBy: "updatedAt:desc",
+    filter: {
+      properties: {
+        mcp: { exists: true },
+        state: { in: ["pending", "approved", "running"] },
+      },
+    },
+  })
+}
+
+/** The latest drafts that agents opened, closed ones too. */
+export function openDraftsQueryOptions() {
+  return recordsQueryOptions({
+    kinds: [TASK_KIND],
+    first: 100,
+    orderBy: "updatedAt:desc",
+    expand: ["workspace", "thread"],
+    filter: {
+      properties: {
+        operation: { eq: "workspace_open" },
+        workspace: { exists: true },
+      },
+    },
+  })
+}
+
+/** The latest work in sandboxes. */
+export function recentWorkQueryOptions(first: number) {
+  return recordsQueryOptions({
+    kinds: [TASK_KIND],
+    first,
+    orderBy: "updatedAt:desc",
+    expand: ["workspace", "thread"],
+    filter: { properties: { workspace: { exists: true } } },
   })
 }
 

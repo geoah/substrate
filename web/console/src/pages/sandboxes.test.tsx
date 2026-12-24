@@ -316,6 +316,38 @@ it("shows the clone URL, branch, folder and runtime on connected sandbox rows", 
   expect(screen.getByText(/Branch main · Folder pkg\/service/)).toBeTruthy()
 })
 
+it("says which environment works directly on its machine", async () => {
+  show({
+    mcpserver: [
+      row("worker", { label: "Site", preset: "sandbox" }),
+      row("other", { label: "Docs", preset: "sandbox" }),
+    ],
+    environment: [
+      row("worker", { label: "Site", runtime: "host" }),
+      row("other", { label: "Docs", runtime: "docker" }),
+    ],
+    approval: ["worker", "other"].map((id) =>
+      row(`asks-${id}`, {
+        agent,
+        thread,
+        state: "pending",
+        mcp: {
+          server: ref("mcpserver", id),
+          sandbox: true,
+          tool: "workspace_exec",
+        },
+      })
+    ),
+  })
+  const section = within(
+    await screen.findByRole("region", { name: "Current requests" })
+  )
+  expect(
+    await section.findByText(/ Site, directly on the machine /)
+  ).toBeTruthy()
+  expect(section.getByText(/ Docs /).textContent).not.toContain("directly")
+})
+
 it("expands an inline approval card on Review & decide and manages active watches on rev 13", async () => {
   const held = {
     thread,

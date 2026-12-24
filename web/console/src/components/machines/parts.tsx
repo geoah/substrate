@@ -155,3 +155,36 @@ export function FormField({
     </div>
   )
 }
+
+/** One setting that is on or off, with a sentence that says what it does. */
+export function CheckRow({
+  checked,
+  onChange,
+  label,
+  help,
+  disabled,
+}: {
+  checked: boolean
+  onChange: (checked: boolean) => void
+  label: string
+  help: string
+  disabled?: boolean
+}) {
+  return (
+    <label className="flex cursor-pointer items-start gap-3 text-sm">
+      <input
+        type="checkbox"
+        className="mt-0.5 size-4 shrink-0"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      <span className="min-w-0">
+        <span className="font-medium">{label}</span>
+        <span className="mt-0.5 block text-[13px] text-muted-foreground">
+          {help}
+        </span>
+      </span>
+    </label>
+  )
+}

@@ -326,6 +326,15 @@ export function parseWorkspaceReview(
 
   if (!repository || !base || !branch || files.length === 0) return null
 
+  // The text is split at its line ends, so what follows the last one of a new
+  // or deleted file is an empty line that the file does not have.
+  for (const file of files) {
+    const last = file.hunks.at(-1)?.lines.at(-1)
+    if (last?.text !== "") continue
+    if (file.status === "added" && last.kind === "add") file.additions--
+    if (file.status === "deleted" && last.kind === "del") file.deletions--
+  }
+
   const totalAdditions = files.reduce((sum, f) => sum + f.additions, 0)
   const totalDeletions = files.reduce((sum, f) => sum + f.deletions, 0)
 

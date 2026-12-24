@@ -11,9 +11,8 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useNow } from "@/hooks/use-now"
 import { threadSubject } from "@/lib/agent-chat"
-import { recordsQueryOptions } from "@/lib/api/records"
+import { openDraftsQueryOptions } from "@/lib/api/agents"
 import { readReference } from "@/lib/api/types"
-import { TASK_KIND } from "@/lib/core-kinds"
 import { liveWorkspace, taskStatus } from "@/lib/sandbox"
 import { refId } from "@/lib/tools"
 
@@ -58,20 +57,7 @@ export function OpenDrafts({
   environment?: string
 }) {
   const now = useNow(30000)
-  const query = useQuery(
-    recordsQueryOptions({
-      kinds: [TASK_KIND],
-      first: 100,
-      orderBy: "updatedAt:desc",
-      expand: ["workspace", "thread"],
-      filter: {
-        properties: {
-          operation: { eq: "workspace_open" },
-          workspace: { exists: true },
-        },
-      },
-    })
-  )
+  const query = useQuery(openDraftsQueryOptions())
   const drafts =
     query.data?.records.filter((task) => {
       if (!liveWorkspace(task, now)) return false

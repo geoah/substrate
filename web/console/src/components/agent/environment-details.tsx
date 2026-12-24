@@ -21,6 +21,7 @@ import { splitKind } from "@/lib/api/http"
 import { patchRecord } from "@/lib/api/records"
 import { ApiError, type SubstrateRecord } from "@/lib/api/types"
 import { ENVIRONMENT_KIND } from "@/lib/core-kinds"
+import { environmentNeeds } from "@/lib/machines"
 import {
   catalogLabel,
   catalogText,
@@ -49,6 +50,7 @@ export function EnvironmentDetails({
   env: SubstrateRecord
   catalog: Catalog
 }) {
+  const [tokenOpen, setTokenOpen] = useState(false)
   const worker = catalog.workers.find((w) => w.id === env.id)
   const provider = catalog.providers.find(
     (p) => p.id === refId(env.properties.environmentProvider)
@@ -86,14 +88,23 @@ export function EnvironmentDetails({
       <div className="mt-6">
         <Facts rows={facts} />
       </div>
-      <EnvironmentVariables env={env} worker={worker} />
+      <EnvironmentVariables
+        env={env}
+        worker={worker}
+        needed={environmentNeeds(env).includes("variables")}
+      />
       {!!(
         env.properties.codeRepository ||
         env.properties.repository ||
         env.properties.checkoutBinding
       ) && (
         <>
-          <RepositoryAccess key={env.id} env={env} catalog={catalog} />
+          <RepositoryAccess
+            env={env}
+            catalog={catalog}
+            open={tokenOpen}
+            onOpenChange={setTokenOpen}
+          />
           <PullRequests env={env} />
         </>
       )}
@@ -113,6 +124,7 @@ export function PullRequests({ env }: { env: SubstrateRecord }) {
             className={"text-[13px] " + link}
             to="/sandboxes/environments/$id/edit"
             params={{ id: env.id }}
+            hash="environment-account"
           >
             {linked ? "Change account" : "Choose account"}
           </Link>
@@ -121,7 +133,7 @@ export function PullRequests({ env }: { env: SubstrateRecord }) {
       <p className={quiet}>
         {linked
           ? "A GitHub account is linked. Substrate uses it for the pull requests you approve and to follow their checks."
-          : "No GitHub account yet. Choose one so that agents can open the pull requests you approve."}
+          : "No GitHub account yet, so agents can’t open a pull request from here. Choose one."}
       </p>
     </section>
   )
@@ -136,6 +148,7 @@ function tokenBasis(env: SubstrateRecord): string {
     checkoutBinding ?? null,
     !!checkoutToken,
     refId(checkoutTokenFrom) ?? null,
+    environmentNeeds(env).includes("token"),
   ])
 }
 
@@ -145,9 +158,14 @@ function tokenBasis(env: SubstrateRecord): string {
 export function RepositoryAccess({
   env,
   catalog,
+  open,
+  onOpenChange: setOpen,
 }: {
   env: SubstrateRecord
   catalog: Catalog
+  /** The form for another token is open. */
+  open: boolean
+  onOpenChange: (open: boolean) => void
 }) {
   const client = useQueryClient()
   const saved = useSavedSecrets()
@@ -163,10 +181,10 @@ export function RepositoryAccess({
   const set = onMachine
     ? !!(env.properties.checkoutToken || env.properties.checkoutTokenFrom)
     : !!binding
-  const stale =
-    !onMachine &&
-    !!binding &&
-    binding !== catalog.workers.find((w) => w.id === env.id)?.grantBinding
+  const stale = onMachine
+    ? set && environmentNeeds(env).includes("token")
+    : !!binding &&
+      binding !== catalog.workers.find((w) => w.id === env.id)?.grantBinding
   const workerChanged =
     typeof target !== "string" &&
     (typeof current === "string" ||
@@ -174,7 +192,6 @@ export function RepositoryAccess({
       current.origin !== target.origin ||
       current.worker !== target.worker)
   const proposed = `${catalogLabel(env)} repository token`
-  const [open, setOpen] = useState(false)
   const [removing, setRemoving] = useState(false)
   // The server takes a new worker only together with a token, and it can't
   // give back the one stored here, so that one can't be chosen again.
@@ -305,7 +322,9 @@ export function RepositoryAccess({
       <p className={quiet}>
         {set
           ? stale
-            ? "The worker changed since you chose the token, so it doesn’t get it. Choose the token again or remove it."
+            ? onMachine
+              ? "The token set here isn’t sent until you save it again."
+              : "The worker changed since you chose the token, so it doesn’t get it. Choose the token again or remove it."
             : "A token is set. Only " +
               reader +
               " gets it, to fetch the code. Commands and agents don’t."

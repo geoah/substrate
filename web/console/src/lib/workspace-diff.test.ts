@@ -106,6 +106,29 @@ describe("parseWorkspaceReview", () => {
     })
   })
 
+  it("does not count the empty line after a file's last line end", () => {
+    const review = (file: string, lines: string[]) =>
+      parseWorkspaceReview(
+        [
+          "Repository acme/widgets",
+          "Base main at 0123456789abcdef0123456789abcdef01234567",
+          "Branch substrate/deadbeefdeadbeef",
+          `File "a.txt" (${file})`,
+          "@@ -1,2 +1,2 @@",
+          ...lines,
+        ].join("\n")
+      )
+    expect(
+      review("absent to 100644", ['+ "one"', '+ ""'])?.totalAdditions
+    ).toBe(1)
+    expect(
+      review("100644 to absent", ['- "one"', '- ""'])?.totalDeletions
+    ).toBe(1)
+    expect(
+      review("absent to 100644", ['+ "one"', '+ ""', '+ ""'])?.totalAdditions
+    ).toBe(2)
+  })
+
   it("returns null on malformed or non-review text", () => {
     expect(parseWorkspaceReview("")).toBeNull()
     expect(parseWorkspaceReview("plain unparsed diff\n+ added\n")).toBeNull()

@@ -60,16 +60,23 @@ import {
 } from "@/lib/api/transcript"
 import type { SubstrateRecord } from "@/lib/api/types"
 import { splitRecordPath } from "@/lib/record-path"
+import type { SandboxAction } from "@/lib/sandbox"
 import { toolResult } from "@/lib/tool-views"
 import { toolName } from "@/lib/tools"
 import { nextRunWords } from "@/lib/turn-outcome"
 import { watchNoticeOf, type WatchNotice } from "@/lib/watch-notice"
 import { cn } from "@/lib/utils"
 import { ReplySources } from "@/components/agent/reply-sources"
+import { useSandboxCall } from "@/components/agent/sandbox-calls"
 
 /** What ran in the background, by the callable behind the name the model
  * saw: a sub-agent by its name, a function by its own. */
-function jobName(ended: JobNotice, agent?: SubstrateRecord): string {
+function jobName(
+  ended: JobNotice,
+  agent?: SubstrateRecord,
+  sandbox?: SandboxAction
+): string {
+  if (sandbox) return `“${sandbox.action}”`
   const resolved = resolveTool(agent, ended.name, ended.callable)
   if (resolved.subagent) return agentName(resolved.subagent)
   return toolName(resolved.function ?? ended.name) || "A tool"
@@ -128,6 +135,7 @@ function SystemTurn({
   agent?: SubstrateRecord
 }) {
   const [technical] = useTechnicalDetails()
+  const sandboxCall = useSandboxCall()
   const nextRun = nextRunNoticeOf(turn)
   if (nextRun)
     return (
@@ -161,6 +169,10 @@ function SystemTurn({
   const ended = jobNoticeOf(turn)
   const approval = approvalNoticeOf(turn)
   const target = notice?.target ? splitRecordPath(notice.target) : undefined
+  const approvedCall = approval && sandboxCall(approval.callable)
+  const approvedTool = approvedCall
+    ? `“${approvedCall.action}”`
+    : approval && (toolName(approval.tool) || approval.tool)
   const positive = approval
     ? approval.decision === "approved" && approval.ok !== false
     : interaction
@@ -179,14 +191,14 @@ function SystemTurn({
           {approval ? (
             <span className="[overflow-wrap:anywhere]">
               {approval.decision === "denied"
-                ? `You declined ${toolName(approval.tool) || approval.tool}`
+                ? `You declined ${approvedTool}`
                 : approval.ok === false
-                  ? `You approved ${toolName(approval.tool) || approval.tool}, but it didn’t work${approval.error ? `: ${approval.error}` : ""}`
-                  : `You approved ${toolName(approval.tool) || approval.tool}, and it ran`}
+                  ? `You approved ${approvedTool}, but it didn’t work${approval.error ? `: ${approval.error}` : ""}`
+                  : `You approved ${approvedTool}, and it ran`}
             </span>
           ) : ended ? (
             <span>
-              {jobName(ended, agent)}{" "}
+              {jobName(ended, agent, sandboxCall(ended.callable))}{" "}
               {ended.ok
                 ? "finished in the background"
                 : "didn’t finish in the background"}

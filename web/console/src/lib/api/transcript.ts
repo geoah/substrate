@@ -616,6 +616,8 @@ export interface ApprovalNotice {
   approvalId: string
   decision: "approved" | "denied"
   tool: string
+  /** What the tool is, where the name is only the agent's alias for it. */
+  callable?: string
   agent?: string
   ok?: boolean
   error?: string
@@ -635,11 +637,13 @@ export function approvalNoticeOf(turn: TurnView): ApprovalNotice | undefined {
     const approvalId = path.slice(path.lastIndexOf("/") + 1)
     if (!approvalId) return undefined
     const agent = str(env.agent)
+    const callable = str(env.callable)
     const error = str(env.error)
     return {
       approvalId,
       decision,
       tool: str(env.tool),
+      ...(callable ? { callable } : {}),
       ...(agent ? { agent } : {}),
       ...(typeof env.ok === "boolean" ? { ok: env.ok } : {}),
       ...(error ? { error } : {}),

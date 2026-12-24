@@ -33,6 +33,7 @@ import { ChangesList } from "@/components/agent/changes"
 import { InteractionCard } from "@/components/agent/interaction-card"
 import { MessageText } from "@/components/agent/message-text"
 import { ProposalCard } from "@/components/agent/proposal-card"
+import { useSandboxCall } from "@/components/agent/sandbox-calls"
 import { ChangeChips, RecordChips } from "@/components/agent/tool-records"
 import { ToolResultView } from "@/components/agent/tool-views"
 import { CodeBlock } from "@/components/code-block"
@@ -223,7 +224,11 @@ export function ToolCallCard({
   /** The agent that made the call, whose `tools:` say what the name means. */
   agent?: SubstrateRecord
 }) {
-  const resolved = resolveTool(agent, call.name, call.callable)
+  const sandbox = useSandboxCall()(call.callable)
+  const resolved = {
+    ...resolveTool(agent, call.name, call.callable),
+    sandbox,
+  }
   const subject = toolSubject(call, resolved)
   const client = useHasQueryClient()
   // Held here: the card below switches component when its answer lands

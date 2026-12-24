@@ -42,6 +42,15 @@ export function WorkspaceFacts({ workspace }: { workspace: ThreadWorkspace }) {
       aria-label="Sandbox"
       className="flex flex-col gap-2 px-3 py-2.5 text-[12.5px]"
     >
+      {workspace.place && (
+        <Link
+          to="/sandboxes/environments/$id"
+          params={{ id: workspace.place.id }}
+          className="self-start [overflow-wrap:anywhere] text-foreground hover:underline"
+        >
+          {workspace.place.words}
+        </Link>
+      )}
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
         {repository ? (
           <span className="min-w-0 font-mono text-xs [overflow-wrap:anywhere] text-foreground">

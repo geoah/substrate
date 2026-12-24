@@ -163,7 +163,7 @@ it("shows only capabilities still advertised, granted and permitted", () => {
       discoveredTools: [{ name: "workspace_open" }, { name: "workspace_read" }],
     })
   ).toBe(
-    "Build host · https://github.com/org/app.git · Branch trunk · src · Read · No PR"
+    "Build host · https://github.com/org/app.git · Branch trunk · src · Read · No pull requests"
   )
   expect(
     detail({
@@ -173,7 +173,7 @@ it("shows only capabilities still advertised, granted and permitted", () => {
       },
     })
   ).toBe(
-    "Build host · https://github.com/org/app.git · Branch trunk · src · Read · No PR"
+    "Build host · https://github.com/org/app.git · Branch trunk · src · Read · No pull requests"
   )
   expect(
     detail({
@@ -182,7 +182,7 @@ it("shows only capabilities still advertised, granted and permitted", () => {
         toolOverrides: [{ tool: "workspace_diff", approval: "required" }],
       },
     })
-  ).toContain("No PR")
+  ).toContain("No pull requests")
   expect(
     detail({ policy: { mode: "readwrite", deniedTools: ["workspace_open"] } })
   ).toBeUndefined()
@@ -343,6 +343,25 @@ it("does not mistake duplicate or malformed preflight metadata for a legacy work
       sandboxChoice(env, included, server, [grant], "helper")
     ).toBeUndefined()
   }
+})
+
+it("says where commands run on a machine", () => {
+  const pool = included[poolRef.ref]
+  expect(
+    sandboxChoice(
+      { ...env, properties: { ...env.properties, runtime: "host" } },
+      {
+        ...included,
+        [poolRef.ref]: {
+          ...pool,
+          properties: { ...pool.properties, connect: "agent" },
+        },
+      },
+      worker(),
+      [grant],
+      "helper"
+    )?.detail
+  ).toMatch(/^Build host, directly on the machine · /)
 })
 
 it("offers a fresh worktree only for a matching runtime and checkout", () => {

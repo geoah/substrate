@@ -13,6 +13,7 @@ import { Link, useNavigate, useParams } from "@tanstack/react-router"
 import { ChevronRightIcon, KeyRoundIcon, PlusIcon } from "lucide-react"
 
 import { CopyButton } from "@/components/identity/copy-button"
+import { AuthorizeKey } from "@/components/machines/machine-connect"
 import { Facts } from "@/components/identity/facts"
 import { PageHeader } from "@/components/identity/page-header"
 import { DocPage } from "@/components/identity/page-layout"
@@ -596,6 +597,9 @@ export function SecretPage() {
               {publicKey}
             </code>
             <CopyButton value={publicKey} label="Copy public key" />
+          </div>
+          <div className="mt-4">
+            <AuthorizeKey publicKey={publicKey} />
           </div>
         </>
       )}

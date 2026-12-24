@@ -17,7 +17,7 @@ import {
   type SandboxStanding,
   type WatchStatusTone,
 } from "@/lib/sandbox"
-import { githubCloneUrl } from "@/lib/sandbox-catalog"
+import { githubCloneUrl, sandboxPlace } from "@/lib/sandbox-catalog"
 import { refId } from "@/lib/tools"
 import { safeHttpsUrl } from "@/lib/workspace-diff"
 
@@ -30,6 +30,8 @@ export interface ThreadWorkspaceInput {
 }
 
 export interface ThreadWorkspace {
+  /** The environment the chat works in, and the machine it is on. */
+  place?: { id: string; words: string }
   repository?: { url: string; base: string }
   /** The workspace's own name, where no repository is known. */
   name?: string
@@ -81,7 +83,7 @@ export function useThreadWorkspace({
   const tasks = useQuery(threadTasksQueryOptions(thread))
   const watched = useQuery(threadWatchesQueryOptions(thread, watchesEnabled))
   const environments = useQuery(
-    environmentsQueryOptions(Boolean(environmentId))
+    environmentsQueryOptions(Boolean(environmentId), true)
   )
   const now = useNow(30000)
 
@@ -98,6 +100,10 @@ export function useThreadWorkspace({
     : undefined
   const revision = latest?.properties.revision
   return {
+    place: environment && {
+      id: environment.id,
+      words: sandboxPlace(environment, environments.data?.included).words,
+    },
     repository: repositoryOf([environment, watches[0] ?? watchRecords[0]]),
     name: latest && (refId(latest.properties.workspace) ?? latest.id),
     phase: latest && taskStatus(latest.properties.phase),

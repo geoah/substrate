@@ -32,6 +32,7 @@ vi.mock("@/hooks/use-console-preferences", async (importOriginal) => ({
 }))
 
 import type { TurnView } from "@/lib/api/transcript"
+import { SandboxIdsContext } from "./sandbox-calls"
 import { Transcript } from "./transcript"
 
 const turn = (over: Partial<TurnView>): TurnView => ({
@@ -475,5 +476,75 @@ describe("the transcript", () => {
     expect(
       container.querySelector('[data-slot="user-message"]')?.textContent
     ).toBe("What is due?")
+  })
+
+  it("names the tools of an environment, and only of one", () => {
+    const decided = (server: string, over = {}) =>
+      turn({
+        key: `d-${server}-${JSON.stringify(over)}`,
+        role: "system",
+        content: JSON.stringify({
+          event: "approvalDecided",
+          approval: "substrate.reamde.dev/llm/approval/a1",
+          decision: "approved",
+          tool: `mcp_${server}_workspace_exec`,
+          callable: `mcp:${server}/workspace_exec`,
+          ok: true,
+          ...over,
+        }),
+      })
+    const call = (server: string, tool: string, ok?: boolean) => ({
+      id: `${server}-${tool}`,
+      name: `mcp_${server}_${tool}`,
+      callable: `mcp:${server}/${tool}`,
+      arguments: "{}",
+      ok,
+    })
+    render(
+      <SandboxIdsContext.Provider value={new Set(["site"])}>
+        <Transcript
+          turns={[
+            decided("site"),
+            decided("site", { ok: false, error: "no answer" }),
+            decided("other"),
+            turn({
+              key: "a1",
+              role: "assistant",
+              content: "Done.",
+              tools: [call("site", "workspace_open", false)],
+            }),
+            turn({
+              key: "a2",
+              role: "assistant",
+              tools: [call("site", "workspace_check")],
+            }),
+            turn({
+              key: "a3",
+              role: "assistant",
+              tools: [
+                call("site", "workspace_exec", true),
+                call("other", "workspace_exec", true),
+              ],
+            }),
+          ]}
+        />
+      </SandboxIdsContext.Provider>
+    )
+    expect(
+      screen.getByText("You approved “Run a command”, and it ran")
+    ).toBeTruthy()
+    expect(
+      screen.getByText(
+        "You approved “Run a command”, but it didn’t work: no answer"
+      )
+    ).toBeTruthy()
+    expect(
+      screen.getByText("You approved Mcp other workspace exec, and it ran")
+    ).toBeTruthy()
+    expect(screen.getByText("Requested to open a draft")).toBeTruthy()
+    expect(screen.getByText("Running the check…")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: /2 steps|Used 2/ }))
+    expect(screen.getByText("Ran a command")).toBeTruthy()
+    expect(screen.getByText("Used mcp other workspace exec")).toBeTruthy()
   })
 })

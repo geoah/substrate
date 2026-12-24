@@ -6,6 +6,7 @@ import {
 import { readReference, type SubstrateRecord } from "@/lib/api/types"
 import { takesVariables } from "@/lib/environment-variables"
 import {
+  environmentNeeds,
   environmentStanding,
   isMachine,
   machineStanding,
@@ -293,7 +294,11 @@ export function sandboxChoice(
   const details: string[] = []
   const providerName = provider?.properties.label
   if (typeof providerName === "string" && providerName)
-    details.push(providerName)
+    details.push(
+      isMachine(provider)
+        ? `${providerName}, ${runtimeName(env)}`
+        : providerName
+    )
   const repository =
     typeof p.repository === "string" && p.repository
       ? githubCloneUrl(p.repository) || "Invalid GitHub repository"
@@ -317,7 +322,7 @@ export function sandboxChoice(
         permission("workspace_publish") &&
         permission("workspace_diff") === "read"
         ? "PR by approval"
-        : "No PR"
+        : "No pull requests"
     )
   } else if (
     !grantedOpen &&
@@ -398,6 +403,37 @@ export function runtimeName(row: SubstrateRecord) {
         : "Runtime unspecified"
 }
 
+/** Where an environment runs its commands, in the owner's words. */
+export interface SandboxPlace {
+  /** The environment, and the machine or provider it runs on. */
+  words: string
+  /** Empty where it has no repository. */
+  repository: string
+  /** The machine whose user a command runs as, with nothing around it. */
+  bare?: string
+}
+
+export function sandboxPlace(
+  env: SubstrateRecord,
+  included?: Record<string, SubstrateRecord>
+): SandboxPlace {
+  const provider =
+    included?.[readReference(env.properties.environmentProvider)?.path ?? ""]
+  const label = catalogLabel(env)
+  const branch = catalogText(env, "base")
+  return {
+    words: provider
+      ? `${label} on ${catalogLabel(provider)}${env.properties.runtime ? `, ${runtimeName(env)}` : ""}`
+      : label,
+    repository: [catalogText(env, "repository"), branch && `branch ${branch}`]
+      .filter(Boolean)
+      .join(", "),
+    ...(env.properties.runtime === "host"
+      ? { bare: provider ? catalogLabel(provider) : "the machine" }
+      : {}),
+  }
+}
+
 export type Catalog = {
   repositories: SubstrateRecord[]
   providers: SubstrateRecord[]
@@ -463,6 +499,7 @@ export function workerStanding(
       !checkoutOrigin(worker))
   )
     return review("Review token")
+  if (environmentNeeds(env).length) return review("Needs you")
   return { word: "Enabled", tone: "ok" }
 }
 

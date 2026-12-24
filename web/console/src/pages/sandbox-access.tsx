@@ -7,7 +7,7 @@ import { SectionHead } from "@/components/identity/section-head"
 import { AgentGrants } from "@/components/providers/connection-access"
 import { Callout } from "@/components/ui/callout"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useLiveRecords } from "@/hooks/use-live-records"
+import { useLiveReads } from "@/hooks/use-live-reads"
 import { SANDBOX_CATALOG_REVISION } from "@/lib/api/agents"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
 import { recordsQueryOptions } from "@/lib/api/records"
@@ -53,8 +53,10 @@ function AccessSettings({ id }: { id: string }) {
     filter: { ids: [id] },
     expand: ["provider", "environmentProvider", "codeRepository"],
   })
-  const { data, isPending, isError } = useQuery(query)
-  useLiveRecords(
+  const read = useQuery(query)
+  const { data, isPending, isError } = read
+  // The grants and agents under it are read after this one has answered.
+  useLiveReads(
     [
       ENVIRONMENT_KIND,
       MCP_SERVER_KIND,
@@ -63,7 +65,8 @@ function AccessSettings({ id }: { id: string }) {
       LLM_PACKAGE + "/environmentprovider",
       LLM_PACKAGE + "/coderepository",
     ],
-    [query.queryKey, ["records", [GRANT_KIND]], ["records", [AGENT_KIND]]]
+    [query.queryKey, ["records", [GRANT_KIND]], ["records", [AGENT_KIND]]],
+    [read]
   )
   if (isPending) return <Skeleton className="mt-6 h-16" />
   const env = data?.records.find((e) => e.id === id && !e.deletedAt)

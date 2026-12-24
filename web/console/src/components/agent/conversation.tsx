@@ -80,6 +80,7 @@ import {
 } from "@/components/agent/question-reply"
 import { Composer } from "@/components/agent/composer"
 import { DesktopSessions } from "@/components/agent/desktop-sessions"
+import { SandboxIdsContext } from "@/components/agent/sandbox-calls"
 import { ThreadHeading } from "@/components/agent/thread-heading"
 import { ContextChips, Transcript } from "@/components/agent/transcript"
 import { Button } from "@/components/ui/button"
@@ -182,6 +183,7 @@ import {
   type Placement,
   type TurnView,
 } from "@/lib/api/transcript"
+import { environmentMoved, sandboxCall } from "@/lib/sandbox"
 import { sandboxChoice } from "@/lib/sandbox-catalog"
 import { ApiError, type SubstrateRecord } from "@/lib/api/types"
 import {
@@ -474,6 +476,9 @@ function AllowanceNote({
   )
 }
 
+const MOVED =
+  "The environment of this chat was changed after the chat began, so this chat can’t go on. Start a new chat."
+
 /** What became of a send that started no turn. */
 function OutcomeNote({
   outcome,
@@ -494,6 +499,7 @@ function OutcomeNote({
   blocked?: string
 }) {
   const { kind, reason, message, restored, allowance } = outcome
+  const moved = kind === "refused" && environmentMoved(reason)
   const lead =
     kind === "refused"
       ? `Your message wasn’t sent. ${restored ? "It was put back in the box below, and a copy is here." : "A copy is here."}`
@@ -517,8 +523,9 @@ function OutcomeNote({
       <p>{lead}</p>
       {!allowance && (
         <p className="text-muted-foreground">
-          {kind === "refused" ? "The server said: " : "What failed: "}
-          {reason}
+          {moved
+            ? MOVED
+            : `${kind === "refused" ? "The server said: " : "What failed: "}${reason}`}
         </p>
       )}
       {/* Always the saved copy: the composer may have been cleared since
@@ -540,6 +547,16 @@ function OutcomeNote({
             Send again
           </Button>
         )}
+        {moved && agentId && (
+          <Button
+            size="sm"
+            render={
+              <Link to="/agents" search={{ agent: agentId }}>
+                Start a new chat
+              </Link>
+            }
+          />
+        )}
         <Button size="sm" variant="outline" onClick={onDiscard}>
           Dismiss
         </Button>
@@ -554,10 +571,12 @@ function VoiceActivity({
   work,
   turns,
   agent,
+  sandboxIds,
 }: {
   work: VoiceClientSnapshot["work"]
   turns: TurnView[]
   agent?: SubstrateRecord
+  sandboxIds: ReadonlySet<string>
 }) {
   if (!work.length) return null
   const shown = new Set(turns.flatMap((t) => t.tools.map((c) => c.id)))
@@ -566,7 +585,10 @@ function VoiceActivity({
     const label =
       "summary" in w
         ? w.summary
-        : runningToolWords(w.tool, resolveTool(agent, w.tool, w.callable))
+        : runningToolWords(w.tool, {
+            ...resolveTool(agent, w.tool, w.callable),
+            sandbox: sandboxCall(w.callable, sandboxIds),
+          })
     labels.set(label, (labels.get(label) ?? 0) + 1)
   }
   if (!labels.size) return null
@@ -1033,6 +1055,11 @@ export function Conversation({
     grantsQuery.data?.records,
     environmentsQuery.data,
   ])
+  const environmentRecords = environmentsQuery.data?.records
+  const sandboxIds = useMemo(
+    () => new Set((environmentRecords ?? []).map((env) => env.id)),
+    [environmentRecords]
+  )
   const missingEnvironment =
     !current &&
     sessionEnvironment &&
@@ -1394,6 +1421,9 @@ export function Conversation({
     named: turns.flatMap((t) => t.tools.flatMap((c) => approvalIdOf(c) ?? [])),
     busy,
   })
+  const moved = outcomes.some(
+    (o) => o.kind === "refused" && environmentMoved(o.reason)
+  )
   // Why a turn cannot be started now: a send that opens one, a continue, a
   // message sent again.
   const turnBlocked = resending
@@ -1402,7 +1432,9 @@ export function Conversation({
       ? "Waiting for the previous turn to finish"
       : missingEnvironment
         ? "Environment unavailable. Choose another in Advanced settings."
-        : undefined
+        : moved
+          ? "This chat’s environment was changed. Start a new chat."
+          : undefined
   // A message sent while a turn streams joins it, once the turn's thread is
   // known and unless a stop is on its way.
   const canQueue =
@@ -2609,6 +2641,9 @@ export function Conversation({
       busy={busy && !canQueue}
       queues={canQueue}
       blockedReason={voiceActive ? undefined : blockedReason}
+      blockedForGood={
+        !busy && !resending && Boolean(moved || missingEnvironment)
+      }
       disabled={!agentId || (!inVoice && Boolean(effectiveKeylessProvider))}
       voice={
         voiceAvailable || voiceActive
@@ -2827,12 +2862,14 @@ export function Conversation({
                   </div>
                 )}
                 <ApprovalsBelowContext.Provider value={approvalCards.below}>
-                  <Transcript
-                    turns={turns}
-                    liveKey={liveKey}
-                    agentId={agentId}
-                    agent={agent}
-                  />
+                  <SandboxIdsContext.Provider value={sandboxIds}>
+                    <Transcript
+                      turns={turns}
+                      liveKey={liveKey}
+                      agentId={agentId}
+                      agent={agent}
+                    />
+                  </SandboxIdsContext.Provider>
                 </ApprovalsBelowContext.Provider>
                 {waitingCount > 0 && (
                   <p
@@ -2875,11 +2912,15 @@ export function Conversation({
                     work={voiceSnap.work}
                     turns={turns}
                     agent={agent}
+                    sandboxIds={sandboxIds}
                   />
                 )}
                 {goOnError && !refusedLimit && outcome && (
                   <Callout tone="bad">
-                    That didn’t start. The server said: {goOnError.message}
+                    That didn’t start.{" "}
+                    {environmentMoved(goOnError.message)
+                      ? MOVED
+                      : `The server said: ${goOnError.message}`}
                   </Callout>
                 )}
                 {sendFailureNotes}
@@ -2939,6 +2980,7 @@ export function Conversation({
                   <DesktopSessions thread={current} />
                 )}
               {current &&
+                !moved &&
                 hasFeature(
                   discovery.data,
                   "agents",

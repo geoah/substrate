@@ -231,6 +231,7 @@ const READERS: Record<string, Partial<Record<Used, Use[]>>> = {
   },
   "src/lib/api/settings.ts": {
     listPath: [{ by: "firstPage", why: "the settings and secrets, one page" }],
+    fetchRecordsPage: [{ by: "firstPage", why: "one setting, by its id" }],
   },
   "src/lib/api/sync.ts": {
     listPath: [

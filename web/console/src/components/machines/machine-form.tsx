@@ -29,8 +29,10 @@ import { createWorkerConnection } from "@/lib/machine-writes"
 import {
   CLUSTER_SETTINGS,
   clusterSettings,
+  environmentSecrets,
   machineHardware,
   sameSettings,
+  secretsWords,
   sshSettings,
   type ClusterSettings,
 } from "@/lib/machines"
@@ -38,10 +40,12 @@ import {
   catalogLabel,
   catalogText,
   checkoutRuntime,
+  environmentsOn,
   type Catalog,
 } from "@/lib/sandbox-catalog"
 import { NOTHING_TYPED, writes, type SecretChoice } from "@/lib/secret-choice"
 import { publicKeyOf, secretRef } from "@/lib/secrets"
+import { listWords } from "@/lib/tools"
 
 const quiet = "text-[13px] text-muted-foreground"
 
@@ -159,6 +163,11 @@ export function MachineForm({
   const [problem, setProblem] = useState("")
   const [made, setMade] = useState<{ id: string; command?: string }>()
   const [makingKey, setMakingKey] = useState(false)
+  const atStake = row
+    ? environmentsOn(row, catalog.environments).filter(
+        (env) => environmentSecrets(env).length
+      )
+    : []
   // Only what was changed here is written, so that a form left open does not
   // put an old address back.
   const moved =
@@ -475,8 +484,12 @@ export function MachineForm({
       </fieldset>
       {row && moved && (
         <Callout tone="warn" className="mt-5">
-          Chats that work on {catalogLabel(row)} can’t go on after this change.
-          New chats can.
+          Chats that work on {catalogLabel(row)} can’t go on after this change,
+          and you can’t get to their drafts from a chat any more. The drafts’
+          files stay on the machine. Publish first what you want to keep. New
+          chats can start.
+          {atStake.length > 0 &&
+            ` The secrets of ${listWords(atStake.map(catalogLabel))} were saved for the machine as it is now, so you may have to save ${secretsWords(atStake.map(environmentSecrets))} again. The page of this machine says so.`}
         </Callout>
       )}
       {error && (

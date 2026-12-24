@@ -28,6 +28,7 @@ import {
   useProposedChange,
   useReviewAddress,
 } from "@/hooks/use-proposed-change"
+import { useSandboxPlace } from "@/hooks/use-sandbox-place"
 import {
   agentWord,
   APPROVAL_NAME,
@@ -91,6 +92,11 @@ export const ApprovalCard = memo(function ApprovalCard({
   const view = record.data && approvalViewOf(record.data)
   const change = useProposedChange(view)
   const [, openReview] = useReviewAddress()
+  const place = useSandboxPlace(
+    view?.state === "pending" && view.mcp?.sandbox
+      ? refId(view.mcp.server)
+      : undefined
+  )
   const fn = useQuery({
     ...recordQueryOptions(
       CORE_AUTHORITY,
@@ -148,15 +154,19 @@ export const ApprovalCard = memo(function ApprovalCard({
     Boolean(view.mcp?.sandbox) && EXACT_TOOLS.includes(view.mcp?.tool ?? "")
   // The change shows a pull request's title, text and files. What is left of
   // the call pins the draft, so it waits under the details.
-  const draftArgs = change
-    ? view.arguments.filter(
-        (a) => !["review", "title", "body"].includes(a.name)
-      )
-    : []
+  const pinsDraft = (name: string) => ["task", "revision"].includes(name)
+  const draftArgs = view.arguments.filter((a) =>
+    change
+      ? !["review", "title", "body"].includes(a.name)
+      : action && pinsDraft(a.name)
+  )
+  const shownArgs = change
+    ? []
+    : view.arguments.filter((a) => !(action && pinsDraft(a.name)))
 
-  const argumentsList = !change && view.arguments.length > 0 && (
+  const argumentsList = shownArgs.length > 0 && (
     <dl className="grid grid-cols-[minmax(5rem,max-content)_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg bg-panel px-3 py-2 text-[13px]">
-      {view.arguments.map((a) => (
+      {shownArgs.map((a) => (
         <div key={a.name} className="contents">
           <dt className="text-muted-foreground">{a.label}</dt>
           <dd className="max-h-64 min-w-0 overflow-y-auto [overflow-wrap:anywhere] whitespace-pre-wrap">
@@ -233,8 +243,15 @@ export const ApprovalCard = memo(function ApprovalCard({
             <span className="[overflow-wrap:anywhere] text-muted-foreground">
               Sandbox <StageTag stage="alpha" />
               <span className="sr-only"> (alpha)</span>
-              {pending && ` · ${refId(view.mcp.server)}`}
+              {pending && ` · ${place?.words ?? refId(view.mcp.server)}`}
             </span>
+            {pending &&
+              place?.repository &&
+              view.rawArguments?.repository === undefined && (
+                <span className="[overflow-wrap:anywhere] text-muted-foreground">
+                  {place.repository}
+                </span>
+              )}
             <details className="text-muted-foreground">
               <summary className="cursor-pointer">Developer details</summary>
               <code className="[overflow-wrap:anywhere]">

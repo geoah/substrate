@@ -30,7 +30,7 @@ import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
 import { RepositorySummary } from "@/components/agent/repository-summary"
-import { useLiveRecords } from "@/hooks/use-live-records"
+import { useLiveReads } from "@/hooks/use-live-reads"
 import { providerOfKind } from "@/lib/actor-identity"
 import {
   ACCOUNT_CONFIG_TRAIT,
@@ -113,9 +113,14 @@ function catalogQuery(kind: string) {
           ),
         (page) => page.cursor || undefined
       )
-      return pages
-        .flatMap((p) => p.records)
-        .sort((a, b) => catalogLabel(a).localeCompare(catalogLabel(b)))
+      const [{ head, generation }] = pages
+      return {
+        head,
+        generation,
+        rows: pages
+          .flatMap((p) => p.records)
+          .sort((a, b) => catalogLabel(a).localeCompare(catalogLabel(b))),
+      }
     },
   }
 }
@@ -178,11 +183,13 @@ export function SandboxCatalogPage({
         ? [kinds.machines, kinds.workers, kinds.environments]
         : Object.values(kinds)
   const queries = useQueries({ queries: requested.map(catalogQuery) })
-  useLiveRecords(
+  useLiveReads(
     requested,
-    requested.map((kind) => ["records", [kind]])
+    requested.map((kind) => ["records", [kind]]),
+    queries
   )
-  const rows = (kind: string) => queries[requested.indexOf(kind)]?.data ?? []
+  const rows = (kind: string) =>
+    queries[requested.indexOf(kind)]?.data?.rows ?? []
   const catalog: Catalog = {
     repositories: rows(kinds.repositories),
     providers: rows(kinds.machines),

@@ -93,10 +93,16 @@ const DELETED = [
   },
 ]
 
-function isDeletedRead(path: string): boolean {
-  const filter = new URL(path, "http://x").searchParams.get("filter")
-  return filter !== null && JSON.parse(filter).deleted === true
+function filterOf(path: string) {
+  return JSON.parse(
+    new URL(path, "http://x").searchParams.get("filter") ?? "{}"
+  )
 }
+
+const isDeletedRead = (path: string): boolean => filterOf(path).deleted === true
+
+const isSettingRead = (path: string): boolean =>
+  filterOf(path).ids?.[0] === "substrate.reamde.dev/llm/spendCentsPerDay"
 
 describe("SpendCapRow", () => {
   const fetchMock = vi.fn<typeof fetch>()
@@ -118,11 +124,10 @@ describe("SpendCapRow", () => {
     fetchMock.mockImplementation(async (url, init) => {
       const method = init?.method ?? "GET"
       const path = String(url)
-      if (path === SETTING_PATH && method === "GET") {
+      if (isSettingRead(path)) {
         if (settingPage) return settingPage()
-        return stored
-          ? json(200, stored)
-          : json(404, { error: { code: "not_found", message: "not found" } })
+        const asked = stored && isDeletedRead(path) === "deletedAt" in stored
+        return json(200, { records: asked ? [stored] : [] })
       }
       if (path === SETTING_PATH && method === "PUT") {
         const body = JSON.parse(String(init?.body))

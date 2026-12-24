@@ -7,6 +7,7 @@ import { Link, useNavigate } from "@tanstack/react-router"
 import { CheckIcon, MinusIcon, PlusIcon } from "lucide-react"
 
 import { CatalogRows } from "@/components/machines/catalog-list"
+import { NeedsList } from "@/components/machines/environment-needs"
 import { InstallCommand } from "@/components/machines/machine-connect"
 import { MachineState } from "@/components/machines/machine-state"
 import { CopyBox, MoreOptions } from "@/components/machines/parts"
@@ -88,8 +89,11 @@ export function MachineDetails({
         <Pill tone={standing.tone} live={standing.live}>
           {standing.word}
         </Pill>
-        {own && seen && !away && (
-          <span className={quiet}>Last answer {relativeTime(seen, now)}</span>
+        {/* The server notes a connected machine's answer only as it connects. */}
+        {own && seen && !away && !connected && (
+          <span className={quiet}>
+            Last answer {relativeTime(seen, Math.max(now, Date.parse(seen)))}
+          </span>
         )}
       </span>,
     ],
@@ -112,6 +116,9 @@ export function MachineDetails({
         : "With the program you installed on it",
     ])
   const runtimes = machineRuntimes(machine)
+  const detail = catalogText(machine, "statusDetail").trim()
+  const left = machine.properties.removing
+  const removing = Array.isArray(left) ? left.length : 0
 
   return (
     <div className="[overflow-wrap:anywhere]">
@@ -119,8 +126,15 @@ export function MachineDetails({
         <div className="mt-6 empty:hidden">
           <MachineState
             machine={machine}
+            environments={environments}
             install={reconnects ? undefined : install}
           />
+        </div>
+      )}
+      {/* What is saved before the key is confirmed has to be saved again. */}
+      {own && machine.properties.status !== "confirm" && (
+        <div className="mt-6 empty:hidden">
+          <NeedsList environments={environments} />
         </div>
       )}
       <div className="mt-6">
@@ -192,7 +206,7 @@ export function MachineDetails({
               id: env.id,
               label: catalogLabel(env),
               standing: standingOf(env, catalog),
-              lines: [catalogText(env, "repository")],
+              lines: [`${catalogText(env, "repository")}, ${runtimeName(env)}`],
             }))}
           />
         ) : (
@@ -210,6 +224,16 @@ export function MachineDetails({
               </Link>
             )}
           </div>
+        )}
+        {connected && detail && <p className={quiet + " mt-3"}>{detail}</p>}
+        {removing > 0 && (
+          <p className={quiet + " mt-3"}>
+            {removing === 1
+              ? "A removed environment still has"
+              : `${removing} removed environments still have`}{" "}
+            files on this machine. Substrate deletes them{" "}
+            {connected ? "now." : "when the machine is connected again."}
+          </p>
         )}
       </section>
       <ManageMachine
@@ -247,6 +271,37 @@ function WorkerLinks({
         </li>
       ))}
     </ul>
+  )
+}
+
+/** What takes Substrate's program off a machine. */
+function RemovalCommand({
+  byItself,
+}: {
+  /** The owner installed it with the command. */
+  byItself: boolean
+}) {
+  return (
+    <>
+      <CopyBox
+        value={
+          byItself ? uninstallCommand(window.location.origin) : REMOVE_OVER_SSH
+        }
+        what={byItself ? "command" : "commands"}
+      />
+      <p className={quiet}>
+        {byItself ? (
+          <>
+            Did you give the program a name with{" "}
+            <code className="font-mono">--name</code>? Then add the same{" "}
+            <code className="font-mono">--name</code> to this command, or it
+            takes off another one.
+          </>
+        ) : (
+          "If this user has the program of another Substrate there too, they take that off as well."
+        )}
+      </p>
+    </>
   )
 }
 
@@ -299,6 +354,20 @@ function ManageMachine({
     },
     onError: () => client.invalidateQueries({ queryKey: ["records"] }),
   })
+  const off = paused
+    ? { is: "is paused", first: "resume it" }
+    : { is: "is not connected", first: "connect it again" }
+  const them = count === 1 ? "it" : "them"
+  // The server deletes an environment's files only over a live connection.
+  const left = !own
+    ? ""
+    : count && connected
+      ? `The files of ${count === 1 ? "this environment" : "these environments"} can stay on the machine if you do it this way. To have them deleted there too, remove the environment${count === 1 ? "" : "s"} first, wait a minute, and then remove the machine.`
+      : count
+        ? `${name} ${off.is}, so the files of ${count === 1 ? "this environment" : "these environments"} stay on it. To have them deleted there too, ${off.first}, remove ${them} first, and then remove the machine.`
+        : !connected && machine.properties.lastSeen
+          ? `${name} ${off.is}, so files of environments that you removed meanwhile may still be on it.`
+          : ""
   const error = attempt.error ?? (asking ? null : toggle.error)
   return (
     <section aria-labelledby="machine-manage">
@@ -352,7 +421,11 @@ function ManageMachine({
       {install && (
         <div className="mt-5">
           <MoreOptions label="Connect it again" onOpen={onAgain}>
-            <InstallCommand machine={machine} install={install} />
+            <InstallCommand
+              machine={machine}
+              install={install}
+              environments={environments}
+            />
           </MoreOptions>
         </div>
       )}
@@ -374,14 +447,7 @@ function ManageMachine({
                   drafts too.
                 </p>
               )}
-              <CopyBox
-                value={
-                  byItself
-                    ? uninstallCommand(window.location.origin)
-                    : REMOVE_OVER_SSH
-                }
-                what={byItself ? "command" : "commands"}
-              />
+              <RemovalCommand byItself={byItself} />
               {agentVersion(machine) && (
                 <p className={quiet}>
                   Installed now: version {agentVersion(machine)}.
@@ -419,11 +485,17 @@ function ManageMachine({
           remove.reset()
         }}
       >
-        {byItself && (
-          <p className={quiet}>
-            Take Substrate’s program off the machine too. The command for it is
-            on this page.
-          </p>
+        {left && <p className="text-sm">{left}</p>}
+        {own && (connected || !!machine.properties.lastSeen) && (
+          <div className="space-y-3 text-sm">
+            <p>
+              Substrate’s program stays on the machine and goes on running. Copy{" "}
+              {byItself ? "this command" : "these commands"} now, as this page
+              goes too. Run {byItself ? "it" : "them"} on {name}
+              {!byItself && ` as ${ssh.user}`} after the removal.
+            </p>
+            <RemovalCommand byItself={byItself} />
+          </div>
         )}
       </ConfirmDialog>
     </section>

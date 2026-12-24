@@ -17,12 +17,15 @@ import type { SubstrateRecord } from "@/lib/api/types"
 import { ENVIRONMENT_PROVIDER_KIND } from "@/lib/core-kinds"
 import {
   authorizeKeyCommand,
+  environmentSecrets,
   fingerprintCommand,
   hostKeyFingerprint,
+  secretsWords,
   sshSettings,
 } from "@/lib/machines"
 import { catalogLabel, catalogText } from "@/lib/sandbox-catalog"
 import { secretRef } from "@/lib/secrets"
+import { listWords } from "@/lib/tools"
 
 const quiet = "text-[13px] text-muted-foreground"
 
@@ -30,10 +33,14 @@ const quiet = "text-[13px] text-muted-foreground"
 export function InstallCommand({
   machine,
   install: { command, make },
+  environments = [],
 }: {
   machine: SubstrateRecord
   install: InstallCommandState
+  /** What runs on the machine. */
+  environments?: readonly SubstrateRecord[]
 }) {
+  const atStake = environments.filter((env) => environmentSecrets(env).length)
   const [asking, setAsking] = useState(false)
   const name = catalogLabel(machine)
   const renews = !!command || !!machine.properties.tokenHash
@@ -56,6 +63,13 @@ export function InstallCommand({
             starts again with the machine. The command holds a token for this
             machine alone, so you see it only now.
           </p>
+          {known && (
+            <p className={quiet}>
+              Did you give the program there a name with{" "}
+              <code className="font-mono">--name</code>? Then add the same{" "}
+              <code className="font-mono">--name</code> to this command.
+            </p>
+          )}
         </>
       ) : (
         <p className="text-sm">
@@ -89,7 +103,7 @@ export function InstallCommand({
         title="Make a new command?"
         consequence={
           known
-            ? `${name} disconnects until you run the new command there. Chats that work on it can’t go on after that. New chats can.`
+            ? `${name} disconnects until you run the new command there. Chats that work on it can’t go on after that, and you can’t get to their drafts from a chat any more. The drafts’ files stay on the machine. Publish first what you want to keep. New chats can start.`
             : `The last command stops working. If ${name} connected with it, it disconnects until you run the new one there.`
         }
         confirm="Make a new command"
@@ -102,7 +116,16 @@ export function InstallCommand({
           )
         }
         onClose={() => setAsking(false)}
-      />
+      >
+        {atStake.length > 0 && (
+          <p className={quiet}>
+            The secrets of {listWords(atStake.map(catalogLabel))} were saved for
+            the last command. Save{" "}
+            {secretsWords(atStake.map(environmentSecrets))} again after this.
+            The page of this machine lists it.
+          </p>
+        )}
+      </ConfirmDialog>
     </div>
   )
 }

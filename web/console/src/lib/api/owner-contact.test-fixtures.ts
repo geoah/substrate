@@ -1,4 +1,4 @@
-/** A fake of the four routes the owner's name touches: the setting's GET and
+/** A fake of the four routes the owner's name touches: the setting's list and
  * PUT, the contact create (`POST /api/v1/records`) and a contact's GET and
  * PATCH. It keeps what was written, so a test reads the order of the writes
  * and their bodies off `writes()`. */
@@ -106,7 +106,6 @@ export function fakeOwnerServer({
     const properties = (body?.properties ?? {}) as Record<string, unknown>
 
     if (path === OWNER_SETTING_PATH) {
-      if (method === "GET") return setting ? json(200, setting) : notFound(path)
       if (method === "PUT") {
         if (failures > 0) {
           failures--
@@ -120,6 +119,12 @@ export function fakeOwnerServer({
         })
         return json(200, setting)
       }
+    }
+    if (path.startsWith(`${RECORDS_PATH}?`) && method === "GET") {
+      const filter = new URL(path, "http://x").searchParams.get("filter")
+      const { ids } = JSON.parse(filter ?? "{}") as { ids?: string[] }
+      if (ids?.[0] === OWNER_CONTACT_SETTING_ID)
+        return json(200, { records: setting ? [setting] : [] })
     }
     if (path === RECORDS_PATH && method === "POST") {
       const id = `c-minted-${++minted}`

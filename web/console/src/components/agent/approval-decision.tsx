@@ -12,16 +12,23 @@ import {
 import { Button } from "@/components/ui/button"
 import { Callout } from "@/components/ui/callout"
 import { Spinner } from "@/components/ui/spinner"
+import { useSandboxPlace } from "@/hooks/use-sandbox-place"
 import { decideApproval, type ApprovalView } from "@/lib/api/approvals"
+import type { SandboxPlace } from "@/lib/sandbox-catalog"
+import { refId } from "@/lib/tools"
 import { publishWords, type ProposedChange } from "@/lib/workspace-diff"
 
 /** Check the engine's sandbox stamp and remote operation. Other MCP
  * servers may offer a tool with the same name and different behaviour. */
 function wordsFor(
   view: ApprovalView,
-  change: ProposedChange | null
-): { button: string; note?: string } | undefined {
+  change: ProposedChange | null,
+  place: SandboxPlace | undefined
+): { button?: string; note?: string } | undefined {
   if (!view.mcp?.sandbox) return undefined
+  const bare = place?.bare
+    ? ` It runs directly on ${place.bare}: nothing contains it, and it can do whatever the machine’s user can do.`
+    : ""
   switch (view.mcp.tool) {
     case "desktop_start":
       return {
@@ -39,10 +46,15 @@ function wordsFor(
       return {
         button: "Run command",
         note:
-          view.rawArguments?.keep === true
-            ? "Runs the exact command below inside the sandbox and takes the files it changes into the draft, which then needs a new check."
-            : "Runs the exact command below inside the sandbox working copy without changing check verification.",
+          (view.rawArguments?.keep === true
+            ? "Runs exactly this command and takes the files it changes into the draft, which then needs a new check."
+            : "Runs exactly this command. Files it changes don’t become part of the draft.") +
+          bare,
       }
+    case "workspace_check":
+      return bare
+        ? { note: `Runs the repository’s check over the draft.${bare}` }
+        : undefined
   }
   return undefined
 }
@@ -80,7 +92,10 @@ export function ApprovalDecision({
     select: ({ state }) => state,
   }).at(-1)
   const sending = sent?.status === "pending"
-  const words = wordsFor(view, change)
+  const place = useSandboxPlace(
+    view.mcp?.sandbox ? refId(view.mcp.server) : undefined
+  )
+  const words = wordsFor(view, change, place)
 
   return (
     <>

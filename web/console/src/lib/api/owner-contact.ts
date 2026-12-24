@@ -8,7 +8,7 @@ import { queryOptions } from "@tanstack/react-query"
 
 import { CORE_AUTHORITY, CORE_PACKAGE_NAME, splitKind } from "./http"
 import { createRecord, fetchRecord, patchRecord, putRecord } from "./records"
-import { SETTING_KIND, SETTING_NAME } from "./settings"
+import { readSetting, SETTING_KIND, SETTING_NAME } from "./settings"
 import { ApiError, type SubstrateRecord } from "./types"
 import { CONTACT_KIND, OWNER_CONTACT_SETTING_ID } from "@/lib/core-kinds"
 
@@ -52,15 +52,7 @@ export function ownerContactId(setting: SubstrateRecord | null): string {
 export const ownerContactQueryOptions = queryOptions({
   queryKey: ["owner-contact", CONTACT_KIND, SETTING_KIND],
   queryFn: async ({ signal }): Promise<OwnerContact> => {
-    const setting = await liveOrNull(() =>
-      fetchRecord(
-        CORE_AUTHORITY,
-        CORE_PACKAGE_NAME,
-        SETTING_NAME,
-        OWNER_CONTACT_SETTING_ID,
-        signal
-      )
-    )
+    const setting = await readSetting(OWNER_CONTACT_SETTING_ID, signal)
     const id = ownerContactId(setting)
     if (!id) return { setting, contact: null }
     const { authority, pkg, name } = splitKind(CONTACT_KIND)

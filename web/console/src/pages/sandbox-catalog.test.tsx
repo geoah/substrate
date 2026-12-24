@@ -393,7 +393,7 @@ it("shows an environment on a page of its own without URLs or secret values", as
   ).toBe("/providers/mcp/taken#authentication")
   expect(
     screen.getByRole("link", { name: "Change account" }).getAttribute("href")
-  ).toBe("/sandboxes/environments/taken/edit")
+  ).toBe("/sandboxes/environments/taken/edit#environment-account")
   expect(
     screen.getByRole("link", { name: "Agent access" }).getAttribute("href")
   ).toBe("/sandboxes/environments/taken/access")

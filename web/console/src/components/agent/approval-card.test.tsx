@@ -474,6 +474,7 @@ describe("a publication of a draft that has a pull request already", () => {
       .map(([input]) => new URL(String(input), "https://example.test"))
       .filter((url) => url.searchParams.has("filter"))
       .map((url) => JSON.parse(url.searchParams.get("filter")!))
+      .filter(({ kinds }) => kinds[0] === "substrate.reamde.dev/llm/approval")
 
   it("adds a commit to it, and says so on the card and on its page", async () => {
     serve(publication("pending"), [earlier("task456"), earlier()])
@@ -761,7 +762,7 @@ it("shows a PR link on decided sandbox workspace_publish and Background pill on 
   ).toBeTruthy()
   expect(screen.getByRole("button", { name: "Run command" })).toBeTruthy()
   expect(screen.getByText("go test ./...")).toBeTruthy()
-  expect(screen.getByText(/without changing check verification/)).toBeTruthy()
+  expect(screen.getByText(/don’t become part of the draft/)).toBeTruthy()
 
   cleanup()
   serve(
@@ -784,8 +785,66 @@ it("shows a PR link on decided sandbox workspace_publish and Background pill on 
   expect(
     await screen.findByText(/takes the files it changes into the draft/)
   ).toBeTruthy()
-  expect(screen.queryByText(/without changing check verification/)).toBeNull()
+  expect(screen.queryByText(/don’t become part of the draft/)).toBeNull()
 })
+
+it.each([
+  ["docker", "Widgets on Workshop, Docker", false],
+  ["host", "Widgets on Workshop, directly on the machine", true],
+])(
+  "says where a command on %s runs, and whether anything contains it",
+  async (runtime, place, bare) => {
+    const provider = "substrate.reamde.dev/llm/environmentprovider/shed"
+    const row = { ...approval(""), kind: "" }
+    serve(
+      approval("pending", {
+        function: undefined,
+        mcp: {
+          server: { ref: "substrate.reamde.dev/llm/mcpserver/widgets-2" },
+          sandbox: true,
+          tool: "workspace_exec",
+        },
+        arguments: { task: "task123", revision: 4, command: "make" },
+      })
+    )
+    const answer = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (input, init) =>
+      String(input).includes("filter=")
+        ? Response.json({
+            records: [
+              {
+                ...row,
+                id: "widgets-2",
+                properties: {
+                  label: "Widgets",
+                  runtime,
+                  repository: "acme/widgets",
+                  base: "main",
+                  environmentProvider: { ref: provider },
+                },
+              },
+            ],
+            included: {
+              [provider]: {
+                ...row,
+                id: "shed",
+                properties: { label: "Workshop" },
+              },
+            },
+          })
+        : answer(input, init)
+    )
+    renderCard()
+    expect(await screen.findByText(new RegExp(place))).toBeTruthy()
+    expect(screen.getByText("acme/widgets, branch main")).toBeTruthy()
+    expect(screen.queryByText(/widgets-2$/, { selector: "span" })).toBeNull()
+    expect(
+      Boolean(screen.queryByText(/directly on Workshop: nothing contains it/))
+    ).toBe(bare)
+    // What pins the draft is not for the owner to read first.
+    expect(screen.getByText("task123").closest("details")).toBeTruthy()
+  }
+)
 
 it.each([
   [

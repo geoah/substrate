@@ -371,7 +371,7 @@ describe("accountViewOf", () => {
   })
   it("reads scopes that were kept as one, joined with commas", () => {
     const v = accountViewOf(
-      record("george-code", { grantedScopes: ["read:user,repo"] }),
+      record("work-code", { grantedScopes: ["read:user,repo"] }),
       kinds
     )
     expect(v.grantedScopes).toEqual(

@@ -50,6 +50,7 @@ import {
   systemSpecs,
   type PropSpec,
 } from "@/lib/record-schema"
+import type { SandboxAction } from "@/lib/sandbox"
 import { toolResultSummary } from "@/lib/tool-views"
 import { kindPatternWords, toolName } from "@/lib/tools"
 
@@ -57,6 +58,9 @@ import { kindPatternWords, toolName } from "@/lib/tools"
 export { HOST_FUNCTION_ASK }
 
 const FUNCTION_PREFIX = `${FUNCTION_KIND}/`
+
+/** The engine's own tool with which an agent picks a chat's environment. */
+const CHOOSE_SANDBOX = "choose_sandbox"
 
 function capitalise(text: string): string {
   return text ? text[0].toUpperCase() + text.slice(1) : text
@@ -763,8 +767,11 @@ export function runningToolWords(
           ? "Stopping something scheduled…"
           : "Checking what is scheduled…"
   }
+  if (resolved.sandbox) return `${resolved.sandbox.doing}…`
   if (name === "neighborhood") return "Checking related records…"
   if (name === "list_pending_approvals") return "Checking pending approvals…"
+  if (name === CHOOSE_SANDBOX && !resolved.function)
+    return "Choosing an environment…"
   return `Running ${lowerFirst(toolName(resolved.function ?? name))}…`
 }
 
@@ -782,6 +789,8 @@ export function toolSummary(
     subagent?: string
     /** The function's own description, for a function without fixed words. */
     description?: string
+    /** What the call does, where it went to an environment. */
+    sandbox?: SandboxAction
     /** The heading of the one record the call worked on (toolSubject), when
      * its answer did not carry it. */
     title?: string
@@ -795,6 +804,7 @@ export function toolSummary(
     call.job === "canceled" ||
     approvalIdOf(call)
   ) {
+    if (opts.sandbox) return `Requested to ${lowerFirst(opts.sandbox.action)}`
     switch (opts.function) {
       case HOST_FUNCTION_WRITE:
         return args.op === "delete"
@@ -809,6 +819,7 @@ export function toolSummary(
         if (args.op === "cancel") return "Requested to stop something scheduled"
     }
   }
+  if (opts.sandbox) return opts.sandbox.done
   const subject = opts.function
     ? toolSubject(call, { function: opts.function })
     : undefined
@@ -901,6 +912,10 @@ export function toolSummary(
   const shaped = opts.function ? toolResultSummary(call) : undefined
   if (shaped) return shaped
   if (opts.description) return opts.description
+  if (call.name === CHOOSE_SANDBOX && !opts.function)
+    return call.ok === false
+      ? "Tried to choose an environment"
+      : "Chose an environment"
   return `Used ${lowerFirst(toolName(opts.function ?? call.name))}`
 }
 
@@ -1025,6 +1040,8 @@ export interface ResolvedTool {
   function?: string
   subagent?: string
   description?: string
+  /** What it does, where it went to an environment (sandboxCall). */
+  sandbox?: SandboxAction
 }
 
 /** What a call's name stands for. The stamped `callable` decides where the

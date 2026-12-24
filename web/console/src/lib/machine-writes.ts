@@ -3,7 +3,7 @@
 
 import { splitKind } from "@/lib/api/http"
 import { createNamed } from "@/lib/api/named"
-import { createRecord, fetchRecord } from "@/lib/api/records"
+import { createRecord, fetchRecord, patchRecord } from "@/lib/api/records"
 import { deleteRecord } from "@/lib/api/sync"
 import type { SubstrateRecord } from "@/lib/api/types"
 import {
@@ -53,10 +53,12 @@ export function createWorkerConnection(
 }
 
 /** Lets an agent work in an environment: in drafts, with commands, and with
- * the owner's word before anything is published. */
+ * the owner's word before anything is published. With `freely` it asks for
+ * no draft and no command in a chat that is on Auto. */
 export async function letAgentWork(
   agent: string,
-  environment: string
+  environment: string,
+  freely: boolean
 ): Promise<void> {
   // The permission names the connection as it stands, which the server made
   // with the environment.
@@ -71,8 +73,47 @@ export async function letAgentWork(
       agent: `${AGENT_KIND}/${agent}`,
       provider: `${MCP_SERVER_KIND}/${environment}`,
       tools: WORK_TOOLS,
-      automatic: AUTOMATIC_TOOLS,
+      automatic: freely ? AUTOMATIC_TOOLS : [],
       binding,
+    },
+  })
+}
+
+function names(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((n) => typeof n === "string") : []
+}
+
+/** Whether a grant lets its agent open drafts and run commands without a
+ * question, in a chat that is on Auto. */
+export function worksWithoutAsking(grant: SubstrateRecord): boolean {
+  const automatic = names(grant.properties.automatic)
+  return AUTOMATIC_TOOLS.every((name) => automatic.includes(name))
+}
+
+/** Whether a grant skips the question for any draft or command. */
+export function skipsAQuestion(grant: SubstrateRecord): boolean {
+  const automatic = names(grant.properties.automatic)
+  return AUTOMATIC_TOOLS.some((name) => automatic.includes(name))
+}
+
+export async function allowWithoutAsking(
+  grant: SubstrateRecord,
+  freely: boolean
+): Promise<void> {
+  const { tools, automatic, binding } = grant.properties
+  const { authority, pkg, name } = splitKind(GRANT_KIND)
+  await patchRecord(authority, pkg, name, grant.id, {
+    ifVersion: grant.version,
+    properties: {
+      // The server takes a change only for the connection the grant is for.
+      binding,
+      ...(freely && {
+        tools: [...new Set([...names(tools), ...AUTOMATIC_TOOLS])],
+      }),
+      automatic: [
+        ...names(automatic).filter((tool) => !AUTOMATIC_TOOLS.includes(tool)),
+        ...(freely ? AUTOMATIC_TOOLS : []),
+      ],
     },
   })
 }

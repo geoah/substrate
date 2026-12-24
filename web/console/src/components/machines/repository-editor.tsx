@@ -16,6 +16,7 @@ import { createRecord, patchRecord } from "@/lib/api/records"
 import { deleteRecord } from "@/lib/api/sync"
 import { ApiError, type SubstrateRecord } from "@/lib/api/types"
 import { CODE_REPOSITORY_KIND } from "@/lib/core-kinds"
+import { environmentSecrets, secretsWords } from "@/lib/machines"
 import {
   changesCheckout,
   repositoryFields,
@@ -47,6 +48,7 @@ export function RepositoryEditor({
     : []
   const onMachines = users.filter((env) => machineOf(env, catalog))
   const byHand = users.filter((env) => !machineOf(env, catalog))
+  const atStake = onMachines.filter((env) => environmentSecrets(env).length)
   const otherCode = !!row && changesCheckout(fields, row)
   const close = async () => {
     void navigate({ to: "/sandboxes/repositories", replace: true })
@@ -108,6 +110,15 @@ export function RepositoryEditor({
               Publish or close the open drafts in {names(onMachines)} before you
               save. With a draft open, the new code can’t be set up there. Chats
               that work there can’t go on after this change. New chats can.
+            </p>
+          )}
+          {atStake.length > 0 && (
+            <p>
+              The secrets of {names(atStake)} were saved for the code as it is
+              now. Open {atStake.length === 1 ? "its page" : "their pages"}{" "}
+              after this change and save{" "}
+              {secretsWords(atStake.map(environmentSecrets))} again. No commands
+              run there before that.
             </p>
           )}
           {byHand.length > 0 && (

@@ -3,12 +3,17 @@
  * and its token here, so that one save makes it ready to use. */
 
 import { Fragment, useState, type FormEvent } from "react"
-import { useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
 
 import { VariableList } from "@/components/agent/environment-variables"
 import { Interrupts } from "@/components/machines/interrupts"
-import { FormField, MoreOptions, RowChoices } from "@/components/machines/parts"
+import {
+  CheckRow,
+  FormField,
+  MoreOptions,
+  RowChoices,
+} from "@/components/machines/parts"
 import { RepositoryForm } from "@/components/machines/repository-fields"
 import { PropertyChoice } from "@/components/record/property-choice"
 import { SecretPicker } from "@/components/secrets/secret-picker"
@@ -16,6 +21,7 @@ import { Button, buttonVariants } from "@/components/ui/button"
 import { Callout } from "@/components/ui/callout"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
+import { useAgentReview } from "@/hooks/use-agent-review"
 import { useGitHubAccounts } from "@/hooks/use-github-accounts"
 import {
   secretProperties,
@@ -24,6 +30,7 @@ import {
 } from "@/hooks/use-saved-secrets"
 import { useSecretMutation } from "@/hooks/use-secret-mutation"
 import { agentName } from "@/lib/agent-chat"
+import { grantsQueryOptions } from "@/lib/api/agents"
 import { splitKind } from "@/lib/api/http"
 import { createRecord, patchRecord } from "@/lib/api/records"
 import { ApiError, type SubstrateRecord } from "@/lib/api/types"
@@ -33,9 +40,19 @@ import {
   ENVIRONMENT_KIND,
   ENVIRONMENT_PROVIDER_KIND,
 } from "@/lib/core-kinds"
-import { variableProblems, type VariableRow } from "@/lib/environment-variables"
-import { createEnvironment, letAgentWork } from "@/lib/machine-writes"
 import {
+  variableProblems,
+  variableRows,
+  type VariableRow,
+} from "@/lib/environment-variables"
+import {
+  allowWithoutAsking,
+  createEnvironment,
+  letAgentWork,
+  skipsAQuestion,
+} from "@/lib/machine-writes"
+import {
+  environmentSecrets,
   isMachine,
   machineRuntimes,
   machineStanding,
@@ -49,8 +66,13 @@ import {
   type RepositoryFields,
 } from "@/lib/repository-form"
 import { catalogLabel, catalogText, type Catalog } from "@/lib/sandbox-catalog"
-import { NOTHING_TYPED, writes, type SecretChoice } from "@/lib/secret-choice"
-import { refId } from "@/lib/tools"
+import {
+  NOTHING_TYPED,
+  storedChoice,
+  writes,
+  type SecretChoice,
+} from "@/lib/secret-choice"
+import { listWords, refId } from "@/lib/tools"
 
 const quiet = "text-[13px] text-muted-foreground"
 const link = "font-medium text-primary-text hover:underline"
@@ -82,6 +104,9 @@ interface Fields {
   token: SecretChoice
   account: string
   moss: boolean
+  /** Moss opens drafts and runs commands without asking; none before the
+   * owner chose. */
+  freely?: boolean
 }
 
 function numberText(value: unknown): string {
@@ -91,6 +116,33 @@ function numberText(value: unknown): string {
 /** "example/shop" is called "shop" unless the owner says otherwise. */
 function nameOf(repository: string): string {
   return repository.split("/").at(-1) ?? ""
+}
+
+const WHERE: Record<Runtime, string> = {
+  docker: "in Docker",
+  host: "directly",
+  agentsubstrate: "in Agent Substrate",
+}
+
+/** The repository's name, with where the environment runs after it once
+ * another environment has that name. */
+function freeName(
+  name: string,
+  machine: string,
+  runtime: Runtime | "",
+  others: readonly SubstrateRecord[]
+): string {
+  if (!name) return ""
+  const taken = new Set(others.map(catalogLabel))
+  const names = [name]
+  if (machine) names.push(`${name} on ${machine}`)
+  if (machine && runtime) names.push(`${name} ${WHERE[runtime]} on ${machine}`)
+  const longest = names.at(-1)
+  for (let n = 2; ; n++) {
+    const free = names.find((candidate) => !taken.has(candidate))
+    if (free) return free
+    names.push(`${longest} ${n}`)
+  }
 }
 
 /** The field that each setting comes from. */
@@ -170,8 +222,10 @@ export function EnvironmentForm({
   const machines = catalog.providers.filter(isMachine)
   const isPaused = (p: SubstrateRecord) => p.properties.enabled !== true
   const { repositories } = catalog
+  const holds = row ? environmentSecrets(row) : []
   const [fields, setFields] = useState<Fields>(() => {
     const p = row?.properties
+    const token = row ? storedChoice(row, "checkoutToken") : NOTHING_TYPED
     const chosen = (rows: SubstrateRecord[], id?: string) =>
       rows.some((r) => r.id === id) ? id! : rows.length === 1 ? rows[0].id : ""
     const packages = p?.packages
@@ -195,14 +249,16 @@ export function EnvironmentForm({
       network: p?.network === true,
       cpus: numberText(p?.cpus),
       memory: numberText(p?.memoryGiB),
-      variables: [],
+      variables: row ? variableRows(row) : [],
       isPrivate: false,
-      token: NOTHING_TYPED,
+      // The server can't give back a token that was typed.
+      token: token.from === "kept" ? NOTHING_TYPED : token,
       account: catalogText(row, "githubAccount"),
       moss: assistant,
     }
   })
   const [before] = useState(fields)
+  const review = useAgentReview(ASSISTANT_AGENT)
   const [problem, setProblem] = useState("")
   const [attempted, setAttempted] = useState(false)
   // With one account there is nothing to choose, unless they chose none.
@@ -243,22 +299,58 @@ export function EnvironmentForm({
           .replace(/\/$/, "")
           .replace(/\.git$/, "")
       : catalogText(repository, "repository")
-  const label = fields.label.trim() || nameOf(slug)
+  const proposed = freeName(
+    nameOf(slug),
+    machine ? catalogLabel(machine) : "",
+    runtime,
+    catalog.environments.filter((env) => env.id !== row?.id)
+  )
+  const label = fields.label.trim() || proposed
   const pausedMachines = catalog.providers.filter(isPaused)
   // The server takes no working environment on a paused machine.
   const machinePaused =
     !!machine && isPaused(machine) && row?.properties.enabled !== false
   const moved = !!row && fields.machine !== before.machine
+  const otherCode = !!row && fields.repository !== before.repository
+  // The server takes another place for secrets only together with them.
+  const sendsVariables =
+    holds.includes("variables") &&
+    (moved || otherCode || runtime !== before.runtime)
+  const asksToken = holds.includes("token") && (moved || otherCode)
+  const unconfirmed = machine?.properties.status === "confirm"
+  const givesSecrets =
+    sendsVariables ||
+    (asksToken && writes(fields.token)) ||
+    (!row &&
+      (fields.isPrivate || fields.variables.some((v) => v.kind === "secret")))
+  // Nothing contains a command on the machine itself, and an owner who wants
+  // to be asked more than usual keeps that, unless they say so here.
+  // What was allowed in a container is not allowed on the machine itself
+  // before the owner says so again.
+  const leavesContainer =
+    !!row && runtime === "host" && before.runtime !== "host"
+  const grants = useQuery(grantsQueryOptions(row?.id, leavesContainer))
+  const freeAgents = (grants.data?.records ?? [])
+    .filter((grant) => !grant.deletedAt && skipsAQuestion(grant))
+    .map((grant) => agentName(refId(grant.properties.agent) ?? ""))
+  const freely = fields.freely ?? (runtime !== "host" && !review.strict)
   const interrupts =
     !!row &&
     (moved ||
-      fields.repository !== before.repository ||
+      otherCode ||
       runtime !== before.runtime ||
       account !== before.account)
 
   const save = useSecretMutation({
     mutationKey: ["environment"],
-    mutationFn: async (input: Fields & { runtime: Runtime }) => {
+    mutationFn: async (
+      input: Fields & {
+        runtime: Runtime
+        sendsVariables: boolean
+        asksToken: boolean
+        freely: boolean
+      }
+    ) => {
       const settings = settingsOf(input, input.runtime, before, row)
       let repo = input.repository
       if (repo === NEW) {
@@ -280,9 +372,38 @@ export function EnvironmentForm({
         properties.environmentProvider = `${ENVIRONMENT_PROVIDER_KIND}/${input.machine}`
       if (!row || input.runtime !== before.runtime)
         properties.runtime = input.runtime
+      const token = () =>
+        saved.settle(input.token, `${input.label} repository token`, (made) =>
+          change({ token: made })
+        )
       if (row) {
         if (input.label !== before.label) properties.label = input.label
+        if (input.sendsVariables)
+          properties.variables = await settledVariables(
+            input.variables,
+            saved,
+            () => {}
+          )
+        if (input.asksToken)
+          Object.assign(
+            properties,
+            writes(input.token)
+              ? secretProperties("checkoutToken", await token())
+              : {
+                  checkoutToken: null,
+                  ...(saved.supported ? { checkoutTokenFrom: null } : {}),
+                }
+          )
         if (!Object.keys(properties).length) return row.id
+        if (leavesContainer && !input.freely) {
+          const { records } = await client.fetchQuery({
+            ...grantsQueryOptions(row.id),
+            staleTime: 0,
+          })
+          for (const grant of records)
+            if (!grant.deletedAt && skipsAQuestion(grant))
+              await allowWithoutAsking(grant, false)
+        }
         const now = catalog.environments.find((e) => e.id === row.id) ?? row
         const { authority, pkg, name } = splitKind(ENVIRONMENT_KIND)
         await patchRecord(authority, pkg, name, row.id, {
@@ -306,14 +427,7 @@ export function EnvironmentForm({
       if (input.isPrivate)
         Object.assign(
           properties,
-          secretProperties(
-            "checkoutToken",
-            await saved.settle(
-              input.token,
-              `${input.label} repository token`,
-              (token) => change({ token })
-            )
-          )
+          secretProperties("checkoutToken", await token())
         )
       const made = await createEnvironment(
         input.label,
@@ -322,7 +436,11 @@ export function EnvironmentForm({
       )
       // The environment's page says who may use it, and offers this again.
       if (input.moss)
-        await letAgentWork(ASSISTANT_AGENT, made.id).catch(() => {})
+        await letAgentWork(ASSISTANT_AGENT, made.id, input.freely)
+          .then(() =>
+            input.freely && !review.auto ? review.startOnAuto() : undefined
+          )
+          .catch(() => {})
       return made.id
     },
     onSuccess: async (id) => {
@@ -346,12 +464,12 @@ export function EnvironmentForm({
       wrong = `${catalogLabel(machine)} is paused. Resume it first.`
     else if (!runtime)
       wrong = `Nothing can run on ${catalogLabel(machine)} yet.`
-    else if (variableProblems(fields.variables).size)
+    else if (!row && variableProblems(fields.variables).size)
       wrong = "Look at the variables again."
     else if (fields.isPrivate && !writes(fields.token))
       wrong = "Choose a token for the private repository."
     else if (
-      fields.isPrivate &&
+      (fields.isPrivate || (asksToken && writes(fields.token))) &&
       fields.token.from === "typed" &&
       !/^[A-Za-z0-9._-]{16,4096}$/.test(fields.token.value.trim())
     )
@@ -365,7 +483,16 @@ export function EnvironmentForm({
         wrong = error instanceof Error ? error.message : String(error)
       }
     setProblem(wrong)
-    if (!wrong && runtime) save.mutate({ ...fields, label, account, runtime })
+    if (!wrong && runtime)
+      save.mutate({
+        ...fields,
+        label,
+        account,
+        runtime,
+        sendsVariables,
+        asksToken,
+        freely,
+      })
   }
 
   const problems = attempted
@@ -501,8 +628,9 @@ export function EnvironmentForm({
           !isPaused(machine) &&
           machine.properties.status !== "connected" && (
             <Callout tone="warn">
-              {catalogLabel(machine)} is not connected. You can add the
-              environment now. It gets ready once the machine connects.
+              {catalogLabel(machine)} is not connected. You can{" "}
+              {row ? "save this" : "add the environment"} now. It gets ready
+              once the machine connects.
             </Callout>
           )}
         {machine &&
@@ -537,7 +665,7 @@ export function EnvironmentForm({
           <Input
             id="environment-label"
             maxLength={160}
-            placeholder={nameOf(slug) || "shop"}
+            placeholder={proposed || "shop"}
             value={fields.label}
             onChange={(event) => change({ label: event.target.value })}
           />
@@ -678,11 +806,13 @@ export function EnvironmentForm({
                 </>
               ) : !github.pending && !github.accounts.length ? (
                 <>
-                  None is connected.{" "}
+                  No GitHub account yet. Without one, agents can work on a
+                  public repository and run its commands and tests, but can’t
+                  open a pull request. Connect one under{" "}
                   <Link className={link} to="/providers">
-                    Connect GitHub
-                  </Link>{" "}
-                  to let agents open pull requests that you approve.
+                    Providers
+                  </Link>
+                  .
                 </>
               ) : (
                 "Opens the pull requests that you approve."
@@ -712,14 +842,40 @@ export function EnvironmentForm({
             />
           </FormField>
         </div>
-        {!row && assistant && (
+        {leavesContainer && freeAgents.length > 0 && (
           <div className="border-t pt-5">
+            <CheckRow
+              checked={freely}
+              onChange={(next) => change({ freely: next })}
+              label={`${listWords(freeAgents)} may still open drafts and run commands without asking`}
+              help={
+                freely
+                  ? "Nothing contains a command there. It can do whatever the machine’s user can do."
+                  : "So far that was allowed in a container. After you save, you are asked before each draft and each command."
+              }
+            />
+          </div>
+        )}
+        {!row && assistant && (
+          <div className="space-y-4 border-t pt-5">
             <CheckRow
               checked={fields.moss}
               onChange={(moss) => change({ moss })}
               label={`${agentName(ASSISTANT_AGENT)} may use it`}
-              help={`${agentName(ASSISTANT_AGENT)} works in drafts and runs commands here. It asks you before it opens a pull request.`}
+              help={`${agentName(ASSISTANT_AGENT)} works in drafts here. It opens a pull request only with your approval.`}
             />
+            {fields.moss && (
+              <CheckRow
+                checked={freely}
+                onChange={(next) => change({ freely: next })}
+                label="It opens drafts and runs commands without asking"
+                help={
+                  freely
+                    ? `New chats with ${agentName(ASSISTANT_AGENT)} start with the tool review Auto. Chats you already started keep theirs.`
+                    : `${agentName(ASSISTANT_AGENT)} asks you before each draft and each command.`
+                }
+              />
+            )}
           </div>
         )}
       </fieldset>
@@ -734,6 +890,39 @@ export function EnvironmentForm({
               : undefined
           }
         />
+      )}
+      {asksToken && (
+        <div className="mt-5">
+          <SecretPicker
+            id="environment-token"
+            label="Read-only GitHub token"
+            help={
+              storedChoice(row, "checkoutToken").from === "saved"
+                ? `${moved && machine ? `${catalogLabel(machine)} gets it to fetch the code` : `It has to read ${slug}`} from now on.`
+                : "The one saved here isn’t taken along. Enter it again if the repository is private."
+            }
+            saved={saved}
+            choice={fields.token}
+            onChange={(token) => change({ token })}
+            proposed={`${label} repository token`}
+            disabled={save.isPending}
+          />
+        </div>
+      )}
+      {sendsVariables && (moved || otherCode) && (
+        <p className={quiet + " mt-5"}>
+          Saving also gives its variables, secrets too, to commands{" "}
+          {moved && machine
+            ? `on ${catalogLabel(machine)}`
+            : `in ${repository ? catalogLabel(repository) : "the new code"}`}
+          .
+        </p>
+      )}
+      {machine && unconfirmed && givesSecrets && (
+        <Callout tone="warn" className="mt-5">
+          Confirm the key of {catalogLabel(machine)} first. Secrets that you
+          save here before that have to be saved again.
+        </Callout>
       )}
       {error && (
         <Callout tone="bad" className="mt-5">
@@ -755,34 +944,5 @@ export function EnvironmentForm({
         </Button>
       </div>
     </form>
-  )
-}
-
-function CheckRow({
-  checked,
-  onChange,
-  label,
-  help,
-}: {
-  checked: boolean
-  onChange: (checked: boolean) => void
-  label: string
-  help: string
-}) {
-  return (
-    <label className="flex cursor-pointer items-start gap-3 text-sm">
-      <input
-        type="checkbox"
-        className="mt-0.5 size-4 shrink-0"
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-      />
-      <span className="min-w-0">
-        <span className="font-medium">{label}</span>
-        <span className="mt-0.5 block text-[13px] text-muted-foreground">
-          {help}
-        </span>
-      </span>
-    </label>
   )
 }

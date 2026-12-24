@@ -11,6 +11,7 @@ import {
 } from "@/components/agent/environment-details"
 import { EnvironmentVariables } from "@/components/agent/environment-variables"
 import { OpenDrafts } from "@/components/agent/open-drafts"
+import { WorkWithoutAsking } from "@/components/agent/work-without-asking"
 import { ExternalLink } from "@/components/external-link"
 import { Facts } from "@/components/identity/facts"
 import { SectionHead } from "@/components/identity/section-head"
@@ -27,6 +28,7 @@ import { deleteRecord } from "@/lib/api/sync"
 import type { SubstrateRecord } from "@/lib/api/types"
 import { ASSISTANT_AGENT, ENVIRONMENT_KIND } from "@/lib/core-kinds"
 import { letAgentWork } from "@/lib/machine-writes"
+import { environmentNeeds } from "@/lib/machines"
 import {
   catalogLabel,
   catalogText,
@@ -62,6 +64,7 @@ export function MachineEnvironment({
   catalog: Catalog
   assistant: boolean
 }) {
+  const [tokenOpen, setTokenOpen] = useState(false)
   const packages = env.properties.packages
   const facts: Array<[string, ReactNode]> = [
     [
@@ -93,15 +96,30 @@ export function MachineEnvironment({
   return (
     <div className="[overflow-wrap:anywhere]">
       <div className="mt-6">
-        <EnvironmentState env={env} machine={machine} />
+        <EnvironmentState
+          env={env}
+          machine={machine}
+          onEnterToken={() => setTokenOpen(true)}
+        />
       </div>
       <div className="mt-6">
         <Facts rows={facts} />
       </div>
       <OpenDrafts names={new Map()} environment={env.id} />
       <WhoMayUse env={env} assistant={assistant} />
-      <EnvironmentVariables env={env} />
-      <RepositoryAccess key={env.id} env={env} catalog={catalog} />
+      <EnvironmentVariables
+        env={env}
+        needed={
+          machine.properties.status !== "confirm" &&
+          environmentNeeds(env).includes("variables")
+        }
+      />
+      <RepositoryAccess
+        env={env}
+        catalog={catalog}
+        open={tokenOpen}
+        onOpenChange={setTokenOpen}
+      />
       <PullRequests env={env} />
       <ManageEnvironment env={env} />
     </div>
@@ -112,6 +130,7 @@ function Repository({ env }: { env: SubstrateRecord }) {
   const slug = catalogText(env, "repository")
   const url = githubCloneUrl(slug).replace(/\.git$/, "")
   const directory = catalogText(env, "directory")
+  const row = refId(env.properties.codeRepository)
   return (
     <>
       {url ? (
@@ -125,6 +144,16 @@ function Repository({ env }: { env: SubstrateRecord }) {
         , branch {catalogText(env, "base")}
         {directory && directory !== "." && `, folder ${directory}`}
       </span>
+      {row && (
+        <Link
+          className={"ml-3 text-[13px] " + link}
+          to="/sandboxes/repositories/$id/edit"
+          params={{ id: row }}
+          aria-label="Edit repository"
+        >
+          Edit
+        </Link>
+      )}
     </>
   )
 }
@@ -138,16 +167,17 @@ function WhoMayUse({
 }) {
   const client = useQueryClient()
   const grants = useQuery(grantsQueryOptions(env.id))
+  const held = (grants.data?.records ?? []).filter((g) => !g.deletedAt)
   const agents = [
     ...new Set(
-      (grants.data?.records ?? [])
-        .filter((g) => !g.deletedAt)
-        .map((g) => refId(g.properties.agent) ?? "")
-        .filter(Boolean)
+      held.map((g) => refId(g.properties.agent) ?? "").filter(Boolean)
     ),
   ]
+  const mossGrant = held.find(
+    (g) => refId(g.properties.agent) === ASSISTANT_AGENT
+  )
   const allow = useMutation({
-    mutationFn: () => letAgentWork(ASSISTANT_AGENT, env.id),
+    mutationFn: () => letAgentWork(ASSISTANT_AGENT, env.id, false),
     onSuccess: () => client.invalidateQueries({ queryKey: ["records"] }),
   })
   const moss = agentName(ASSISTANT_AGENT)
@@ -172,7 +202,7 @@ function WhoMayUse({
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <p className="min-w-0 flex-1 basis-60 text-sm">
             {agents.length
-              ? `${listWords(agents.map(agentName))}. Agents work in drafts here and ask you before they open a pull request.`
+              ? `${listWords(agents.map(agentName))}. Agents work in drafts here. They open a pull request only with your approval.`
               : "No agent yet."}
           </p>
           {assistant && !agents.includes(ASSISTANT_AGENT) && (
@@ -187,6 +217,9 @@ function WhoMayUse({
           )}
         </div>
       ) : null}
+      {assistant && mossGrant && (
+        <WorkWithoutAsking agent={ASSISTANT_AGENT} grant={mossGrant} />
+      )}
       {allow.error && (
         <Callout tone="bad" className="mt-3">
           {allow.error.message}

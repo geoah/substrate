@@ -1409,6 +1409,33 @@ describe("Conversation", () => {
     expect(attaches).toHaveLength(0)
   })
 
+  it("ends a chat whose environment was changed, and offers a new one", async () => {
+    stubRows([message("m0", 0, "user", "question")])
+    mount("t-7")
+    await act(() => new Promise((r) => setTimeout(r, 0)))
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "one more thing" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Send" }))
+    act(() =>
+      calls[0].onError?.(
+        new ApiError(
+          "forbidden",
+          "substrate: forbidden: sandbox destination changed, start a new conversation",
+          403
+        )
+      )
+    )
+    const alert = screen.getByRole("alert")
+    expect(alert.textContent).toContain("The environment of this chat was")
+    expect(alert.textContent).not.toContain("sandbox destination")
+    expect(screen.getByText("Start a new chat")).toBeTruthy()
+    const send = screen.getByRole("button", { name: "Send" })
+    expect(send.querySelector(".animate-spin")).toBeNull()
+    fireEvent.click(send)
+    expect(calls).toHaveLength(1)
+  })
+
   it("says a taken id by its reason, gives the message back and sends it under a new id", async () => {
     stubRows([message("m0", 0, "user", "question")])
     mount("t-7")

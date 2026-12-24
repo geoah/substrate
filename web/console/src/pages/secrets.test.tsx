@@ -372,6 +372,9 @@ describe("the Secrets page", () => {
     await press("Make key")
     expect(await screen.findByText("ssh-ed25519 AAAAmade")).toBeTruthy()
     expect(screen.getByRole("button", { name: "Copy public key" })).toBeTruthy()
+    expect(
+      screen.getByText(/echo 'ssh-ed25519 AAAAmade' >> .*authorized_keys/)
+    ).toBeTruthy()
     expect(app.state.location.pathname).toBe("/secrets/build-machine")
     expect(writes[0]).toMatchObject({
       method: "POST",

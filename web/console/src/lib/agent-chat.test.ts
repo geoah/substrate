@@ -718,6 +718,17 @@ describe("what a tool call did", () => {
     expect(toolSummary(call({ name: "stats" }), {})).toBe("Used stats")
   })
 
+  it("says that the agent chose the chat's environment", () => {
+    const chose = call({ name: "choose_sandbox" })
+    expect(runningToolWords("choose_sandbox", {})).toBe(
+      "Choosing an environment…"
+    )
+    expect(toolSummary(chose, {})).toBe("Chose an environment")
+    expect(toolSummary({ ...chose, ok: false }, {})).toBe(
+      "Tried to choose an environment"
+    )
+  })
+
   it("names a tool it used as the Tools page does", () => {
     expect(
       toolSummary(call({}), {

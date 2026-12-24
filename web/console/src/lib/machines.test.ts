@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest"
 
 import {
   authorizeKeyCommand,
+  environmentNeeds,
+  environmentSecrets,
   environmentStanding,
   fingerprintCommand,
   hostKeyFingerprint,
@@ -10,6 +12,7 @@ import {
   machineStanding,
   preparationReport,
   sameSettings,
+  secretsWords,
 } from "./machines"
 
 const row = (properties: Record<string, unknown>) => ({ properties })
@@ -86,6 +89,37 @@ describe("how an environment stands", () => {
     )
   })
 
+  it("needs its owner as the server says, and only then", () => {
+    const on = row({ enabled: true })
+    const env = (needs?: unknown, status = "ready") =>
+      row({ enabled: true, status, needs })
+    expect(environmentStanding(env(["token"]), on).word).toBe("Needs you")
+    expect(environmentStanding(env([]), on).word).toBe("Ready")
+    expect(environmentStanding(env(["token"], "failed"), on).word).toBe(
+      "Failed"
+    )
+    expect(environmentNeeds(env(["token", "variables"]))).toEqual([
+      "variables",
+      "token",
+    ])
+    expect(environmentNeeds(env())).toEqual([])
+  })
+
+  it("knows which of its settings hold secrets", () => {
+    const from = "substrate.reamde.dev/core/secret/shop"
+    expect(
+      environmentSecrets(row({ variables: [{ name: "A", value: "1" }] }))
+    ).toEqual([])
+    const all = environmentSecrets(
+      row({ variables: [{ name: "A", from }], checkoutTokenFrom: from })
+    )
+    expect(secretsWords([all])).toBe("its variables and its token")
+    expect(secretsWords([["token"]])).toBe("its token")
+    expect(secretsWords([["token"], ["variables"]])).toBe(
+      "their variables and tokens"
+    )
+  })
+
   it("parts the reason of a failure from the output after it", () => {
     const statusDetail =
       "The setup command ended with code 1.\n\nline 1\n\nline 2"
@@ -104,6 +138,7 @@ describe("how an environment stands", () => {
       network: true,
       label: "Shop",
       status: "ready",
+      needs: ["variables"],
       commit: "a",
     })
     expect(sameSettings(a, b)).toBe(true)

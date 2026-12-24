@@ -53,9 +53,13 @@ function same(a: readonly VariableRow[], b: readonly VariableRow[]) {
 export function EnvironmentVariables({
   env,
   worker,
+  needed,
 }: {
   env: SubstrateRecord
   worker?: CatalogWorker
+  /** The same list has to be saved again, which ties its secrets to where
+   * they go now. */
+  needed: boolean
 }) {
   const client = useQueryClient()
   const saved = useSavedSecrets()
@@ -155,22 +159,28 @@ export function EnvironmentVariables({
               {problems.get("") ?? refused}
             </Callout>
           )}
-          {changed && (
+          {(changed || needed) && (
             <div className="mt-3 flex justify-end gap-2">
+              {changed && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    save.reset()
+                    reset(env)
+                  }}
+                >
+                  Undo changes
+                </Button>
+              )}
               <Button
-                type="button"
+                type="submit"
                 size="sm"
-                variant="ghost"
-                onClick={() => {
-                  save.reset()
-                  reset(env)
-                }}
+                variant={changed ? "default" : "outline"}
               >
-                Undo changes
-              </Button>
-              <Button type="submit" size="sm">
                 {save.isPending && <Spinner className="size-3" />}
-                Save variables
+                {changed ? "Save variables" : "Save as they are"}
               </Button>
             </div>
           )}

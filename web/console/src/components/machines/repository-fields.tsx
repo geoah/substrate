@@ -4,7 +4,11 @@
 import { FormField, MoreOptions, RowChoices } from "@/components/machines/parts"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import type { RepositoryFields, RepositoryText } from "@/lib/repository-form"
+import {
+  commandProblem,
+  type RepositoryFields,
+  type RepositoryText,
+} from "@/lib/repository-form"
 import { cn } from "@/lib/utils"
 
 const COMMANDS: readonly {
@@ -49,12 +53,12 @@ export function RepositoryForm({
     <Textarea
       id={`${id}-${name}`}
       rows={1}
-      maxLength={mono ? 16_384 : 2048}
+      maxLength={mono ? undefined : 2048}
       placeholder={example}
       autoCapitalize={mono ? "none" : undefined}
       autoCorrect={mono ? "off" : undefined}
       spellCheck={!mono}
-      className={cn("min-h-9", mono && "font-mono")}
+      className={cn("max-h-72 min-h-9", mono && "font-mono")}
       value={fields[name]}
       onChange={(event) => onChange({ [name]: event.target.value })}
     />
@@ -94,16 +98,27 @@ export function RepositoryForm({
           </FormField>
         </div>
       </div>
-      {COMMANDS.map(({ name, label, help, example }) => (
-        <FormField
-          key={name}
-          label={label}
-          help={help}
-          htmlFor={`${id}-${name}`}
-        >
-          {area(name, true, example)}
-        </FormField>
-      ))}
+      {COMMANDS.map(({ name, label, help, example }) => {
+        const problem = commandProblem(name, fields[name])
+        return (
+          <FormField
+            key={name}
+            label={label}
+            help={
+              problem ? (
+                <span role="alert" className="text-destructive">
+                  {problem}
+                </span>
+              ) : (
+                help
+              )
+            }
+            htmlFor={`${id}-${name}`}
+          >
+            {area(name, true, example)}
+          </FormField>
+        )
+      })}
       <FormField
         label="Notes for agents (optional)"
         help="How you like things done here. Agents read this, so keep passwords out."

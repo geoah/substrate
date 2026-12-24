@@ -643,6 +643,7 @@ export function Composer({
   onHandoff,
   busy,
   blockedReason,
+  blockedForGood = false,
   disabled,
   onStop,
   stopping = false,
@@ -699,6 +700,8 @@ export function Composer({
   /** Why a send cannot go right now, shown beside the button while the
    * text stays in the box. Nothing is sent later on its own. */
   blockedReason?: string
+  /** Nothing the page waits for ends that. */
+  blockedForGood?: boolean
   /** Sending cannot work at all (no agent, no key). */
   disabled?: boolean
   /** Stops the running turn, or work about to go on in a next run; set
@@ -1134,7 +1137,7 @@ export function Composer({
                   onClick={onSend}
                   className="rounded-xl"
                 >
-                  {!call && (busy || blockedReason) ? (
+                  {!call && (busy || (blockedReason && !blockedForGood)) ? (
                     <Spinner className="size-3.5" />
                   ) : (
                     <ArrowUpIcon />
