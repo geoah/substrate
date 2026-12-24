@@ -4,6 +4,7 @@ package sandbox
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -40,13 +41,13 @@ func newTestConfiner(t *testing.T) *Confiner {
 	return c
 }
 
-// Six cases below run a real confined child, and under
-// SUBSTRATE_TEST_REQUIRE_SANDBOX exactly six must reach the guard.
+// Seven cases below run a real confined child, and under
+// SUBSTRATE_TEST_REQUIRE_SANDBOX exactly seven must reach the guard.
 // TestFilterAssembles needs no kernel and is not one of them. There is no
 // TestMain off Linux: sandbox_other.go confines nothing by construction, so
 // there is no case there to count.
 func TestMain(m *testing.M) {
-	os.Exit(sandboxtest.Run(m, 6))
+	os.Exit(sandboxtest.Run(m, 7))
 }
 
 // runConfined runs /bin/sh -c under a policy and returns its combined output.
@@ -87,18 +88,45 @@ func shellPolicy(rw ...string) Policy {
 	}
 }
 
-// Make the Go stub build a large exec argument vector. Under the script's
-// address-space limit, even one more mapping for the Go heap can fail.
+// scriptPolicy is a shell policy for an isolated script. It grants /dev/null,
+// as the runner's policy does: the shell that sets the script's limit opens it.
+func scriptPolicy() Policy {
+	p := shellPolicy("/dev/null")
+	p.IsolatedScript = true
+	return p
+}
+
+// Make the Go stub build a large exec argument vector. It must not run under the
+// script's address-space limit, where one more mapping for the Go heap or for a
+// runtime thread fails. That race is rare: run with -count to look for it.
 func TestScriptPreparesExecBeforeAddressLimit(t *testing.T) {
 	c := newTestConfiner(t)
-	p := shellPolicy()
-	p.IsolatedScript = true
+	p := scriptPolicy()
 	cmd := exec.Command("/bin/sh", "-c", "printf '%s' \"$#\"", "script")
 	for range 12 {
 		cmd.Args = append(cmd.Args, strings.Repeat("x", 64<<10))
 	}
 	if out, err := runConfinedCmd(t, c, p, cmd); err != nil || out != "12" {
 		t.Fatalf("script exec: %v, output %.240q", err, out)
+	}
+}
+
+func TestScriptRunsUnderAddressLimit(t *testing.T) {
+	c := newTestConfiner(t)
+	p := scriptPolicy()
+	out, err := runConfined(t, c, p, "ulimit -S -v; ulimit -H -v")
+	if err != nil || out != "524288\n524288\n" {
+		t.Fatalf("script limits: %v, output %q", err, out)
+	}
+}
+
+// The runner tells a failed launch from a script's own exit by this code and
+// the start of the output.
+func TestScriptShellReportsAFailedLimit(t *testing.T) {
+	out, err := exec.Command("/bin/sh", "-c", lowerAndExec, "substrate sandbox", "not-a-number", "/bin/true").CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 126 || !strings.HasPrefix(string(out), "substrate sandbox: ") {
+		t.Fatalf("failed limit: %v, output %q", err, out)
 	}
 }
 

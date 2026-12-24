@@ -10,9 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"sync"
-	"syscall"
-	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -111,36 +110,34 @@ func stubMain(encoded string, argv []string) {
 	dief("exec %s: %v", target, err)
 }
 
-// The Go stub reserves more virtual memory than a script may use. Lowering
-// RLIMIT_AS before preparing exec can make the next heap allocation fatal.
-// Marshal everything first, then set the limit and exec on the locked thread
-// without allocating or handing control back to the scheduler.
+// scriptAddressSpace is the most virtual memory each process of a script gets.
+const scriptAddressSpace = 512 << 20
+
+// lowerAndExec is execScript's shell line: $0 names the sandbox, $1 is the
+// limit in KiB and the rest is the command. The runner takes output that starts
+// like dief's, with its exit code, for a failed launch. A shell's own message
+// for a failed ulimit need not start with $0 (BusyBox writes "sh:"), so it is
+// dropped.
+const lowerAndExec = `limit=$1; shift; ulimit -v "$limit" 2>/dev/null || { echo "$0: address-space limit" >&2; exit 126; }; exec "$@"`
+
+// execScript replaces the stub with a shell that lowers its own RLIMIT_AS and
+// then execs the target.
+//
+// The stub cannot lower the limit itself. The Go runtime already maps more than
+// a script may, so later mappings are refused, and its other threads run until
+// execve ends them: one that needs memory in that window prints a fatal error
+// into the script's output or kills the process. A locked goroutine that does
+// not allocate does not stop them. The shell has one thread.
 func execScript(target string, argv, env []string) error {
-	path, err := syscall.BytePtrFromString(target)
-	if err != nil {
-		return err
-	}
-	args, err := syscall.SlicePtrFromStrings(argv)
-	if err != nil {
-		return err
-	}
-	vars, err := syscall.SlicePtrFromStrings(env)
-	if err != nil {
-		return err
-	}
 	var lim unix.Rlimit
 	if err := unix.Getrlimit(unix.RLIMIT_AS, &lim); err != nil {
 		return err
 	}
-	lim.Max = min(lim.Max, 512<<20)
-	lim.Cur = min(lim.Cur, lim.Max)
-	_, _, errno := syscall.RawSyscall6(unix.SYS_PRLIMIT64, 0, unix.RLIMIT_AS, uintptr(unsafe.Pointer(&lim)), 0, 0, 0)
-	if errno != 0 {
-		return errno
-	}
-	_, _, errno = syscall.RawSyscall(unix.SYS_EXECVE, uintptr(unsafe.Pointer(path)),
-		uintptr(unsafe.Pointer(&args[0])), uintptr(unsafe.Pointer(&vars[0])))
-	return errno
+	// ulimit counts in KiB, sets the soft and the hard limit, and cannot raise
+	// a hard limit that is already lower.
+	kib := strconv.FormatUint(min(lim.Cur, scriptAddressSpace)>>10, 10)
+	shell := []string{"/bin/sh", "-c", lowerAndExec, "substrate sandbox", kib, target}
+	return unix.Exec(shell[0], append(shell, argv[1:]...), env)
 }
 
 // dief reports a confinement failure on stderr, where the runner's capped
@@ -276,7 +273,7 @@ func applyRlimits(p Policy) error {
 		if err := setRlimit(unix.RLIMIT_CPU, 25); err != nil {
 			return err
 		}
-		// execScript installs RLIMIT_AS immediately before execve.
+		// execScript's shell sets RLIMIT_AS, once the Go runtime is gone.
 		// The script worker runs with a dedicated unprivileged uid. This
 		// backstop counts every task under that uid, even in another pod.
 		if err := setRlimit(unix.RLIMIT_NPROC, 512); err != nil {
