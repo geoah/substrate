@@ -233,7 +233,8 @@ func TestSessionModelAndReasoningEffortOverride(t *testing.T) {
 		t.Fatalf("idempotent continued retry without optional fields failed: thread=%q err=%v", retryContThread, err)
 	}
 
-	// Mid-turn ReasoningEffort change while running is refused with ErrThreadBusy.
+	// A change of the reasoning effort or the tool review while a turn runs is
+	// a conflict.
 	arrived := make(chan struct{})
 	release := make(chan struct{})
 	fake.script("model-b", fakeTurn{content: "turn3", arrived: arrived, release: release})
@@ -246,18 +247,19 @@ func TestSessionModelAndReasoningEffortOverride(t *testing.T) {
 		doneCh <- err
 	}()
 	<-arrived
-	_, busyErr := ds.ChatAgent(ctx, substrate.ActorPerson, sessPkg+"/worker", substrate.ChatInput{
-		Thread:          res.Thread,
-		Message:         "steer",
-		MessageID:       "msg-steer-bad",
-		ReasoningEffort: "max",
-	}, nil)
+	busy := map[string]error{}
+	for name, in := range map[string]substrate.ChatInput{"reasoning effort": {ReasoningEffort: "max"}, "tool review": {Autonomy: "auto"}} {
+		in.Thread, in.Message, in.MessageID = res.Thread, "steer", "msg-steer-bad"
+		_, busy[name] = ds.ChatAgent(ctx, substrate.ActorPerson, sessPkg+"/worker", in, nil)
+	}
 	close(release)
 	if err := <-doneCh; err != nil {
 		t.Fatal(err)
 	}
-	if !errors.Is(busyErr, substrate.ErrThreadBusy) {
-		t.Fatalf("expected ErrThreadBusy on mid-turn ReasoningEffort change, got %v", busyErr)
+	for name, err := range busy {
+		if !errors.Is(err, substrate.ErrThreadBusy) || !errors.Is(err, substrate.ErrConflict) {
+			t.Fatalf("another %s in a running turn = %v, want a conflict with ErrThreadBusy", name, err)
+		}
 	}
 }
 

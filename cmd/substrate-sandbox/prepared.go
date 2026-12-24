@@ -561,7 +561,7 @@ func (g *preparedGuests) imageFor(ctx context.Context, base string) (preparedIma
 	if i := slices.IndexFunc(images, func(i preparedImage) bool { return i.key == key }); i >= 0 {
 		return images[i], "", nil
 	}
-	note := "The tools and dependencies here were prepared for commit " + images[0].commit[:12] + ", and this draft's base asks for others. "
+	note := "The tools and dependencies here were prepared for commit " + images[0].commit[:12] + ", and this draft's base or the environment's settings ask for others. "
 	if head, err := g.store.resolveMirrorBaseSHA(ctx); err == nil && head != base {
 		// Images are made for the newest base alone.
 		return images[0], note + "If a command lacks something, refresh the draft to the current base.", nil

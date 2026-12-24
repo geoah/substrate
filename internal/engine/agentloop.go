@@ -1057,10 +1057,11 @@ func (ds *dataset) prepareAgentRun(ctx context.Context, ag *vocabulary.Agent, in
 	if err != nil {
 		return nil, nil, err
 	}
-	in.environmentBinding, err = ds.sandboxAdmission(ctx, in, ag, provider.id, model)
+	admitted, err := ds.sandboxAdmission(ctx, in, ag, provider.id, model)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, ds.namedRefusal(ctx, in, ag, err)
 	}
+	in.environmentBinding = admitted
 	params, err := mergeParams(provider.id, provider.defaults, ag.Params)
 	if err != nil {
 		return nil, nil, err
@@ -4472,8 +4473,10 @@ func (l *agentLoop) admitted(ctx context.Context) error {
 	if l.in.environmentBinding == "" {
 		return nil
 	}
-	_, err := l.ds.sandboxAdmission(ctx, l.in, l.ag, l.provider.id, l.model)
-	return err
+	if _, err := l.ds.sandboxAdmission(ctx, l.in, l.ag, l.provider.id, l.model); err != nil {
+		return l.ds.namedRefusal(ctx, l.in, l.ag, err)
+	}
+	return nil
 }
 
 // complete runs one model turn through the provider's wire adapter:

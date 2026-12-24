@@ -220,6 +220,16 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 		grants, err := l.readConnectionGrants(r.adaCtx(), []string{vocabulary.KindLLMGrant}, nil)
 		return grants == nil && faulted(err), fmt.Sprint(err)
 	},
+	"agentenvironment.go:namedRefusal": func(_ *testing.T, r *runsRepository) (bool, string) {
+		in, refused := agentInvocation{environment: "worker"}, fmt.Errorf("%w: unavailable", substrate.ErrValidation)
+		if err := r.ds.namedRefusal(r.adaCtx(), in, nil, refused); !errors.Is(err, errEnvironmentRemoved) {
+			return false, fmt.Sprintf("healthy refusal: %v", err)
+		}
+		r.fail("roles")
+		defer r.heal()
+		err := r.ds.namedRefusal(r.adaCtx(), in, nil, refused)
+		return errors.Is(err, refused) && !errors.Is(err, errEnvironmentRemoved), fmt.Sprint(err)
+	},
 	"agentworkspace.go:workerScope": func(t *testing.T, r *runsRepository) (bool, string) {
 		ag, err := r.ds.registry().ResolveAgent(r.pkg + "/scribe")
 		if err != nil {

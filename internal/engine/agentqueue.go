@@ -102,7 +102,7 @@ func (ds *dataset) queueMessage(ctx context.Context, actor substrate.Actor, ag *
 		otherModel = choice.provider != l.provider.id || choice.model != l.model
 	}
 	if in.Autonomy != "" || in.ReasoningEffort != "" || otherModel {
-		return nil, fmt.Errorf("%w: change the model, tool review or reasoning effort when the active turn has finished", substrate.ErrThreadBusy)
+		return nil, fmt.Errorf("%w: %w: change the model, tool review or reasoning effort when the active turn has finished", substrate.ErrConflict, substrate.ErrThreadBusy)
 	}
 	if in.HandoffFrom != "" {
 		return nil, fmt.Errorf("%w: handoffFrom only opens a new thread", substrate.ErrValidation)

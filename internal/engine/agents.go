@@ -673,19 +673,25 @@ func (ds *dataset) validateSessionChat(ctx context.Context, actor substrate.Acto
 		if !vocabulary.ValidID(in.Environment) {
 			return nil, fmt.Errorf("%w: environment %q is not a valid id", substrate.ErrValidation, in.Environment)
 		}
+		refused := func(err error) error {
+			return ds.namedRefusal(ctx, agentInvocation{environment: in.Environment}, ag, err)
+		}
 		env, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: in.Environment})
 		if err != nil {
 			return nil, err
 		}
-		if env == nil || env.DeletedAt != nil || env.Props["enabled"] != true || propString(env, "lifecycle") != "ondemand" {
-			return nil, fmt.Errorf("%w: environment %q is unavailable or disabled", substrate.ErrValidation, in.Environment)
+		if env == nil || env.DeletedAt != nil {
+			return nil, fmt.Errorf("%w: there is no environment %q. Choose another one", substrate.ErrValidation, in.Environment)
+		}
+		if env.Props["enabled"] != true || propString(env, "lifecycle") != "ondemand" {
+			return nil, refused(fmt.Errorf("%w: environment %q is unavailable or disabled", substrate.ErrValidation, in.Environment))
 		}
 		srv, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMMCPServer, ID: in.Environment})
 		if err != nil {
 			return nil, err
 		}
 		if srv == nil || srv.DeletedAt != nil || !mcpServerEnabled(srv) || propString(srv, "preset") != "sandbox" {
-			return nil, fmt.Errorf("%w: environment %q sandbox connection is unavailable", substrate.ErrValidation, in.Environment)
+			return nil, refused(fmt.Errorf("%w: environment %q sandbox connection is unavailable", substrate.ErrValidation, in.Environment))
 		}
 		binding := propString(srv, "grantBinding")
 		grants, err := ds.liveRowsOf(ctx, vocabulary.KindLLMGrant)
@@ -701,7 +707,7 @@ func (ds *dataset) validateSessionChat(ctx context.Context, actor substrate.Acto
 			}
 		}
 		if !hasGrant {
-			return nil, fmt.Errorf("%w: agent %s lacks an active grant for environment %q", substrate.ErrValidation, ag.Identity(), in.Environment)
+			return nil, refused(fmt.Errorf("%w: %w", substrate.ErrValidation, errSandboxAccess))
 		}
 	}
 	normAccounts := normalizeAccounts(in.Accounts)

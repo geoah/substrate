@@ -707,6 +707,13 @@ func (ds *dataset) cancelWatch(wctx, sysCtx context.Context, l *agentLoop, row *
 func (ds *dataset) pollSandboxWatch(wctx, sysCtx context.Context, l *agentLoop, row *erow) {
 	kind, remoteTask := propString(row, "kind"), propString(row, "remoteTask")
 	srvRow, statusTool, err := l.liveMCPTool(wctx, propRefID(row.Props["server"]), "workspace_status")
+	if errors.Is(err, errEnvironmentRemoved) {
+		// Unlike a machine that is away, it does not come back.
+		ev := watchEvent(row, "workspaceWatchCompleted")
+		ev["state"], ev["error"] = watchStateFailed, err.Error()
+		ds.settleWatch(sysCtx, row, watchStateFailed, "Its environment was removed", err.Error(), ev)
+		return
+	}
 	if err != nil {
 		ds.sandboxUnread(sysCtx, row, "Worker access lost", err.Error())
 		return
@@ -791,11 +798,25 @@ func (ds *dataset) pollSandboxWatch(wctx, sysCtx context.Context, l *agentLoop, 
 	}
 	if hasExit {
 		ev["exitCode"] = exitCode
+	} else if output == "" {
+		ev["next"] = cutOff(kind, cpTask != "")
 	}
 	if kind == watchKindSandboxCheck {
 		ev["verified"] = cp["verified"] == true
 	}
 	ds.settleWatch(sysCtx, row, watchState, summary, "", ev)
+}
+
+// cutOff says what became of a run that has neither an exit code nor output.
+func cutOff(kind string, draft bool) string {
+	what, then := "The command", " It may have changed things already, so look at what is there before you start it again."
+	if kind == watchKindSandboxCheck {
+		what, then = "The check", " It says nothing about the draft. Start it again."
+	}
+	if !draft {
+		then = " Its draft is no longer there."
+	}
+	return what + " was cut off before its end, for example because the machine or its program restarted, and its output is lost." + then
 }
 
 // sandboxUnread keeps a watch whose worker gave no answer, and tells its

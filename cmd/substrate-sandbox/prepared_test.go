@@ -381,7 +381,7 @@ func TestPreparationThatFails(t *testing.T) {
 	if err := try(); err != nil || f.prepared() != 1 {
 		t.Fatalf("a preparation that works again: %v", err)
 	}
-	if s := f.status(scope).Prepared; !s.Ready || !strings.HasSuffix(s.Note, "asks for others. If a command lacks something, refresh the draft to the current base.") {
+	if s := f.status(scope).Prepared; !s.Ready || !strings.HasSuffix(s.Note, "this draft's base or the environment's settings ask for others. If a command lacks something, refresh the draft to the current base.") {
 		t.Fatalf("a draft on an older base reads %+v", s)
 	}
 	if got := f.must(scope, &cp, "cat cache/tools"); !strings.HasPrefix(got, "ready\n[sandbox] The tools and dependencies here were prepared for commit ") {
@@ -405,7 +405,7 @@ func TestPreparedImageStandsIn(t *testing.T) {
 	}
 	scope := strings.Repeat("a", 64)
 	cp := f.opened(scope)
-	want := "The tools and dependencies here were prepared for commit " + first[:12] + ", and this draft's base asks for others. The sandbox could not be prepared at "
+	want := "The tools and dependencies here were prepared for commit " + first[:12] + ", and this draft's base or the environment's settings ask for others. The sandbox could not be prepared at "
 	if s := f.status(scope).Prepared; !s.Ready || s.Commit != first || !strings.HasPrefix(s.Note, want) {
 		t.Fatalf("the status hides the older image: %+v", s)
 	}

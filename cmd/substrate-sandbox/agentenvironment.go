@@ -369,6 +369,8 @@ func (h *hosted) change(e machine.Environment, g given) {
 		h.failed, h.log = preparationFailure{}, ""
 		h.step = "The new settings are being applied."
 		h.interruptLocked()
+	} else if h.fresh {
+		h.step = "The preparation is about to start."
 	}
 	h.wakeLocked()
 }
@@ -775,7 +777,6 @@ func (h *hosted) prepare(ctx context.Context, renew bool) string {
 	h.mu.Lock()
 	variables, fresh := h.given.variables, h.fresh
 	missing := !slices.Equal(h.given.names(), h.saved.Variables)
-	h.fresh = fresh && missing
 	h.mu.Unlock()
 	if missing {
 		h.say("Waiting for the server to send the environment's variables again.")
@@ -785,10 +786,16 @@ func (h *hosted) prepare(ctx context.Context, renew bool) string {
 	h.say("Preparing the environment.")
 	g.mu.Lock()
 	g.renew = renew
-	if fresh {
-		g.failed = preparationFailure{}
+	if fresh && g.failed.reason != "" {
+		// Also where an earlier image fits, which commands use meanwhile.
+		g.renew, g.failed.count = true, 0
 	}
 	g.mu.Unlock()
+	h.mu.Lock()
+	if slices.Equal(h.given.variables, variables) {
+		h.fresh = false
+	}
+	h.mu.Unlock()
 	err := g.update(withVariables(ctx, newVariables(variables)), false)
 	// What the setup wrote is gone by now, so a disk that is still full is not
 	// its doing.
@@ -801,6 +808,11 @@ func (h *hosted) prepare(ctx context.Context, renew bool) string {
 		g.failed, recorded = preparationFailure{}, false
 	}
 	g.mu.Unlock()
+	if fresh && ctx.Err() != nil {
+		h.mu.Lock()
+		h.fresh = true
+		h.mu.Unlock()
+	}
 	if err != nil && !recorded && ctx.Err() == nil {
 		return h.reason(err)
 	}
@@ -1314,7 +1326,7 @@ func clearRooms(ctx context.Context, r rooms) error {
 func (h *hosted) status(ctx context.Context) machine.Status {
 	h.mu.Lock()
 	step, failed, log, environment := h.step, h.failed, h.log, h.saved.Environment
-	gone, outage, away, working := h.gone, h.outage, h.away, h.working
+	gone, outage, away, working, again := h.gone, h.outage, h.away, h.working, h.fresh
 	if drafts, err := openDrafts(h.tasks(), h.now()); err == nil {
 		h.drafts = drafts
 	}
@@ -1354,6 +1366,7 @@ func (h *hosted) status(ctx context.Context) machine.Status {
 	}
 	g.mu.Lock()
 	making, waits, setup, said, undone := g.making, g.waits, g.failed, g.said, g.undone
+	again = again || g.renew
 	g.mu.Unlock()
 	if st.State == machine.StateFailed {
 		// Commands go on in the preparation that is there.
@@ -1385,13 +1398,15 @@ func (h *hosted) status(ctx context.Context) machine.Status {
 			st.Detail = "A newer preparation is being made."
 		case waits:
 			st.Detail = "A newer preparation waits for the one of another environment."
+		case setup.reason != "" && again:
+			st.Detail = "A newer preparation is about to start."
 		case setup.reason != "":
 			st.Detail, st.Log = h.setupFailure(setup.reason, said)
 			st.Detail = "The last preparation failed, and the one before it is in use. " + st.Detail
 		default:
 			st.Detail = undone
 		}
-	case making.IsZero() && !waits && setup.reason != "":
+	case making.IsZero() && !waits && setup.reason != "" && !again:
 		st.State = machine.StateFailed
 		st.Detail, st.Log = h.setupFailure(setup.reason, said)
 		st.Detail += setup.again() + goesOn

@@ -370,10 +370,16 @@ func TestEnvironmentTaskReceipts(t *testing.T) {
 		t.Fatalf("pending check: %v %v", tasks, err)
 	}
 	record("workspace_status", `{"checkRunning":false,"checkpoint":{"task":"plan","revision":4,"verified":true},"lastCheck":{"output":"verified","exitCode":0}}`)
-	record("workspace_status", `{"checkRunning":false,"checkpoint":{"task":"plan","revision":4,"verified":false},"lastCheck":{"output":"duplicate","exitCode":1}}`)
+	record("workspace_status", `{"checkRunning":false,"checkpoint":{"task":"plan","revision":4,"verified":true},"lastCheck":{"output":"duplicate","exitCode":1}}`)
 	tasks, err = l.threadTasks(ctx)
 	if err != nil || len(tasks) != 1 || tasks[0]["phase"] != "checked" || tasks[0]["artifact"] != "verified" {
 		t.Fatalf("settled check: %v %v", tasks, err)
+	}
+	// The result stays when the check no longer counts.
+	record("workspace_status", `{"checkRunning":false,"checkpoint":{"task":"plan","revision":4,"verified":false},"lastCheck":{"output":"duplicate","exitCode":1}}`)
+	tasks, err = l.threadTasks(ctx)
+	if err != nil || len(tasks) != 1 || tasks[0]["phase"] != "edited" || tasks[0]["artifact"] != "verified" {
+		t.Fatalf("a check that no longer counts: %v %v", tasks, err)
 	}
 	record("run_script", `{"output":"No status"}`)
 	tasks, err = l.threadTasks(ctx)
@@ -471,6 +477,16 @@ func TestEnvironmentTaskExecReceipts(t *testing.T) {
 		{"a publication", "workspace_publish", `{"revision":8,"url":"https://github.com/team/project/pull/1","number":1}`, "published"},
 		{"a command after it", "workspace_exec", `{"revision":9,"exitCode":0,"output":"ok"}`, "published"},
 		{"an edit after it", "workspace_exec", `{"revision":10,"exitCode":0,"output":"formatted","phase":"edited"}`, "edited"},
+		// A check stops counting at the worker without a call from here.
+		{"a check of that", "workspace_check", `{"revision":11,"verified":true,"exitCode":0,"output":"ok"}`, "checked"},
+		{"a late look at its start", "workspace_status", `{"checkRunning":true,"checkpoint":{"task":"plan","revision":11,"phase":"check interrupted or in progress","verified":false}}`, "checked"},
+		{"a look at an earlier revision", "workspace_status", `{"checkRunning":false,"checkpoint":{"task":"plan","revision":10,"phase":"edited","verified":false}}`, "checked"},
+		{"a look at a draft that counts", "workspace_status", `{"checkRunning":false,"checkpoint":{"task":"plan","revision":11,"phase":"verified","verified":true}}`, "checked"},
+		{"other settings", "workspace_status", `{"checkRunning":false,"checkpoint":{"task":"plan","revision":11,"phase":"edited","verified":false}}`, "edited"},
+		{"another check", "workspace_check", `{"revision":12,"verified":true,"exitCode":0,"output":"ok"}`, "checked"},
+		{"other settings while a command runs", "workspace_status", `{"checkRunning":true,"checkpoint":{"task":"plan","revision":12,"phase":"edited","verified":false}}`, "edited"},
+		{"another publication", "workspace_publish", `{"revision":13,"url":"https://github.com/team/project/pull/1","number":1}`, "published"},
+		{"a look after it", "workspace_status", `{"checkRunning":false,"checkpoint":{"task":"plan","revision":13,"phase":"published","verified":false}}`, "published"},
 	} {
 		// The answer says where the draft is. A call may name an earlier revision.
 		if err := l.recordWorkspace(ctx, row, c.op, map[string]any{"task": "plan", "revision": 1}, c.content); err != nil {
@@ -499,7 +515,7 @@ func TestEnvironmentTaskExecReceipts(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if err := l.recordWorkspace(ctx, row, "workspace_exec", map[string]any{"task": "plan"}, `{"revision":11,"exitCode":0,"output":"late","phase":"edited"}`); err != nil {
+		if err := l.recordWorkspace(ctx, row, "workspace_exec", map[string]any{"task": "plan"}, `{"revision":14,"exitCode":0,"output":"late","phase":"edited"}`); err != nil {
 			t.Fatal(err)
 		}
 		if draft, err := ds.loadRowDB(ctx, ref); err != nil || propString(draft, "phase") != gone {

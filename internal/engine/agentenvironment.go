@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"slices"
 	"strings"
 
@@ -415,12 +417,17 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 	settling := op == "workspace_status"
 	// A command can take the files that it changed into the draft.
 	edited := op == "workspace_exec" && result["phase"] == "edited"
+	unchecked := false
 	var statusResult map[string]any
 	if settling {
 		statusResult = result
 		cp, _ := statusResult["checkpoint"].(map[string]any)
 		remote, _ = cp["task"].(string)
-		if remote == "" || statusResult["checkRunning"] != false || intFrom(cp["revision"]) < 1 {
+		settled := statusResult["checkRunning"] == false
+		// A check stops counting without a call of this conversation too, as
+		// when the owner changes the settings. While one runs, nothing counts.
+		unchecked = cp["verified"] == false && (settled || cp["phase"] != "check interrupted or in progress")
+		if remote == "" || !settled && !unchecked || intFrom(cp["revision"]) < 1 {
 			return nil
 		}
 		edited = cp["phase"] == "edited"
@@ -570,6 +577,14 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 				return err
 			}
 		}
+		if unchecked {
+			if err = t.uncheckDraft(workerTaskID(wid, remote), intFrom(props["revision"])); err != nil {
+				return err
+			}
+		}
+		if settling && statusResult["checkRunning"] != false {
+			return nil
+		}
 		if settling {
 			rev := intFrom(props["revision"])
 			execKey := fmt.Sprintf("%s/exec/%d", remote, rev)
@@ -658,6 +673,40 @@ func (l *agentLoop) recordWorkspace(ctx context.Context, row *erow, op string, a
 		}
 		_, err = t.put(substrate.PutInput{Kind: vocabulary.KindLLMTask, ID: tid, Properties: props})
 		return err
+	})
+}
+
+// uncheckDraft takes back that a draft passed its check, unless its record
+// already tells of a later revision than the one that says so.
+func (t *txn) uncheckDraft(id string, revision int) error {
+	draft, err := t.loadRow(eref{Kind: vocabulary.KindLLMTask, ID: id}, false)
+	if err != nil || draft == nil || draft.DeletedAt != nil || propString(draft, "operation") != "workspace_open" || intFrom(draft.Props["revision"]) > revision {
+		return err
+	}
+	if phase := propString(draft, "phase"); phase != "checked" && phase != "verified" {
+		return nil
+	}
+	_, err = t.patch(draft.ref(), substrate.PatchInput{Properties: map[string]any{"phase": "edited"}})
+	return err
+}
+
+// uncheckDrafts takes the passed checks back from the open drafts of envs,
+// whose commands or tools changed. Their machines do the same.
+func (t *txn) uncheckDrafts(envs ...*erow) error {
+	open, err := t.openDrafts(envs)
+	if err != nil {
+		return err
+	}
+	was := t.exempt
+	t.exempt = exemptConversation
+	defer func() { t.exempt = was }()
+	return t.asActor(substrate.ActorSystem, func() error {
+		for _, draft := range slices.Sorted(maps.Keys(open)) {
+			if err := t.uncheckDraft(draft, math.MaxInt); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -769,7 +818,7 @@ func (l *agentLoop) sandboxRefusal(ctx context.Context, serverID string) error {
 	}
 	name := rowLabel(env)
 	if env.Props["enabled"] != true {
-		return fmt.Errorf("the environment %q is paused. The owner can resume it under Sandboxes", name)
+		return fmt.Errorf("the environment %q is paused. The owner can resume it on its page under Sandboxes", name)
 	}
 	provider, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironmentProvider, ID: propRefID(env.Props["environmentProvider"])})
 	if err != nil {
@@ -789,6 +838,40 @@ func (l *agentLoop) sandboxRefusal(ctx context.Context, serverID string) error {
 		return fmt.Errorf("the environment %q no longer matches its connection. The owner has to look at its checkout and its checkout token under Sandboxes", name)
 	}
 	return nil
+}
+
+// errSandboxAccess refuses an agent that the owner has not let into a sandbox.
+var errSandboxAccess = errors.New("sandbox access revoked")
+
+// namedRefusal says which environment refused and why. It is for the owner and
+// for conversations that have the environment. An agent that only names one can
+// guess, and learns nothing from what sandboxAdmission answers, nor does an app
+// or a person that may not read environments.
+func (ds *dataset) namedRefusal(ctx context.Context, in agentInvocation, ag *vocabulary.Agent, refused error) error {
+	class := substrate.ErrForbidden
+	switch {
+	case errors.Is(refused, errDestinationChanged) || ctx.Err() != nil:
+		return refused
+	case errors.Is(refused, substrate.ErrValidation):
+		class = substrate.ErrValidation
+	case !errors.Is(refused, class):
+		return refused
+	}
+	if ds.heldReads(ctx, vocabulary.KindLLMEnvironment) != nil {
+		return refused
+	}
+	why := (&agentLoop{ds: ds, in: in}).sandboxRefusal(ctx, in.environment)
+	if why == nil && errors.Is(refused, errSandboxAccess) {
+		env, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: in.environment})
+		if err != nil || env == nil {
+			return refused
+		}
+		why = fmt.Errorf("the agent %s may not use the environment %q. The owner can allow it on the environment's page under Sandboxes", ag.Identity(), rowLabel(env))
+	}
+	if why == nil {
+		return refused
+	}
+	return fmt.Errorf("%w: %w", class, why)
 }
 
 // rowLabel is what the owner calls a record of the sandbox catalog.
@@ -855,7 +938,7 @@ func (ds *dataset) sandboxAdmission(ctx context.Context, in agentInvocation, ag 
 				return dest, nil
 			}
 		}
-		return "", fmt.Errorf("%w: sandbox access revoked", substrate.ErrForbidden)
+		return "", fmt.Errorf("%w: %w", substrate.ErrForbidden, errSandboxAccess)
 	}
 	return dest, nil
 }

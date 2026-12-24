@@ -348,6 +348,59 @@ func TestAgentTriesAgainWithOtherVariables(t *testing.T) {
 	f.until("demo", machine.StateReady)
 }
 
+// A saved variable starts a failed setup again also where the last preparation
+// that worked is in use, once per save, and the answer to the save says so.
+func TestAgentTriesAgainBesideAnOlderPreparation(t *testing.T) {
+	t.Parallel()
+	d := newAgentDocker(t)
+	f := newAgentFixture(t, d)
+	e := demoEnvironment()
+	broken := filepath.Join(t.TempDir(), "broken")
+	e.Setup += "; test ! -e " + broken
+	saved := func(value string) machine.Status {
+		return f.put("demo", e, machine.VariablesHeader, variablesHeader(t, machine.Variable{Name: "REGISTRY_TOKEN", Value: value}))
+	}
+	saved("one")
+	f.until("demo", machine.StateReady)
+	made := d.count("commit")
+	if err := os.WriteFile(broken, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.prepareNow("demo")
+	fails := func() bool {
+		return strings.HasPrefix(f.status("demo").Detail, "The last preparation failed, and the one before it is in use.")
+	}
+	waitFor(t, fails)
+	if st := saved("two"); strings.Contains(st.Detail, "failed") {
+		t.Errorf("the answer to the save is %+v", st)
+	}
+	waitFor(t, fails) // The same trouble, and no third try.
+	if err := os.Remove(broken); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if !fails() || d.count("commit") != made {
+		t.Fatalf("without another save the environment became %+v", f.status("demo"))
+	}
+	saved("three")
+	waitFor(t, func() bool { return d.count("commit") == made+1 && f.status("demo").Detail == "" })
+}
+
+// The server looks less often at an environment that failed, so the answer to
+// a save already says that the setup runs again.
+func TestAgentSaysThatAFailedSetupRunsAgain(t *testing.T) {
+	t.Parallel()
+	f := newAgentFixture(t, newAgentDocker(t))
+	e := demoEnvironment()
+	e.Setup = "exit 1"
+	f.put("demo", e)
+	f.until("demo", machine.StateFailed)
+	if st := f.put("demo", e, machine.VariablesHeader, variablesHeader(t, machine.Variable{Name: "REGISTRY_TOKEN", Value: "invented-value"})); st.State != machine.StatePreparing || st.Detail == "" {
+		t.Fatalf("the answer to the save is %+v", st)
+	}
+	f.until("demo", machine.StateFailed)
+}
+
 func TestAgentPreparesWhenTheVariablesAreBack(t *testing.T) {
 	t.Parallel()
 	d := newAgentDocker(t)

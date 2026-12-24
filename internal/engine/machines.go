@@ -750,14 +750,22 @@ func (t *txn) settleMachineRecords(kind string, before, row *erow) error {
 			return err
 		}
 		if row.DeletedAt == nil {
+			// The machine asks for a new check for the same reasons.
+			if before != nil && (!jsonEqual(ranIn(before)[:3], ranIn(row)[:3]) || !jsonEqual(before.Props["codeRepository"], row.Props["codeRepository"])) {
+				if err := t.uncheckDrafts(row); err != nil {
+					return err
+				}
+			}
 			return t.askOnMachine(before, row)
 		}
 		server, err := t.loadRow(eref{Kind: vocabulary.KindLLMMCPServer, ID: row.ID}, false)
 		if err != nil || server == nil || server.DeletedAt != nil || !machine.IsURL(propString(server, "url")) {
 			return err
 		}
-		_, err = t.softDelete(server.ref())
-		return err
+		if _, err = t.softDelete(server.ref()); err != nil {
+			return err
+		}
+		return t.endGrants(row.ID)
 	}
 	if kind == vocabulary.KindLLMEnvironmentProvider {
 		return t.settleMachine(before, row)
@@ -774,11 +782,14 @@ func (t *txn) settleMachineRecords(kind string, before, row *erow) error {
 	// code that gets them. No command gets the checkout token.
 	keeps := t.choosesSecrets()
 	proposed := !keeps && ranBy(before) != ranBy(row)
-	var changed, unbound []*erow
+	var changed, unbound, recheck []*erow
 	for _, env := range envs {
 		provider, err := t.loadRow(eref{Kind: vocabulary.KindLLMEnvironmentProvider, ID: propRefID(env.Props["environmentProvider"])}, false)
 		if err != nil {
 			return err
+		}
+		if isMachine(provider) && ranBy(before) != ranBy(row) {
+			recheck = append(recheck, env)
 		}
 		switch {
 		case !isMachine(provider):
@@ -789,6 +800,9 @@ func (t *txn) settleMachineRecords(kind string, before, row *erow) error {
 		}
 	}
 	if err := t.guardOpenDrafts(changed, row.Props); err != nil {
+		return err
+	}
+	if err := t.uncheckDrafts(recheck...); err != nil {
 		return err
 	}
 	for _, env := range changed {
@@ -808,6 +822,24 @@ func (t *txn) settleMachineRecords(kind string, before, row *erow) error {
 	for _, env := range unbound {
 		if err := t.noteMachine(env, map[string]any{propVariablesBinding: nil}); err != nil {
 			return fmt.Errorf("environment %s: %w", env.ID, err)
+		}
+	}
+	return nil
+}
+
+// endGrants removes what the owner let agents do in an environment that is
+// removed. None of them would hold for another one with the same id.
+func (t *txn) endGrants(env string) error {
+	grants, err := t.ds.liveRowsOn(t.ctx, t.tx, vocabulary.KindLLMGrant)
+	if err != nil {
+		return err
+	}
+	for _, grant := range grants {
+		if propRefID(grant.Props["provider"]) != env {
+			continue
+		}
+		if _, err := t.softDelete(grant.ref()); err != nil {
+			return fmt.Errorf("grant %s: %w", grant.ID, err)
 		}
 	}
 	return nil

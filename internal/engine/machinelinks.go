@@ -1228,7 +1228,10 @@ func (w *machineWorker) noteEnvironment(ctx context.Context, env *erow, status m
 		status.State == machine.StatePreparing && now.Sub(w.details[env.ID]) < w.links.times.detail) {
 		return nil
 	}
-	w.details[env.ID] = now
+	if state == propString(env, "status") {
+		// The first step after a change of the state does not wait.
+		w.details[env.ID] = now
+	}
 	return w.write(ctx, func(t *txn, _ *erow) error {
 		row, err := t.loadRow(env.ref(), false)
 		if err != nil || row == nil || row.DeletedAt != nil || propRefID(row.Props["environmentProvider"]) != w.id {
