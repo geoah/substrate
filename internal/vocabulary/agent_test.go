@@ -681,3 +681,30 @@ func TestAgentHighEffortCeilings(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveAgentAcceptsTheRecordPath(t *testing.T) {
+	r, err := loadAgAuthority(t, agAuthority(`  description: classifies widgets
+  prompt: You classify widgets.
+  provider: default
+  model: claude-opus-5
+  budgets: {maxTurns: 4, depth: 2}
+`))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	for _, ref := range []string{
+		"ag.example.com/ag/classifier",
+		"substrate.reamde.dev/core/agent/ag.example.com/ag/classifier",
+	} {
+		ag, err := r.ResolveAgent(ref)
+		if err != nil {
+			t.Fatalf("resolve %q: %v", ref, err)
+		}
+		if ag.Identity() != "ag.example.com/ag/classifier" {
+			t.Fatalf("resolve %q = %q", ref, ag.Identity())
+		}
+	}
+	if _, err := r.ResolveAgent("substrate.reamde.dev/core/agent/ag.example.com/ag/nobody"); err == nil {
+		t.Fatal("an unknown agent resolved")
+	}
+}

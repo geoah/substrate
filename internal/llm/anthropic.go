@@ -493,11 +493,17 @@ func anthropicSchema(params any) map[string]any {
 				out[k] = v
 			}
 		case "required":
+			// A built-in tool declares its list as []string, a decoded
+			// document as []any: both must reach the wire.
 			var names []string
-			req, _ := v.([]any)
-			for _, rv := range req {
-				if s, ok := rv.(string); ok {
-					names = append(names, s)
+			switch req := v.(type) {
+			case []string:
+				names = append(names, req...)
+			case []any:
+				for _, rv := range req {
+					if s, ok := rv.(string); ok {
+						names = append(names, s)
+					}
 				}
 			}
 			if len(names) > 0 {

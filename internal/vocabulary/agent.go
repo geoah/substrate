@@ -1261,6 +1261,9 @@ func (r *Registry) Agents() []*Agent {
 // 0101), on the call and chat routes, on a trigger and in a `subagents` list
 // alike.
 func (r *Registry) ResolveAgent(nameOrIdentity string) (*Agent, error) {
+	// Other tools give an agent back as its record path; accept that spelling
+	// beside the identity.
+	nameOrIdentity = strings.TrimPrefix(nameOrIdentity, CoreKind(DocAgent)+"/")
 	nameOrIdentity = r.Localize(nameOrIdentity)
 	var names []string
 	for _, a := range r.Agents() {
