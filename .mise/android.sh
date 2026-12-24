@@ -367,12 +367,12 @@ cmd_smoke() {
   "$adb" logcat -c
   "$adb" shell am start -W -n "$app/.MainActivity" >/dev/null
   local waited=0
-  until "$adb" logcat -d -s bridge-check:I | grep -q 'done:'; do
+  until "$adb" logcat -d -s bridge-check:I | grep 'done:' >/dev/null; do
     ((waited++ < 300)) || die "the runtime checks did not finish in five minutes"
     sleep 1
   done
   "$adb" logcat -d -s bridge-check:I | sed -n 's/.*bridge-check: //p'
-  "$adb" logcat -d -s bridge-check:I | grep -q 'done: PASS' || die "a runtime check failed on the release build"
+  "$adb" logcat -d -s bridge-check:I | grep 'done: PASS' >/dev/null || die "a runtime check failed on the release build"
   for run in 1 2 3; do
     "$adb" shell am force-stop "$app"
     "$adb" logcat -c

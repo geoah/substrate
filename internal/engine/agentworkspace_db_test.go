@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/geoah/substrate/internal/agentgithub"
 	"github.com/geoah/substrate/internal/mcp"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
@@ -168,6 +169,29 @@ func TestNoPublicationIsAskedForWhileItsDraftIsBusy(t *testing.T) {
 	}
 	if args, _ := cards[0].Props["arguments"].(map[string]any); args["review"] != review {
 		t.Fatalf("the card shows %+v", args)
+	}
+}
+
+// The worker has no review of a draft without changes, and the model is told so.
+func TestADraftWithoutChangesAsksForNoPullRequest(t *testing.T) {
+	ds, fake, _ := provisionMCPAgent(t)
+	tool := func(name string, err error) mcp.Tool {
+		return mcp.Tool{Name: name, Input: map[string]any{"type": "object"}, Run: func(context.Context, mcp.API, json.RawMessage) (any, error) { return map[string]int{"number": 1}, err }}
+	}
+	mountTestSandbox(t, ds, tool("workspace_diff", agentgithub.ErrNoChanges), tool("workspace_publish", nil))
+	fake.script("mcp",
+		fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_publish", `{"task":"draft","revision":2,"title":"PR","body":"Nothing"}`}}},
+		fakeTurn{content: "Nothing to open."})
+	res, err := ds.ChatAgent(substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson), substrate.ActorPerson, mcpTestPackage+"/helper", substrate.ChatInput{Message: "Open a PR"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cards := approvalsOf(t, ds, res.Thread); len(cards) != 0 {
+		t.Fatalf("%d cards for a draft without changes", len(cards))
+	}
+	told := fake.requestsOf("mcp")
+	if last := lastSent(told[len(told)-1]); !strings.Contains(last, "this draft has no changes") || !strings.Contains(last, "keep=true") {
+		t.Fatalf("the model was told %s", last)
 	}
 }
 

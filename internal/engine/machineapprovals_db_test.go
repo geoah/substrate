@@ -150,6 +150,8 @@ func TestACardSaysWhatBecameOfItsMachine(t *testing.T) {
 		want   string
 	}{
 		"another host key": {func(t *testing.T, ds *dataset) { overSSH(t, ds, map[string]any{"hostKey": testHostKey("n")}) }, `"Builder" has a new install command, address, host key or user since then`},
+		"another port":     {func(t *testing.T, ds *dataset) { overSSH(t, ds, map[string]any{"port": 2222, "hostKey": nil}) }, `"Builder" has another address, and the owner has to confirm its key under Sandboxes`},
+		"another user":     {func(t *testing.T, ds *dataset) { overSSH(t, ds, map[string]any{"user": "cook"}) }, `"Builder" has a new install command, address, host key or user since then. Start a new conversation`},
 		"another base": {func(t *testing.T, ds *dataset) {
 			mustPatchInternal(t, ds, vocabulary.KindLLMCodeRepository, "recipes", map[string]any{"base": "next"})
 		}, `the environment "Kitchen" was changed since this conversation began`},
@@ -163,7 +165,7 @@ func TestACardSaysWhatBecameOfItsMachine(t *testing.T) {
 			if _, err := ds.Delete(t.Context(), substrate.ActorPerson, vocabulary.KindLLMGrant, "cook", substrate.DeleteInput{}); err != nil {
 				t.Fatal(err)
 			}
-		}, `does not let this agent use "run_script"`},
+		}, `does not let this agent use "run_script" in the environment "Kitchen"`},
 		"removed": {func(t *testing.T, ds *dataset) {
 			if _, err := ds.Delete(t.Context(), substrate.ActorPerson, vocabulary.KindLLMEnvironment, "kitchen", substrate.DeleteInput{}); err != nil {
 				t.Fatal(err)

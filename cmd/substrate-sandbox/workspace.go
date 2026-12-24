@@ -1415,7 +1415,7 @@ func (s *workspaceStore) publishLocked(ctx context.Context, a workspaceArgs, w *
 		return out, nil
 	}
 	if err != nil || a.Review != review {
-		return nil, errors.New("review does not match the current patch and base")
+		return nil, errors.New("the draft, its base or the result of its check changed since the owner was shown this pull request, so nothing was published. Look at workspace_status, run the check again if the draft is not verified, then publish again, and the owner gets a new request")
 	}
 	// A publication that was cut off, by a restart or by GitHub, goes out again
 	// until a receipt confirms it. Its patch is frozen and its words are not:

@@ -878,6 +878,28 @@ func TestAgentKeepsTheLastPreparation(t *testing.T) {
 	if !st.PreparedAt.Equal(*first.PreparedAt) || st.Detail != "The last preparation failed, and the one before it is in use. The setup command ended with exit code 1." {
 		t.Fatalf("after a failed preparation by hand the environment is %+v", st)
 	}
+
+	// Other settings that fail leave no preparation for new work, and the
+	// drafts keep theirs.
+	const goesOn = " Open drafts go on in the last preparation that worked."
+	e.Setup += " # again"
+	f.put("demo", e)
+	if st = f.until("demo", machine.StateFailed); st.Detail != "The setup command ended with exit code 1. The agent tries again 15 minutes after this." {
+		t.Fatalf("without a draft the environment is %+v", st)
+	}
+	args := workspaceArgs{Task: f.open("demo"), Revision: 1, Command: "cat cache/setup"}
+	if st = f.status("demo"); st.State != machine.StateFailed || !strings.HasSuffix(st.Detail, " after this."+goesOn) {
+		t.Fatalf("with a draft the environment is %+v", st)
+	}
+	if last, _ := f.run("demo", "workspace_exec", args); last["exitCode"] != 0.0 || !strings.HasPrefix(last["output"].(string), "first\n") {
+		t.Fatalf("the draft does not go on: %v", last)
+	}
+	e.Packages = []string{"no-such-compiler"}
+	f.put("demo", e)
+	waitFor(t, func() bool {
+		st = f.status("demo")
+		return st.State == machine.StateFailed && strings.Contains(st.Detail, "no-such-compiler") && strings.HasSuffix(st.Detail, goesOn)
+	})
 }
 
 func TestAgentChangeWaitsForACommand(t *testing.T) {

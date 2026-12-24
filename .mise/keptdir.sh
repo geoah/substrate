@@ -75,7 +75,9 @@ esac
 
 echo "keptdir: building $tag for linux/$arch"
 mkdir -p "$work/src" "$work/bin" "$work/data" "$work/kept"
-git archive "$tag" | tar -x -C "$work/src"
+git archive --output="$work/src.tar" "$tag"
+tar -xf "$work/src.tar" -C "$work/src"
+rm -f "$work/src.tar"
 rm -f "$work/src/.mise.toml"
 (
   cd "$work/src"
@@ -114,7 +116,7 @@ docker run -d --name "$name-server" --network "$name" \
   -e SUBSTRATE_DATA_ROOT=/data \
   -e SUBSTRATE_TRIGGER_INTERVAL=1s \
   --entrypoint /usr/local/bin/substrated "$ci_image" >/dev/null
-port="$(docker port "$name-server" 8080/tcp | head -1 | sed 's/.*://')"
+port="$(docker port "$name-server" 8080/tcp | sed -n '1s/.*://p')"
 server="http://127.0.0.1:$port"
 for _ in $(seq 1 120); do
   curl -fsS "$server/healthz" >/dev/null 2>&1 && break

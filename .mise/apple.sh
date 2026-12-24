@@ -478,7 +478,7 @@ unsigned_export() {
 apple_unsigned() {
 	local what="$1" bundle="$2" info
 	info="$(codesign -dv "$bundle" 2>&1 || true)"
-	if printf '%s\n' "$info" | grep -q '^Authority='; then
+	if grep -q '^Authority=' <<<"$info"; then
 		die "dry run: $what was signed with $(printf '%s\n' "$info" | sed -n 's/^Authority=//p' | head -1), and a dry run signs nothing"
 	fi
 	say "dry run: $what is unsigned: $(printf '%s\n' "$info" | grep -E '^Signature=|^CodeDirectory|code object is not signed' | head -1)"
@@ -633,7 +633,7 @@ require_associated_domains() {
 	else
 		app="$(find "$dir" -maxdepth 1 -name '*.app' | head -1)"
 	fi
-	if [ -z "$app" ] || ! codesign -d --entitlements - --xml "$app" 2>/dev/null | grep -q 'com.apple.developer.associated-domains'; then
+	if [ -z "$app" ] || ! codesign -d --entitlements - --xml "$app" 2>/dev/null | grep 'com.apple.developer.associated-domains' >/dev/null; then
 		[ -n "$tmp" ] && rm -rf "$tmp"
 		echo "apple: ${app:-$dir} is signed without the associated domain its sign-in needs; turn Associated Domains on for its App ID and release again" >&2
 		return 1

@@ -304,7 +304,7 @@ machine is back. You can deny it at any time.
 | **Preparing** | It gets the code and its tools ready. | Wait. The page says what it does. |
 | **Ready** | Agents can work there. | Nothing. If a later preparation failed, the page says so, and work goes on in the one before it. |
 | **Needs you** | Its secrets were saved for another machine or repository. | [Save them again](#when-you-have-to-save-secrets-again). |
-| **Failed** | It could not be prepared. | Read the reason and the end of what the setup printed. Fix that, then choose **Prepare again**. |
+| **Failed** | It could not be prepared. | Read the reason and the end of what the setup printed. Fix that, then choose **Prepare again**. Drafts that are open go on in the last preparation that worked, if there is one, and the page says so. |
 | **Not reachable** | Its machine does not answer. | It comes back with the machine. Drafts stay. |
 | **Paused** | You paused it. | **Resume** it. |
 

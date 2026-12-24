@@ -223,7 +223,7 @@ android_check() {
 	[ "$got_code" = "$code" ] || die "$app's APK has versionCode $got_code, and the release allocated $code"
 	[ "$got_name" = "$version" ] || die "$app's APK has versionName $got_name, and the release is $version"
 	[ -n "$ANDROID_MINIMUM" ] || die "$app's APK names no minSdkVersion"
-	if printf '%s\n' "$badging" | grep -q '^application-debuggable'; then
+	if grep -q '^application-debuggable' <<<"$badging"; then
 		die "$app's APK is debuggable, which a release never is"
 	fi
 	local claimed

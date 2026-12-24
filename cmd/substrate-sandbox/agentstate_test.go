@@ -279,11 +279,16 @@ func TestAgentAnotherCheckProvesAnew(t *testing.T) {
 		if !verified() {
 			t.Error("a change that no check depends on took the verification away")
 		}
+		publish := workspaceArgs{Task: args.Task, Revision: int(f.must("demo", "workspace_status", workspaceArgs{})["checkpoint"].(map[string]any)["revision"].(float64))}
+		publish.Review, publish.Title, publish.Body = f.must("demo", "workspace_diff", publish)["chunk"].(string), "A title", "A text"
 		change(&e)
 		f.put("demo", e)
 		f.until("demo", machine.StateReady)
 		if verified() {
 			t.Errorf("after another %s the draft is still verified", name)
+		}
+		if _, err := f.tool("demo", "workspace_publish", publish); err == nil || !strings.Contains(err.Error(), "the owner gets a new request") {
+			t.Errorf("after another %s a pull request that waited: %v", name, err)
 		}
 	}
 }
@@ -768,6 +773,45 @@ func TestAgentRemovesImagesOfEarlierRuns(t *testing.T) {
 	})
 }
 
+// Nothing else would ever remove what Docker could not when the environment
+// left it.
+func TestAgentClearsDockerWhenItIsBack(t *testing.T) {
+	t.Parallel()
+	d := newAgentDocker(t)
+	d.lacks = "git"
+	f := newAgentFixture(t, d)
+	e := demoEnvironment()
+	e.Packages = []string{"make"}
+	f.put("demo", e)
+	f.until("demo", machine.StateReady)
+	images := func() int {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return len(d.images)
+	}
+	had := images()
+	d.down.Store(true)
+	e.Runtime, e.Packages = machine.RuntimeHost, nil
+	f.put("demo", e)
+	f.until("demo", machine.StateReady)
+	time.Sleep(200 * time.Millisecond)
+	if n := images(); n != had {
+		t.Fatalf("Docker had %d images and has %d", had, n)
+	}
+	d.down.Store(false)
+	waitFor(t, func() bool { return images() == 1 })
+
+	// The preparation of an environment that is in Docker again stays.
+	e.Runtime = machine.RuntimeDocker
+	f.put("demo", e)
+	f.until("demo", machine.StateReady)
+	had = images()
+	time.Sleep(200 * time.Millisecond)
+	if st := f.status("demo"); st.State != machine.StateReady || images() != had {
+		t.Fatalf("back in Docker there are %d images of %d and %+v", images(), had, st)
+	}
+}
+
 func TestAgentWatchesTheToolFiles(t *testing.T) {
 	t.Parallel()
 	f := newAgentFixture(t, newAgentDocker(t))
@@ -895,10 +939,18 @@ func TestAgentLearnsOfARefusalFromAConversation(t *testing.T) {
 	f.put("demo", demoEnvironment())
 	f.until("demo", machine.StateReady)
 	h := f.agent.get("demo")
-	h.store.refused.Store(&refusal{fetchError{said: "fatal: Authentication failed for 'https://github.com/team/project.git/'"}})
-	h.mu.Lock()
-	h.bare = false
-	h.mu.Unlock()
+	// A look that began before would read the repository without a token, and
+	// forget the refusal.
+	waitFor(t, func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.attempt != nil {
+			return false
+		}
+		h.bare = false
+		h.store.refused.Store(&refusal{fetchError{said: "fatal: Authentication failed for 'https://github.com/team/project.git/'"}})
+		return true
+	})
 	waitFor(t, func() bool {
 		st := f.status("demo")
 		return st.State == machine.StateFailed && strings.Contains(st.Detail, "choose a token that may read it")

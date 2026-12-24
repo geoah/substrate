@@ -1036,7 +1036,11 @@ func (l *agentLoop) findMCPTool(ctx context.Context, serverID, name string, conn
 	tool := server.resolve(rt)
 	if tool == nil {
 		if l.in.environment == serverID {
-			return nil, nil, fmt.Errorf("the owner does not let this agent use %q in the environment %q. What it may do there is chosen under Sandboxes", name, serverID)
+			label := serverID
+			if env, err := l.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironment, ID: serverID}); err == nil && env != nil {
+				label = rowLabel(env)
+			}
+			return nil, nil, fmt.Errorf("the owner does not let this agent use %q in the environment %q. What it may do there is chosen under Sandboxes", name, label)
 		}
 		return nil, nil, fmt.Errorf("mcp tool %q is blocked by policy on server %s", name, serverID)
 	}

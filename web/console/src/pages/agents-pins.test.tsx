@@ -316,6 +316,42 @@ async function pick(list: HTMLElement, title: string, action: string) {
   )
 }
 
+describe("the address of a chat that is not listed", () => {
+  /** Answers the read of the chat `t-gone` in its own way. */
+  function gone(answer: () => Promise<Response>) {
+    const rest = fetch
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      new URL(String(url), "http://x").pathname.endsWith("/llm/thread/t-gone")
+        ? answer()
+        : rest(url, init)
+    )
+    renderPage("?thread=t-gone")
+  }
+
+  it("says so where there is no such chat, and starts a new one", async () => {
+    gone(async () =>
+      json({ error: { code: "not_found", message: "no such record" } }, 404)
+    )
+    expect(await screen.findByText("This chat isn’t here")).toBeTruthy()
+    expect(screen.queryByTestId("thread")).toBeNull()
+    await act(async () => fireEvent.click(screen.getByText("Start a new chat")))
+    expect((await screen.findByTestId("thread")).textContent).toBe("")
+    expect(screen.queryByText("This chat isn’t here")).toBeNull()
+  })
+
+  it("does not say so while the chat loads or the server has no answer", async () => {
+    let answer: (response: Response) => void = () => {}
+    gone(() => new Promise<Response>((resolve) => (answer = resolve)))
+    await chats()
+    expect(screen.getByTestId("thread").textContent).toBe("t-gone")
+    await act(async () =>
+      answer(json({ error: { code: "unavailable", message: "busy" } }, 503))
+    )
+    expect(screen.getByTestId("thread").textContent).toBe("t-gone")
+    expect(screen.queryByText("This chat isn’t here")).toBeNull()
+  })
+})
+
 describe("the chats page, pinned and archived", () => {
   it("reads the list in parts and shows pinned chats above the rest", async () => {
     server.marks.set("t-old", { pinned: true })

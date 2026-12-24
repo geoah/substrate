@@ -58,7 +58,7 @@ docker run -d --name "$name" \
   -e "SUBSTRATE_PUSH_RELAY_SEAL_KEY=$(openssl rand -base64 32)" \
   "$image" >/dev/null
 
-port="$(docker port "$name" 8080/tcp | head -n1 | sed 's/.*://')"
+port="$(docker port "$name" 8080/tcp | sed -n '1s/.*://p')"
 base="http://127.0.0.1:${port}"
 
 for path in /healthz /readyz; do

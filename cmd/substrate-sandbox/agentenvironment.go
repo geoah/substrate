@@ -182,8 +182,9 @@ type hosted struct {
 	// changing keeps the work of each minute from holding the gate.
 	changing atomic.Bool
 
-	fetched time.Time // by run alone, as is the next
+	fetched time.Time // by run alone, as are the next two
 	size    string    // sizeOf, as the store has it
+	left    bool      // Docker may keep something of before the environment ran on the machine itself
 
 	mu          sync.Mutex // guards the rest
 	saved       savedEnvironment
@@ -444,11 +445,10 @@ func (h *hosted) run() {
 		h.reach()
 		h.store.guests.adopt(h.ctx)
 	}
-	if h.resumed && onHost(h.want()) {
-		// Docker may not have answered when the environment turned to the machine.
-		h.clearDocker(h.ctx)
-	}
+	// Docker may not have answered when the environment turned to the machine.
+	h.left = h.left || h.resumed
 	for h.ctx.Err() == nil {
+		h.clearLeft()
 		h.attend()
 		var fetched <-chan struct{}
 		if h.store != nil {
@@ -950,6 +950,7 @@ func (h *hosted) exchange(ctx context.Context, saved savedEnvironment) error {
 			defer h.agent.leaveSpace(ctx, before.Cluster)
 			if err := clearRooms(ctx, h.store.guests.rooms); err != nil {
 				slog.Error("cannot remove what an environment had before", "environment", h.id, "error", err)
+				h.left = true
 			}
 			h.store.settle()
 		}
@@ -1209,15 +1210,33 @@ func (h *hosted) dockerRooms() rooms {
 	return &dockerRooms{docker: h.agent.docker, id: guestsID(h.tasks()), config: &worktreeConfig{}}
 }
 
-// clearDocker removes what Docker keeps of an environment that runs on the
-// machine itself now.
-func (h *hosted) clearDocker(ctx context.Context) {
-	if !dockerState(ctx, h.agent.docker).Available {
+// clearLeft removes what Docker still keeps from before the environment ran on
+// the machine itself, once Docker answers.
+func (h *hosted) clearLeft() {
+	if !h.left || h.store == nil {
 		return
+	}
+	if h.store.config.Worktree.Runtime != runtimeHost {
+		h.left = false // It is in use again.
+		return
+	}
+	if h.clearDocker(h.ctx) {
+		h.left = false
+		h.agent.tidyImages(h.agent.ctx)
+	}
+}
+
+// clearDocker removes what Docker keeps of an environment that runs on the
+// machine itself now. It tells whether nothing is left.
+func (h *hosted) clearDocker(ctx context.Context) bool {
+	if state := dockerState(ctx, h.agent.docker); !state.Available {
+		return state.Detail == noDocker
 	}
 	if err := clearRooms(ctx, h.dockerRooms()); err != nil {
 		slog.Warn("cannot remove what an environment has in Docker", "environment", h.id, "error", err)
+		return false
 	}
+	return true
 }
 
 func clearRooms(ctx context.Context, r rooms) error {
@@ -1283,6 +1302,10 @@ func (h *hosted) status(ctx context.Context) machine.Status {
 		st.Commit, st.PreparedAt = image.commit, &image.at
 	}
 	fits := err == nil && stale == ""
+	goesOn := ""
+	if err == nil && st.Drafts != 0 && !outage {
+		goesOn = " Open drafts go on in the last preparation that worked."
+	}
 	g.mu.Lock()
 	making, waits, setup, said, undone := g.making, g.waits, g.failed, g.said, g.undone
 	g.mu.Unlock()
@@ -1296,6 +1319,7 @@ func (h *hosted) status(ctx context.Context) machine.Status {
 			return st
 		}
 		if !working {
+			st.Detail += goesOn
 			return st
 		}
 		st.State, st.Detail, st.Log = machine.StatePreparing, step, ""
@@ -1324,7 +1348,7 @@ func (h *hosted) status(ctx context.Context) machine.Status {
 	case making.IsZero() && !waits && setup.reason != "":
 		st.State = machine.StateFailed
 		st.Detail, st.Log = h.setupFailure(setup.reason, said)
-		st.Detail += setup.again()
+		st.Detail += setup.again() + goesOn
 	}
 	return st
 }

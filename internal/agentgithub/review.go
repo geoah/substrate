@@ -11,6 +11,9 @@ import (
 	"unicode/utf8"
 )
 
+// ErrNoChanges refuses the review of a draft that is the same as its base.
+var ErrNoChanges = errors.New("no changes to review")
+
 // Patch is the full before/after directory snapshot used by self-contained
 // workers and small drafts.
 type Patch struct {
@@ -111,7 +114,7 @@ func (p Patch) Delta(dir string) (Delta, error) {
 		d.Changed[path] = after
 	}
 	if len(d.Changed) == 0 && len(d.Deleted) == 0 {
-		return Delta{}, errors.New("no changes to review")
+		return Delta{}, ErrNoChanges
 	}
 	return d, nil
 }
@@ -135,7 +138,7 @@ func (w Patch) Review() (string, error) {
 		}
 	}
 	if !changed {
-		return "", errors.New("no changes to review")
+		return "", ErrNoChanges
 	}
 	return b.String(), nil
 }
@@ -192,7 +195,7 @@ func (d Delta) Review() (string, error) {
 		}
 	}
 	if !changed {
-		return "", errors.New("no changes to review")
+		return "", ErrNoChanges
 	}
 	return b.String(), nil
 }

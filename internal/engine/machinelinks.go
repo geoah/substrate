@@ -140,9 +140,14 @@ func (m *machineLinks) settle(ctx context.Context) {
 	for _, id := range ended {
 		// A pass can be here before whoever removed the machine calls leave.
 		row, err := m.ds.loadRowDB(ctx, eref{Kind: vocabulary.KindLLMEnvironmentProvider, ID: id})
-		if err == nil && row != nil && row.DeletedAt != nil {
+		switch {
+		case err == nil && row != nil && row.DeletedAt != nil:
 			m.leave(id, anyStrings(row.Props["removing"]))
-		} else {
+		case err == nil && row != nil && !isMachine(row):
+			// The record of a worker address does not say any more what the
+			// machine still has to remove. Whoever changed it knows, and
+			// calls leave.
+		default:
 			m.drop(id)
 		}
 	}
@@ -960,7 +965,9 @@ func (w *machineWorker) remove(ctx context.Context, client machine.Client, id st
 	if errors.As(err, &refused) && refused.Status == http.StatusNotFound {
 		return nil
 	}
-	if err != nil {
+	// What was cut off because the worker ended is asked again, by clear or by
+	// the next worker.
+	if err != nil && (!errors.Is(err, context.Canceled) || w.server.Err() != nil) {
 		w.ds.svc.log.Warn("substrate: a machine kept an environment that was removed", "repository", w.ds.info.ID, "machine", w.id, "environment", id, "error", err)
 	}
 	return err

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -408,6 +409,39 @@ func TestAPassClearsAMachineThatIsGone(t *testing.T) {
 	}
 }
 
+// A pass that sees first that a machine became a worker's address leaves its
+// link to whoever changed it, who knows what is still to be removed there.
+func TestAPassLeavesAMachineThatBecameAWorker(t *testing.T) {
+	t.Parallel()
+	ds, _, m := connectedKitchen(t, nil)
+	mustPutInternal(t, ds, substrate.PutInput{Kind: vocabulary.KindLLMMCPServer, ID: "worker", Properties: map[string]any{
+		"label": "Worker", "url": "https://worker.example.test/mcp", "preset": "sandbox", "enabled": true,
+	}})
+	var hooks []func()
+	if err := ds.inTx(substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson), substrate.ActorPerson, false, func(tx *txn) error {
+		if _, err := tx.softDelete(eref{Kind: vocabulary.KindLLMEnvironment, ID: "kitchen"}); err != nil {
+			return err
+		}
+		if _, err := tx.patch(eref{Kind: vocabulary.KindLLMEnvironmentProvider, ID: "builder"}, substrate.PatchInput{Properties: map[string]any{
+			"connect": connectWorker, "ssh": nil, "runtime": "docker", "connections": []any{"worker"},
+		}}); err != nil {
+			return err
+		}
+		hooks, tx.afterCommit = tx.afterCommit, nil
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ds.machines.settle(t.Context())
+	for _, hook := range hooks {
+		hook()
+	}
+	waitFor(t, "the kitchen to go", func() bool { _, ok := m.has("kitchen"); return !ok })
+	if ds.machines.worker("builder") != nil {
+		t.Error("the machine is still looked after")
+	}
+}
+
 // An environment and its machine, one right after the other: the link lives
 // until the machine has removed what it was told to.
 func TestAMachineThatGoesIsCleared(t *testing.T) {
@@ -415,7 +449,8 @@ func TestAMachineThatGoesIsCleared(t *testing.T) {
 	m := startTestMachine(t)
 	asked := make(chan struct{})
 	var once atomic.Bool
-	ds := openInternalDataset(t, WithMachineDialer(func(context.Context, machine.SSH) (machine.Link, error) {
+	var logs syncBuffer
+	ds := openInternalDataset(t, WithLogger(slog.New(slog.NewTextHandler(&logs, nil))), WithMachineDialer(func(context.Context, machine.SSH) (machine.Link, error) {
 		return &heldLink{testLink: m.link(), holds: func(r *http.Request) bool {
 			if r.Method != http.MethodDelete || !once.CompareAndSwap(false, true) {
 				return false
@@ -447,6 +482,10 @@ func TestAMachineThatGoesIsCleared(t *testing.T) {
 	waitFor(t, "the kitchen to go", func() bool { _, ok := m.has("kitchen"); return !ok })
 	if _, ok := m.has("cellar"); !ok {
 		t.Error("an environment of nobody knows whom was removed")
+	}
+	// The call that ended with the link was made again, so nothing was kept.
+	if said := logs.String(); strings.Contains(said, "kept an environment") {
+		t.Errorf("the server said of a removal that worked: %s", said)
 	}
 }
 

@@ -1959,4 +1959,15 @@ elif grep -qv '^GET ' "$tmp/rs.log"; then
   flag "settings dry-run: wrote $(grep -v '^GET ' "$tmp/rs.log")"
 fi
 
+# --- pipes that end early --------------------------------------------------
+
+# Under pipefail a pipeline fails with 141 when its last command stops reading
+# before the first has written everything, which depends on how busy the
+# machine is. `grep -q` stops at its first match, and tar at the archive's end
+# mark. One line from head or tail is written at once.
+early="$(grep -nE '^[^#]*(\| *grep -[A-Za-z]*q|git[ ]archive [^|]*\||docker[ ]port [^|]*\| *head)' .mise/*.sh |
+  grep -vE '(head|tail) -n 1 [^|]*\| *grep -q')"
+[ -z "$early" ] || flag "a pipeline can fail with 141 under pipefail: give grep a here-string or >/dev/null, and tar a file:
+$early"
+
 exit "$fail"

@@ -716,6 +716,8 @@ func changedDestination(bound string, env, provider *erow, onMachine string) err
 	switch {
 	case onMachine != "" && on != "" && on != propRefID(env.Props["environmentProvider"]):
 		return fmt.Errorf("the environment %q moved to another machine, so this conversation cannot go on. Start a new conversation", name)
+	case onMachine != "" && pin != onMachine && propString(provider, "connect") == connectSSH && sshText(machineSSH(provider.Props["ssh"]), "hostKey") == "":
+		return fmt.Errorf("the machine %q has another address, and the owner has to confirm its key under Sandboxes. If it is the same machine with the same user, this conversation then goes on, and what was asked for can be proposed again. Otherwise start a new conversation", rowLabel(provider))
 	case onMachine != "" && pin != onMachine:
 		return fmt.Errorf("the machine of this conversation changed: %q has a new install command, address, host key or user since then. Start a new conversation. The draft's files stay on the machine", rowLabel(provider))
 	case onMachine != "" && runtime != propString(env, "runtime"):

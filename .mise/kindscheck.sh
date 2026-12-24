@@ -63,7 +63,10 @@ for tree in kinds samples; do
   # declaration in it is an addition, which needs no bump.
   mkdir -p "$tmp/$tree"
   if git rev-parse --verify --quiet "$base_commit:$tree" >/dev/null; then
-    git archive "$base_commit" "$tree" | tar -x -C "$tmp"
+    # Through a file: tar may stop reading at the archive's end mark, and git
+    # then dies of the closed pipe, which pipefail reports as 141.
+    git archive --output="$tmp/$tree.tar" "$base_commit" "$tree"
+    tar -xf "$tmp/$tree.tar" -C "$tmp"
   fi
   go run ./cmd/vocabularydiff -terms docs/terms.md "$tmp/$tree" "$tree" || status=1
 done

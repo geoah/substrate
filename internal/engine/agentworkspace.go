@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/geoah/substrate/internal/agentgithub"
 	"github.com/geoah/substrate/internal/mcp"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
@@ -207,6 +208,9 @@ func (l *agentLoop) preparePublication(ctx context.Context, row *erow, args map[
 	for range 32 {
 		params["offset"] = review.Len()
 		response, err := client.CallTool(ctx, "workspace_diff", params)
+		if err == nil && response.IsError && strings.Contains(response.Content, agentgithub.ErrNoChanges.Error()) {
+			return nil, errors.New("this draft has no changes, so there is nothing to open a pull request with. Files that a command wrote are in the draft only if it ran with keep=true")
+		}
 		if err != nil || response.IsError {
 			return nil, errors.New("cannot read the current patch. Check workspace_status and workspace_diff")
 		}
