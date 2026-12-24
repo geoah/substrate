@@ -1358,7 +1358,7 @@ loop:
 				l.ds.svc.log.Warn("substrate: agent thread overflowed its context and could not compact",
 					"thread", l.threadID, "error", cerr)
 			}
-			if errors.Is(err, llm.ErrThinkingRefused) && dropThinking(messages) {
+			if errors.Is(err, llm.ErrThinkingRefused) && l.dropThinking(messages) {
 				// The run changed what came before its own thinking: it took a
 				// sandbox, compacted, or left out older results. It goes on
 				// without that thinking, and the refused call is handed back
@@ -4519,15 +4519,18 @@ func (l *agentLoop) complete(ctx context.Context, req llm.Request) (*llm.Result,
 // dropThinking takes the signed thinking out of messages and reports whether
 // they held any. Its text goes too, or the openai wire would send that in its
 // place.
-func dropThinking(messages []llm.Message) bool {
-	dropped := false
+func (l *agentLoop) dropThinking(messages []llm.Message) bool {
+	dropped := 0
 	for i := range messages {
 		if len(messages[i].ReasoningBlocks) > 0 {
 			messages[i].Reasoning, messages[i].ReasoningBlocks = "", nil
-			dropped = true
+			dropped++
 		}
 	}
-	return dropped
+	if dropped > 0 {
+		l.ds.svc.log.Info("substrate: a run goes on without the thinking its model refused", "thread", l.threadID, "replies", dropped)
+	}
+	return dropped > 0
 }
 
 // agentReasoningRunes bounds the reasoning an assistant row keeps: the row is

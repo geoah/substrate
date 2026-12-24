@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -372,6 +373,67 @@ func TestAnthropicEchoesSignedThinkingOnTheToolRoundTrip(t *testing.T) {
 	plain, _ := bodies[2]["messages"].([]any)
 	if raw, _ := json.Marshal(plain[1]); string(raw) != `{"content":[{"text":"hi","type":"text"}],"role":"assistant"}` {
 		t.Fatalf("plain assistant turn = %s", raw)
+	}
+}
+
+// A reply can think again after it said or called something. Signed thinking is
+// refused out of its place, so each text and call before it keeps its own.
+func TestAnthropicSendsAReplyBackInTheOrderItCame(t *testing.T) {
+	reply := []any{
+		map[string]any{"type": "thinking", "thinking": "", "signature": "one"},
+		map[string]any{"type": "text", "text": "Berlin first. "},
+		map[string]any{"type": "tool_use", "id": "toolu_0", "name": "get_weather", "input": map[string]any{"city": "Berlin"}},
+		map[string]any{"type": "text", "text": ""},
+		map[string]any{"type": "redacted_thinking", "data": "two"},
+		map[string]any{"type": "text", "text": "Then Bonn. "},
+		map[string]any{"type": "thinking", "thinking": "And Köln?", "signature": "three"},
+		map[string]any{"type": "text", "text": "And Köln."},
+		map[string]any{"type": "tool_use", "id": "toolu_1", "name": "get_weather", "input": map[string]any{"city": "Bonn"}},
+		map[string]any{"type": "tool_use", "id": "toolu_2", "name": "get_weather", "input": map[string]any{"city": "Köln"}},
+	}
+	srv := newAnthropicServer(t, func(w http.ResponseWriter, _ map[string]any) {
+		jsonBody(w, map[string]any{
+			"id": "msg_1", "type": "message", "role": "assistant", "model": "m",
+			"content": reply, "stop_reason": "tool_use", "usage": map[string]any{"input_tokens": 1, "output_tokens": 1},
+		})
+	})
+	res, err := srv.client(t, nil).Complete(context.Background(), Request{Model: "m", Messages: []Message{{Role: RoleUser, Content: "weather?"}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Content != "Berlin first. Then Bonn. And Köln." || res.Reasoning != "And Köln?" || len(res.ToolCalls) != 3 {
+		t.Fatalf("result = %+v", res)
+	}
+	told := Message{Role: RoleAssistant, Content: res.Content, ToolCalls: res.ToolCalls, ReasoningBlocks: res.ReasoningBlocks}
+	sent := func(m Message) string {
+		_, blocks := anthropicBlocks(m)
+		var plain []any
+		if err := json.Unmarshal([]byte(mustJSON(blocks)), &plain); err != nil {
+			t.Fatal(err)
+		}
+		return mustJSON(plain)
+	}
+	// The empty text is left out: a request must not hold one.
+	want := slices.Delete(slices.Clone(reply), 3, 4)
+	if got := sent(told); got != mustJSON(want) {
+		t.Fatalf("sent back\n%s\nwant\n%s", got, mustJSON(want))
+	}
+
+	// What the turn no longer says is not said for it, and what the blocks do
+	// not know goes last.
+	edited := told
+	edited.Content = "Never mind."
+	edited.ToolCalls = []ToolCall{{ID: "toolu_9", Name: "find", Arguments: "{}"}, res.ToolCalls[1]}
+	if got, want := sent(edited), mustJSON([]any{
+		want[0], want[3], want[5],
+		map[string]any{"type": "text", "text": "Never mind."},
+		map[string]any{"type": "tool_use", "id": "toolu_9", "name": "find", "input": map[string]any{}},
+		want[7],
+	}); got != want {
+		t.Fatalf("sent back\n%s\nwant\n%s", got, want)
+	}
+	if len(told.ToolCalls) != 3 || told.ToolCalls[0].ID != "toolu_0" {
+		t.Fatalf("the caller's own calls were changed: %+v", told.ToolCalls)
 	}
 }
 

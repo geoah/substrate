@@ -280,6 +280,7 @@ func TestAnthropicFallsBackOnlyFromARefusedRequest(t *testing.T) {
 		"another class":    {req: second, refuse: always(http.StatusForbidden, refusal("permission_error", "tool reference")), class: FailureModelUnavailable},
 		"money":            {req: second, refuse: always(http.StatusBadRequest, refusal("invalid_request_error", "Your credit balance is too low")), class: FailureBilling},
 		"too long":         {req: second, refuse: always(http.StatusRequestEntityTooLarge, refusal("request_too_large", "Request exceeds the maximum size")), class: FailureContextTooLong},
+		"its thinking":     {req: second, refuse: always(http.StatusBadRequest, refusal("invalid_request_error", "messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation.")), class: FailureRejected},
 	} {
 		t.Run(name, func(t *testing.T) {
 			client, bodies := refuser(t, c.refuse)

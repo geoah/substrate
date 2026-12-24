@@ -640,6 +640,12 @@ func TestThePlanIsSavedWithoutTheThinkingItsProviderRefuses(t *testing.T) {
 	if got := dinner(t, ds, res.Thread); got != "completed" || res.Reply != "Dinner is planned." {
 		t.Fatalf("the plan is %q after the reply %q", got, res.Reply)
 	}
+	calls := fake.requestsOf("cbuyer")
+	for i, want := range map[int]bool{3: true, 4: false} {
+		if got := strings.Contains(toolJSON(calls[i]), "thinking_blocks"); got != want {
+			t.Fatalf("call %d carries the thinking: %v, want %v", i, got, want)
+		}
+	}
 }
 
 // A person who stops the run meanwhile keeps the reply they read.
