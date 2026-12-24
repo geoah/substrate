@@ -660,7 +660,7 @@ func discoveredSchema(name string, raw any) map[string]any {
 	// explicit runtime here would silently give a different worker that identity.
 	checkout := map[string]any{"repository": repo, "base": base, "directory": dir, "token": token}
 	if runtime, present := block["runtime"]; present {
-		if runtime != "docker" && runtime != "agentsubstrate" {
+		if runtime != "docker" && runtime != "agentsubstrate" && runtime != "host" {
 			return nil
 		}
 		checkout["runtime"] = runtime

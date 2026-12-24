@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/geoah/substrate/internal/agentgithub"
+	"github.com/geoah/substrate/internal/machine"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
@@ -49,11 +50,20 @@ func guardCodeRepository(prop func(string) any) error {
 			return fmt.Errorf("%w: %s exceeds 2048 characters", substrate.ErrValidation, k)
 		}
 	}
+	for _, k := range []string{"setupCommand", "startCommand", "checkCommand"} {
+		text, _ := prop(k).(string)
+		if len(text) > maxMachineCommand || strings.ContainsRune(text, 0) {
+			return fmt.Errorf("%w: %s exceeds %d bytes", substrate.ErrValidation, k, maxMachineCommand)
+		}
+	}
 	return nil
 }
 
-func (t *txn) guardEnvironmentProvider(prop func(string) any) error {
+func (t *txn) guardEnvironmentProvider(sp *applySpec, prop func(string) any) error {
 	if err := guardCatalogLabel(prop); err != nil {
+		return err
+	}
+	if is, err := t.guardMachine(sp, prop); err != nil || is {
 		return err
 	}
 	ids := providerConnections(prop("connections"))
@@ -68,7 +78,7 @@ func (t *txn) guardEnvironmentProvider(prop func(string) any) error {
 		if err != nil {
 			return err
 		}
-		if row == nil || row.DeletedAt != nil || propString(row, "preset") != "sandbox" {
+		if row == nil || row.DeletedAt != nil || propString(row, "preset") != "sandbox" || machine.IsURL(propString(row, "url")) {
 			return fmt.Errorf("%w: providers can only use sandbox connections", substrate.ErrValidation)
 		}
 		// Enrolling an existing endpoint must close the unmanaged path even
@@ -99,7 +109,7 @@ func checkSandboxCatalog(prop func(string) any, load func(eref) (*erow, error), 
 		return nil, err
 	}
 	if provider == nil || provider.DeletedAt != nil ||
-		!slices.Contains(providerConnections(provider.Props["connections"]), propRefID(prop("provider"))) || provider.Props["runtime"] != prop("runtime") {
+		!isMachine(provider) && (!slices.Contains(providerConnections(provider.Props["connections"]), propRefID(prop("provider"))) || provider.Props["runtime"] != prop("runtime")) {
 		return nil, fmt.Errorf("%w: review the provider, runtime and worker connection", substrate.ErrValidation)
 	}
 	if active && provider.Props["enabled"] != true {

@@ -33,8 +33,10 @@ import (
 	"github.com/geoah/substrate/internal/catalog"
 	"github.com/geoah/substrate/internal/config"
 	"github.com/geoah/substrate/internal/domains"
+	"github.com/geoah/substrate/internal/egress"
 	"github.com/geoah/substrate/internal/engine"
 	"github.com/geoah/substrate/internal/machine"
+	"github.com/geoah/substrate/internal/machinelink"
 	"github.com/geoah/substrate/internal/metrics"
 	"github.com/geoah/substrate/internal/operatordefaults"
 	"github.com/geoah/substrate/internal/push"
@@ -50,8 +52,11 @@ const (
 	// resumes a restart or a lost lease dropped, so a slow tick suffices —
 	// the common case is delivered by the resolving transaction itself.
 	resumeInterval = 2 * time.Minute
-	embedInterval  = time.Minute
-	embedBatch     = 64
+	// machinesInterval is how often the links to machines are settled with
+	// their records. A write settles them at once.
+	machinesInterval = 30 * time.Second
+	embedInterval    = time.Minute
+	embedBatch       = 64
 	// embedTickBudget is how long one tick of the embed drain keeps taking
 	// batches. A backlog (a provider named on a repository full of data, a
 	// restore, a re-embed) then drains at the endpoint's speed instead of
@@ -245,6 +250,10 @@ func run() error {
 	credKey, _ := base64.StdEncoding.DecodeString(cfg.CredentialKey)
 	metrics.SetUsageLabels(cfg.MetricsAnonymize, credKey)
 
+	agentPrograms := machine.NewPrograms(cfg.AgentDir)
+	if len(agentPrograms.Systems()) == 0 {
+		slog.Info("no builds of the agent in SUBSTRATE_AGENT_DIR: this server cannot install it on a machine", "dir", cfg.AgentDir)
+	}
 	opts := []engine.Option{
 		engine.WithKindsFS(kinds.Seed()),
 		engine.WithDataRoot(cfg.Data.Root),
@@ -260,6 +269,7 @@ func run() error {
 		engine.WithRequiredWebhookAuth(cfg.RequireWebhookAuth),
 		engine.WithChatTurnsPerPerson(cfg.ChatTurnsPerPerson),
 		engine.WithHealthFailingAfter(cfg.HealthFailingAfter),
+		engine.WithMachineDialer(machinelink.Dialer(egress.Transport().DialContext, agentPrograms.Program)),
 	}
 	// Push (docs/plans/push.md): the dispatcher is the engine's sink, and is
 	// handed the service once it is open. Off, the engine has no sink and
@@ -402,6 +412,7 @@ func run() error {
 	}
 	start("gc sweep", gcInterval, func(ctx context.Context) { sweepGC(ctx, svc) })
 	start("oauth maintenance", oauthInterval, func(ctx context.Context) { maintainOAuth(ctx, svc) })
+	start("machines", machinesInterval, func(ctx context.Context) { keepMachines(ctx, svc) })
 	start("resolution sweep", resumeInterval, func(ctx context.Context) { sweepResolutions(ctx, svc) })
 	// The dispatcher's per-repository passes outlive the tick that started
 	// them, so they are counted on the same barrier as the loops.
@@ -439,10 +450,6 @@ func run() error {
 	// Closed by the server's shutdown (newServer), so the streams it would
 	// otherwise wait on end first.
 	draining := make(chan struct{})
-	agentPrograms := machine.NewPrograms(cfg.AgentDir)
-	if len(agentPrograms.Systems()) == 0 {
-		slog.Info("no builds of the agent in SUBSTRATE_AGENT_DIR: this server cannot install it on a machine", "dir", cfg.AgentDir)
-	}
 	apiCfg := api.Config{
 		Service:          svc,
 		WebDir:           cfg.WebDir,
@@ -459,6 +466,7 @@ func run() error {
 		DomainResolver:   resolver,
 		Metrics:          cfg.Metrics,
 		Draining:         draining,
+		Machines:         machinelink.Accept,
 
 		RequireWebhookAuth: cfg.RequireWebhookAuth,
 		InviteCode:         cfg.InviteCode,
@@ -781,6 +789,17 @@ func dispatchRepository(ctx context.Context, ds substrate.Dataset) {
 	}
 	if n > 0 {
 		slog.Info("trigger dispatch", "repository", ds.Repository().ID, "ran", n)
+	}
+}
+
+// keepMachines has every repository keep the links to its machines. A machine
+// is tried on by the repository itself: this starts that after a boot, and
+// settles what no write of a record announced.
+func keepMachines(ctx context.Context, svc substrate.Service) {
+	for _, ds := range repositoryDatasets(ctx, svc) {
+		if err := ds.KeepMachines(ctx); err != nil {
+			slog.Error("machines", "repository", ds.Repository().ID, "error", err)
+		}
 	}
 }
 

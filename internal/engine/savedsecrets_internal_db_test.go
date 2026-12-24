@@ -469,7 +469,7 @@ func TestACheckoutUsesASavedSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := rowNow(t, ds, vocabulary.KindLLMMCPServer, "demo")
-	pin := sandboxDestination(rowNow(t, ds, env, "demo"), server)
+	pin := sandboxDestination(rowNow(t, ds, env, "demo"), server, "")
 	l := agentLoop{ds: ds, threadID: "chat", in: agentInvocation{environment: "demo", environmentBinding: pin}}
 	args := map[string]any{"repository": repo, "base": "main", "sourceDirectory": "."}
 	for _, token := range []string{first, second} {
@@ -486,7 +486,7 @@ func TestACheckoutUsesASavedSecret(t *testing.T) {
 	if err := save(map[string]any{"checkoutTokenFrom": secretPath("example-other"), "checkoutBinding": binding}); err != nil {
 		t.Fatal(err)
 	}
-	if sandboxDestination(rowNow(t, ds, env, "demo"), server) == pin {
+	if sandboxDestination(rowNow(t, ds, env, "demo"), server, "") == pin {
 		t.Fatal("an open conversation followed another secret")
 	}
 	if save(map[string]any{"checkoutBinding": nil}) == nil {

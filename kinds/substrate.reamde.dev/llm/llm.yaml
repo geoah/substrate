@@ -85,6 +85,8 @@ data:
   # to the server, with work in Docker, in Agent Substrate or directly on one.
   # Version 32 keeps which connection an environment's variables were saved for.
   # Version 33 names the environment variables on an approval of a sandbox call.
+  # Version 34 keeps the hash of the token that a machine's agent connects
+  # with, and the commit that an environment was prepared from.
   # Version 35 names the registry and the workers of a machine that runs commands
   # in Agent Substrate, in place of a template.
   version: 35

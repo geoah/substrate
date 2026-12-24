@@ -415,9 +415,14 @@ type dataset struct {
 		cancel context.CancelFunc
 		done   chan struct{}
 	}
+	// machines keeps the links to the repository's machines (machinelinks.go).
+	machines *machineLinks
 }
 
 func (ds *dataset) close() {
+	if ds.machines != nil {
+		ds.machines.close()
+	}
 	// Before the pool closes: the reindex and the reprojection write
 	// through it.
 	ds.stopSearchReindex(true)

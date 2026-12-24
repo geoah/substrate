@@ -131,6 +131,11 @@ func (s *workspaceStore) tools() []mcp.Tool {
 			}
 			if worktreeActor {
 				desc["runtime"] = "agentsubstrate"
+			} else if s.config.identity != "" && s.config.Worktree.Runtime == runtimeHost {
+				// Only an environment of the agent has an identity. A server
+				// knows a worker with a catalog as Docker, also where its
+				// commands run on the machine.
+				desc["runtime"] = runtimeHost
 			}
 			input["x-substrate-checkout"] = desc
 		}

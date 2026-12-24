@@ -4,9 +4,6 @@ metadata:
 data:
   authority: substrate.reamde.dev
   package: llm
-  # Version 32 names the registry and the workers of agentSubstrate, in place of
-  # a template.
-  version: 32
   description: >-
     Where environments run, and how the server reaches it: a machine that
     runs Substrate's agent, or workers set up by hand with a connection each.
@@ -116,6 +113,11 @@ data:
       type: string
       writer: system
       description: the SSH key that the machine showed and nobody has confirmed
+    tokenHash:
+      type: string
+      writer: system
+      description: the hash of the token that the machine's agent connects
+        with
     lastSeen:
       type: datetime
       writer: system

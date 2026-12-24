@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/geoah/substrate/internal/agentgithub"
+	"github.com/geoah/substrate/internal/machine"
 	"github.com/geoah/substrate/internal/mcp"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
@@ -56,14 +57,15 @@ func checkoutRuntimeMatches(meta map[string]any, runtime any) bool {
 	if !present {
 		return runtime == "docker"
 	}
-	return (v == "docker" || v == "agentsubstrate") && v == runtime
+	return (v == "docker" || v == "agentsubstrate" || v == "host") && v == runtime
 }
 
 func trustedCheckout(prop func(string) any, server *erow) bool {
 	meta, ok := checkoutDescriptor(server)
 	return ok && propRefID(prop("environmentProvider")) != "" && propRefID(prop("codeRepository")) != "" &&
 		checkoutRuntimeMatches(meta, prop("runtime")) && prop("checkoutBinding") == propString(server, "grantBinding") && propString(server, "grantBinding") != "" &&
-		mcpAuthType(server) == "bearer" && mcp.NormalizeTransport(propString(server, "transport")) == mcp.TransportStreamableHTTP &&
+		(mcpAuthType(server) == "bearer" || propString(server, "url") == machine.URL(server.ID) && mcpAuthType(server) == "none") &&
+		mcp.NormalizeTransport(propString(server, "transport")) == mcp.TransportStreamableHTTP &&
 		strings.HasPrefix(propString(server, "url"), "https://") && meta["token"] == true &&
 		meta["repository"] == prop("repository") && meta["base"] == prop("base") && meta["directory"] == prop("directory")
 }
@@ -193,7 +195,8 @@ func (l *agentLoop) configureCheckout(ctx context.Context, server *erow, name st
 	if !holdsSecret(env, "checkoutToken") {
 		return nil
 	}
-	if l.in.environment != env.ID || l.in.environmentBinding != sandboxDestination(env, server) {
+	onMachine, err := l.ds.machinePin(ctx, env)
+	if err != nil || l.in.environment != env.ID || l.in.environmentBinding != sandboxDestination(env, server, onMachine) {
 		return errCheckoutUnavailable
 	}
 	token, err := l.ds.openSecretProp(ctx, env, "checkoutToken")

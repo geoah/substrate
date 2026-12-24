@@ -293,6 +293,25 @@ type Dataset interface {
 	RefreshMCPServer(ctx context.Context, actor Actor, id string) (*MCPServerRefresh, error)
 	RefreshMCPServers(ctx context.Context) (int, error)
 	StartMCPOAuth(ctx context.Context, actor Actor, id string) (MCPOAuthStart, error)
+	// Machines that environments run on (internal/engine/machine*.go).
+	//
+	// KeepMachines keeps the links to the repository's machines up from the
+	// first call on, and settles them with the records at each.
+	KeepMachines(ctx context.Context) error
+	// NewMachineToken makes the token that a machine's agent connects with,
+	// and ends the one before and its link.
+	NewMachineToken(ctx context.Context, actor Actor, provider string) (string, error)
+	// CheckMachineToken refuses a token that connects no machine here now:
+	// ErrAuth for one that is not a machine's, ErrUnavailable for one that is
+	// paused, ErrConflict while another agent answers on its link.
+	CheckMachineToken(ctx context.Context, token string) error
+	// AcceptMachine takes over the link that an agent opened with token. It
+	// closes the link where it answers an error.
+	AcceptMachine(ctx context.Context, token string, link MachineLink) error
+	// ConnectMachine tries a machine now and answers with how it stands.
+	ConnectMachine(ctx context.Context, actor Actor, provider string) (*MachineStatus, error)
+	// PrepareEnvironment prepares an environment on a machine anew.
+	PrepareEnvironment(ctx context.Context, actor Actor, id string) (*EnvironmentStatus, error)
 	// ProcessScheduledActions runs one pass over the due scheduledaction
 	// records: it makes their changes and starts their agents, whose runs may
 	// outlast it. It answers how many of both.

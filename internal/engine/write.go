@@ -1535,6 +1535,9 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 	if sp.ty.Identity == kindSecret {
 		accepted = t.settlePublicKey(row, accepted, deleted)
 	}
+	if sp.ty.Identity == vocabulary.KindLLMEnvironmentProvider {
+		accepted = t.stampMachine(sp, before, row, accepted, deleted)
+	}
 
 	// The record lands through the fold, as a delta carrying its values: the
 	// same effect the changelog entry below will hold, applied by the same function a
@@ -1728,6 +1731,9 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 	// What waits on a person in the thread this record names is counted
 	// again where the write created or resolved it (threadmarks.go).
 	if changed {
+		if err := t.settleMachineRecords(sp.ty.Identity, before, row); err != nil {
+			return nil, err
+		}
 		if err := t.syncWaitingOnPerson(sp.ty.Identity, before, row); err != nil {
 			return nil, err
 		}
@@ -1930,7 +1936,7 @@ func (t *txn) installedCode() bool {
 func (t *txn) refuseInstalledPolicyWrite(kind string, op substrate.Op) error {
 	switch kind {
 	case vocabulary.KindLLMGrant, vocabulary.KindLLMEnvironment, vocabulary.KindLLMCodeRepository, vocabulary.KindLLMEnvironmentProvider:
-		if !t.personalAgentDecision() {
+		if !t.exempts(kind) && !t.personalAgentDecision() {
 			return fmt.Errorf("%w: only the owner can change environments and grants", substrate.ErrForbidden)
 		}
 	case vocabulary.KindLLMWorkspace, vocabulary.KindLLMTask, vocabulary.KindLLMArtifact:
@@ -3377,6 +3383,9 @@ func (t *txn) softDeleteIf(ref eref, ifVersion *int64) (*substrate.Record, error
 	if err := t.guardAgentOverrideDelete(ty.Identity, row); err != nil {
 		return nil, err
 	}
+	if err := t.guardMachineDelete(ty.Identity, row); err != nil {
+		return nil, err
+	}
 	// Bundle lifecycle holds deletes too: read-only when uninstalled, frozen
 	// config/accounts when disabled (engine/bundles.go); purge is internal.
 	if err := t.checkBundleDelete(ty); err != nil {
@@ -3424,6 +3433,9 @@ func (t *txn) softDeleteIf(ref eref, ifVersion *int64) (*substrate.Record, error
 		// mapping graph runs here (mapping.go afterTombstone): the record's
 		// offers go, and the subjects it was a source of recompute without it.
 		if err := t.afterTombstone(ref); err != nil {
+			return nil, err
+		}
+		if err := t.settleMachineRecords(row.Kind, nil, row); err != nil {
 			return nil, err
 		}
 		// A deleted question, suggestion or approval no longer waits on

@@ -131,6 +131,10 @@ func (ds *dataset) refreshDueMCPServers(ctx context.Context) (int, error) {
 		if !mcpServerEnabled(row) {
 			continue
 		}
+		// Its machine's worker reads its tools, once they are ready.
+		if machine.IsURL(propString(row, "url")) {
+			continue
+		}
 		// Never hammer an awaiting-OAuth server before consent lands.
 		if propString(row, "status") == mcpStatusAuthorizing {
 			continue
@@ -173,6 +177,13 @@ func (ds *dataset) refreshOneMCPServer(ctx context.Context, row *erow) (*substra
 	}
 
 	cfg, secrets, err := ds.buildMCPClientConfig(ctx, row, ds.mcpHTTPClient())
+	if errors.Is(err, substrate.ErrUnavailable) {
+		// The machine is away, which its own record says. Nothing is wrong
+		// with the connection.
+		return &substrate.MCPServerRefresh{
+			ID: row.ID, Status: propString(row, "status"), ToolCount: len(mcpDiscoveredToolsOf(row)), LastError: err.Error(),
+		}, nil
+	}
 	if err != nil {
 		clean := scrubSecretStrings(err.Error(), secrets)
 		status := mcpStatusError
@@ -449,6 +460,20 @@ func (ds *dataset) buildMCPClientConfig(ctx context.Context, row *erow, httpClie
 		return mcp.ClientConfig{}, nil, fmt.Errorf("%w: unsupported mcp auth.type %q", substrate.ErrValidation, authType)
 	}
 
+	if machine.IsURL(rawURL) {
+		// Whatever client the caller has, this address is its machine's alone.
+		link, err := ds.machineLink(ctx, row.ID)
+		if err != nil {
+			return mcp.ClientConfig{}, nil, err
+		}
+		if rawURL != machine.URL(row.ID) {
+			return mcp.ClientConfig{}, nil, fmt.Errorf("%w: this address belongs to another environment", substrate.ErrValidation)
+		}
+		httpClient = &http.Client{Transport: machine.Transport(link, row.ID), CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}}
+	}
+
 	return mcp.ClientConfig{
 		URL:         rawURL,
 		Transport:   transport,
@@ -532,6 +557,7 @@ func (l *agentLoop) addMCPTools(ctx context.Context) error {
 type agentMCPServer struct {
 	requiresGrant      bool
 	environment, grant *erow
+	machine            string // which machine the environment is on (machinePin)
 	row                *erow
 	prefix             string
 	policy             map[string]any
@@ -632,6 +658,9 @@ func (s agentMCPServer) targetDigest(rt mcp.RemoteTool, effect, approval string)
 		var version any
 		if s.environment != nil {
 			version = s.environment.Version
+			if s.machine != "" {
+				version = []any{s.machine, machineEnvironmentDigest(s.environment)}
+			}
 		}
 		raw, _ = json.Marshal([]any{raw, version, s.grant.ID, s.grant.Version, s.automatic(rt.Name)})
 	}

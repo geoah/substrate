@@ -6,7 +6,8 @@ data:
   package: llm
   # Version 23 adds variables, and what an environment on a machine is made of.
   # Version 24 keeps which connection the variables were saved for.
-  version: 24
+  # Version 25 adds the commit that a machine prepared an environment from.
+  version: 25
   description: >-
     A named configuration an agent can use. Its id matches its dedicated worker
     connection. A provider can supply several environments.
@@ -109,7 +110,8 @@ data:
       type: string
       writer: system
       description: the grantBinding of the connection that a person last saved
-        the variables for; their secrets go to no other
+        the variables for, or which machine it was; their secrets go to no
+        other
     image:
       type: string
       description: the container image to prepare from on a machine with Docker,
@@ -149,6 +151,11 @@ data:
       type: datetime
       writer: system
       description: when status last changed
+    commit:
+      type: string
+      writer: system
+      description: the commit of the base branch that the machine prepared
+        this environment from
     allowedModels:
       type: string
       repeated: true

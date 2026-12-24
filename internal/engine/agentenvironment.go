@@ -28,7 +28,7 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 		if choice, changes := sp.props["requireGrant"]; changes && choice != true && sp.existing != nil && sp.existing.Props["requireGrant"] == true && propString(sp.existing, "preset") == "sandbox" {
 			return fmt.Errorf("%w: a managed sandbox requires grants", substrate.ErrForbidden)
 		}
-		return nil
+		return t.guardMachineConnection(sp, sp.prop)
 	}
 	if sp.ty.Identity == typeThread {
 		// A kind move carries an existing conversation and its original parent.
@@ -55,26 +55,23 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 		}
 		return nil
 	}
-	prop := func(name string) any {
-		if v, ok := sp.props[name]; ok {
-			return v
-		}
-		if sp.existing != nil {
-			return sp.existing.Props[name]
-		}
+	if t.exempts(sp.ty.Identity) {
 		return nil
 	}
+	prop := sp.prop
 	switch sp.ty.Identity {
 	case vocabulary.KindLLMCodeRepository:
 		return guardCodeRepository(prop)
 	case vocabulary.KindLLMEnvironmentProvider:
-		return t.guardEnvironmentProvider(prop)
+		return t.guardEnvironmentProvider(sp, prop)
 	case vocabulary.KindLLMGrant, vocabulary.KindLLMEnvironment:
 	default:
 		return nil
 	}
 	isEnv := sp.ty.Identity == vocabulary.KindLLMEnvironment
 	id := propRefID(prop("provider"))
+	var onMachine bool
+	var err error
 	if isEnv {
 		// The owner must still be able to revoke a credential or pause work
 		// after the provider, account or connection disappeared.
@@ -103,7 +100,10 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 				return err
 			}
 		}
-		if id != sp.id {
+		if onMachine, err = t.fillMachineEnvironment(sp, prop); err != nil {
+			return err
+		}
+		if id = propRefID(prop("provider")); id != sp.id {
 			return fmt.Errorf("%w: environment id must match its provider connection", substrate.ErrValidation)
 		}
 		if prop("enabled") == true && prop("lifecycle") != "ondemand" {
@@ -124,7 +124,12 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 		if sp.existing != nil && propRefID(sp.existing.Props["environmentProvider"]) != "" && propRefID(prop("environmentProvider")) == "" {
 			return fmt.Errorf("%w: choose an environment provider", substrate.ErrValidation)
 		}
-		if err = t.guardCheckoutSecret(sp, prop, server); err != nil {
+		if onMachine {
+			err = t.guardMachineCheckout(sp, prop, server)
+		} else {
+			err = t.guardCheckoutSecret(sp, prop, server)
+		}
+		if err != nil {
 			return err
 		}
 		if err = guardVariablesDestination(sp, prop); err != nil {
@@ -146,7 +151,7 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 		if dir != "" && !agentgithub.ValidEditableScope(dir) {
 			return fmt.Errorf("%w: directory must be \".\" or a valid GitHub path", substrate.ErrValidation)
 		}
-		if runtime != "" && runtime != "docker" && runtime != "agentsubstrate" {
+		if runtime != "" && runtime != "docker" && runtime != "agentsubstrate" && !(onMachine && runtime == "host") {
 			return fmt.Errorf("%w: unsupported environment runtime %q", substrate.ErrValidation, runtime)
 		}
 		if ghAcct != "" {
@@ -287,7 +292,10 @@ func (l *agentLoop) executionServer(ctx context.Context, row *erow, ag *vocabula
 		if len(anyStrings(env.Props["allowedModels"])) > 0 && l.in.environment != env.ID {
 			return s, nil
 		}
-		if l.in.environment == env.ID && l.in.environmentBinding != "" && l.in.environmentBinding != sandboxDestination(env, row) {
+		if s.machine, err = l.ds.machinePin(ctx, env); err != nil {
+			return s, err
+		}
+		if l.in.environment == env.ID && l.in.environmentBinding != "" && l.in.environmentBinding != sandboxDestination(env, row, s.machine) {
 			return s, nil
 		}
 		kinds = append(kinds, vocabulary.KindLLMEnvironment)
@@ -336,7 +344,7 @@ func (l *agentLoop) reviewedServer(ctx context.Context, s agentMCPServer, catalo
 	if err != nil {
 		return s, err
 	}
-	s.requiresGrant, s.environment, s.grant = held.requiresGrant, held.environment, held.grant
+	s.requiresGrant, s.environment, s.machine, s.grant = held.requiresGrant, held.environment, held.machine, held.grant
 	s.entries, s.within = declared, &held
 	return s, nil
 }
@@ -650,10 +658,21 @@ func pinEnvironment(props map[string]any, env string) {
 	}
 }
 
+// prop is what the record will hold: the written value, or the stored one.
+func (sp *applySpec) prop(name string) any {
+	if v, ok := sp.props[name]; ok {
+		return v
+	}
+	if sp.existing != nil {
+		return sp.existing.Props[name]
+	}
+	return nil
+}
+
 // Pin the destination, not the display label. A changed credential, target,
 // checkout or model policy requires a new conversation. Tool grants remain
 // live, so removing an operation takes effect without reopening a thread.
-func sandboxDestination(env, server *erow) string {
+func sandboxDestination(env, server *erow, onMachine string) string {
 	pin := []any{env.ID, propString(server, "grantBinding"), propString(env, "repository"), propString(env, "base"), propString(env, "directory"), propString(env, "runtime"), propString(env, "githubAccount"), env.Props["allowedModels"]}
 	// Attaching a catalog profile to an identical worker and checkout
 	// preserves existing threads. The sealed ref changes on token rotation,
@@ -663,6 +682,9 @@ func sandboxDestination(env, server *erow) string {
 	}
 	if from := env.Props["checkoutTokenFrom"]; from != nil {
 		pin = append(pin, propString(env, "checkoutBinding"), "checkoutTokenFrom", from)
+	}
+	if onMachine != "" {
+		pin = append(pin, "machine", onMachine)
 	}
 	data, _ := json.Marshal(pin)
 	return fmt.Sprintf("%x", sha256.Sum256(data))
@@ -698,7 +720,11 @@ func (ds *dataset) sandboxAdmission(ctx context.Context, in agentInvocation, ag 
 	if !matchesWorker(env, server) {
 		return "", fmt.Errorf("%w: worker no longer matches this environment, review the checkout and credentials", substrate.ErrForbidden)
 	}
-	dest := sandboxDestination(env, server)
+	onMachine, err := ds.machinePin(ctx, env)
+	if err != nil {
+		return "", err
+	}
+	dest := sandboxDestination(env, server, onMachine)
 	if in.environmentBinding != "" && in.environmentBinding != dest {
 		return "", fmt.Errorf("%w: sandbox destination changed, start a new conversation", substrate.ErrForbidden)
 	}

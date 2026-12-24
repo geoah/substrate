@@ -276,6 +276,8 @@ var retakePasses = map[string]string{
 	"webhook resume":                 "one trigger's resume, read when it starts",
 	"temporary retry":                "one delivery's retry, read when it starts",
 	"judge":                          "one judgment over one request, read when it starts",
+	"machine":                        "one machine's link, whose every write reads the records anew",
+	"machines":                       "one pass over the machines' records, read when it starts",
 	"chat turn":                      "one agent turn over its thread, read when it starts",
 	"queued chat turn":               "the turn a message the last run never read starts, over the thread's stored rows, read when it starts",
 	"stop offline desktop":           "one session from its original approval, read at dispatch and recovered at open",

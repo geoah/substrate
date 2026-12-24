@@ -2,9 +2,13 @@
 
 A machine of yours can run the commands of your agents: a virtual machine, a
 server or a Mac. Substrate's agent runs on it as an ordinary user and keeps a
-checkout of each repository ready.
+checkout of each repository ready. You name the machine once and add as many
+repositories to it as it can hold. This part is [experimental](stability.md).
 
 ## How the server reaches it
+
+A machine is an `llm/environmentprovider` record. Its `connect` is `agent` for the
+install command, or `ssh`.
 
 | Way | The server needs | The machine needs |
 | --- | --- | --- |
@@ -32,7 +36,9 @@ back by itself, first after a second, later after up to a minute.
 
 The token belongs to this one machine and does nothing else. The agent sends it
 only over HTTPS. When you make a new command in the Console, the old token
-ends, and an agent that still has it stops and says so.
+ends, and an agent that still has it stops and says so. A second agent with the
+same token is refused for as long as the first one answers. Over the API,
+`POST /api/v1/machines/{provider}/token` makes the command.
 
 A command with a token stays in the history of your shell, and `sudo` writes it
 to the system's log. Leave out `--token` and the script asks for the token
@@ -130,11 +136,13 @@ makes them, and `mise run dev` finds them there.
    with its address and user.
 4. The server shows the key that the machine identifies itself with. Compare it
    with what this prints on the machine, then confirm it:
-   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`.
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Over the API, you confirm
+   by writing the record's `offeredHostKey` as its `ssh.hostKey`.
 
 From then on the server accepts that one key. If the machine shows another, the
 server does not sign in until you confirm the new one. A machine that you set up
-anew has a new key. If you did not, somebody may stand in between.
+anew has a new key. If you did not, somebody may stand in between. When you
+change the host or the port, the server asks again.
 
 The server refuses to dial private addresses unless its operator allows them
 with [`SUBSTRATE_EGRESS_ALLOW`](operations.md). A machine in your own network
@@ -170,12 +178,64 @@ rm -rf ~/.substrate-agent
 rm -f ~/.config/systemd/user/substrate-agent-* ~/.config/systemd/user/default.target.wants/substrate-agent-*
 ```
 
+## Add an environment
+
+Write one `llm/environment` with the machine as its `environmentProvider`, your
+`codeRepository` and, if the machine offers more than one, the `runtime` to run
+commands in. The server fills in the rest, makes the connection that carries the
+tools and prepares the environment. An agent can use it once you
+[grant it the tools](agent-sandbox.md#register-an-environment).
+
+A change to the repository's record reaches all its environments.
+`POST /api/v1/environments/{id}/prepare` prepares one anew.
+
+### Which machine gets your secrets
+
+The token that reads a private repository and the
+[variables](agent-sandbox.md#environment-variables) that are secrets go to the
+machine that was there when you saved them. Save them again after you
+
+- confirm another host key, or change the user of the machine,
+- make a new install command for it,
+- move the environment to another machine, or
+- change the repository, branch or directory in the repository's record.
+
+Until then the environment's `statusDetail` says so. It is prepared without them,
+drafts can be read and edited, and commands fail with the same words if a
+variable is a secret. A private repository opens no draft without its token.
+Conversations stay on the machine where they began, so start a new one there.
+
+## See how it stands
+
+| `status` of a machine | What it means |
+| --- | --- |
+| `waiting` | The agent has not connected, or the server has not tried yet. |
+| `confirm` | Look at `offeredHostKey` and confirm it. |
+| `connected` | It works. `machine` says what the machine has. |
+| `error` | `statusDetail` says why. The server tries again by itself, at least every five minutes. |
+
+`POST /api/v1/machines/{provider}/connect` tries now and answers with the status.
+
+While a machine is away, its environments are `unreachable` and calls to them
+fail with the time since when. A machine that worked before and has been away for
+ten minutes raises an alert, which goes when it is back.
+
+## Pause or remove it
+
+Set `enabled` to false on the machine to end its connection. Its environments
+are `unreachable` and their drafts stay there until you turn it on again.
+
+Remove the environments first. This ends their drafts, and the server deletes
+their folders on the machine as soon as it is connected. Then remove the machine
+and take its agent off it. A machine with environments cannot be removed.
+
+## What the agent does
+
 The server says which **environments** a machine has: each is a repository with
 its tools, ready for commands. The agent makes them. Nothing is set up by hand
 on the machine but the agent itself.
 
-This part is [experimental](stability.md). A worker that you start with a
-catalog of its own works as before:
+A worker that you start with a catalog of its own works as before:
 [Run approved scripts in a disposable workspace](agent-sandbox.md).
 
 ## What a machine needs

@@ -160,6 +160,10 @@ type Config struct {
 	// AgentPrograms are the builds of the agent that the server hands to
 	// machines (machineagent.go). Nil has none.
 	AgentPrograms *machine.Programs
+	// Machines takes over the request of a machine's agent and answers with the
+	// link it opened. Nil takes none, and only machines that the server signs
+	// in to can be used.
+	Machines machine.Acceptor
 	// TrustedProxies contains only active proxies. The server passes an
 	// empty list unless SUBSTRATE_TRUST_FORWARDED_FOR is enabled.
 	TrustedProxies []netip.Prefix
@@ -240,6 +244,7 @@ type handler struct {
 	sandboxWatchRate  *rateLimiter
 	sandboxWatchSlots *repoSlots
 	agentPrograms     *machine.Programs
+	acceptMachine     machine.Acceptor
 }
 
 // New builds the router. Every route it registers is in exactly one feature
@@ -280,6 +285,7 @@ func New(cfg Config) http.Handler {
 		sandboxWatchRate:  newRateLimiter(sandboxWatchRateInterval, now),
 		sandboxWatchSlots: newRepoSlots(maxSandboxWatchPerRepo, maxSandboxWatchGlobal),
 		agentPrograms:     cfg.AgentPrograms,
+		acceptMachine:     cfg.Machines,
 
 		authPeerLimits:     cfg.AuthPeerLimits,
 		bearerRate:         newRateLimiter(interval, now),
@@ -508,6 +514,9 @@ func (h *handler) mountResources(r chi.Router) {
 		// State and a separate browser proof let the callback stage a
 		// pending grant. Activation requires a fresh bearer check below.
 		r.With(noStore).Get("/oauth/callback", h.getOAuthCallback)
+		// A machine's agent proves itself with a token of its own, which no
+		// other route takes (machines.go).
+		r.With(noStore).Get("/machines/connect", h.getMachineConnect)
 
 		// The bearer routes whose answer is itself a secret. noStore
 		// wraps the bearer check, so its 401 is not stored either.
@@ -520,6 +529,7 @@ func (h *handler) mountResources(r chi.Router) {
 			r.Post("/oauth/start", h.postOAuthStart)
 			r.Post("/oauth/consent", h.postOAuthConsent)
 			r.Post("/mcp/servers/{id}/oauth/start", h.postMCPOAuthStart)
+			r.Post("/machines/{provider}/token", h.postMachineToken)
 			// A live speech session: its answer is the vendor's credential
 			// (speech.go).
 			r.Post(speechSessionsRoute, h.postSpeechSession)
@@ -540,6 +550,8 @@ func (h *handler) mountResources(r chi.Router) {
 			// Curated MCP server presets and live discovery refresh.
 			r.Get("/mcp/presets", h.getMCPPresets)
 			r.Post("/mcp/servers/{id}/refresh", h.postMCPServerRefresh)
+			r.Post("/machines/{provider}/connect", h.postMachineConnect)
+			r.Post("/environments/{id}/prepare", h.postEnvironmentPrepare)
 			r.Post("/"+llmPackage+"/task/{id}/close", h.postWorkspaceClose)
 		})
 

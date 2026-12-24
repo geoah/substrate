@@ -37,6 +37,7 @@ import (
 	"github.com/geoah/substrate/internal/blobbytes"
 	"github.com/geoah/substrate/internal/changelogfile"
 	"github.com/geoah/substrate/internal/llm/live"
+	"github.com/geoah/substrate/internal/machine"
 	"github.com/geoah/substrate/internal/metrics"
 	"github.com/geoah/substrate/internal/oauthflow"
 	"github.com/geoah/substrate/internal/operatordefaults"
@@ -131,6 +132,8 @@ type options struct {
 	// opens (WithHealthFailingAfter); zero or less is
 	// DefaultHealthFailingAfter.
 	healthFailingAfter time.Duration
+	// machineDialer is WithMachineDialer, nil without it.
+	machineDialer machine.Dialer
 	// catchUpBatch is the page size of the boot's table-to-file catch-up
 	// (appendFromTable); rebuildBatch when not positive. Only a test sets it
 	// (export_test.go), to put a transaction across a page boundary.
@@ -518,6 +521,13 @@ func WithHealthFailingAfter(d time.Duration) Option {
 	return func(o *options) { o.healthFailingAfter = d }
 }
 
+// WithMachineDialer has the server sign in to machines over SSH with dial
+// (machinelinks.go). Without it, only machines whose agent connects by itself
+// can be used.
+func WithMachineDialer(dial machine.Dialer) Option {
+	return func(o *options) { o.machineDialer = dial }
+}
+
 // WithSearchBudget sets the wall clock one lexical search may spend (bm25.go
 // lexical): past it the relaxed top-up is dropped and the search answers what
 // matched every word, marked capped, or fails when nothing was found yet. Zero
@@ -747,6 +757,8 @@ type service struct {
 	// oauth runs the host connect/refresh flows for oauth2-trait bundles;
 	// nil when WithOAuth was not given (StartOAuth then refuses).
 	oauth *oauthflow.Client
+	// machineDialer signs in to machines over SSH, nil where none was given.
+	machineDialer machine.Dialer
 	// mcpHTTPClient overrides the transport used by MCP clients in tests only.
 	mcpHTTPClient *http.Client
 	// githubTransport overrides the HTTP transport used by workspaceGitHub brokers in tests only.
@@ -1355,6 +1367,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 
 		enforceSchedulePermissions: o.enforceSchedulePermissions,
 		healthFailingAfter:         o.healthFailingAfter,
+		machineDialer:              o.machineDialer,
 		healthNow:                  o.healthNow,
 		testNamesNow:               o.namesNow,
 		retryNow:                   o.retryNow,
@@ -2072,6 +2085,7 @@ func (s *service) openNew(ctx context.Context, repo Repository) (*dataset, error
 		// names cache by id when it needs one (namescache.go).
 		info: substrate.RepositoryInfo{ID: repo.ID, State: repo.info().State},
 	}
+	ds.machines = newMachineLinks(ds)
 	ds.reg.SetNames(ds.answersTo)
 	// The lease before the directory: the open ladder appends (the dialect
 	// stamps, the shipped-vocabulary upgrade), so a process that is not this

@@ -430,6 +430,31 @@ func (a *assistantDataset) StartMCPOAuth(context.Context, substrate.Actor, strin
 	return substrate.MCPOAuthStart{}, errAssistant("connecting an MCP server: the owner connects it in the console")
 }
 
+func (a *assistantDataset) KeepMachines(context.Context) error {
+	return errAssistant("machines")
+}
+
+func (a *assistantDataset) NewMachineToken(context.Context, substrate.Actor, string) (string, error) {
+	return "", errAssistant("machines")
+}
+
+func (a *assistantDataset) CheckMachineToken(context.Context, string) error {
+	return errAssistant("machines")
+}
+
+func (a *assistantDataset) AcceptMachine(_ context.Context, _ string, link substrate.MachineLink) error {
+	_ = link.Close()
+	return errAssistant("machines")
+}
+
+func (a *assistantDataset) ConnectMachine(context.Context, substrate.Actor, string) (*substrate.MachineStatus, error) {
+	return nil, errAssistant("machines")
+}
+
+func (a *assistantDataset) PrepareEnvironment(context.Context, substrate.Actor, string) (*substrate.EnvironmentStatus, error) {
+	return nil, errAssistant("machines")
+}
+
 func (a *assistantDataset) ProcessScheduledActions(context.Context) (int, error) {
 	return 0, errAssistant("the scheduled action dispatcher")
 }

@@ -480,6 +480,15 @@ var featureTable = []feature{
 		"GET /agent/{system}/substrate-sandbox",
 		"GET /agent/{system}/substrate-sandbox.sha256",
 	}},
+	// Machines that environments run on: the token an agent connects with, its
+	// connection, a try now, and a new preparation, beside the
+	// llm/environmentprovider and llm/environment records.
+	{name: "machines", stability: substrate.StabilityExperimental, revision: 1, surfaces: []string{surfaceREST}, routes: []string{
+		"POST /api/v1/machines/{provider}/token",
+		"POST /api/v1/machines/{provider}/connect",
+		"GET /api/v1/machines/connect",
+		"POST /api/v1/environments/{id}/prepare",
+	}},
 	// Full-duplex low-latency live audio conversation with voice-enabled
 	// agents, sharing standard chat threads and async control events.
 	// Revision 4 lists each live provider's voices and adds the openailive wire.

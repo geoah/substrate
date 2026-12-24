@@ -40,9 +40,8 @@ var (
 	// An environment has no image until its first one was loaded.
 	noImage = "sha256:" + strings.Repeat("0", 64)
 
-	imageReference      = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,511}$`)
-	packageName         = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+:~=-]{0,127}$`)
-	variableNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+	imageReference = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,511}$`)
+	packageName    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+:~=-]{0,127}$`)
 
 	errEnvironmentBusy = errors.New("a command is running in this environment. Try again when it ends")
 	errDraftsUnread    = errors.New("the environment's drafts cannot be read now, so nobody knows whether some are open. Look at the agent's folder on the machine")

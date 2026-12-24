@@ -594,6 +594,7 @@ type launches struct {
 // position a retake could leave wrong
 // (TestEveryBackgroundPassIsClassedForARetake).
 var directGoroutines = map[string]launches{
+	"machinelinks.go (*machineLinks).start":                   {1, "a cancel when the service shuts down"},
 	"agentparallel.go (*agentLoop).dispatchRun":               {2, "the launcher and the tool calls of one agent turn, which the turn waits for inside its own task (chat turn, judge, …)"},
 	"background.go (*service).spawn":                          {1, "spawn's own goroutine: the task it runs is read by its name"},
 	"background.go (*service).stopBackground":                 {1, "the shutdown's wait for the detached tasks; it writes nothing"},

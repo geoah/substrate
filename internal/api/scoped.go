@@ -1625,6 +1625,31 @@ func (s *scopedDataset) StartMCPOAuth(context.Context, substrate.Actor, string) 
 	return substrate.MCPOAuthStart{}, errScope("MCP servers")
 }
 
+func (s *scopedDataset) KeepMachines(context.Context) error {
+	return errScope("machines")
+}
+
+func (s *scopedDataset) NewMachineToken(context.Context, substrate.Actor, string) (string, error) {
+	return "", errScope("machines")
+}
+
+func (s *scopedDataset) CheckMachineToken(context.Context, string) error {
+	return errScope("machines")
+}
+
+func (s *scopedDataset) AcceptMachine(_ context.Context, _ string, link substrate.MachineLink) error {
+	_ = link.Close()
+	return errScope("machines")
+}
+
+func (s *scopedDataset) ConnectMachine(context.Context, substrate.Actor, string) (*substrate.MachineStatus, error) {
+	return nil, errScope("machines")
+}
+
+func (s *scopedDataset) PrepareEnvironment(context.Context, substrate.Actor, string) (*substrate.EnvironmentStatus, error) {
+	return nil, errScope("machines")
+}
+
 func (s *scopedDataset) ProcessScheduledActions(context.Context) (int, error) {
 	return 0, errScope("scheduled actions")
 }

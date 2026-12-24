@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +11,6 @@ import (
 	"os"
 	"runtime"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/geoah/substrate/internal/agentgithub"
@@ -198,16 +196,12 @@ func (g given) names() []string {
 func readGiven(r *http.Request, e machine.Environment) (given, error) {
 	var out given
 	if values := r.Header.Values(machine.VariablesHeader); len(values) != 0 {
-		raw, err := base64.StdEncoding.DecodeString(values[0])
-		if len(values) != 1 || err != nil || strictjson.DecodeBytes(raw, &out.variables, false) != nil {
-			return given{}, errors.New("invalid environment variables")
+		if len(values) != 1 {
+			return given{}, errors.New("the environment's variables cannot be read")
 		}
-		seen := map[string]bool{}
-		for _, v := range out.variables {
-			if !variableNamePattern.MatchString(v.Name) || strings.ContainsRune(v.Value, 0) || seen[v.Name] {
-				return given{}, errors.New("invalid environment variables")
-			}
-			seen[v.Name] = true
+		var err error
+		if out.variables, err = machine.DecodeVariables(values[0]); err != nil {
+			return given{}, err
 		}
 	}
 	if values := r.Header.Values(checkoutHeader); len(values) != 0 {

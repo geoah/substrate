@@ -27,6 +27,7 @@ const (
 var (
 	errVariablesConversation = errors.New("open this sandbox in the conversation first: its commands have environment variables")
 	errVariablesReview       = errors.New("the sandbox's connection is not the one that its environment variables were saved for: ask the owner to open the environment and save its variables again")
+	errVariablesUnusable     = errors.New("the environment's variables cannot be used")
 	errVariablesDestination  = errors.New("review the sandbox's connection before its environment variables are sent there")
 	errVariablesWorker       = errors.New("this sandbox has environment variables, and its worker does not take them yet. Tell the owner to update the worker and then to refresh its connection")
 )
@@ -88,7 +89,11 @@ func (t *txn) stampVariablesBinding(sp *applySpec, row *erow, accepted []string,
 		if err != nil {
 			return nil, err
 		}
-		binding = variablesDestination(server)
+		onMachine, err := t.ds.machinePinOn(t.ctx, t.tx, row)
+		if err != nil {
+			return nil, err
+		}
+		binding = variablesDestination(server, onMachine)
 	}
 	if binding == propString(row, propVariablesBinding) {
 		return accepted, nil
@@ -103,13 +108,30 @@ func (t *txn) stampVariablesBinding(sp *applySpec, row *erow, accepted []string,
 }
 
 // variablesDestination identifies where the secrets of a connection's
-// environment go. It is "" for a machine: its connection keeps one address
-// whatever the machine behind it is, so this alone would not tell.
-func variablesDestination(server *erow) string {
-	if server == nil || server.DeletedAt != nil || machine.IsURL(propString(server, "url")) {
+// environment go. The connection of a machine keeps one address whatever the
+// machine behind it is, so there it is the machine's own pin.
+func variablesDestination(server *erow, onMachine string) string {
+	if server == nil || server.DeletedAt != nil {
 		return ""
 	}
+	if machine.IsURL(propString(server, "url")) {
+		return onMachine
+	}
 	return propString(server, "grantBinding")
+}
+
+// plainVariables are the variables that hold no secret.
+func plainVariables(env *erow) []machine.Variable {
+	var plain []machine.Variable
+	for _, row := range objectRows(env.Props[propEnvironmentVariables]) {
+		if row["from"] == nil {
+			var v machine.Variable
+			v.Name, _ = row["name"].(string)
+			v.Value, _ = row["value"].(string)
+			plain = append(plain, v)
+		}
+	}
+	return plain
 }
 
 func hasSecretVariables(env *erow) bool {
@@ -167,8 +189,14 @@ func (ds *dataset) environmentVariables(ctx context.Context, env *erow) ([]machi
 // variablesFor is environmentVariables for a connection that is already read.
 // No secret is opened for another one than the variables were saved for.
 func (ds *dataset) variablesFor(ctx context.Context, env, server *erow) ([]machine.Variable, error) {
-	if binding := variablesDestination(server); hasSecretVariables(env) && (binding == "" || binding != propString(env, propVariablesBinding)) {
-		return nil, errVariablesReview
+	if hasSecretVariables(env) {
+		onMachine, err := ds.machinePin(ctx, env)
+		if err != nil {
+			return nil, err
+		}
+		if binding := variablesDestination(server, onMachine); binding == "" || binding != propString(env, propVariablesBinding) {
+			return nil, errVariablesReview
+		}
 	}
 	var variables []machine.Variable
 	for _, row := range objectRows(env.Props[propEnvironmentVariables]) {
@@ -185,7 +213,7 @@ func (ds *dataset) variablesFor(ctx context.Context, env, server *erow) ([]machi
 		variables = append(variables, v)
 	}
 	if err := machine.CheckVariables(variables); err != nil {
-		return nil, fmt.Errorf("the environment's variables cannot be used: %w", err)
+		return nil, fmt.Errorf("%w: %w", errVariablesUnusable, err)
 	}
 	return variables, nil
 }
@@ -220,8 +248,12 @@ func (l *agentLoop) configureVariables(ctx context.Context, server *erow, tool *
 	if l.in.environment != env.ID {
 		return errVariablesConversation
 	}
+	onMachine, err := l.ds.machinePin(ctx, env)
+	if err != nil {
+		return errVariablesDestination
+	}
 	if _, err = l.ds.liveSandboxCatalog(ctx, env); err != nil || !matchesWorker(env, server) || !takesPrivately(server) ||
-		l.in.environmentBinding != sandboxDestination(env, server) {
+		l.in.environmentBinding != sandboxDestination(env, server, onMachine) {
 		return errVariablesDestination
 	}
 	variables, err := l.ds.variablesFor(ctx, env, server)
