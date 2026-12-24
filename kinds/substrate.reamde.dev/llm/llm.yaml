@@ -78,7 +78,11 @@ data:
   # Version 29 ships OpenAI's current models in place of GPT-5 and GPT-5 mini,
   # and prices a Sonnet 5.5 cache read at 0.10.
   # Version 30 ships Claude Opus 5.6 and Sonnet 5.6.
-  version: 30
+  # Version 31 lets a connection, a model provider and an environment use one
+  # of the owner's secrets, gives environments variables and repositories their
+  # commands, and adds machines, reached over SSH or by an agent that connects
+  # to the server, with work in Docker, in Agent Substrate or directly on one.
+  version: 31
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not

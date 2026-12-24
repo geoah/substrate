@@ -5,8 +5,9 @@ data:
   authority: substrate.reamde.dev
   package: llm
   description: >-
-    A compute provider and the dedicated sandbox connections it offers. Pausing
-    a provider stops new agent work on all its linked environments.
+    Where environments run, and how the server reaches it: a machine that
+    runs Substrate's agent, or workers set up by hand with a connection each.
+    Pausing a provider stops new agent work on all its environments.
   purpose: internal
   names:
     singular: environmentprovider
@@ -22,14 +23,138 @@ data:
       values:
         - docker
         - agentsubstrate
-      description: the runtime provided by these workers
+        - host
+      description: what commands run in, Docker containers, Agent Substrate
+        actors or the machine itself
+    connect:
+      type: enum
+      default: worker
+      values:
+        - value: worker
+          label: Worker address
+        - value: agent
+          label: Installed agent
+        - value: ssh
+          label: SSH
+      description: how the server reaches the provider, by the address of
+        each worker, by an agent that connects to the server, or over SSH
     connections:
       type: reference
       kind: substrate.reamde.dev/llm/mcpserver
       repeated: true
       mustExist: true
-      required: true
-      description: the dedicated sandbox connections this provider offers
+      description: the dedicated sandbox connections of a provider that is
+        reached by worker address
+    ssh:
+      type: object
+      description: where and as whom the server signs in when connect is ssh
+      fields:
+        host:
+          type: string
+          required: true
+          description: the machine's name or address
+        port:
+          type: int
+          min: 1
+          max: 65535
+          default: 22
+          description: the port of its SSH server
+        user:
+          type: string
+          required: true
+          description: the user that the agent runs as
+        key:
+          type: reference
+          kind: substrate.reamde.dev/core/secret
+          mustExist: true
+          required: true
+          description: the owner's secret that holds the private key
+        hostKey:
+          type: string
+          description: the SSH key that identifies the machine, which the
+            owner confirmed, as `<type> <base64>`; no other key is accepted
+    agentSubstrate:
+      type: object
+      description: the Agent Substrate cluster that the machine's agent uses
+        when runtime is agentsubstrate
+      fields:
+        context:
+          type: string
+          description: the kubeconfig context on the machine, its current
+            one unless set
+        space:
+          type: string
+          description: the atespace that actors are created in
+        template:
+          type: string
+          description: the actor template to create actors from
+    status:
+      type: enum
+      writer: system
+      values:
+        - waiting
+        - confirm
+        - connected
+        - error
+      description: waiting for the agent to connect, waiting for the owner
+        to confirm offeredHostKey, connected, or failing
+    statusDetail:
+      type: text
+      writer: system
+      description: why the machine is not connected, in words for the owner
+    offeredHostKey:
+      type: string
+      writer: system
+      description: the SSH key that the machine showed and nobody has confirmed
+    lastSeen:
+      type: datetime
+      writer: system
+      description: when the machine last answered
+    machine:
+      type: object
+      writer: system
+      description: what the machine's agent reports about it
+      fields:
+        hostname:
+          type: string
+          description: the machine's own name
+        os:
+          type: string
+          description: its operating system
+        arch:
+          type: string
+          description: its processor architecture
+        cpus:
+          type: int
+          description: how many processors it has
+        memoryBytes:
+          type: int
+          description: its memory
+        diskFreeBytes:
+          type: int
+          description: the free space where the agent keeps its files
+        agentVersion:
+          type: string
+          description: the version of the agent
+        runtimes:
+          type: object
+          repeated: true
+          description: what commands can run in there
+          fields:
+            name:
+              type: string
+              required: true
+              description: "`docker`, `agentsubstrate` or `host`"
+            available:
+              type: bool
+              required: true
+              description: whether it can be used
+            version:
+              type: string
+              description: its version
+            detail:
+              type: string
+              description: why it cannot be used
     enabled:
       type: bool
       required: true
