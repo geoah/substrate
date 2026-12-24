@@ -207,3 +207,5 @@ func (d *dockerRooms) folders() []string {
 }
 
 func (d *dockerRooms) exclusive() bool { return false }
+
+func (d *dockerRooms) away(ctx context.Context) string { return dockerState(ctx, d.docker).Detail }

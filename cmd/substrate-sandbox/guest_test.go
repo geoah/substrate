@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -118,6 +119,9 @@ func (d *fakeDocker) docker(ctx context.Context, env []string, stdin io.Reader, 
 		return out
 	}
 	switch strings.Join(args[:min(len(args), 2)], " ") {
+	case "version --format={{.Server.Version}}":
+		fmt.Fprintln(stdout, "29.0.0")
+		return nil
 	case "image ls":
 		for _, id := range labeled(d.images) {
 			fmt.Fprintln(stdout, id)
@@ -280,6 +284,7 @@ type guestFixture struct {
 	cluster    *fakeCluster                   // where commands run in actors
 	guest      string                         // the program for real actors
 	login      func(context.Context) []string // of the user, where commands run on the machine
+	systemdRun string                         // in the place of the machine's own, if set
 	free       atomic.Uint64
 	dockerFree atomic.Uint64 // on the disk where Docker keeps its containers
 	looks      atomic.Int64  // above 0, the disk is full at that many looks from now
@@ -347,6 +352,7 @@ func (f *guestFixture) restart() {
 		}
 		if h, ok := g.rooms.(*hostRooms); ok {
 			h.login = f.login
+			h.systemdRun = cmp.Or(f.systemdRun, h.systemdRun)
 			// Folders come and go in the background, and the test's own go at its end.
 			f.t.Cleanup(h.behind.Wait)
 		}
@@ -985,6 +991,18 @@ func TestPreparedBackgroundCommandKeepsAndCancels(t *testing.T) {
 		_, err := os.Stat(filepath.Join(c.dir, "workspace", "cache", "started"))
 		return err == nil
 	})
+	// Another draft can be opened and edited meanwhile, but runs nothing.
+	other := strings.Repeat("b", 64)
+	next := f.edit(other, f.open(other), "src/app.go", "package src // other\n")
+	for _, tool := range []string{"workspace_exec", "workspace_check"} {
+		a := workspaceArgs{Task: next.Task, Revision: next.Revision, Command: "true"}
+		if tool == "workspace_check" {
+			a.Command, a.Image = f.store.config.Check, f.store.image
+		}
+		if _, err := f.call(other, tool, a); err == nil || !strings.HasPrefix(err.Error(), "a command of another draft is running in the background") {
+			t.Errorf("%s of another draft answered %v", tool, err)
+		}
+	}
 	raw, err := f.call(scope, "workspace_cancel", workspaceArgs{Task: cp.Task, Revision: cp.Revision})
 	if err != nil || raw.(map[string]any)["canceled"] != true {
 		t.Fatalf("cancel answered %v, %v", raw, err)

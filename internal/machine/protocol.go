@@ -13,6 +13,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"time"
@@ -171,6 +173,16 @@ type Link interface {
 	Done() <-chan struct{}
 	Close() error
 }
+
+// ErrLost is a request that a Link lost: the channel ended before the answer
+// was there.
+var ErrLost = errors.New("the connection to the machine was lost")
+
+// ErrCallLost is ErrLost for the agent that called an environment's tool. The
+// machine ends a call with its connection, except for what the call started in
+// the background.
+var ErrCallLost = fmt.Errorf("%w while the call ran. A command in the foreground was stopped with it, and one in the background goes on. "+
+	"How far the call came is unknown, so look at the draft before you repeat it", ErrLost)
 
 // host is where an environment on a machine has its connection. The name is
 // reserved and resolves nowhere (RFC 6761), so nothing that dials it by

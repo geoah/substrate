@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -72,6 +73,11 @@ const (
 var (
 	errSandbox = errors.New("sandbox unavailable, check the worker runtime and local image")
 	errDisk    = errors.New("the worker's disk is nearly full")
+	// errFilled is a disk that had room when the preparation began, so the same
+	// one fills it again.
+	errFilled = fmt.Errorf("%w since the prepare command ran", errDisk)
+	// errUnsaved is a full disk that keeps a draft from being written.
+	errUnsaved = errors.New("the worker's disk is full, so the draft could not be saved. The next call first removes what commands left in the sandboxes. Look at the draft, then try again. If that says the same, something else fills the disk: tell the owner")
 
 	// Docker's own networks "host" and "container:name" are not among these.
 	networkPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
@@ -118,6 +124,26 @@ func (p *preparation) limit() time.Duration {
 	return defaultPrepareMinutes * time.Minute
 }
 
+// minutes is the limit in words.
+func (p *preparation) minutes() string {
+	if n := int(p.limit().Minutes()); n != 1 {
+		return fmt.Sprintf("%d minutes", n)
+	}
+	return "1 minute"
+}
+
+// ended says how the command failed. The time limit and the memory limit both
+// kill it, and only the time tells them apart.
+func (p *preparation) ended(code int, took time.Duration, memory string) string {
+	switch {
+	case code != 128+9:
+		return fmt.Sprintf("ended with exit code %d", code)
+	case took >= p.limit()-time.Second:
+		return "did not end within " + p.minutes() + " and was stopped. Give it more time in the repository's settings, or look at what it waits for"
+	}
+	return "was killed, most likely for using more than " + memory + " of memory. Give it more memory, or let it do less at once"
+}
+
 func (p *preparation) excludes(name string) bool {
 	return slices.ContainsFunc(p.Exclude, func(dir string) bool { return name == dir || strings.HasPrefix(name, dir+"/") })
 }
@@ -136,10 +162,23 @@ type preparationFailure struct {
 	count  int
 }
 
-// retryAt doubles the wait after each failure in a row, from a quarter of an
-// hour to six hours.
-func (f preparationFailure) retryAt() time.Time {
-	return f.at.Add(min(15*time.Minute<<min(max(f.count-1, 0), 5), 6*time.Hour))
+// wait doubles after each failure in a row, from a quarter of an hour to six
+// hours.
+func (f preparationFailure) wait() time.Duration {
+	return min(15*time.Minute<<min(max(f.count-1, 0), 5), 6*time.Hour)
+}
+
+func (f preparationFailure) retryAt() time.Time { return f.at.Add(f.wait()) }
+
+// again says when the next try is, in words that stay true while they are read.
+func (f preparationFailure) again() string {
+	wait := fmt.Sprintf("%d minutes", int(f.wait().Minutes()))
+	if hours := int(f.wait().Hours()); hours == 1 {
+		wait = "an hour"
+	} else if hours > 1 {
+		wait = fmt.Sprintf("%d hours", hours)
+	}
+	return " The agent tries again " + wait + " after this."
 }
 
 // preparedGuests keeps a repository's prepared image and runs the commands of
@@ -166,8 +205,10 @@ type preparedGuests struct {
 	waits  bool // for the preparation of another repository
 	failed preparationFailure
 	said   string               // the end of what the last preparation printed
+	undone string               // what of the last preparation's work is not in its image
 	renew  bool                 // the next look makes an image also if there is one that fits
 	used   map[string]time.Time // when each draft last ran a command
+	freed  bool                 // a full disk took what commands had left, and no command said so yet
 }
 
 // guestsID names what Docker keeps for a folder with drafts.
@@ -176,7 +217,7 @@ func guestsID(dir string) string { return digest([]byte(filepath.Clean(dir)))[:1
 func newPreparedGuests(s *workspaceStore) *preparedGuests {
 	id := guestsID(s.config.Directory)
 	return &preparedGuests{
-		store: s, rooms: newRooms(id, s.config.Directory, s.config.Worktree), free: freeBytes, look: 5 * time.Second, floor: floorOf(s.config.Worktree.Runtime),
+		store: s, rooms: newRooms(id, s.config.Directory, s.config.Worktree), free: freeBytes, look: time.Second, floor: floorOf(s.config.Worktree.Runtime),
 		id: id, turns: preparationTurn,
 		soon: make(chan struct{}, 1),
 		run:  make(chan struct{}, 1),
@@ -249,7 +290,7 @@ func (g *preparedGuests) key(ctx context.Context, commit string) (string, error)
 			return "", errors.New("cannot read the preparation's inputs from the base commit")
 		}
 	}
-	from := []any{guestInit, g.store.image, p.Command, p.Exclude, string(inputs)}
+	from := []any{guestInit, guestKeep, g.store.image, p.Command, p.Exclude, string(inputs)}
 	if len(p.Packages) > 0 {
 		from = append(from, p.Packages)
 	}
@@ -441,6 +482,11 @@ func (g *preparedGuests) prepare(ctx context.Context, base, key string) (err err
 	defer cancel()
 	ctx, stop := g.watchDisk(ctx)
 	defer stop()
+	defer func() {
+		if errors.Is(err, errDisk) {
+			err = errFilled
+		}
+	}()
 	defer stopReason(ctx, &err)
 	dir, err := os.MkdirTemp(s.config.Directory, runPrefix+"*")
 	if err != nil {
@@ -464,7 +510,9 @@ func (g *preparedGuests) prepare(ctx context.Context, base, key string) (err err
 		return err
 	}
 	var said excerpt
+	from := time.Now()
 	code, err := g.shell(ctx, name, p.limit(), p.Command, &said)
+	took := time.Since(from)
 	g.mu.Lock()
 	g.said = said.last(maxPreparationLog)
 	g.mu.Unlock()
@@ -472,7 +520,11 @@ func (g *preparedGuests) prepare(ctx context.Context, base, key string) (err err
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("the prepare command ended with exit code %d: %s", code, said.last(4<<10))
+		return fmt.Errorf("the prepare command %s: %s", p.ended(code, took, s.config.Worktree.memory()), said.last(4<<10))
+	}
+	undone, err := g.keep(ctx, name)
+	if err != nil {
+		return err
 	}
 	// Leave a clean checkout behind.
 	if err := g.sync(ctx, name, "", base, base); err != nil {
@@ -481,7 +533,10 @@ func (g *preparedGuests) prepare(ctx context.Context, base, key string) (err err
 	if _, err := g.rooms.commit(ctx, name, preparedImage{key: key, commit: base, at: s.now()}); err != nil {
 		return err
 	}
-	slog.Info("sandbox prepared", "repository", s.config.Repository, "commit", base, "took", time.Since(began).Round(time.Second), "said", said.last(1<<10))
+	g.mu.Lock()
+	g.undone = undone
+	g.mu.Unlock()
+	slog.Info("sandbox prepared", "repository", s.config.Repository, "commit", base, "took", time.Since(began).Round(time.Second), "said", said.last(1<<10), "undone", undone)
 	return nil
 }
 
@@ -563,7 +618,10 @@ func (g *preparedGuests) status(ctx context.Context, base string) *preparedStatu
 		s.Note = err.Error()
 		return s
 	}
-	s.Ready, s.Commit, s.At, s.Note = true, image.commit, &image.at, note
+	g.mu.Lock()
+	undone := g.undone
+	g.mu.Unlock()
+	s.Ready, s.Commit, s.At, s.Note = true, image.commit, &image.at, cmp.Or(note, undone)
 	return s
 }
 
@@ -652,6 +710,46 @@ func (s *workspaceStore) draftBases() map[string]string {
 		}
 	}
 	return out
+}
+
+// makeSpace removes what commands left in the sandboxes if the disk has no room
+// for another command. A draft does without it, and is saved elsewhere. With a
+// full disk nobody could run what cleans the draft up, or close it. It waits
+// for no command: one that runs is watched.
+func (g *preparedGuests) makeSpace(ctx context.Context) {
+	if g == nil || !g.short(guestFloor) {
+		return
+	}
+	select {
+	case g.run <- struct{}{}:
+		defer func() { <-g.run }()
+		g.clear(ctx)
+	default:
+	}
+}
+
+// clear is makeSpace for who holds run. It tells whether there is room now.
+func (g *preparedGuests) clear(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	all, err := g.rooms.list(ctx)
+	if err != nil {
+		return !g.short(guestFloor)
+	}
+	for _, c := range all {
+		if c.scope == prepareScope {
+			continue
+		}
+		g.rooms.remove(ctx, c.name)
+		g.mu.Lock()
+		g.freed = true
+		g.mu.Unlock()
+	}
+	// Some runtimes remove large folders in the background.
+	for i := 0; len(all) > 0 && i < 50 && g.short(guestFloor); i++ {
+		time.Sleep(g.look / 10)
+	}
+	return !g.short(guestFloor)
 }
 
 // watchDisk ends the context when the disk is nearly full, so that a command

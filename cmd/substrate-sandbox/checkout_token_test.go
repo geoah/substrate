@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -212,5 +216,56 @@ esac
 	got, err := os.ReadFile(log)
 	if err != nil || string(got) != "first\nsecond\npublic\nsecond\nfirst\n" {
 		t.Fatalf("unexpected fetch sequence %s: %v", got, err)
+	}
+}
+
+// A proxy for HTTPS has to see the fetch, and only where it goes.
+func TestCheckoutGoesThroughTheProxy(t *testing.T) {
+	const token = "an-invented-checkout-token"
+	type request struct {
+		line string
+		head http.Header
+	}
+	seen := make(chan request, 10)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- request{r.Method + " " + r.Host, r.Header.Clone()}
+		http.Error(w, "no way out", http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	for _, key := range []string{"https_proxy", "http_proxy", "all_proxy", "no_proxy"} {
+		t.Setenv(key, "")
+		t.Setenv(strings.ToUpper(key), "")
+	}
+	for _, key := range []string{"https_proxy", "HTTPS_PROXY"} {
+		t.Setenv("https_proxy", "")
+		t.Setenv("HTTPS_PROXY", "")
+		t.Setenv(key, proxy.URL)
+		f := newWorktreeFixture(t, true, ".")
+		c := testCatalog(f)
+		b := c.Bindings["demo"]
+		b.Publish, b.AllowCheckoutToken = true, true
+		c.Bindings["demo"] = b
+		cfg, _, err := c.resolve("personal", "demo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.store.config = cfg
+		for _, ctx := range []context.Context{t.Context(), context.WithValue(t.Context(), checkoutTokenKey{}, token)} {
+			if _, err := f.store.liveBase(ctx); !errors.As(err, new(fetchError)) {
+				t.Fatalf("the proxy refused, and the fetch gave %v", err)
+			}
+			select {
+			case r := <-seen:
+				if r.line != "CONNECT github.com:443" || strings.Contains(fmt.Sprint(r.head), "uthorization") {
+					t.Errorf("with %s the proxy saw %q with %v", key, r.line, slices.Collect(maps.Keys(r.head)))
+				}
+			default:
+				t.Fatalf("with %s the fetch went past the proxy", key)
+			}
+		}
+	}
+	// What stays on the machine needs no proxy, and its password goes no further.
+	if env := gitCmd(t.Context(), nil, "version").Env; slices.ContainsFunc(env, func(pair string) bool { return strings.Contains(strings.ToLower(pair), "proxy") }) {
+		t.Error("a Git call without the network has the proxy")
 	}
 }

@@ -2,7 +2,9 @@ package machinelink
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/rand/v2"
@@ -11,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/gorilla/websocket"
 
@@ -27,6 +30,10 @@ var ErrTokenRefused = errors.New("the server does not accept this machine's toke
 var (
 	firstWait   = time.Second
 	longestWait = time.Minute
+	// A connection that lasts this long shows that the server is there. One that
+	// the server ends sooner does not: it may still be starting, or a copy of
+	// this machine with the same token takes the connection away each time.
+	steady = 10 * time.Second
 )
 
 // Accept takes the connection of an agent whose token the caller has checked.
@@ -54,22 +61,21 @@ func Connect(ctx context.Context, server, token string, handler http.Handler) er
 	}
 	wait := firstWait
 	for {
-		began := time.Now()
 		conn, err := dialServer(ctx, address, token)
 		if err == nil {
+			began := time.Now()
 			slog.Info("connected to the server", "server", server)
 			serveConn(ctx, conn, handler)
 			err = errors.New("the connection ended")
+			if time.Since(began) >= steady {
+				wait = firstWait
+			}
 		}
 		if ctx.Err() != nil {
 			return nil
 		}
 		if errors.Is(err, ErrTokenRefused) {
 			return err
-		}
-		// A connection that held shows that the server is there.
-		if time.Since(began) > longestWait {
-			wait = firstWait
 		}
 		// Every machine of a server that restarts comes back at another moment.
 		pause := wait/2 + rand.N(wait/2+1) //nolint:gosec // G404: only spreads attempts.
@@ -110,18 +116,44 @@ func dialServer(ctx context.Context, address, token string) (net.Conn, error) {
 	dialer := websocket.Dialer{Proxy: http.ProxyFromEnvironment, HandshakeTimeout: 30 * time.Second}
 	conn, resp, err := dialer.DialContext(ctx, address, http.Header{"Authorization": {"Bearer " + token}})
 	if resp != nil {
-		_ = resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 	}
 	if err == nil {
 		return &socketConn{Conn: conn}, nil
 	}
 	if errors.Is(err, websocket.ErrBadHandshake) && resp != nil {
-		if resp.StatusCode == http.StatusUnauthorized {
+		reason := refusalReason(resp.Body, token)
+		switch {
+		case resp.StatusCode == http.StatusUnauthorized && reason != "":
+			return nil, fmt.Errorf("%w (the server says: %s)", ErrTokenRefused, reason)
+		case resp.StatusCode == http.StatusUnauthorized:
 			return nil, ErrTokenRefused
+		case reason != "":
+			return nil, fmt.Errorf("the server answered %d: %s", resp.StatusCode, reason)
 		}
 		return nil, errors.New("the server answered " + resp.Status)
 	}
 	return nil, err
+}
+
+// refusalReason is the message of the server's error as one line for the log,
+// "" where the answer is not the server's, as a proxy's page is not.
+func refusalReason(body io.Reader, token string) string {
+	raw, _ := io.ReadAll(io.LimitReader(body, 1<<10))
+	var answer struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(raw, &answer) != nil {
+		return ""
+	}
+	// What stands before the server may repeat the header it was sent.
+	text := answer.Error.Message
+	if token != "" {
+		text = strings.ReplaceAll(text, token, "[token]")
+	}
+	return strings.Join(strings.FieldsFunc(text, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }), " ")
 }
 
 // socketConn is the stream of a WebSocket's binary messages.

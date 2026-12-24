@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"os"
@@ -20,10 +22,12 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
 	"github.com/geoah/substrate/internal/egress"
+	"github.com/geoah/substrate/internal/machine"
 )
 
 const (
@@ -112,6 +116,35 @@ type AuthChallengeError struct {
 
 func (e *AuthChallengeError) Error() string {
 	return fmt.Sprintf("mcp client: server answered %d", e.Status)
+}
+
+var errTooLarge = errors.New("mcp client: response exceeded")
+
+// UnansweredError is a tool's call that the server gave no answer to: nothing
+// listened, the connection ended, or a proxy answered in the server's place.
+type UnansweredError struct {
+	// Begun is false where the server cannot have been asked to run the tool.
+	Begun bool
+	Err   error
+}
+
+func (e *UnansweredError) Error() string { return e.Err.Error() }
+func (e *UnansweredError) Unwrap() error { return e.Err }
+
+// unanswered makes err an UnansweredError where that is what it means. sent
+// says whether the request went out. A redirect is an answer, and who gave up
+// or set the wrong address needs to read that.
+func unanswered(ctx context.Context, method string, sent bool, err error) error {
+	var network net.Error
+	var redirect *egress.RedirectError
+	timeout := errors.As(err, &network) && network.Timeout()
+	switch {
+	case ctx.Err() != nil, errors.Is(err, errTooLarge), errors.As(err, &redirect), sent && timeout:
+		return err
+	case !sent && !timeout && !errors.Is(err, syscall.ECONNREFUSED) && !errors.Is(err, syscall.EHOSTUNREACH):
+		return err
+	}
+	return &UnansweredError{Begun: sent && method == "tools/call", Err: err}
 }
 
 type jsonRPCReq struct {
@@ -302,6 +335,9 @@ func (c *Client) scrubErr(err error) error {
 	if err == nil {
 		return nil
 	}
+	if errors.Is(err, machine.ErrLost) {
+		return machine.ErrLost // what the transport says helps no caller
+	}
 	if errors.Is(err, ErrRenewFailed) {
 		return ErrRenewFailed
 	}
@@ -410,7 +446,7 @@ func (c *Client) readLimited(r io.Reader) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > c.cfg.MaxBytes {
-		return nil, fmt.Errorf("mcp client: response exceeded %d bytes", c.cfg.MaxBytes)
+		return nil, fmt.Errorf("%w %d bytes", errTooLarge, c.cfg.MaxBytes)
 	}
 	return data, nil
 }
@@ -439,6 +475,12 @@ func (c *Client) CallTool(ctx context.Context, toolName string, args map[string]
 		return c.callToolSSE(ctx, toolName, args)
 	}
 	res, err := c.callToolStreamable(ctx, toolName, args)
+	if errors.Is(err, machine.ErrLost) {
+		return nil, machine.ErrCallLost
+	}
+	if none := new(UnansweredError); errors.As(err, &none) {
+		return nil, &UnansweredError{Begun: none.Begun, Err: c.scrubErr(err)}
+	}
 	if err != nil {
 		return nil, c.scrubErr(err)
 	}
@@ -778,7 +820,10 @@ func (c *Client) postRPC(ctx context.Context, endpoint, method string, params an
 	if err != nil {
 		return nil, err
 	}
+	var sent atomic.Bool
+	trace := &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }}
 	resp, err := c.do(ctx, func() (*http.Request, error) {
+		sent.Store(false)
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 		if err != nil {
 			return nil, err
@@ -792,10 +837,10 @@ func (c *Client) postRPC(ctx context.Context, endpoint, method string, params an
 				req.Header.Set(key, value)
 			}
 		}
-		return req, nil
+		return req.WithContext(httptrace.WithClientTrace(ctx, trace)), nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("mcp client: %s: %w", method, err)
+		return nil, unanswered(ctx, method, sent.Load(), fmt.Errorf("mcp client: %s: %w", method, err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -811,9 +856,13 @@ func (c *Client) postRPC(ctx context.Context, endpoint, method string, params an
 			WWWAuthenticate: resp.Header.Get("WWW-Authenticate"),
 		}
 	}
+	switch resp.StatusCode {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return nil, unanswered(ctx, method, true, fmt.Errorf("mcp client: %s: HTTP %d", method, resp.StatusCode))
+	}
 	body, err := c.readLimited(resp.Body)
 	if err != nil {
-		return nil, err
+		return nil, unanswered(ctx, method, true, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil, fmt.Errorf("mcp client: %s: HTTP %d", method, resp.StatusCode)

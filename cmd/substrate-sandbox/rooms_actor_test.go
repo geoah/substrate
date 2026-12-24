@@ -230,6 +230,9 @@ func (c *fakeCluster) do(ctx context.Context, stdin io.Reader, args ...string) (
 		c.actors[args[2]] = &fakeActor{dir: dir, template: template, state: "ACTOR_STATE_SUSPENDED"}
 	case "resume actor":
 		a := c.actors[args[2]]
+		if a != nil && a.state == "ACTOR_STATE_RUNNING" {
+			break
+		}
 		if a == nil || a.state != "ACTOR_STATE_SUSPENDED" {
 			return nil, errors.New("rpc error: code = FailedPrecondition desc = not suspended")
 		}
@@ -520,6 +523,14 @@ func TestActorRoomCrash(t *testing.T) {
 	if got := f.must(scope, &cp, "test ! -e ~/mine; git status --porcelain"); got != "M  src/app.go\n" {
 		t.Errorf("the next command found %q", got)
 	}
+	// Somebody removed the actor.
+	f.actorRooms().know(t.Context(), name)
+	f.cluster.mu.Lock()
+	delete(f.cluster.actors, name)
+	f.cluster.mu.Unlock()
+	if got := f.must(scope, &cp, "git status --porcelain"); got != "M  src/app.go\n" {
+		t.Errorf("a command without its actor found %q", got)
+	}
 }
 
 // fail sets what the cluster refuses, and what goes wrong after it was done.
@@ -573,6 +584,159 @@ func TestActorRoomWaitsForItsCluster(t *testing.T) {
 	}
 }
 
+// Only an answer of the cluster can say that the files of an actor are lost. A
+// question without one, a call that ends early and a time limit do not.
+func TestActorRoomKeepsItsFiles(t *testing.T) {
+	t.Parallel()
+	type draft struct {
+		*guestFixture
+		rooms       *actorRooms
+		name, image string
+		run         func(ctx context.Context) error
+	}
+	outage := func(err error) func(*testing.T, draft) {
+		return func(t *testing.T, d draft) {
+			d.rooms.limit = 100 * time.Millisecond
+			d.cluster.fail(func(args []string) error {
+				if args[1] != "actor" || args[0] == "resume" {
+					return nil
+				}
+				return err
+			}, nil)
+			if err := d.run(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// held keeps the actor from its rest until the test let go of it.
+	held := func(d draft, at func()) (letGo func()) {
+		hold, ate := make(chan struct{}), d.rooms.ate
+		d.rooms.ate = func(ctx context.Context, in io.Reader, args ...string) ([]byte, error) {
+			if args[0] == "suspend" {
+				at()
+				<-hold
+			}
+			return ate(ctx, in, args...)
+		}
+		return func() { close(hold) }
+	}
+	canceled := func(t *testing.T, d draft, ctx context.Context) {
+		t.Helper()
+		if there, err := d.rooms.resume(ctx, d.name, d.image); there || !errors.Is(err, context.Canceled) {
+			t.Errorf("a canceled call found %v, %v", there, err)
+		}
+	}
+	for name, meet := range map[string]func(*testing.T, draft){
+		"the cluster is away after a command": outage(errors.New("rpc error: code = Unavailable desc = connection refused")),
+		"the tool does not find the cluster":  outage(errors.New(`failed to connect to ate-api-server: services "api" not found`)),
+		"the actor takes too long to rest": func(t *testing.T, d draft) {
+			d.rooms.limit = 50 * time.Millisecond
+			ate := d.rooms.ate
+			d.rooms.ate = func(ctx context.Context, in io.Reader, args ...string) ([]byte, error) {
+				if args[0] == "suspend" {
+					<-ctx.Done()
+					return nil, context.Cause(ctx)
+				}
+				return ate(ctx, in, args...)
+			}
+			if err := d.run(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"the actor rests and the answer comes too late": func(t *testing.T, d draft) {
+			d.rooms.limit = 50 * time.Millisecond
+			ate := d.rooms.ate
+			d.rooms.ate = func(ctx context.Context, in io.Reader, args ...string) ([]byte, error) {
+				out, err := ate(ctx, in, args...)
+				if args[0] == "suspend" {
+					<-ctx.Done()
+					err = context.Cause(ctx)
+				}
+				return out, err
+			}
+			if err := d.run(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if r := d.rooms.know(t.Context(), d.name); r.late {
+				t.Error("it counts as awake")
+			}
+		},
+		"a call ends while the actor of the last one comes to rest": func(t *testing.T, d draft) {
+			letGo := held(d, func() {})
+			defer letGo()
+			if err := d.run(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			canceled(t, d, ctx)
+		},
+		"a call ends while it brings the actor to rest": func(t *testing.T, d draft) {
+			if there, err := d.rooms.resume(t.Context(), d.name, d.image); !there || err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer held(d, cancel)()
+			canceled(t, d, ctx)
+		},
+		"a call ends before it removes the actor": func(t *testing.T, d draft) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			d.rooms.remove(ctx, d.name)
+		},
+		"a call ends while it copies the draft": func(t *testing.T, d draft) {
+			ctx, cancel := context.WithCancel(t.Context())
+			d.rooms.tunnel = func(context.Context, string) (*actorTunnel, error) {
+				cancel()
+				return nil, context.Canceled
+			}
+			if err := d.run(ctx); !errors.Is(err, context.Canceled) {
+				t.Errorf("the call answered %v", err)
+			}
+		},
+		"the actor cannot be reached": func(t *testing.T, d draft) {
+			d.rooms.tunnel = func(context.Context, string) (*actorTunnel, error) {
+				return nil, errors.New("the proxy to an actor did not start in time")
+			}
+			d.rooms.lost = time.Millisecond
+			if err := d.run(t.Context()); !errors.Is(err, errSandbox) {
+				t.Errorf("the call answered %v", err)
+			}
+		},
+		"a request to the actor is lost": func(t *testing.T, d draft) {
+			d.rooms.tunnel = func(context.Context, string) (*actorTunnel, error) {
+				return &actorTunnel{base: "http://127.0.0.1:1", done: make(chan struct{}), stop: func() {}, client: &http.Client{}}, nil
+			}
+			if err := d.run(t.Context()); !errors.Is(err, errSandbox) {
+				t.Errorf("the call answered %v", err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newActorFixture(t, preparation{Command: preparedTools})
+			scope := strings.Repeat("a", 64)
+			cp := f.ready(scope)
+			f.must(scope, &cp, "echo mine > ~/mine")
+			d := draft{guestFixture: f, rooms: f.actorRooms(), name: f.store.guests.name(scope), image: f.store.guests.images[0].id}
+			d.run = func(ctx context.Context) error {
+				_, err := f.store.guests.command(ctx, guestCall{scope: scope, draft: f.delta(scope), command: "true"})
+				return err
+			}
+			rest := func() { d.rooms.know(context.Background(), d.name) }
+			rest()
+			ate, tunnel, lost, limit := d.rooms.ate, d.rooms.tunnel, d.rooms.lost, d.rooms.limit
+			meet(t, d)
+			rest()
+			d.rooms.ate, d.rooms.tunnel, d.rooms.lost, d.rooms.limit = ate, tunnel, lost, limit
+			f.cluster.fail(nil, nil)
+			if got := f.must(scope, &cp, "cat ~/mine 2>&1"); got != "mine\n" {
+				t.Errorf("after it the draft has %q", got)
+			}
+		})
+	}
+}
+
 // No actor keeps a worker that nobody uses.
 func TestActorRoomComesToRest(t *testing.T) {
 	t.Parallel()
@@ -604,19 +768,21 @@ func TestActorRoomComesToRest(t *testing.T) {
 		t.Fatalf("the actor did not rest before it started again: %v", err)
 	}
 
+	// One that cannot rest runs no other command, and rests at a later look.
 	rooms.limit = 100 * time.Millisecond
 	f.cluster.fail(onCall("suspend actor", errors.New("rpc error: code = Internal desc = no snapshot")), nil)
-	rooms.kill(t.Context(), name)
-	rooms.know(t.Context(), name)
-	if a := f.cluster.actor(name); a != nil {
-		t.Fatalf("an actor that cannot rest is still there: %+v", a)
+	if there, err := rooms.resume(t.Context(), name, image); there || !errors.Is(err, errAsleep) || f.cluster.actor(name).state != "ACTOR_STATE_RUNNING" {
+		t.Fatalf("an actor that cannot rest is %v, %v", there, err)
 	}
-	if all, err := rooms.list(t.Context()); err != nil || len(all) != 0 {
-		t.Fatalf("the rooms are %v, %v", all, err)
-	}
-	// One that cannot even be deleted goes with the next look.
 	f.cluster.fail(nil, nil)
 	rooms.limit = roomLimit
+	if _, err := rooms.images(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	rooms.know(t.Context(), name)
+	if a := f.cluster.actor(name); a == nil || a.state != stateRest {
+		t.Fatalf("after another look the actor is %+v", a)
+	}
 	f.must(scope, &cp, "true")
 	rooms.know(t.Context(), name)
 	rooms.mu.Lock()
@@ -754,8 +920,17 @@ func TestActorRoomNetwork(t *testing.T) {
 		}
 		return said
 	}
-	if got := get("http://10.0.0.1/"); got != "502 502 exit status 56" {
-		t.Errorf("an address that nobody may reach answered %q", got)
+	var asked atomic.Int64
+	f.cluster.dial = func(ctx context.Context, address string) (net.Conn, error) {
+		if address == "10.0.0.1:80" {
+			asked.Add(1)
+		}
+		return dialPublic(ctx, address)
+	}
+	// Both answers are the proxy's: curl has no status of a site or of a tunnel
+	// that it never asked. Its versions end with different exit statuses.
+	if got := get("http://10.0.0.1/"); !strings.HasPrefix(got, "502 502 exit status ") || asked.Load() != 2 {
+		t.Errorf("an address that nobody may reach answered %q, and the proxy was asked %d times", got, asked.Load())
 	}
 	f.cluster.dial = func(ctx context.Context, address string) (net.Conn, error) {
 		if address != "shop.example.com:80" {
@@ -815,6 +990,42 @@ func TestActorPreparationFails(t *testing.T) {
 	f.look()
 	if len(f.cluster.templates) != 2 || f.cluster.templates[left.Metadata.Name] != nil || f.cluster.templates[other.Metadata.Name] == nil {
 		t.Errorf("the templates are %v", f.cluster.templates)
+	}
+}
+
+// The registry keeps an image only as long as a template may need it.
+func TestActorTemplateWithoutAnAnswer(t *testing.T) {
+	t.Parallel()
+	var forgotten atomic.Int64
+	registry := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			forgotten.Add(1)
+		}
+	}))
+	defer registry.Close()
+	f := newActorFixture(t, preparation{Command: preparedTools})
+	f.cluster.registry = strings.TrimPrefix(registry.URL, "http://")
+	f.configure(func(cfg *project) { cfg.Worktree.Cluster.Registry = f.cluster.registry })
+	lost := errors.New("the connection was cut")
+	for _, c := range []struct {
+		name              string
+		refuse, after     func([]string) error
+		templates, images int
+	}{
+		{"was refused", onCall("create actor-template", errors.New("rpc error: code = InvalidArgument desc = no")), nil, 0, 1},
+		{"is there", nil, onCall("create actor-template", lost), 0, 1},
+		{"may be there", onCall("get actor-template ", lost), onCall("create actor-template", lost), 1, 0},
+	} {
+		forgotten.Store(0)
+		f.cluster.fail(c.refuse, c.after)
+		err := f.store.guests.update(t.Context(), true)
+		f.cluster.mu.Lock()
+		templates := len(f.cluster.templates)
+		f.cluster.mu.Unlock()
+		if err == nil || templates != c.templates || int(forgotten.Load()) != c.images {
+			t.Errorf("a template that %s: %v, %d templates stay, and the registry forgot %d images", c.name, err, templates, forgotten.Load())
+		}
+		f.now = f.now.Add(24 * time.Hour)
 	}
 }
 

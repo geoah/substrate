@@ -24,6 +24,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/geoah/substrate/internal/agentgithub"
@@ -83,6 +85,7 @@ type workspaceStore struct {
 	mu          sync.Mutex
 	sweepMu     sync.Mutex
 	gitMu       sync.Mutex
+	refused     atomic.Pointer[refusal] // until a fetch works
 	config      project
 	image       string
 	disk        *os.Root
@@ -423,7 +426,7 @@ func (s *workspaceStore) persist(scope, suffix string, value any) error {
 	tmp := scope + ".pending"
 	f, err := s.disk.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
-		return errors.New("cannot create workspace checkpoint")
+		return unsaved(err, "cannot create workspace checkpoint")
 	}
 	defer func() { _ = s.disk.Remove(tmp) }()
 	err = json.NewEncoder(f).Encode(value)
@@ -433,8 +436,11 @@ func (s *workspaceStore) persist(scope, suffix string, value any) error {
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	if err != nil || s.disk.Rename(tmp, scope+suffix) != nil {
-		return errors.New("cannot commit workspace checkpoint")
+	if err == nil {
+		err = s.disk.Rename(tmp, scope+suffix)
+	}
+	if err != nil {
+		return unsaved(err, "cannot commit workspace checkpoint")
 	}
 	dir, err := s.disk.Open(".")
 	if err != nil {
@@ -442,6 +448,15 @@ func (s *workspaceStore) persist(scope, suffix string, value any) error {
 	}
 	defer dir.Close()
 	return dir.Sync()
+}
+
+// unsaved says why a file of a draft was not written: the disk is full, or what
+// else says.
+func unsaved(err error, what string) error {
+	if errors.Is(err, syscall.ENOSPC) {
+		return errUnsaved
+	}
+	return errors.New(what)
 }
 
 type actorCandidate struct {
@@ -691,7 +706,8 @@ func (s *workspaceStore) closeDraft(scope string, w *workspace, locked *bool) er
 	if w.Phase != cleanupPending {
 		w.Phase = cleanupPending
 		w.invalidate()
-		if err := s.save(scope, w); err != nil {
+		// On a full disk the removal is what makes room.
+		if err := s.save(scope, w); err != nil && !errors.Is(err, errUnsaved) {
 			return err
 		}
 	}
@@ -845,7 +861,7 @@ func (s *workspaceStore) checkLocked(ctx context.Context, a workspaceArgs, w *wo
 	if a.Background && !s.supportsBackground() {
 		return nil, errors.New("background checks require a stateful actor or worktree worker")
 	}
-	cbURL, cbToken, err := validWatchCallback(a.Background, a.CallbackURL, a.CallbackToken)
+	cbURL, cbToken, err := s.watchCallback(a)
 	if err != nil {
 		return nil, err
 	}
@@ -946,7 +962,7 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 	if a.Background && !s.supportsBackground() {
 		return nil, errors.New("background execution requires a stateful actor or worktree worker")
 	}
-	cbURL, cbToken, err := validWatchCallback(a.Background, a.CallbackURL, a.CallbackToken)
+	cbURL, cbToken, err := s.watchCallback(a)
 	if err != nil {
 		return nil, err
 	}
@@ -1038,6 +1054,16 @@ type pendingCheck struct {
 
 func (s *workspaceStore) running(scope string) bool {
 	return s.pending != nil && s.pending.scope == scope
+}
+
+// watchCallback is where to say that a background run ended. For an environment
+// of a machine it is nowhere: the server watches those runs over its connection
+// to the machine, which may have no way to the callback's address.
+func (s *workspaceStore) watchCallback(a workspaceArgs) (string, string, error) {
+	if s.config.identity != "" {
+		return "", "", nil
+	}
+	return validWatchCallback(a.Background, a.CallbackURL, a.CallbackToken)
 }
 
 func validWatchCallback(background bool, rawURL, token string) (string, string, error) {

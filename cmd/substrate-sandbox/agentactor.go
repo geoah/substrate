@@ -123,14 +123,14 @@ func (a *agent) ownSpace() string {
 		return a.space
 	}
 	file := filepath.Join(filepath.Dir(a.dir), spaceFile)
-	raw, err := os.ReadFile(file) //nolint:gosec // G703: a fixed name in the agent's own folder.
+	raw, err := os.ReadFile(file)
 	if name := strings.TrimSpace(string(raw)); err == nil && dnsLabel.MatchString(name) {
 		a.space = name
 		return name
 	}
 	a.space = "substrate-" + strings.ToLower(rand.Text()[:12])
 	if err == nil || errors.Is(err, fs.ErrNotExist) {
-		err = os.WriteFile(file, []byte(a.space+"\n"), 0o600) //nolint:gosec // G703: as above.
+		err = os.WriteFile(file, []byte(a.space+"\n"), 0o600)
 	}
 	if err != nil {
 		slog.Error("cannot save the name of the atespace", "error", err)

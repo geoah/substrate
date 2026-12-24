@@ -177,6 +177,7 @@ type agentFixture struct {
 	// size of the machine's way out.
 	networks *networks
 	route    int
+	ahead    atomic.Int64 // of the machine's clock, for the drafts and preparations
 	agent    *agent
 	http     http.Handler
 }
@@ -227,6 +228,7 @@ func (f *agentFixture) start() {
 	a.tools.registry = func(context.Context, *actorCluster) string { return f.cluster.registry }
 	a.images.recipe = cmp.Or(f.recipe, a.images.recipe)
 	a.tune = func(s *workspaceStore) {
+		s.now = func() time.Time { return time.Now().UTC().Add(time.Duration(f.ahead.Load())) }
 		s.guests.free = func(dir string) (uint64, error) {
 			if dir == containerdRoot || dir == fakeDockerRoot {
 				return 0, fs.ErrNotExist
@@ -403,6 +405,17 @@ func walk(t *testing.T, f *agentFixture, e machine.Environment, tool string) {
 	if st.Commit == "" || st.PreparedAt == nil || !strings.Contains(st.Log, "the setup ran") || st.Drafts != 0 || st.Detail != "" {
 		t.Fatalf("a ready environment is %+v", st)
 	}
+	// The server uses no environment whose worker names another runtime. One
+	// that names none is Docker's.
+	for _, tool := range f.agent.get("demo").store.tools() {
+		if tool.Name != "workspace_preflight" {
+			continue
+		}
+		checkout, _ := tool.Input["x-substrate-checkout"].(map[string]any)
+		if got, named := checkout["runtime"]; named != (e.Runtime != machine.RuntimeDocker) || named && got != string(e.Runtime) {
+			t.Fatalf("an environment in %q tells the server %v", e.Runtime, checkout)
+		}
+	}
 	draft := f.must("demo", "workspace_open", workspaceArgs{Goal: "a goal", Criteria: "some criteria"})
 	if draft["instructions"] != e.Instructions || draft["setup"] != e.Guidance || draft["backgroundCheckSeconds"] != 3600.0 {
 		t.Fatalf("workspace_open answered %v", draft)
@@ -452,7 +465,9 @@ func walk(t *testing.T, f *agentFixture, e machine.Environment, tool string) {
 		t.Fatalf("the check after the restart answered %v", last)
 	}
 
-	// Another setup, and the draft goes on.
+	// Another setup, and the draft goes on. The preparations of an environment
+	// are never made in the same second.
+	f.ahead.Add(int64(time.Minute))
 	e.Setup = "mkdir -p cache && echo second > cache/setup"
 	if st = f.put("demo", e); st.State != machine.StatePreparing || st.Revision != e.Revision() || st.Drafts != 1 {
 		t.Fatalf("a changed environment is %+v", st)
@@ -469,7 +484,7 @@ func walk(t *testing.T, f *agentFixture, e machine.Environment, tool string) {
 	// Another branch would lose the draft.
 	other := e
 	other.Base = "next"
-	if code, text := f.do(http.MethodPut, machine.PathEnvironments+"/demo", other); code != http.StatusConflict || !strings.HasPrefix(text, "1 draft is open.") {
+	if code, text := f.do(http.MethodPut, machine.PathEnvironments+"/demo", other); code != http.StatusConflict || !strings.HasPrefix(text, "1 draft is open, ") {
 		t.Fatalf("another branch answered %d %s", code, text)
 	}
 	if code, text := f.do(http.MethodDelete, machine.PathEnvironments+"/demo", nil); code != http.StatusNoContent {
@@ -614,7 +629,7 @@ func TestAgentPackages(t *testing.T) {
 	e.Packages = []string{"make", "no-such-tool", "gcc"}
 	f.put("demo", e)
 	st := f.until("demo", machine.StateFailed)
-	if !strings.HasPrefix(st.Detail, "The system package no-such-tool cannot be installed. Check its name for Ubuntu 24.04. The agent tries again after ") || !strings.Contains(st.Log, "no-such-tool") {
+	if st.Detail != "The system package no-such-tool cannot be installed. Check its name for Ubuntu 24.04. The agent tries again 15 minutes after this." || !strings.Contains(st.Log, "no-such-tool") {
 		t.Fatalf("a wrong package gives %+v", st)
 	}
 	// Reading and editing work, and a command says why it cannot.
@@ -757,8 +772,15 @@ func TestAgentSaysWhyAnEnvironmentIsNotReady(t *testing.T) {
 	e.Setup = "echo looking; echo the compiler is missing >&2; exit 3"
 	f.put("setup", e)
 	st := f.until("setup", machine.StateFailed)
-	if !strings.HasPrefix(st.Detail, "The setup command ended with exit code 3. The agent tries again after ") || st.Log != "looking\nthe compiler is missing" {
+	if st.Detail != "The setup command ended with exit code 3. The agent tries again 15 minutes after this." || st.Log != "looking\nthe compiler is missing" {
 		t.Fatalf("a failed setup gives %+v", st)
+	}
+
+	e.Setup = "echo building; kill -9 $$"
+	f.put("killed", e)
+	if st = f.until("killed", machine.StateFailed); !strings.HasPrefix(st.Detail, "The setup command was killed, most likely for using more than ") ||
+		!strings.HasSuffix(st.Detail, " of memory. Give it more memory, or let it do less at once. The agent tries again 15 minutes after this.") || st.Log != "building" {
+		t.Fatalf("a setup that was killed gives %+v", st)
 	}
 
 	e = demoEnvironment()
@@ -768,11 +790,41 @@ func TestAgentSaysWhyAnEnvironmentIsNotReady(t *testing.T) {
 		t.Fatalf("a missing image gives %+v", st)
 	}
 
+	// It says so before it makes an image, which takes minutes.
 	e = demoEnvironment()
-	e.Base = "nowhere"
+	e.Base, e.Packages = "nowhere", []string{"gcc"}
 	f.put("branch", e)
 	if st = f.until("branch", machine.StateFailed); !strings.HasPrefix(st.Detail, unreadRepository+": team/project, branch nowhere. It has no such branch.") {
 		t.Fatalf("a missing branch gives %+v", st)
+	}
+	packages := func() int {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		n := 0
+		for _, args := range d.calls {
+			if args[0] == "run" && slices.Contains(args, "gcc") {
+				n++
+			}
+		}
+		return n
+	}
+	if n := packages(); n != 0 {
+		t.Errorf("for a missing branch %d images were made", n)
+	}
+	e.Base = "nowhere-else"
+	f.put("branch", e)
+	waitFor(t, func() bool {
+		st = f.status("branch")
+		return st.State == machine.StateFailed && strings.Contains(st.Detail, "nowhere-else")
+	})
+	if n := packages(); n != 0 {
+		t.Errorf("for another missing branch %d images were made", n)
+	}
+	e.Base = "main"
+	f.put("branch", e)
+	f.until("branch", machine.StateReady)
+	if n := packages(); n != 1 {
+		t.Errorf("for a branch that is there %d images were made", n)
 	}
 
 	f.free.Store(1 << 30)
@@ -789,6 +841,24 @@ func TestAgentSaysWhyAnEnvironmentIsNotReady(t *testing.T) {
 	}
 	d.down.Store(false)
 	f.until("docker", machine.StateReady)
+}
+
+// The owner learns what of the setup's work commands do not see.
+func TestAgentSaysWhatOfASetupIsUndone(t *testing.T) {
+	t.Parallel()
+	f := newAgentFixture(t, newAgentDocker(t))
+	e := demoEnvironment()
+	e.Setup += " && mkdir .venv && echo tool > .venv/tool && echo changed >> src/check.sh"
+	f.put("demo", e)
+	if st := f.until("demo", machine.StateReady); st.Detail != "The setup changed files that Git tracks. They are again as they are on the branch: src/check.sh." {
+		t.Fatalf("the environment is %+v", st)
+	}
+	failed := preparationFailure{at: time.Now()}
+	for count, want := range map[int]string{1: "15 minutes", 2: "30 minutes", 3: "an hour", 4: "2 hours", 9: "6 hours"} {
+		if failed.count = count; failed.again() != " The agent tries again "+want+" after this." {
+			t.Errorf("failure %d says %q", count, failed.again())
+		}
+	}
 }
 
 // A failed preparation after a good one leaves the environment usable.
@@ -819,6 +889,9 @@ func TestAgentChangeWaitsForACommand(t *testing.T) {
 	draft := f.must("demo", "workspace_open", workspaceArgs{Goal: "g", Criteria: "c"})
 	done := filepath.Join(t.TempDir(), "done")
 	args := workspaceArgs{Task: draft["task"].(string), Revision: 1, Background: true, Command: "until test -e " + done + "; do sleep 0.05; done; cat cache/setup"}
+	// The server names an address for the end of each run in the background. The
+	// machine needs no way to it.
+	args.CallbackURL, args.CallbackToken = "http://substrate.invalid/webhooks/sandbox/r1/w1", strings.Repeat("a", 32)
 	f.must("demo", "workspace_exec", args)
 	e.Setup = "mkdir -p cache && echo second > cache/setup"
 	f.put("demo", e)
@@ -841,14 +914,14 @@ func TestAgentPreparationStops(t *testing.T) {
 	f := newAgentFixture(t, d)
 	e := demoEnvironment()
 	f.put("demo", e)
-	waitFor(t, func() bool { return strings.HasPrefix(f.status("demo").Detail, "The setup has been running since ") })
+	waitFor(t, func() bool { return strings.HasPrefix(f.status("demo").Detail, "The setup is running. ") })
 	// Other settings do not wait for the end of a setup that is of no use.
 	e.Setup = "mkdir -p cache && echo quick > cache/tools"
 	f.put("demo", e)
 	f.until("demo", machine.StateReady)
 	e = demoEnvironment()
 	f.put("demo", e)
-	waitFor(t, func() bool { return strings.HasPrefix(f.status("demo").Detail, "The setup has been running since ") })
+	waitFor(t, func() bool { return strings.HasPrefix(f.status("demo").Detail, "The setup is running. ") })
 	if code, text := f.do(http.MethodDelete, machine.PathEnvironments+"/demo", nil); code != http.StatusNoContent {
 		t.Fatalf("DELETE during a preparation answered %d %s", code, text)
 	}
@@ -987,6 +1060,18 @@ func TestAgentRefusals(t *testing.T) {
 		change(&e)
 		if code, text := f.do(http.MethodPut, path, e); code != http.StatusBadRequest || strings.TrimSpace(text) == "" {
 			t.Errorf("%s answered %d %q", name, code, text)
+		}
+	}
+	long := strings.Repeat("a", 4<<10+1)
+	for name, change := range map[string]func(*machine.Environment){
+		"setup command is too long. It has 8193 bytes, and 8192": func(e *machine.Environment) { e.Setup = strings.Repeat("a", 8<<10+1) },
+		"start command is too long. It has 4097 bytes, and 4096": func(e *machine.Environment) { e.Start = long },
+		"check command is too long. It has 4097 bytes, and 4096": func(e *machine.Environment) { e.Check = long },
+	} {
+		e := demoEnvironment()
+		change(&e)
+		if _, text := f.do(http.MethodPut, path, e); text != "The "+name+" are the most. Put it into a script in the repository and run that.\n" {
+			t.Errorf("a long command answered %q", text)
 		}
 	}
 	for name, body := range map[string]string{"an unknown field": `{"runtime":"docker","privileged":true}`, "two values": `{} {}`, "a large body": `{"setup":"` + strings.Repeat("a", maxAgentBody) + `"}`} {

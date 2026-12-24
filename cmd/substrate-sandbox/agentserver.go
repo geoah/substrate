@@ -109,7 +109,7 @@ func (a *agent) servePut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := validateEnvironment(want); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		http.Error(w, sentence(err.Error()), http.StatusBadRequest)
 		return
 	}
 	given, err := readGiven(r, want)
@@ -129,11 +129,8 @@ func (a *agent) servePut(w http.ResponseWriter, r *http.Request) {
 		case err != nil:
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
-		case drafts == 1:
-			http.Error(w, "1 draft is open. Publish or close it before you change the repository, the base branch or the directory", http.StatusConflict)
-			return
-		case drafts > 1:
-			http.Error(w, fmt.Sprintf("%d drafts are open. Publish or close them before you change the repository, the base branch or the directory", drafts), http.StatusConflict)
+		case drafts > 0:
+			http.Error(w, draftsInTheWay(drafts), http.StatusConflict)
 			return
 		}
 		h = nil
@@ -265,4 +262,16 @@ func gitState(ctx context.Context) error {
 		return fmt.Errorf("Git %d.%d is too old. Install 2.34 or a newer one.", major, minor) //nolint:staticcheck,revive // ST1005: words for the owner.
 	}
 	return nil
+}
+
+// draftsInTheWay tells the owner how to give an environment another checkout.
+// Its drafts are of the one that it has, and cannot be published while its
+// record names another.
+func draftsInTheWay(drafts int) string {
+	open, them, chats := "1 draft is open", "it", "its chat"
+	if drafts > 1 {
+		open, them, chats = fmt.Sprintf("%d drafts are open", drafts), "them", "their chats"
+	}
+	return open + ", so the environment keeps its repository, branch and folder. Change them back, publish what is open or close it with End sandbox in " + chats +
+		", then make the change again. Or remove the environment and add it again, which deletes " + them + "."
 }

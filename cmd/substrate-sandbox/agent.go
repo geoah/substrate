@@ -249,7 +249,7 @@ func (a *agent) start() {
 			continue
 		}
 		h := a.host(saved, given{})
-		h.resumed = true
+		h.resumed, h.bare = true, false // Nobody said yet whether a token reads it.
 		hosts = append(hosts, h)
 	}
 	// Whatever does not answer, the server has to reach the agent to read so.

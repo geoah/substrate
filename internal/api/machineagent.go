@@ -82,6 +82,7 @@ func (h *handler) getAgentProgram(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = body.Close() }()
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(blobTransferDeadline))
 	hdr := w.Header()
 	hdr.Set("Content-Type", "application/octet-stream")
 	hdr.Set("Cache-Control", cacheRevalidate)

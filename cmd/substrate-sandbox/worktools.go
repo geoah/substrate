@@ -131,11 +131,11 @@ func (s *workspaceStore) tools() []mcp.Tool {
 			}
 			if worktreeActor {
 				desc["runtime"] = "agentsubstrate"
-			} else if s.config.identity != "" && s.config.Worktree.Runtime == runtimeHost {
+			} else if s.config.identity != "" && s.config.Worktree.Runtime != runtimeDocker {
 				// Only an environment of the agent has an identity. A server
 				// knows a worker with a catalog as Docker, also where its
 				// commands run on the machine.
-				desc["runtime"] = runtimeHost
+				desc["runtime"] = s.config.Worktree.Runtime
 			}
 			input["x-substrate-checkout"] = desc
 		}
@@ -262,7 +262,15 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			}, nil
 		}
 	}
+	if name == "workspace_check" || name == "workspace_exec" {
+		if err := s.guests.reachable(ctx); err != nil {
+			return nil, err
+		}
+	}
 	readOnly := name == "workspace_status" || name == "workspace_read" || name == "workspace_search" || name == "workspace_diff"
+	if !readOnly {
+		s.guests.makeSpace(ctx)
+	}
 	s.mu.Lock()
 	locked := true
 	unlock := func() {
@@ -336,7 +344,9 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 				name == "workspace_edit" || name == "workspace_checkpoint" || name == "workspace_publish" {
 				return nil, errors.New("check in progress. Wait for it, or stop it with workspace_cancel")
 			}
-		} else if name == "workspace_open" || name == "workspace_check" || name == "workspace_exec" {
+		} else if name == "workspace_check" || name == "workspace_exec" {
+			return nil, errors.New("a command of another draft is running in the background, and only one runs at a time. Read and edit this draft meanwhile, and try again later")
+		} else if name == "workspace_open" && s.config.Worktree == nil {
 			return nil, errors.New("another workspace check is running on this worker. Try again shortly")
 		}
 	}
@@ -383,7 +393,7 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 		} else {
 			status["runtime"] = "docker"
 			if s.config.Worktree != nil {
-				if s.config.Worktree.Actor != nil {
+				if s.config.Worktree.Actor != nil || s.config.Worktree.Runtime == runtimeActor {
 					status["runtime"] = "agent-substrate"
 				} else if s.config.Worktree.Runtime == runtimeHost {
 					status["runtime"] = runtimeHost

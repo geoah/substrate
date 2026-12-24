@@ -209,6 +209,7 @@ type fakeMachine struct {
 	printed   atomic.Int64
 	config    SSHConfig
 	asked     atomic.Int32 // how often a client named or used a key
+	last      atomic.Pointer[net.Conn]
 }
 
 func newFakeMachine(t *testing.T, change func(*fakeMachine)) *fakeMachine {
@@ -269,6 +270,7 @@ func newFakeMachine(t *testing.T, change func(*fakeMachine)) *fakeMachine {
 }
 
 func (m *fakeMachine) serve(conn net.Conn, config *ssh.ServerConfig) {
+	m.last.Store(&conn)
 	over, channels, requests, err := ssh.NewServerConn(conn, config)
 	if err != nil {
 		return
@@ -418,6 +420,19 @@ func TestTheServerInstallsAnAgentOverSSH(t *testing.T) {
 				t.Errorf("version %q", got)
 			}
 		})
+	}
+}
+
+// The end of the SSH connection is the link's, long before a ping is missed.
+func TestALinkEndsWithItsSSHConnection(t *testing.T) {
+	after, wait := pingAfter, pingWait
+	t.Cleanup(func() { pingAfter, pingWait = after, wait })
+	pingAfter, pingWait = time.Hour, time.Hour
+	for _, noForward := range []bool{false, true} {
+		m := newFakeMachine(t, func(m *fakeMachine) { m.noForward = noForward })
+		l := m.open(t, testAgent(t, "one"))
+		_ = (*m.last.Load()).Close()
+		waitFor(t, l.Done(), "the link does not end with its connection")
 	}
 }
 

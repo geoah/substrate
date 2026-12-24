@@ -70,8 +70,16 @@ func validateEnvironment(e machine.Environment) error {
 			return fmt.Errorf("%q is not the name of a package", name)
 		}
 	}
-	if len(e.Setup) > 8<<10 || len(e.Start) > 4<<10 || len(e.Check) > 4<<10 || strings.ContainsRune(e.Setup+e.Start+e.Check, 0) {
-		return errors.New("a setup command takes 8 KiB at most, a start command and a check command 4 KiB each")
+	for _, c := range []struct {
+		name, command string
+		most          int
+	}{{"setup", e.Setup, 8 << 10}, {"start", e.Start, 4 << 10}, {"check", e.Check, 4 << 10}} {
+		if len(c.command) > c.most {
+			return fmt.Errorf("the %s command is too long. It has %d bytes, and %d are the most. Put it into a script in the repository and run that", c.name, len(c.command), c.most)
+		}
+		if strings.ContainsRune(c.command, 0) {
+			return fmt.Errorf("the %s command holds a NUL character", c.name)
+		}
 	}
 	if len(e.Guidance) > 16<<10 || len(e.Instructions) > 16<<10 {
 		return errors.New("guidance and instructions take 16 KiB each at most")
@@ -180,16 +188,21 @@ type hosted struct {
 	mu          sync.Mutex // guards the rest
 	saved       savedEnvironment
 	unsaved     bool   // its file does not hold saved
+	kept        bool   // it has a file with this checkout, so its drafts outlive the agent
 	served      string // the settings that the store has
 	inUse       string // the image that the store has
 	asked, done int    // preparations that the server asked for by hand
 	attempt     context.CancelFunc
 	step        string
 	failed      preparationFailure // before the setup command, whose own the store knows
-	outage      bool               // failed because the runtime does not answer
+	outage      bool               // failed for something that may pass at any moment
+	away        bool               // which is a runtime that does not answer
+	working     bool               // an attempt is past its first checks
 	log         string
 	given       given
 	fresh       bool // other variables came, so a setup that failed may work now
+	bare        bool // the server said that no token reads the repository
+	other       bool // another token came or went, so the repository may be read now
 	gone        bool
 	drafts      int // as last seen
 }
@@ -197,7 +210,7 @@ type hosted struct {
 func newHosted(a *agent, saved savedEnvironment, g given) *hosted {
 	h := &hosted{
 		agent: a, id: saved.ID, dir: filepath.Join(a.dir, environmentFolder(saved.ID)),
-		kick: make(chan struct{}, 1), saved: saved, given: g, step: "Starting.",
+		kick: make(chan struct{}, 1), saved: saved, given: g, bare: g.token == "", step: "Starting.",
 	}
 	h.ctx, h.stop = context.WithCancel(a.ctx)
 	return h
@@ -207,7 +220,12 @@ func newHosted(a *agent, saved savedEnvironment, g given) *hosted {
 // preparation.
 func (h *hosted) begin() {
 	err := os.MkdirAll(h.dir, 0o700) //nolint:gosec // G703: environmentFolder makes a safe name of the id.
-	if err == nil {
+	if h.resumed {
+		// It was read from its file, and a full disk takes no other.
+		h.mu.Lock()
+		h.kept = true
+		h.mu.Unlock()
+	} else if err == nil {
 		err = h.save()
 	}
 	h.mu.Lock()
@@ -217,6 +235,10 @@ func (h *hosted) begin() {
 		err = h.exchange(h.ctx, saved)
 	}
 	if err != nil && h.ctx.Err() == nil {
+		// The first look, right after this, tries again and says what it is.
+		h.mu.Lock()
+		h.outage = true
+		h.mu.Unlock()
 		h.fail(h.reason(err), "")
 	}
 	h.work.Go(h.run)
@@ -240,6 +262,9 @@ func (h *hosted) saveAgain() error {
 	return h.saveLocked()
 }
 
+//nolint:staticcheck,revive // ST1005: words for the owner.
+var errUnwritten = errors.New("The agent cannot write to its folder on this machine. Its disk may be full.")
+
 func (h *hosted) saveLocked() error {
 	h.unsaved = true
 	raw, err := json.MarshalIndent(h.saved, "", "  ")
@@ -257,9 +282,9 @@ func (h *hosted) saveLocked() error {
 	}
 	if err != nil {
 		slog.Error("cannot save an environment", "environment", h.id, "error", err)
-		return errors.New("The agent cannot write to its folder on this machine.") //nolint:staticcheck,revive // ST1005: words for the owner.
+		return errUnwritten
 	}
-	h.unsaved = false
+	h.unsaved, h.kept = false, true
 	return nil
 }
 
@@ -317,8 +342,8 @@ func (h *hosted) change(e machine.Environment, g given) {
 	if !slices.Equal(h.given.variables, g.variables) {
 		h.given.variables, h.fresh = g.variables, true
 	}
-	if g.token != "" {
-		h.given.token = g.token
+	if g.token != "" || !h.bare {
+		h.given.token, h.bare, h.other = g.token, g.token == "", true
 		if strings.HasPrefix(h.failed.reason, unreadRepository) {
 			h.failed = preparationFailure{}
 		}
@@ -326,12 +351,17 @@ func (h *hosted) change(e machine.Environment, g given) {
 	names := g.names()
 	same := work(h.saved.Environment) == work(e)
 	if unsaved := h.unsaved; unsaved || h.saved.Environment.Revision() != e.Revision() || !slices.Equal(names, h.saved.Variables) {
+		h.kept = h.kept && checkoutOf(h.id, h.saved.Environment) == checkoutOf(h.id, e)
 		h.saved.Environment, h.saved.Variables = e, names
-		if err := h.saveLocked(); err != nil {
+		err := h.saveLocked()
+		switch {
+		case err != nil:
+			h.outage = true
 			h.failed, h.log = h.failure(err.Error()), ""
-			return
-		}
-		if unsaved {
+			if !h.kept {
+				return
+			}
+		case unsaved:
 			h.failed = preparationFailure{}
 		}
 	}
@@ -375,12 +405,16 @@ func (h *hosted) wakeLocked() {
 func (h *hosted) say(step string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.step = step
+	h.step, h.working = step, true
 }
 
 // failure counts failures in a row, which space out the next tries.
 func (h *hosted) failure(reason string) preparationFailure {
-	return preparationFailure{key: h.saved.Environment.Revision(), reason: reason, at: h.now(), count: h.failed.count + 1}
+	count := h.failed.count + 1
+	if h.outage {
+		count = 1
+	}
+	return preparationFailure{key: h.saved.Environment.Revision(), reason: reason, at: h.now(), count: count}
 }
 
 func (h *hosted) fail(reason, log string) {
@@ -438,7 +472,7 @@ func (h *hosted) reach() {
 			return
 		}
 		h.mu.Lock()
-		h.outage = true
+		h.outage, h.away = true, true
 		h.mu.Unlock()
 		h.fail(why, "")
 		select {
@@ -460,30 +494,41 @@ func (h *hosted) attend() {
 		// They come with the server's next request, and the setup needs them.
 		asked, renew = h.done, false
 	}
-	waits := !renew && h.failed.reason != "" && !h.outage && h.now().Before(h.failed.retryAt())
+	waits := !renew && !h.other && h.failed.reason != "" && !h.outage && h.now().Before(h.failed.retryAt())
 	if !waits {
 		h.attempt = cancel
 	}
+	h.other = false
 	h.mu.Unlock()
 	h.reword(saved.Environment)
 	if waits && !h.readable(ctx) {
 		return
 	}
-	reason, log, why := "", "", ""
-	if err := h.saveAgain(); err != nil {
-		reason = err.Error()
-	} else {
+	reason, log, why, away := "", "", "", false
+	unwritten := h.saveAgain()
+	h.mu.Lock()
+	kept := h.kept
+	h.mu.Unlock()
+	if unwritten == nil || kept {
 		reason, log = h.bring(ctx, saved, renew)
+		unwritten = h.saveAgain()
+	}
+	if reason == "" && unwritten != nil {
+		reason = unwritten.Error()
 	}
 	if reason != "" && ctx.Err() == nil {
-		why = h.outOfReach(ctx)
+		if why = h.outOfReach(ctx); why != "" {
+			away = true
+		} else {
+			why = h.trouble(ctx, reason)
+		}
 	}
 	h.mu.Lock()
-	h.attempt = nil
+	h.attempt, h.working = nil, false
 	stopped := ctx.Err() != nil
 	// Docker may work again at any moment. What was asked for by hand waits
 	// for that.
-	h.outage = why != "" && !stopped
+	h.outage, h.away = why != "" && !stopped, away && !stopped
 	if !stopped && !h.outage {
 		h.done = asked
 	}
@@ -497,13 +542,33 @@ func (h *hosted) attend() {
 	h.fail(cmp.Or(why, reason), log)
 }
 
+// trouble says what is wrong with the machine rather than with the environment,
+// if that is why it failed. Nothing that was tried then speaks for a long wait.
+func (h *hosted) trouble(ctx context.Context, reason string) string {
+	if err := gitState(ctx); err != nil {
+		return err.Error()
+	}
+	full := h.reason(errDisk)
+	switch {
+	case reason == errUnwritten.Error():
+		return reason
+	case h.store == nil:
+		if free, err := freeBytes(h.dir); err == nil && free < guestFloor {
+			return full
+		}
+	case reason == full, h.store.guests.short(guestFloor):
+		return full
+	}
+	return ""
+}
+
 // readable tells whether a repository that could not be read is there now, as
 // a conversation fetched it with a credential of its own.
 func (h *hosted) readable(ctx context.Context) bool {
 	h.mu.Lock()
 	unread := strings.HasPrefix(h.failed.reason, unreadRepository)
 	h.mu.Unlock()
-	return unread && h.store != nil && h.sourceFault(ctx) == ""
+	return unread && h.store != nil && h.store.refused.Load() == nil && h.sourceFault(ctx) == ""
 }
 
 // sourceFault says what is wrong with the base branch as it was fetched last.
@@ -532,18 +597,14 @@ func (h *hosted) unread(err error) string {
 	if !errors.As(err, &failed) {
 		return what + h.reason(err)
 	}
-	said := strings.ToLower(failed.said)
-	has := func(words ...string) bool {
-		return slices.ContainsFunc(words, func(word string) bool { return strings.Contains(said, word) })
-	}
 	switch {
-	case has("no space left on device"):
+	case failed.has("no space left on device"):
 		return h.reason(errDisk)
-	case has("couldn't find remote ref"):
+	case failed.noBranch():
 		return what + "It has no such branch."
-	case has("not found", "authentication failed", "could not read username", "error: 401", "error: 403"):
-		return what + "GitHub does not show it to the agent. If it is private, choose the GitHub account or the token that may read it. Otherwise check its name."
-	case has("could not resolve", "failed to connect", "couldn't connect", "timed out", "network is unreachable", "connection re", "ssl", "gnutls"):
+	case failed.denied():
+		return what + "GitHub does not show it to the agent. If it is private, choose a token that may read it. Otherwise check its name."
+	case failed.has("could not resolve", "failed to connect", "couldn't connect", "timed out", "network is unreachable", "connection re", "ssl", "gnutls"):
 		return what + "This machine cannot reach GitHub: " + failed.short() + "."
 	case failed.said == "":
 		return what + "It took too long, or Git could not run."
@@ -557,12 +618,20 @@ const unreadRepository = "The repository cannot be read"
 // answers with the reason if it cannot, and with the output that shows it. The
 // setup command's own failures stay with the store.
 func (h *hosted) bring(ctx context.Context, saved savedEnvironment, renew bool) (reason, log string) {
-	if h.store != nil && h.store.image == noImage {
+	if h.store == nil || h.store.image == noImage && !h.serves(saved) {
+		// Nothing runs without an image, so the store can have the settings now.
+		// The base branch is read with them before the image is made.
+		if err := h.exchange(ctx, saved); err != nil {
+			return h.reason(err), ""
+		}
+	}
+	if h.store.image == noImage {
 		g := h.store.guests
 		g.mu.Lock()
 		g.making, g.failed = h.now(), preparationFailure{}
 		g.mu.Unlock()
 	}
+	read := false
 	if inCluster(saved.Environment) {
 		if why := h.agent.clusterFault(ctx, saved.Environment); why != "" {
 			return why, ""
@@ -584,12 +653,14 @@ func (h *hosted) bring(ctx context.Context, saved savedEnvironment, renew bool) 
 			}
 			h.saved.Image, h.saved.ImageOf = image, of
 			saved.Image, saved.ImageOf = image, of
-			err = h.saveLocked()
+			if err = h.saveLocked(); h.kept {
+				err = nil // attend says so, and tries again.
+			}
 		}
 		if onHost(saved.Environment) {
 			take(hostImage)
 		} else {
-			if h.store != nil && h.store.guests.short(floorOf(string(saved.Environment.Runtime))) {
+			if h.store.guests.short(floorOf(string(saved.Environment.Runtime))) {
 				return h.reason(errDisk), ""
 			}
 			if state := dockerState(ctx, h.agent.docker); !state.Available {
@@ -600,11 +671,21 @@ func (h *hosted) bring(ctx context.Context, saved savedEnvironment, renew bool) 
 					return why, ""
 				}
 			}
+			// An image takes minutes to make, and a wrong branch would show only then.
+			if h.store.config.identity == checkoutOf(saved.ID, saved.Environment) {
+				if why := h.read(ctx, renew); why != "" || ctx.Err() != nil {
+					return why, ""
+				}
+				read = true
+			}
 			said, lerr := h.agent.images.load(ctx, saved.Environment, h.say, take)
 			if h.agent.images.untidy.Load() {
 				h.agent.tidyImages(h.agent.ctx)
 			}
-			if lerr != nil {
+			if errors.Is(lerr, errDisk) {
+				// There was room before, so the same image fills it again.
+				return strings.TrimSuffix(h.reason(errDisk), ".") + ", and making the image took what there was.", said
+			} else if lerr != nil {
 				return h.reason(lerr), said
 			}
 		}
@@ -615,10 +696,10 @@ func (h *hosted) bring(ctx context.Context, saved savedEnvironment, renew bool) 
 			return err.Error(), ""
 		}
 	}
-	h.mu.Lock()
-	served, before := h.store != nil && h.served == saved.settings(), h.inUse
-	h.mu.Unlock()
-	if !served || h.size != h.sizeOf(ctx, saved.Environment) {
+	if !h.serves(saved) || h.size != h.sizeOf(ctx, saved.Environment) {
+		h.mu.Lock()
+		before := h.inUse
+		h.mu.Unlock()
 		if err := h.exchange(ctx, saved); err != nil {
 			return h.reason(err), ""
 		}
@@ -631,18 +712,31 @@ func (h *hosted) bring(ctx context.Context, saved savedEnvironment, renew bool) 
 			return h.reason(err), ""
 		}
 	}
+	if !read {
+		if why := h.read(ctx, renew); why != "" || ctx.Err() != nil {
+			return why, ""
+		}
+	}
 	return h.prepare(ctx, renew), ""
 }
 
-// prepare fetches the base branch and prepares an image from it if that is due.
-func (h *hosted) prepare(ctx context.Context, renew bool) string {
-	s, g := h.store, h.store.guests
+// serves tells whether the store has these settings.
+func (h *hosted) serves(saved savedEnvironment) bool {
 	h.mu.Lock()
-	token := h.given.token
+	defer h.mu.Unlock()
+	return h.served == saved.settings()
+}
+
+// read fetches the base branch if that is due, and says why the environment
+// cannot be prepared from it.
+func (h *hosted) read(ctx context.Context, renew bool) string {
+	s := h.store
+	h.mu.Lock()
+	token, bare := h.given.token, h.bare
 	h.given.token = ""
 	h.mu.Unlock()
 	_, err := s.resolveMirrorBaseSHA(ctx)
-	if renew || err != nil || token != "" || h.now().Sub(h.fetched) >= time.Hour {
+	if renew || err != nil || token != "" || bare && s.refused.Load() != nil || h.now().Sub(h.fetched) >= time.Hour {
 		h.say("Reading " + s.config.Repository + " from GitHub.")
 		fetch := ctx
 		if token != "" {
@@ -656,17 +750,29 @@ func (h *hosted) prepare(ctx context.Context, renew bool) string {
 			h.mu.Unlock()
 			return ""
 		}
-		// What an earlier fetch brought serves as well.
 		if ferr != nil {
-			if _, err := s.resolveMirrorBaseSHA(ctx); err != nil {
+			asked := renew || token != "" || bare
+			if asked && refuses(ferr) {
+				s.refused.Store(&refusal{ferr})
+			}
+			// What an earlier fetch brought serves while GitHub is out of reach.
+			if _, err := s.resolveMirrorBaseSHA(ctx); err != nil || renew || token != "" {
 				slog.Warn("a repository cannot be read", "environment", h.id, "error", ferr)
 				return h.unread(ferr)
 			}
 		}
 	}
-	if fault := h.sourceFault(ctx); fault != "" {
-		return fault
+	// No draft can be opened then, whatever an earlier fetch brought.
+	if r := s.refused.Load(); r != nil {
+		return h.unread(r.err)
 	}
+	return h.sourceFault(ctx)
+}
+
+// prepare makes an image from the base branch as it was read last, if that is
+// due.
+func (h *hosted) prepare(ctx context.Context, renew bool) string {
+	g := h.store.guests
 	h.mu.Lock()
 	variables, fresh := h.given.variables, h.fresh
 	missing := !slices.Equal(h.given.names(), h.saved.Variables)
@@ -684,12 +790,15 @@ func (h *hosted) prepare(ctx context.Context, renew bool) string {
 		g.failed = preparationFailure{}
 	}
 	g.mu.Unlock()
-	err = g.update(withVariables(ctx, newVariables(variables)), false)
+	err := g.update(withVariables(ctx, newVariables(variables)), false)
+	// What the setup wrote is gone by now, so a disk that is still full is not
+	// its doing.
+	innocent := err != nil && (errors.Is(err, errSandbox) || errors.Is(err, errDisk) && !errors.Is(err, errFilled) || g.short(guestFloor) || gitState(ctx) != nil)
 	g.mu.Lock()
 	g.renew = false
 	recorded := err != nil && g.failed.reason == err.Error()
-	if recorded && errors.Is(err, errSandbox) {
-		// Not the setup's fault, so nothing speaks for a long wait.
+	if recorded && innocent {
+		// Nothing speaks for a long wait.
 		g.failed, recorded = preparationFailure{}, false
 	}
 	g.mu.Unlock()
@@ -705,6 +814,8 @@ func (h *hosted) reason(err error) string {
 	switch text {
 	case errDisk.Error():
 		return fmt.Sprintf("The machine's disk is nearly full. A preparation needs %d GiB of free space.", floorOf(string(h.want().Runtime))>>30)
+	case errFilled.Error():
+		return "The setup filled the machine's disk and was stopped."
 	case errSandbox.Error():
 		switch h.want().Runtime {
 		case machine.RuntimeHost:
@@ -720,6 +831,11 @@ func (h *hosted) reason(err error) string {
 		// Its output is the log.
 		text, _, _ = strings.Cut("The setup command"+rest, ": ")
 	}
+	return sentence(text)
+}
+
+// sentence makes one of an error's text, for the page of an environment.
+func sentence(text string) string {
 	return strings.ToUpper(text[:1]) + strings.TrimRight(text[1:], ".") + "."
 }
 
@@ -836,6 +952,9 @@ func (h *hosted) exchange(ctx context.Context, saved savedEnvironment) error {
 				slog.Error("cannot remove what an environment had before", "environment", h.id, "error", err)
 			}
 			h.store.settle()
+		}
+		if h.store.config.identity == next.config.identity {
+			next.refused.Store(h.store.refused.Load())
 		}
 		_ = h.store.disk.Close()
 	}
@@ -1129,17 +1248,21 @@ func clearRooms(ctx context.Context, r rooms) error {
 // made.
 func (h *hosted) status(ctx context.Context) machine.Status {
 	h.mu.Lock()
-	step, failed, log, gone, outage, environment := h.step, h.failed, h.log, h.gone, h.outage, h.saved.Environment
+	step, failed, log, environment := h.step, h.failed, h.log, h.saved.Environment
+	gone, outage, away, working := h.gone, h.outage, h.away, h.working
 	if drafts, err := openDrafts(h.tasks(), h.now()); err == nil {
 		h.drafts = drafts
 	}
 	st := machine.Status{ID: h.id, Revision: h.saved.Environment.Revision(), State: machine.StatePreparing, Detail: step, Drafts: h.drafts}
-	current := h.served == h.saved.settings() && h.saved.Image != "" && h.asked == h.done
+	served := h.served == h.saved.settings() && h.saved.Image != ""
+	current := served && h.asked == h.done
 	h.mu.Unlock()
 	if failed.reason != "" {
 		st.State, st.Detail, st.Log = machine.StateFailed, failed.reason, log
 		if !gone && !outage {
-			st.Detail += " The agent tries again after " + failed.retryAt().Format("15:04 MST") + "."
+			st.Detail += failed.again()
+		} else if !gone && !away {
+			st.Detail += " The agent looks again every minute."
 		}
 	}
 	// The gate is closed only while the store is exchanged or removed.
@@ -1161,13 +1284,24 @@ func (h *hosted) status(ctx context.Context) machine.Status {
 	}
 	fits := err == nil && stale == ""
 	g.mu.Lock()
-	making, waits, setup, said := g.making, g.waits, g.failed, g.said
+	making, waits, setup, said, undone := g.making, g.waits, g.failed, g.said, g.undone
 	g.mu.Unlock()
 	if st.State == machine.StateFailed {
-		return st
+		// Commands go on in the preparation that is there.
+		if served && fits && !away && !strings.HasPrefix(failed.reason, unreadRepository) {
+			st.State = machine.StateReady
+			if failed.reason != errUnwritten.Error() {
+				st.Detail = "The last preparation failed, and the one before it is in use. " + st.Detail
+			}
+			return st
+		}
+		if !working {
+			return st
+		}
+		st.State, st.Detail, st.Log = machine.StatePreparing, step, ""
 	}
 	if !making.IsZero() && s.image != noImage && strings.TrimSpace(environment.Setup) != "" {
-		st.Detail = fmt.Sprintf("The setup has been running since %s. It may take %d minutes.", making.Format("15:04 MST"), int(g.profile().limit().Minutes()))
+		st.Detail = "The setup is running. It may take " + g.profile().minutes() + "."
 	}
 	if waits {
 		st.Detail = "Waiting for another environment's preparation."
@@ -1185,12 +1319,12 @@ func (h *hosted) status(ctx context.Context) machine.Status {
 			st.Detail, st.Log = h.setupFailure(setup.reason, said)
 			st.Detail = "The last preparation failed, and the one before it is in use. " + st.Detail
 		default:
-			st.Detail = ""
+			st.Detail = undone
 		}
 	case making.IsZero() && !waits && setup.reason != "":
 		st.State = machine.StateFailed
 		st.Detail, st.Log = h.setupFailure(setup.reason, said)
-		st.Detail += " The agent tries again after " + setup.retryAt().Format("15:04 MST") + "."
+		st.Detail += setup.again()
 	}
 	return st
 }

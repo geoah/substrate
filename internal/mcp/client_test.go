@@ -486,3 +486,64 @@ func TestACallsAnswerIsCutAtItsLimit(t *testing.T) {
 		}
 	}
 }
+
+// A caller learns from the error whether a tool that gave no answer may have
+// begun, and an answer that it has no use for is none of these.
+func TestACallWithoutAnAnswer(t *testing.T) {
+	t.Setenv(egress.AllowVar, "127.0.0.1/32")
+	hangUp := func(w http.ResponseWriter) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	}
+	for name, test := range map[string]struct {
+		method           string // where it goes wrong
+		wrong            func(http.ResponseWriter)
+		unanswered, runs bool
+	}{
+		"the tool's connection ends": {"tools/call", hangUp, true, true},
+		"the tool's answer is cut": {"tools/call", func(w http.ResponseWriter) {
+			w.Header().Set("Content-Length", "1000")
+			_, _ = w.Write([]byte("{"))
+		}, true, true},
+		"a proxy answers the tool":           {"tools/call", func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) }, true, true},
+		"the first connection ends":          {"initialize", hangUp, true, false},
+		"a proxy answers the first question": {"initialize", func(w http.ResponseWriter) { w.WriteHeader(http.StatusServiceUnavailable) }, true, false},
+		"the server fails":                   {"tools/call", func(w http.ResponseWriter) { w.WriteHeader(http.StatusInternalServerError) }, false, false},
+		"the server sends elsewhere": {"tools/call", func(w http.ResponseWriter) {
+			w.Header().Set("Location", "/other")
+			w.WriteHeader(http.StatusFound)
+		}, false, false},
+		"the server says too much":  {"tools/call", func(w http.ResponseWriter) { _, _ = w.Write(make([]byte, 2<<10)) }, false, false},
+		"the server takes too long": {"tools/call", func(http.ResponseWriter) { time.Sleep(1500 * time.Millisecond) }, false, false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var req jsonRPCReq
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if req.Method == test.method {
+				test.wrong(w)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"protocolVersion": "2025-11-25"}})
+		}))
+		c, err := NewClient(ClientConfig{URL: srv.URL, MaxBytes: 1 << 10, Timeout: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.CallTool(t.Context(), "run", nil)
+		srv.Close()
+		none := new(UnansweredError)
+		if err == nil || errors.As(err, &none) != test.unanswered || none.Begun != test.runs {
+			t.Errorf("%s: %T %v, begun %t", name, err, err, none.Begun)
+		}
+		// Nothing listens there any more.
+		if c, err = NewClient(ClientConfig{URL: srv.URL}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = c.CallTool(t.Context(), "run", nil); !errors.As(err, &none) || none.Begun {
+			t.Errorf("nothing listens: %T %v", err, err)
+		}
+	}
+}

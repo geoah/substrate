@@ -48,6 +48,8 @@ type hostRooms struct {
 	config *worktreeConfig
 	// login gives the environment of the user's login shell.
 	login func(ctx context.Context) []string
+	// systemdRun is the program that starts a command in a scope.
+	systemdRun string
 
 	mu       sync.Mutex // guards the rest
 	env      []string   // what login gave last
@@ -77,7 +79,7 @@ type hostRoomRecord struct {
 }
 
 func newHostRooms(dir string, cfg *worktreeConfig) *hostRooms {
-	return &hostRooms{dir: filepath.Join(dir, "host"), config: cfg, login: loginEnvironment, sessions: map[string][]int{}, copies: map[string]*hostCopy{}}
+	return &hostRooms{dir: filepath.Join(dir, "host"), config: cfg, login: loginEnvironment, systemdRun: "systemd-run", sessions: map[string][]int{}, copies: map[string]*hostCopy{}}
 }
 
 func (h *hostRooms) workspace() string           { return filepath.Join(h.dir, hostWorkspace) }
@@ -85,9 +87,27 @@ func (h *hostRooms) roomDir(name string) string  { return filepath.Join(h.dir, "
 func (h *hostRooms) imageDir(id string) string   { return filepath.Join(h.dir, "images", id) }
 func (h *hostRooms) trashDir() string            { return filepath.Join(h.dir, "trash") }
 func (h *hostRooms) exclusive() bool             { return true }
+func (h *hostRooms) away(context.Context) string { return "" }
 func (h *hostRooms) environment() []string       { h.mu.Lock(); defer h.mu.Unlock(); return h.env }
-func (h *hostRooms) refresh(ctx context.Context) { h.setEnvironment(h.login(ctx)) }
+func (h *hostRooms) refresh(ctx context.Context) { h.setEnvironment(withMiseTools(h.login(ctx))) }
 func (h *hostRooms) setEnvironment(env []string) { h.mu.Lock(); defer h.mu.Unlock(); h.env = env }
+
+// withMiseTools lets commands find what "mise install" installs, as they do in
+// Substrate's image. It is last, so what the user has set up goes first.
+func withMiseTools(env []string) []string {
+	home := slices.IndexFunc(env, func(pair string) bool { return strings.HasPrefix(pair, "HOME=/") })
+	path := slices.IndexFunc(env, func(pair string) bool { return strings.HasPrefix(pair, "PATH=/") })
+	if home < 0 || path < 0 {
+		return env
+	}
+	shims := filepath.Join(strings.TrimPrefix(env[home], "HOME="), ".local", "share", "mise", "shims")
+	if slices.Contains(filepath.SplitList(strings.TrimPrefix(env[path], "PATH=")), shims) {
+		return env
+	}
+	env = slices.Clone(env)
+	env[path] += string(os.PathListSeparator) + shims
+	return env
+}
 
 func (h *hostRooms) create(ctx context.Context, r roomRequest) error {
 	h.remove(ctx, r.name)
@@ -444,12 +464,15 @@ func (h *hostRooms) discard(path string) {
 	if _, err := os.Lstat(path); err != nil {
 		return
 	}
-	if err := os.MkdirAll(h.trashDir(), 0o700); err != nil {
-		slog.Error("cannot remove a sandbox folder", "error", err)
-		return
+	err := os.MkdirAll(h.trashDir(), 0o700)
+	if err == nil {
+		err = os.Rename(path, filepath.Join(h.trashDir(), strings.ToLower(rand.Text())))
 	}
-	if err := os.Rename(path, filepath.Join(h.trashDir(), strings.ToLower(rand.Text()))); err != nil {
-		slog.Error("cannot remove a sandbox folder", "error", err)
+	if err != nil {
+		// A full disk has no room for a folder, but the removal makes some.
+		if err := removeTree(path); err != nil {
+			slog.Error("cannot remove a sandbox folder", "error", err)
+		}
 		return
 	}
 	h.behind.Go(func() {
@@ -527,8 +550,13 @@ func (h *hostRooms) begin(ctx context.Context, life time.Duration) {
 // nothing where that does not work. When the memory runs out the kernel ends
 // one process, as in a container. A systemd without OOMPolicy does so anyway.
 func (h *hostRooms) scopeCommand(ctx context.Context, life time.Duration) []string {
-	program, err := exec.LookPath("systemd-run")
+	program, err := exec.LookPath(h.systemdRun)
 	if err != nil {
+		return nil
+	}
+	literal, err := literalArguments(ctx, program)
+	if err != nil {
+		slog.Warn("commands have no limits, as systemd-run does not say what it can do", "error", err)
 		return nil
 	}
 	cpus, err := strconv.ParseFloat(h.config.cpus(), 64)
@@ -543,6 +571,7 @@ func (h *hostRooms) scopeCommand(ctx context.Context, life time.Duration) []stri
 		"--property=KillSignal=SIGKILL",
 		"--property=RuntimeMaxSec=" + strconv.Itoa(int(life.Seconds())),
 	}
+	command = append(command, literal...)
 	for _, extra := range [][]string{{"--property=OOMPolicy=continue"}, nil} {
 		attempt := slices.Concat(command, extra)
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -555,6 +584,33 @@ func (h *hostRooms) scopeCommand(ctx context.Context, life time.Duration) []stri
 		}
 	}
 	return nil
+}
+
+// literalOptions holds what literalArguments found out, by program.
+var literalOptions sync.Map
+
+// literalArguments is the option that has systemd-run leave the variables in a
+// command to its shell. From version 258 on it replaces them itself if it is
+// not told otherwise. Before version 254 it does not know the option, and never
+// replaces them for a scope.
+func literalArguments(ctx context.Context, program string) ([]string, error) {
+	if known, ok := literalOptions.Load(program); ok {
+		return known.([]string), nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, program, "--help")
+	cmd.Env = baseEnvironment()
+	said, err := cmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	var option []string
+	if bytes.Contains(said, []byte("--expand-environment")) {
+		option = []string{"--expand-environment=no"}
+	}
+	literalOptions.Store(program, option)
+	return option, nil
 }
 
 // kill ends every process of a room: those in its scopes, in the sessions of

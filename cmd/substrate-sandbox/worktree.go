@@ -205,6 +205,8 @@ func (c *worktreeConfig) initMirror(ctx context.Context) error {
 		return errors.New("cannot create private mirror directory")
 	}
 	if err := gitCmd(ctx, nil, "init", "--bare", "--template=", "--", c.Mirror).Run(); err != nil {
+		// Half a repository would be in the way of the next try.
+		_ = os.RemoveAll(c.Mirror)
 		return errors.New("cannot initialize worktree mirror")
 	}
 	return nil
@@ -238,6 +240,20 @@ func pathsOverlap(a, b string) bool {
 		return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 	}
 	return inside(relAB, err1) || inside(relBA, err2)
+}
+
+// fetchProxy is the way out that this process was given, for the Git calls
+// that need one. A proxy for HTTPS sees where a fetch goes and no token.
+func fetchProxy() []string {
+	var out []string
+	for _, key := range []string{"https_proxy", "http_proxy", "all_proxy", "no_proxy"} {
+		for _, key := range []string{key, strings.ToUpper(key)} {
+			if v := os.Getenv(key); v != "" {
+				out = append(out, key+"="+v)
+			}
+		}
+	}
+	return out
 }
 
 func gitCmd(ctx context.Context, extraEnv []string, args ...string) *exec.Cmd {
@@ -318,7 +334,34 @@ func (s *workspaceStore) worktreeFetchEnv(ctx context.Context) ([]string, error)
 // fetchError is a fetch that failed, with what Git said about it.
 type fetchError struct{ said string }
 
-func (fetchError) Error() string { return "cannot fetch base branch from remote" }
+func (e fetchError) Error() string {
+	const what = "cannot fetch base branch from remote"
+	if e.denied() {
+		return what + ": GitHub does not show it. The owner has to look at the repository, its branch and its token"
+	}
+	return what
+}
+
+func (e fetchError) has(words ...string) bool {
+	said := strings.ToLower(e.said)
+	return slices.ContainsFunc(words, func(word string) bool { return strings.Contains(said, word) })
+}
+
+func (e fetchError) noBranch() bool { return e.has("couldn't find remote ref") }
+
+// denied tells whether GitHub answered, and the answer was no.
+func (e fetchError) denied() bool {
+	return e.noBranch() || e.has("not found", "authentication failed", "could not read username", "error: 401", "error: 403")
+}
+
+// refusal is a fetch that will not work before the owner does something.
+type refusal struct{ err error }
+
+// refuses tells whether err is one, rather than a passing trouble.
+func refuses(err error) bool {
+	var failed fetchError
+	return !errors.As(err, &failed) || failed.denied()
+}
 
 // short is the line of what Git said that has the reason.
 func (e fetchError) short() string {
@@ -357,7 +400,7 @@ func (s *workspaceStore) fetchMirrorLocked(ctx context.Context) error {
 	fctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	refspec := "+refs/heads/" + s.config.Base + ":refs/remotes/origin/" + s.config.Base
-	cmd := gitCmd(fctx, env, "--git-dir="+cfg.Mirror, "fetch", "--prune", "--no-tags", "--no-auto-maintenance", "--", remote, refspec)
+	cmd := gitCmd(fctx, append(fetchProxy(), env...), "--git-dir="+cfg.Mirror, "fetch", "--prune", "--no-tags", "--no-auto-maintenance", "--", remote, refspec)
 	// Git loads in processes of its own, which outlive the one that is stopped.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -367,8 +410,15 @@ func (s *workspaceStore) fetchMirrorLocked(ctx context.Context) error {
 	if err := cmd.Run(); err != nil {
 		slog.Warn("cannot fetch the base branch", "repository", s.config.Repository, "error", err, "stderr", strings.ToValidUTF8(string(stderr.bytes), "?"))
 		cfg.dropPartialPacks()
-		return fetchError{said: strings.ToValidUTF8(string(stderr.bytes), "?")}
+		failed := fetchError{said: strings.ToValidUTF8(string(stderr.bytes), "?")}
+		// Without a token this can be a private repository, which is fetched
+		// with the token of a conversation.
+		if ctx.Value(checkoutTokenKey{}) != nil && failed.denied() {
+			s.refused.Store(&refusal{failed})
+		}
+		return failed
 	}
+	s.refused.Store(nil)
 	s.guests.wake()
 	// Apart from the fetch, whose end would stop it: the lock that Git's own
 	// maintenance then leaves keeps every later one from tidying the mirror.
@@ -1058,18 +1108,18 @@ func (s *workspaceStore) keepChanges(ctx context.Context, scope string, w *works
 func writeWorktreeFile(root *os.Root, name string, next []byte, mode fs.FileMode) error {
 	if parent := path.Dir(name); parent != "." {
 		if err := root.MkdirAll(parent, 0o755); err != nil {
-			return errors.New("cannot create parent directory")
+			return unsaved(err, "cannot create parent directory")
 		}
 	}
 	f, err := root.OpenFile(name, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
 	if err != nil {
-		return errors.New("cannot write file")
+		return unsaved(err, "cannot write file")
 	}
 	_, werr := f.Write(next)
 	cerr := f.Chmod(mode)
 	ferr := f.Close()
-	if werr != nil || cerr != nil || ferr != nil {
-		return errors.New("cannot commit edited file")
+	if err := errors.Join(werr, cerr, ferr); err != nil {
+		return unsaved(err, "cannot commit edited file")
 	}
 	return nil
 }
@@ -1157,7 +1207,7 @@ func (s *workspaceStore) runDraft(ctx context.Context, slot string, c guestCall)
 	}
 	out, err := s.guests.command(ctx, c)
 	if errors.Is(err, errDisk) {
-		err = fmt.Errorf("%w. The worker clears what it can within a minute. Try once more after that, with a command that writes less if this one writes much. Otherwise tell the owner", err)
+		err = fmt.Errorf("%w, so the command was stopped or did not begin. The draft is as it was, and what commands left in the sandboxes was removed%s. Try once more, with a command that writes less if this one writes much. If that says the same, something else fills the disk: tell the owner", err, s.guests.beyond())
 	}
 	return out, err
 }

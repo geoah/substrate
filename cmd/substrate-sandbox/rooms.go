@@ -17,6 +17,10 @@ import (
 // a preparation leaves, and a room is a copy of one with the checkout as its
 // working directory. The runtime keeps both over a restart of the worker.
 type rooms interface {
+	// away says in words for the owner why no room can be used at all, as when
+	// Docker is stopped. It is empty if the runtime answers, and comes within
+	// seconds.
+	away(ctx context.Context) string
 	// create makes a room of an image, of the environment's own for a
 	// preparation, and starts it.
 	create(ctx context.Context, r roomRequest) error

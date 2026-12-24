@@ -62,18 +62,21 @@ fi
 cp .git/config .git/substrate/config
 cp -R .git/info .git/substrate/info`
 
-// guestSync brings the checkout to the draft $1 on base $2 of branch $3,
-// whatever a command left behind, with a pack on stdin if $4 says so. The
-// history ends at the commits that follow, where the mirror's does. Files that
-// Git ignores stay, among them build output. The index is the last sync's, as
-// a command can tell its own to overlook a file.
-const guestSync = `set -eu
-rm -rf .git/*.lock .git/substrate/*.lock .git/refs/heads/substrate/*.lock .git/refs/remotes/origin/*.lock \
+// guestRestore gives the checkout the settings and the index of the last sync
+// again, as a command can tell its own to overlook a file.
+const guestRestore = `rm -rf .git/*.lock .git/substrate/*.lock .git/refs/heads/substrate/*.lock .git/refs/remotes/origin/*.lock \
   .git/rebase-merge .git/rebase-apply .git/sequencer .git/objects/pack/tmp_* .git/info
 cp .git/substrate/config .git/config
 cp -R .git/substrate/info .git/info
 if [ -f .git/substrate/index ]; then cp -p .git/substrate/index .git/index; fi
-if [ "$4" = pack ]; then git index-pack --stdin >/dev/null; fi
+`
+
+// guestSync brings the checkout to the draft $1 on base $2 of branch $3,
+// whatever a command left behind, with a pack on stdin if $4 says so. The
+// history ends at the commits that follow, where the mirror's does. Files that
+// Git ignores stay, among them build output.
+const guestSync = `set -eu
+` + guestRestore + `if [ "$4" = pack ]; then git index-pack --stdin >/dev/null; fi
 draft=$1 base=$2 branch=$3
 shift 4
 if [ $# -gt 0 ]; then
@@ -88,11 +91,30 @@ git update-ref refs/heads/substrate/draft "$base"
 git symbolic-ref HEAD refs/heads/substrate/draft
 cp -p .git/index .git/substrate/index`
 
+// guestKeep has Git ignore what the preparation left untracked, by the topmost
+// folder or file, so that it stays and is no part of a draft. A file that Git
+// tracks is not touched by that, wherever it is. The script lists the tracked
+// files that the preparation changed and, after an empty name, what the
+// repository's own .gitignore makes Git see all the same. The next sync undoes
+// both.
+const guestKeep = `set -eu
+` + guestRestore + `git ls-files -z --others --directory --exclude-standard > .git/substrate/left
+tr '\n\000' '\001\n' < .git/substrate/left | sed -e 's/[][*?\\]/\\&/g' -e 's/ $/\\ /' -e 's|^|/|' | tr '\001' '?' > .git/substrate/patterns
+echo >> .git/substrate/info/exclude
+cat .git/substrate/patterns >> .git/substrate/info/exclude
+rm .git/substrate/left .git/substrate/patterns
+cp .git/substrate/info/exclude .git/info/exclude
+git diff -z --name-only --no-renames --no-ext-diff --ignore-submodules=all
+printf '\000'
+git ls-files -z --others --directory --no-empty-directory --exclude-standard`
+
 // guestChanges lists what differs from the draft $1. It starts from the index
-// of the last sync, since a command may have changed the checkout's own. The
-// copies keep the index's time, by which Git tells a file that changed in the
-// second of the checkout.
+// and from what Git ignored at the last sync, since a command may have changed
+// the checkout's own. The copies keep the index's time, by which Git tells a
+// file that changed in the second of the checkout.
 const guestChanges = `set -eu
+rm -rf .git/info
+cp -R .git/substrate/info .git/info
 cp -p .git/substrate/index .git/substrate/changed
 export GIT_INDEX_FILE=.git/substrate/changed
 git add --all --sparse
@@ -138,6 +160,22 @@ type draftChange struct {
 
 func (c draftChange) deleted() bool { return c.mode == "000000" }
 
+// reachable refuses a command before anything of it is noted, where the runtime
+// is away. Otherwise a stopped Docker looks like a command that is too large.
+func (g *preparedGuests) reachable(ctx context.Context) error {
+	if g == nil {
+		return nil
+	}
+	why := g.rooms.away(ctx)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if why == "" {
+		return nil
+	}
+	return errors.New("the command did not run, and the draft is kept as it is. Another command would not run either. Tell the owner about the machine: " + why)
+}
+
 // command runs one command over a draft.
 func (g *preparedGuests) command(ctx context.Context, c guestCall) (out result, err error) {
 	began, cfg := time.Now(), g.store.config.Worktree
@@ -160,19 +198,35 @@ func (g *preparedGuests) command(ctx context.Context, c guestCall) (out result, 
 	if err != nil {
 		return result{}, err
 	}
-	if g.short(guestFloor) {
+	if g.short(guestFloor) && !g.clear(ctx) {
 		return result{}, errDisk
 	}
+	freed := g.told()
 	ctx, stop := g.watchDisk(ctx)
 	defer stop()
 	defer stopReason(ctx, &err)
 
-	name := g.name(checkScope)
-	if c.check {
-		defer g.cleanup(ctx, name, g.rooms.remove)
-	} else {
-		name = g.name(c.scope)
-		defer g.cleanup(ctx, name, g.rooms.kill)
+	name, end := g.name(checkScope), g.rooms.remove
+	if !c.check {
+		name, end = g.name(c.scope), g.rooms.kill
+	}
+	defer func() {
+		// A quick command fills the disk between two looks. The draft could not
+		// even be saved then.
+		full := g.short(guestFloor)
+		g.cleanup(ctx, name, end)
+		if !full {
+			return
+		}
+		g.clear(ctx)
+		if err == nil {
+			g.told()
+			out.note("The machine's disk was full at the end of this command. What it and earlier commands left in the sandboxes was removed, build output too" + g.beyond() + ". Run one that writes less.")
+		} else if ctx.Err() == nil {
+			err = errDisk
+		}
+	}()
+	if !c.check {
 		g.mu.Lock()
 		g.used[c.scope] = g.store.now()
 		g.mu.Unlock()
@@ -218,7 +272,28 @@ func (g *preparedGuests) command(ctx context.Context, c guestCall) (out result, 
 	if stale != "" {
 		out.note(stale)
 	}
+	if freed {
+		out.note("The machine's disk was full before this command, so what earlier commands left in the sandboxes was removed, build output too. The drafts are as they were.")
+	}
 	return out, nil
+}
+
+// told tells whether a full disk took what commands had left, for the one
+// command that says so.
+func (g *preparedGuests) told() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	freed := g.freed
+	g.freed = false
+	return freed
+}
+
+// beyond names what stays when a sandbox is removed.
+func (g *preparedGuests) beyond() string {
+	if !g.rooms.exclusive() {
+		return ""
+	}
+	return ", but not what is outside the checkout"
 }
 
 // ready puts the draft into a running container, runs the start command there
@@ -268,8 +343,12 @@ func (g *preparedGuests) place(ctx context.Context, name string, image preparedI
 		if err != nil {
 			return "", false, err
 		}
-		if there && g.sync(ctx, name, pack, draft, c.draft.SHA) == nil {
-			return draft, true, nil
+		if there {
+			err := g.sync(ctx, name, pack, draft, c.draft.SHA)
+			// A script that did not run says nothing about the room.
+			if err == nil || !errors.As(err, new(scriptFailed)) {
+				return draft, true, err
+			}
 		}
 	}
 	g.rooms.remove(ctx, name)
@@ -490,6 +569,49 @@ func (g *preparedGuests) changes(ctx context.Context, name, draft string, conten
 	return all, nil
 }
 
+// keep makes what the preparation left untracked a part of the image, and says
+// what of its work will be undone.
+func (g *preparedGuests) keep(ctx context.Context, name string) (undone string, err error) {
+	var raw bytes.Buffer
+	out := variablesFrom(ctx).writer(&limitedBuffer{buf: &raw, limit: maxChangeList})
+	if err := g.script(ctx, name, nil, out, guestKeep); err != nil {
+		return "", err
+	}
+	out.flush()
+	return undoneBy(raw.String()), nil
+}
+
+// undoneBy puts what guestKeep printed into sentences for the owner.
+func undoneBy(listed string) string {
+	var lists [2][]string
+	at := 0
+	for name := range strings.SplitSeq(listed, "\x00") {
+		switch {
+		case name != "":
+			lists[at] = append(lists[at], strings.ToValidUTF8(name, "?"))
+		case at == 0:
+			at = 1
+		}
+	}
+	var said []string
+	if names := lists[0]; len(names) > 0 {
+		said = append(said, "The setup changed files that Git tracks. They are again as they are on the branch: "+someOf(names)+".")
+	}
+	if names := lists[1]; len(names) > 0 {
+		said = append(said, "The setup made files that the repository's .gitignore asks Git to see. They were removed: "+someOf(names)+".")
+	}
+	return strings.Join(said, " ")
+}
+
+// someOf names the first of many files.
+func someOf(names []string) string {
+	const most = 5
+	if len(names) <= most {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:most], ", "), len(names)-most)
+}
+
 // cleanup ends a container even when the call's own time is over.
 func (g *preparedGuests) cleanup(ctx context.Context, name string, end func(context.Context, string)) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -515,6 +637,13 @@ func (g *preparedGuests) sync(ctx context.Context, name, pack, draft, base strin
 	return g.script(ctx, name, in, nil, guestSync, args...)
 }
 
+// scriptFailed is errSandbox where one of the worker's own scripts ran and
+// failed.
+type scriptFailed struct{}
+
+func (scriptFailed) Error() string        { return errSandbox.Error() }
+func (scriptFailed) Is(target error) bool { return target == errSandbox }
+
 // script runs one of the worker's own scripts in a container.
 func (g *preparedGuests) script(ctx context.Context, name string, stdin io.Reader, stdout io.Writer, script string, args ...string) error {
 	var said excerpt
@@ -531,6 +660,10 @@ func (g *preparedGuests) script(ctx context.Context, name string, stdin io.Reade
 	}
 	if err != nil {
 		slog.Error("a sandbox script failed", "error", err, "output", said.last(1<<10))
+		var exit interface{ ExitCode() int }
+		if errors.As(err, &exit) && exit.ExitCode() >= 0 {
+			return scriptFailed{}
+		}
 		return errSandbox
 	}
 	return nil

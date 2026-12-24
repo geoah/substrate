@@ -28,6 +28,8 @@ Installs the agent of $server on this machine. Run again, it updates it.
                  SUBSTRATE_AGENT_TOKEN instead. Without either, this asks for
                  it. An update needs none.
   --name NAME    A name of your choice for a second agent on this machine.
+  --moved        The server has a new address. Go on with the environments that
+                 it made here under the old one.
   --uninstall    Stop the agent and remove it.
   --help         Show this.
 
@@ -41,6 +43,7 @@ options() {
   # Nothing that this starts gets to see it.
   unset SUBSTRATE_AGENT_TOKEN
   name=
+  moved=
   action=install
   while [ $# -gt 0 ]; do
     case $1 in
@@ -51,6 +54,7 @@ options() {
       --token=*) token=${1#*=} ;;
       --name) name=$2 && shift ;;
       --name=*) name=${1#*=} ;;
+      --moved) moved=yes ;;
       --uninstall) action=uninstall ;;
       -h | --help) usage && exit 0 ;;
       *) die "There is no option $1. Look at --help." ;;
@@ -80,6 +84,8 @@ places() {
     program_in_unit=$program
     units=/etc/systemd/system
     systemctl_words=systemctl
+    # A plain su to root leaves these out.
+    PATH=$PATH:/usr/sbin:/sbin
   else
     root=
     [ -d "${HOME:-}" ] || die "This user has no home folder."
@@ -89,8 +95,15 @@ places() {
     program_in_unit=$folder_in_unit/bin/substrate-sandbox
     units=$HOME/.config/systemd/user
     systemctl_words="systemctl --user"
-    export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+    # After a plain su these are still those of the user before, and after a
+    # sudo there are none, so the words need them as well.
+    run=/run/user/$(id -u)
+    [ "${XDG_RUNTIME_DIR:-}" = "$run" ] || systemctl_words="XDG_RUNTIME_DIR=$run $systemctl_words"
+    XDG_RUNTIME_DIR=$run
+    export XDG_RUNTIME_DIR
+    unset DBUS_SESSION_BUS_ADDRESS
   fi
+  older=${program%/*}/.$agent.older
 }
 
 ctl() {
@@ -117,13 +130,20 @@ need() {
   packages="$packages $2"
 }
 
+need_useradd() {
+  if has apt-get; then need useradd passwd
+  elif has dnf; then need useradd shadow-utils
+  else need useradd shadow
+  fi
+}
+
 check_tools() {
   lacks=
   packages=
   has git || need git git
   has curl || has wget || need curl curl
   has sha256sum || has shasum || has openssl || need sha256sum coreutils
-  if [ "$root" ]; then has useradd || has adduser || need useradd shadow; fi
+  if [ "$root" ]; then has useradd || has adduser || need_useradd; fi
   if [ "$lacks" ]; then
     say "This machine lacks: ${lacks#, }." >&2
     sudo=
@@ -165,9 +185,15 @@ ask_token() {
   echo >/dev/tty
 }
 
-# check_token looks at whose agent is here. A server removes the environments
-# that it does not know, with their drafts, so an agent never changes hands.
-# The first two parts of a token say which machine of the Console it is for.
+has_environments() {
+  for p in "$folder"/state/environments/*; do [ ! -e "$p" ] || return 0; done
+  return 1
+}
+
+# check_token looks at whose environments are here. A server leaves alone those
+# that it does not know, but nobody could reach their drafts any more, so they
+# never change hands. The first two
+# parts of a token say which machine of the Console it is for.
 check_token() {
   if [ -z "$token" ] && [ -s "$folder/token" ]; then token=$(cat "$folder/token"); fi
   if [ -z "$token" ] && terminal; then ask_token; fi
@@ -175,18 +201,38 @@ check_token() {
   curl -fsSL $server/agent/install.sh | sh -s -- --token TOKEN"
   case $token in
     *[!A-Za-z0-9._~+/=-]*) die "The token has characters that no token has. Copy it again." ;;
+    *.*.*.* | *..* | *.) bad=yes ;;
+    sbm_?*.*.*) bad= ;;
+    *) bad=yes ;;
   esac
-  of="$server "
-  case $token in *.*.*) of="$server ${token%.*}" ;; esac
+  [ -z "$bad" ] || die "The token is not complete. Copy it again."
+  of="$server ${token%.*}"
   [ -s "$folder/server" ] || return 0
   was=$(cat "$folder/server")
   [ "$was" != "$of" ] || return 0
-  if [ "${was%% *}" != "$server" ]; then
-    say "The agent on this machine belongs to ${was%% *}." >&2
-  else
-    say "The agent on this machine belongs to another machine in the Console." >&2
+  has_environments || return 0
+  if [ "${was#* }" != "${of#* }" ]; then
+    die "The environments on this machine belong to another machine in the Console, at
+${was%% *}.
+Install a second agent with --name NAME, or remove the first one with --uninstall."
   fi
-  die "Install a second one with --name NAME, or remove the first one with --uninstall."
+  # The same machine at another address is this server after a move, or a copy
+  # of it. Only the owner knows which.
+  [ -z "$moved" ] || return 0
+  if terminal; then
+    printf '%s\n' "The environments on this machine come from ${was%% *}." \
+      "Another server would leave them there, but a copy of that one would change and" \
+      "remove the environments that both know." >/dev/tty
+    printf 'Is this the same server, which only has a new address? [y/N] ' >/dev/tty
+    answer=
+    read -r answer </dev/tty || :
+    case $answer in y | Y | yes) return 0 ;; esac
+  fi
+  die "The environments on this machine come from ${was%% *}.
+If that server has only moved to $server, run this command again
+with --moved, and they go on. Another server would leave them there, but a copy
+of that one would change and remove the environments that both know. For another
+one install a second agent with --name NAME."
 }
 
 make_user() {
@@ -200,19 +246,35 @@ make_user() {
     fi
   fi
   if grep -q '^docker:' /etc/group; then
-    if has usermod; then usermod -aG docker "$owner"; else addgroup "$owner" docker; fi
+    case " $(id -nG "$owner") " in
+      *" docker "*) ;;
+      *)
+        # A service has the groups that its user had when it started, and all
+        # agents of root have the same user.
+        mark
+        for p in "${home%/*}" "${home%/*}"@*; do [ ! -e "$p/server" ] || : >"$p/changed"; done
+        if has usermod; then usermod -aG docker "$owner"; else addgroup "$owner" docker; fi
+        ;;
+    esac
   fi
 }
 
-# put has a file say what comes in, and notes whether it said something else.
+# mark notes that the agent has to start anew. It stays until that worked, also
+# when this run ends before.
+mark() { : >"$folder/changed"; }
+
+# put has a file say what comes in.
 put() {
   cat >"$1.new"
-  if [ ! -f "$1" ] || [ "$(cat "$1")" != "$(cat "$1.new")" ]; then changed=yes; fi
+  if [ ! -f "$1" ] || [ "$(cat "$1")" != "$(cat "$1.new")" ]; then mark; fi
   mv -f "$1.new" "$1"
 }
 
 fetch() {
-  if has curl; then curl -fsSL --retry 2 "$1"; else wget -q -O - "$1"; fi
+  # Both give up on a connection that carries nothing any more.
+  if has curl; then curl -fsSL --retry 2 --connect-timeout 20 --speed-limit 1 --speed-time 30 "$1"
+  else wget -q -T 30 -O - "$1"
+  fi
 }
 
 sum() {
@@ -222,17 +284,25 @@ sum() {
   fi | cut -c1-64
 }
 
+# forget_downloads removes what an earlier run left that was cut off. Another
+# agent's name can begin with this one's and a hyphen.
+forget_downloads() { rm -f "${program%/*}/.$agent-"[!.]?????; }
+
 put_program() {
+  forget_downloads
   if [ -x "$program" ] && [ "$(sum <"$program")" = "$hash" ]; then return; fi
-  new=$(mktemp "${program%/*}/.substrate-agent-XXXXXX")
+  new=$(mktemp "${program%/*}/.$agent-XXXXXX")
   trap 'rm -f "${new:?}"' EXIT
   fetch "$server/agent/linux-$arch/substrate-sandbox" >"$new" || die "The program could not be downloaded from $server."
   [ "$(sum <"$new")" = "$hash" ] || die "The program is not what the server announced, so it was not installed.
 If the server was updated a moment ago, run this command again."
   if [ "$root" ]; then chmod 755 "$new"; else chmod 700 "$new"; fi
+  mark
+  # Kept until the new one stays up. If one is there already, an earlier run did
+  # not get that far, and what it put in place may never have run.
+  if [ -x "$program" ] && [ ! -e "$older" ]; then ln "$program" "$older"; fi
   mv -f "$new" "$program"
   trap - EXIT
-  changed=yes
 }
 
 # A service gets nothing from this shell, so it reads the proxies from a file.
@@ -251,14 +321,24 @@ $lines
 END
 }
 
+make_folders() {
+  if [ "$root" ]; then (umask 022 && mkdir -p "$folder" "${home%/*}" "${program%/*}")
+  else mkdir -p "$folder" "${program%/*}"
+  fi
+  # Two runs at once would each take the other's files away.
+  if has flock; then
+    exec 9>"$folder/lock"
+    flock -n 9 || die "Another run of this command is not finished yet."
+  fi
+}
+
 put_files() {
   if [ "$root" ]; then
     make_user
-    (umask 022 && mkdir -p "$folder" "${home%/*}" "${program%/*}")
     mkdir -p "$folder/state" "$home"
     chown "$owner" "$folder/state" "$home"
   else
-    mkdir -p "$folder/state" "${program%/*}"
+    mkdir -p "$folder/state"
   fi
   put_program
   put "$folder/server" <<END
@@ -267,7 +347,10 @@ END
   put "$folder/token" <<END
 $token
 END
-  if [ "$root" ]; then chown "$owner" "$folder/token"; fi
+  if [ "$root" ]; then
+    chown "root:$owner" "$folder/token"
+    chmod 640 "$folder/token"
+  fi
   put_proxies
 }
 
@@ -314,7 +397,7 @@ reach_systemd() {
     return 0
   fi
   # The services of a user end with their last session, unless this is on.
-  loginctl enable-linger </dev/null >/dev/null 2>&1 || :
+  loginctl enable-linger "$(id -un)" </dev/null >/dev/null 2>&1 || :
   i=0
   until ctl show-environment >/dev/null 2>&1; do
     [ "$i" -lt 5 ] || return 1
@@ -323,35 +406,61 @@ reach_systemd() {
   done
 }
 
+last_words() {
+  if [ "$root" ]; then journalctl -u "$unit" -n 5 --no-pager -o cat >&2 || :
+  else journalctl --user -u "$unit" -n 5 --no-pager -o cat >&2 || :
+  fi
+}
+
+# stays_up starts the agent and says whether it still runs a moment later.
+stays_up() {
+  ctl restart "$unit" || return 1
+  i=0
+  while [ "$i" -lt 5 ] && ctl is-active --quiet "$unit"; do
+    sleep 1
+    i=$((i + 1))
+  done
+  ctl is-active --quiet "$unit"
+}
+
 start_service() {
   put_unit
-  if [ -z "$changed" ] && ctl is-active --quiet "$unit"; then
+  if [ ! -e "$folder/changed" ] && ctl is-active --quiet "$unit"; then
     say "The agent runs and is up to date."
     return
   fi
   ctl daemon-reload
   ctl enable --quiet "$unit"
-  ctl restart "$unit"
-  # A refused token shows within a moment.
-  i=0
-  while [ "$i" -lt 3 ] && ctl is-active --quiet "$unit"; do
-    sleep 1
-    i=$((i + 1))
-  done
-  if ctl is-active --quiet "$unit"; then
-    say "The agent runs. The Console shows this machine in a moment."
-  elif [ "$(ctl show -p ExecMainStatus "$unit")" = ExecMainStatus=78 ]; then
-    die "The server refused the token. Make a new command in the Console and run that."
-  else
-    say "The agent does not stay up. Its last words:" >&2
-    if [ "$root" ]; then journalctl -u "$unit" -n 5 --no-pager -o cat >&2 || :
-    else journalctl --user -u "$unit" -n 5 --no-pager -o cat >&2 || :
-    fi
-    exit 1
+  if stays_up; then
+    rm -f "$folder/changed" "$older"
+    say "The agent runs. If the Console does not show this machine in a minute, look at"
+    say "what it says: $systemctl_words status $agent"
+    return
   fi
+  if [ "$(ctl show -p ExecMainStatus "$unit")" = ExecMainStatus=78 ]; then
+    if has_environments; then
+      die "The server refused the token. The environments here stay. Run this command again
+with --token and the token that this machine had. If you do not have that any
+more, make a new command in the Console and run that."
+    fi
+    # Without it the next run asks again.
+    rm -f "$folder/token"
+    die "The server refused the token. Make a new command in the Console and run that."
+  fi
+  say "The agent does not stay up. Its last words:" >&2
+  last_words
+  if [ -e "$older" ]; then
+    mv -f "$older" "$program"
+    if stays_up; then
+      rm -f "$folder/changed"
+      die "The older one was put back and runs again."
+    fi
+  fi
+  exit 1
 }
 
 show_start() {
+  rm -f "$older" # Nothing here could tell whether the new one stays up.
   if has systemctl && [ -d /run/systemd/system ]; then
     say "systemd does not run services for this user yet. Allow it once, then run this
 command again:
@@ -367,7 +476,8 @@ and after each restart and update:"
 
 look_at_docker() {
   if ! has docker; then
-    say "Docker is not installed. Environments that run in containers need it:
+    say "Docker is not installed. Environments that run in containers need it. Install it,
+then run this command again:
   https://docs.docker.com/engine/install/"
   elif [ -z "$root" ] && ! docker ps >/dev/null 2>&1; then
     say "This user cannot use Docker, or it is not running. If it is running, allow it and
@@ -380,7 +490,7 @@ install_agent() {
   find_program
   check_tools
   check_token
-  changed=
+  make_folders
   say "Substrate agent${version:+ $version} for $server"
   put_files
   say "  program  $program"
@@ -392,7 +502,6 @@ install_agent() {
       say "It ends when you sign out. Allow it to go on with:
   sudo loginctl enable-linger $(id -un)"
     fi
-    say "Look at it with: $systemctl_words status $agent"
   else
     show_start
   fi
@@ -401,12 +510,33 @@ install_agent() {
 
 # running says whether the program runs, whoever started it.
 running() {
+  real=$(cd "${program%/*}" 2>/dev/null && pwd -P) || return 1
+  real=$real/${program##*/}
   for p in /proc/[0-9]*; do
     case $(readlink "$p/exe" 2>/dev/null || :) in
-      "$program" | "$program (deleted)") return 0 ;;
+      "$real" | "$real (deleted)") return 0 ;;
     esac
   done
   return 1
+}
+
+# remove_service keeps the file of a service that it cannot stop. Without the
+# file nobody could, and systemd would go on to start the agent.
+remove_service() {
+  if ctl show-environment >/dev/null 2>&1; then
+    ctl stop "$unit" >/dev/null 2>&1 || :
+    case $(ctl show -p ActiveState "$unit") in
+      *=inactive | *=failed) ;;
+      *) die "systemd does not stop the agent. Look at: $systemctl_words status $agent" ;;
+    esac
+    ctl disable "$unit" >/dev/null 2>&1 || :
+  elif running; then
+    die "The agent runs, and systemd does not answer this user. Sign in to the machine as
+$(id -un), then run this command again."
+  fi
+  rm -f "${units:?}/${unit:?}" "${units:?}/default.target.wants/${unit:?}"
+  ctl daemon-reload >/dev/null 2>&1 || :
+  ctl reset-failed "$unit" >/dev/null 2>&1 || :
 }
 
 count_drafts() {
@@ -418,14 +548,11 @@ count_drafts() {
 
 uninstall_agent() {
   [ -e "$folder" ] || [ -e "$program" ] || [ -e "$units/$unit" ] || die "There is no such agent here: $agent."
-  if has systemctl && [ -e "$units/$unit" ]; then
-    ctl disable --now "$unit" >/dev/null 2>&1 || :
-    rm -f "${units:?}/${unit:?}"
-    ctl daemon-reload >/dev/null 2>&1 || :
-    ctl reset-failed "$unit" >/dev/null 2>&1 || :
-  fi
+  if has systemctl && [ -d /run/systemd/system ]; then remove_service; fi
   if running; then die "The agent still runs. End it, then run this command again."; fi
-  rm -f "${program:?}" "${folder:?}/token" "${folder:?}/environment"
+  forget_downloads
+  rm -f "${program:?}" "${older:?}"
+  for p in environment changed lock token.new server.new environment.new; do rm -f "${folder:?}/$p"; done
 
   count_drafts
   if [ "$drafts" -gt 0 ]; then
@@ -438,15 +565,19 @@ uninstall_agent() {
       y | Y | yes) ;;
       *)
         say "The agent is removed. Its environments stay, because they hold drafts: $drafts.
-They go on when you install the agent again for the same machine. They are in
-  $folder/state"
+They are in
+  $folder/state
+and the token stays there too. To go on with them, install the agent again as
+the same user and without a token. Do not make a new command in the Console:
+  curl -fsSL $server/agent/install.sh | sh${name:+ -s -- --name $name}
+If the server has a new address by then, run it from there and add --moved."
         return
         ;;
     esac
   fi
   # A setup may have taken away the right to change the folders that it made.
   [ "$root" ] || chmod -R u+rwX "$folder" 2>/dev/null || :
-  rm -rf "${folder:?}/state" "${folder:?}/server" "${folder:?}/bin"
+  rm -rf "${folder:?}/state" "${folder:?}/server" "${folder:?}/token" "${folder:?}/bin"
   if [ "$root" ]; then forget_user; fi
   # The home of the user that all agents of root share is in the first one's.
   rmdir "$folder" 2>/dev/null || :
@@ -483,5 +614,6 @@ main() {
   "${action}_agent"
 }
 
-# On the last line, so that a download that was cut short does nothing.
-main "$@"
+# On the last line and in braces, so that a download that was cut short does
+# nothing, wherever that was.
+{ main "$@"; }

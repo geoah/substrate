@@ -3,6 +3,7 @@ package machinelink
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/geoah/substrate/internal/machine"
+	"github.com/geoah/substrate/internal/mcp"
 )
 
 func TestMain(m *testing.M) {
@@ -208,6 +210,34 @@ func TestAnAgentComesBack(t *testing.T) {
 	}
 }
 
+// A server that ends each connection at once is left alone for longer and
+// longer. One that held a connection and restarts gets its machines back soon.
+func TestOnlyAConnectionThatHeldEndsTheLongWaits(t *testing.T) {
+	first, longest, held := firstWait, longestWait, steady
+	t.Cleanup(func() { firstWait, longestWait, steady = first, longest, held })
+	firstWait, longestWait, steady = 20*time.Millisecond, time.Minute, 200*time.Millisecond
+	server := newFakeServer(t)
+	connect(t, server.URL, agentHandler(nil))
+	again := func(hold time.Duration) time.Duration {
+		l := server.link(t)
+		time.Sleep(hold)
+		_ = l.Close()
+		began := time.Now()
+		server.links <- server.link(t)
+		return time.Since(began)
+	}
+	var wait time.Duration
+	for range 6 {
+		wait = again(0)
+	}
+	if wait < 320*time.Millisecond {
+		t.Errorf("after six short connections the agent waits %s", wait)
+	}
+	if wait = again(2 * steady); wait > 320*time.Millisecond {
+		t.Errorf("after a connection that held the agent waits %s", wait)
+	}
+}
+
 func TestATokenThatTheServerRefusesEndsTheAgent(t *testing.T) {
 	server := newFakeServer(t)
 	err := Connect(t.Context(), server.URL, "another-token", http.NotFoundHandler())
@@ -228,6 +258,117 @@ func TestOtherAnswersAreTriedAgain(t *testing.T) {
 	defer server.Close()
 	if err := Connect(ctx, server.URL, testToken, http.NotFoundHandler()); err != nil || asked.Load() < 4 {
 		t.Fatalf("%v after %d attempts", err, asked.Load())
+	}
+}
+
+// The log of an agent is all that says why it does not get in.
+func TestTheServersReasonIsKept(t *testing.T) {
+	for _, test := range []struct {
+		status     int
+		body, want string
+	}{
+		{http.StatusConflict, `{"error":{"code":"conflict","message":"another agent is connected"}}`, "the server answered 409: another agent is connected"},
+		{http.StatusServiceUnavailable, `{"error":{"message":"the machine\n\u001b[2J is\u202e paused"}}`, "the server answered 503: the machine [2J is paused"},
+		{http.StatusForbidden, `{"error":{"message":"no Bearer ` + testToken + ` here"}}`, "the server answered 403: no Bearer [token] here"},
+		{http.StatusBadGateway, "<html>starting</html>", "the server answered 502 Bad Gateway"},
+		{http.StatusBadGateway, `{"error":"starting"}`, "the server answered 502 Bad Gateway"},
+		{http.StatusConflict, `{"error":{"message":"` + strings.Repeat("x", 2<<10) + `"}}`, "the server answered 409 Conflict"},
+		{http.StatusUnauthorized, `{"error":{"message":"invalid machine token"}}`, ErrTokenRefused.Error() + " (the server says: invalid machine token)"},
+		{http.StatusUnauthorized, "", ErrTokenRefused.Error()},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(test.status)
+			_, _ = io.WriteString(w, test.body)
+		}))
+		address, err := connectAddress(server.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = dialServer(t.Context(), address, testToken)
+		server.Close()
+		if err == nil || err.Error() != test.want || errors.Is(err, ErrTokenRefused) != (test.status == http.StatusUnauthorized) {
+			t.Errorf("%d %s:\n%v, want\n%s", test.status, test.body, err, test.want)
+		}
+	}
+}
+
+// A call that loses its connection says so, before its answer has begun and
+// after. One that its caller gives up does not.
+func TestACallThatLosesItsConnection(t *testing.T) {
+	server := newFakeServer(t)
+	asked := make(chan struct{}, 1)
+	handler := http.NewServeMux()
+	handler.HandleFunc("GET /silent", func(_ http.ResponseWriter, r *http.Request) {
+		asked <- struct{}{}
+		<-r.Context().Done()
+	})
+	handler.HandleFunc("GET /begun", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "begun")
+		_ = http.NewResponseController(w).Flush()
+		asked <- struct{}{}
+		<-r.Context().Done()
+	})
+	for _, path := range []string{"/silent", "/begun"} {
+		stop := connect(t, server.URL, handler)
+		l := server.link(t)
+		for _, cut := range []bool{false, true} {
+			ctx, giveUp := context.WithCancel(t.Context())
+			ended := make(chan error, 1)
+			go func() {
+				_, err := get(ctx, l, path)
+				ended <- err
+			}()
+			waitFor(t, asked, "the call does not reach the agent")
+			if cut {
+				_ = stop()
+			} else {
+				giveUp()
+			}
+			err := <-ended
+			giveUp()
+			if err == nil || errors.Is(err, machine.ErrLost) != cut {
+				t.Errorf("%s, connection cut %t: %v", path, cut, err)
+			}
+		}
+	}
+}
+
+func TestAToolThatLosesItsConnectionSaysWhatThatMeans(t *testing.T) {
+	server := newFakeServer(t)
+	asked := make(chan struct{}, 1)
+	stop := connect(t, server.URL, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var call struct {
+			ID     any    `json:"id"`
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&call)
+		if call.Method == "tools/call" {
+			asked <- struct{}{}
+			<-r.Context().Done()
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": call.ID, "result": map[string]any{"protocolVersion": "2025-11-25"}})
+	}))
+	client, err := mcp.NewClient(mcp.ClientConfig{
+		URL: machine.URL("example"), Timeout: time.Minute,
+		HTTPClient: &http.Client{Transport: machine.Transport(server.link(t), "example")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() {
+		_, err := client.CallTool(t.Context(), "workspace_exec", nil)
+		ended <- err
+	}()
+	waitFor(t, asked, "the call does not reach the agent")
+	_ = stop()
+	if err := <-ended; err == nil || err.Error() != machine.ErrCallLost.Error() {
+		t.Errorf("the call ended with: %v", err)
+	}
+	if _, err := client.Discover(t.Context()); err == nil || err.Error() != machine.ErrLost.Error() {
+		t.Errorf("the next question ended with: %v", err)
 	}
 }
 

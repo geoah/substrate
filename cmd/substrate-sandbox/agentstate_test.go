@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -49,7 +50,7 @@ func (f *agentFixture) prepareNow(id string) {
 }
 
 func setupRuns(st machine.Status) bool {
-	return strings.HasPrefix(st.Detail, "The setup has been running since ")
+	return strings.HasPrefix(st.Detail, "The setup is running. ")
 }
 
 func variablesHeader(t *testing.T, list ...machine.Variable) string {
@@ -162,15 +163,21 @@ func TestAgentCountsDraftsItCannotServe(t *testing.T) {
 	f.open("demo")
 	dir := filepath.Join(f.state, "environments", "demo")
 	f.agent.close()
-	block := filepath.Join(dir, environmentFile+".new")
-	if err := os.Mkdir(block, 0o700); err != nil { // Stands for a disk without space.
+	mirror := filepath.Join(dir, "mirror.git")
+	if err := os.Rename(mirror, mirror+".aside"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(mirror, 0o700); err != nil { // Stands for a repository that is damaged.
 		t.Fatal(err)
 	}
 	f.start()
 	if st := f.status("demo"); st.State != machine.StateFailed || st.Drafts != 1 {
 		t.Errorf("without a store the environment is %+v", st)
 	}
-	if err := os.Remove(block); err != nil {
+	if err := os.Remove(mirror); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(mirror+".aside", mirror); err != nil {
 		t.Fatal(err)
 	}
 	e.Base = "next"
@@ -183,11 +190,12 @@ func TestAgentCountsDraftsItCannotServe(t *testing.T) {
 			t.Error("the draft is gone")
 		}
 	}
-	refused("1 draft is open.")
+	refused("1 draft is open, so the environment keeps its repository, branch and folder. Change them back, publish what is open or close it with End sandbox in its chat, " +
+		"then make the change again. Or remove the environment and add it again, which deletes it.\n")
 	if err := os.WriteFile(filepath.Join(dir, "tasks", strings.Repeat("b", 64)+".task"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	refused("2 drafts are open.")
+	refused("2 drafts are open, so the environment keeps its repository, branch and folder. ")
 	if n, err := openDrafts(filepath.Join(dir, environmentFile), time.Now()); !errors.Is(err, errDraftsUnread) {
 		t.Errorf("a folder that cannot be read has %d drafts, %v", n, err)
 	}
@@ -201,7 +209,7 @@ func TestAgentRefusesAnotherDirectoryUnderDrafts(t *testing.T) {
 	f.until("demo", machine.StateReady)
 	f.open("demo")
 	e.Directory = "src"
-	if code, text := f.do(http.MethodPut, machine.PathEnvironments+"/demo", e); code != http.StatusConflict || !strings.HasPrefix(text, "1 draft is open.") {
+	if code, text := f.do(http.MethodPut, machine.PathEnvironments+"/demo", e); code != http.StatusConflict || !strings.HasPrefix(text, "1 draft is open, ") {
 		t.Fatalf("another directory answered %d %s", code, text)
 	}
 	if st := f.until("demo", machine.StateReady); st.Drafts != 1 || st.Revision != demoEnvironment().Revision() {
@@ -400,6 +408,29 @@ func endsWithin(t *testing.T, limit time.Duration, what string, run func()) {
 	}
 }
 
+func TestAgentCommandWhileDockerIsAway(t *testing.T) {
+	t.Parallel()
+	d := newAgentDocker(t)
+	f := newAgentFixture(t, d)
+	f.put("demo", demoEnvironment())
+	f.until("demo", machine.StateReady)
+	args := workspaceArgs{Task: f.open("demo"), Revision: 1, Command: "cat cache/setup"}
+	for want, away := range map[string]*atomic.Bool{"it is not running. Start it.": &d.down, "it does not answer.": &d.hangs} {
+		away.Store(true)
+		endsWithin(t, 3*dockerPatience, "a command", func() {
+			if _, err := f.tool("demo", "workspace_exec", args); err == nil || err.Error() != "the command did not run, and the draft is kept as it is. Another command would not run either. "+
+				"Tell the owner about the machine: Docker is installed, but "+want {
+				t.Errorf("a command answered %v", err)
+			}
+		})
+		away.Store(false)
+	}
+	f.until("demo", machine.StateReady)
+	if last, _ := f.run("demo", "workspace_exec", args); last["output"] != "first\n" {
+		t.Fatalf("the same command answered %v once Docker is back", last)
+	}
+}
+
 func TestAgentGoesOnWhileDockerHangs(t *testing.T) {
 	t.Parallel()
 	d := newAgentDocker(t)
@@ -473,8 +504,16 @@ func TestAgentSavesWhatItCouldNotSave(t *testing.T) {
 			f.put("demo", e)
 			// An attempt that ran at that moment may have to come to its end.
 			time.Sleep(200 * time.Millisecond)
-			if !cannot() {
-				t.Fatalf("a change that was not saved left %+v", f.status("demo"))
+			// What was ready stays so, with what was asked for.
+			if st := f.until("demo", machine.StateReady); !cannot() || !strings.HasSuffix(st.Detail, "The agent looks again every minute.") {
+				t.Fatalf("a change that was not saved left %+v", st)
+			}
+			if n := f.drafts("demo"); n != 1 {
+				t.Fatalf("there are %d drafts", n)
+			}
+			f.restart()
+			if st := f.until("demo", machine.StateReady); st.Drafts != 1 {
+				t.Fatalf("after a restart on a full disk the environment is %+v", st)
 			}
 			room()
 			f.put("demo", e)
@@ -485,6 +524,28 @@ func TestAgentSavesWhatItCouldNotSave(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A full disk is no fault of an environment, so none waits longer for it.
+func TestAgentLooksAgainAtAFullDisk(t *testing.T) {
+	t.Parallel()
+	f := newAgentFixture(t, newAgentDocker(t))
+	f.put("demo", demoEnvironment())
+	f.until("demo", machine.StateReady)
+	f.free.Store(guestFloor - 1)
+	f.put("new", demoEnvironment())
+	f.prepareNow("demo")
+	const again = "The machine's disk is nearly full. A preparation needs 12 GiB of free space. The agent looks again every minute."
+	if st := f.until("new", machine.StateFailed); st.Detail != again {
+		t.Fatalf("a new environment on a full disk is %+v", st)
+	}
+	waitFor(t, func() bool { return strings.HasSuffix(f.status("demo").Detail, again) })
+	if st := f.status("demo"); st.State != machine.StateReady || !strings.HasPrefix(st.Detail, "The last preparation failed, and the one before it is in use. ") {
+		t.Fatalf("one that was ready is %+v", st)
+	}
+	f.free.Store(100 << 30)
+	f.until("new", machine.StateReady)
+	waitFor(t, func() bool { st := f.status("demo"); return st.State == machine.StateReady && st.Detail == "" })
 }
 
 func TestAgentSpeaksOfNoSetupWhereThereIsNone(t *testing.T) {
@@ -540,18 +601,33 @@ func (c *endingContext) looked() {
 
 func TestAgentPreparationMayStopAnywhere(t *testing.T) {
 	t.Parallel()
-	f := newAgentFixture(t, newAgentDocker(t))
-	f.put("demo", demoEnvironment())
-	f.until("demo", machine.StateReady)
-	h := f.agent.get("demo")
-	h.stop()
-	h.work.Wait()
-	for looks := range int64(40) {
-		ctx, cancel := context.WithCancel(t.Context())
-		ending := &endingContext{Context: ctx, end: cancel}
-		ending.looks.Store(looks + 1)
-		h.prepare(ending, true)
-		cancel()
+	for name, start := range map[string]func(*testing.T) (*agentFixture, machine.Environment){
+		"docker": func(t *testing.T) (*agentFixture, machine.Environment) {
+			return newAgentFixture(t, newAgentDocker(t)), demoEnvironment()
+		},
+		"agentsubstrate": func(t *testing.T) (*agentFixture, machine.Environment) {
+			f, _, _ := newClusterFixture(t)
+			return f, clusterEnvironment()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, e := start(t)
+			f.put("demo", e)
+			f.until("demo", machine.StateReady)
+			h := f.agent.get("demo")
+			h.stop()
+			h.work.Wait()
+			for looks := range int64(40) {
+				ctx, cancel := context.WithCancel(t.Context())
+				ending := &endingContext{Context: ctx, end: cancel}
+				ending.looks.Store(looks + 1)
+				if h.read(ending, true) == "" {
+					h.prepare(ending, true)
+				}
+				cancel()
+			}
+		})
 	}
 }
 
@@ -569,6 +645,27 @@ func TestAgentPreparesAfterAnOutage(t *testing.T) {
 	if f.until("demo", machine.StateReady); d.count("commit") == made {
 		t.Error("the preparation that was asked for never came")
 	}
+}
+
+// An old failure is not shown while the agent works on.
+func TestAgentPreparesAfterAFailure(t *testing.T) {
+	t.Parallel()
+	d := newAgentDocker(t)
+	f := newAgentFixture(t, d)
+	e, on := demoEnvironment(), filepath.Join(t.TempDir(), "on")
+	e.Setup = "until test -e " + on + "; do sleep 0.05; done; " + e.Setup
+	d.down.Store(true)
+	f.put("demo", e)
+	f.until("demo", machine.StateFailed)
+	d.down.Store(false)
+	waitFor(t, func() bool { return strings.HasPrefix(f.status("demo").Detail, "The setup is running.") })
+	if st := f.status("demo"); st.State != machine.StatePreparing || st.Log != "" {
+		t.Errorf("while its setup runs the environment is %+v", st)
+	}
+	if err := os.WriteFile(on, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.until("demo", machine.StateReady)
 }
 
 func TestAgentStartRemovesNoDrafts(t *testing.T) {
@@ -746,13 +843,77 @@ func TestAgentWordsChangeNothingThatRuns(t *testing.T) {
 	}
 }
 
+// Without the repository no draft can be opened, whatever an earlier fetch left.
+func TestAgentSaysThatTheRepositoryIsRefusedNow(t *testing.T) {
+	t.Parallel()
+	d := newAgentDocker(t)
+	f := newAgentFixture(t, d)
+	e := demoEnvironment()
+	f.put("demo", e)
+	f.until("demo", machine.StateReady)
+	args := workspaceArgs{Task: f.open("demo"), Revision: 1, Command: "true"}
+
+	// This remote takes no token, which stands for one that GitHub refuses.
+	pin := agentgithub.CheckoutPin(e.Repository, e.Base, e.Directory)
+	f.put("demo", e, checkoutHeader, "an-invented-token", checkoutPinHeader, pin)
+	refused := func() bool {
+		st := f.status("demo")
+		return st.State == machine.StateFailed && strings.HasPrefix(st.Detail, unreadRepository+": team/project, branch main. ") && strings.Contains(st.Detail, "tries again")
+	}
+	waitFor(t, refused)
+	time.Sleep(200 * time.Millisecond)
+	if !refused() {
+		t.Fatalf("some looks later the environment is %+v", f.status("demo"))
+	}
+	if last, _ := f.run("demo", "workspace_exec", args); last["exitCode"] != 0.0 {
+		t.Fatalf("a draft that is open does not go on: %v", last)
+	}
+	f.put("demo", e)
+	f.until("demo", machine.StateReady)
+
+	// The branch goes away. By itself the agent looks once an hour.
+	branch := func(from, to string) {
+		t.Helper()
+		if out, err := exec.Command("git", "-C", f.repo.remote, "branch", "-m", from, to).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	branch("main", "aside")
+	f.prepareNow("demo")
+	waitFor(t, func() bool { return strings.Contains(f.status("demo").Detail, "It has no such branch.") })
+	branch("aside", "main")
+	f.prepareNow("demo")
+	f.until("demo", machine.StateReady)
+	waitFor(t, func() bool { return f.status("demo").Detail == "" })
+}
+
+// A conversation has the token that the agent does not keep, so it learns first
+// that the token is no good any more.
+func TestAgentLearnsOfARefusalFromAConversation(t *testing.T) {
+	t.Parallel()
+	f := newAgentFixture(t, newAgentDocker(t))
+	f.put("demo", demoEnvironment())
+	f.until("demo", machine.StateReady)
+	h := f.agent.get("demo")
+	h.store.refused.Store(&refusal{fetchError{said: "fatal: Authentication failed for 'https://github.com/team/project.git/'"}})
+	h.mu.Lock()
+	h.bare = false
+	h.mu.Unlock()
+	waitFor(t, func() bool {
+		st := f.status("demo")
+		return st.State == machine.StateFailed && strings.Contains(st.Detail, "choose a token that may read it")
+	})
+	f.open("demo") // Its fetch works.
+	f.until("demo", machine.StateReady)
+}
+
 func TestAgentSaysWhyARepositoryCannotBeRead(t *testing.T) {
 	t.Parallel()
 	h := &hosted{store: &workspaceStore{config: project{Repository: "team/project", Base: "main"}}}
 	const what = "The repository cannot be read: team/project, branch main. "
 	for said, want := range map[string]string{
-		"remote: Repository not found.\nfatal: repository 'https://github.com/team/project.git/' not found\n": what + "GitHub does not show it to the agent. If it is private, choose the GitHub account or the token that may read it. Otherwise check its name.",
-		"fatal: could not read Username for 'https://github.com': terminal prompts disabled\n":                what + "GitHub does not show it to the agent. If it is private, choose the GitHub account or the token that may read it. Otherwise check its name.",
+		"remote: Repository not found.\nfatal: repository 'https://github.com/team/project.git/' not found\n": what + "GitHub does not show it to the agent. If it is private, choose a token that may read it. Otherwise check its name.",
+		"fatal: could not read Username for 'https://github.com': terminal prompts disabled\n":                what + "GitHub does not show it to the agent. If it is private, choose a token that may read it. Otherwise check its name.",
 		"fatal: couldn't find remote ref refs/heads/main\n":                                                   what + "It has no such branch.",
 		"fatal: unable to access 'https://github.com/team/project.git/': Could not resolve host: github.com":  what + "This machine cannot reach GitHub: unable to access 'https://github.com/team/project.git/': Could not resolve host: github.com.",
 		"fatal: write error: No space left on device\nfatal: fetch-pack: invalid index-pack output\n":         "The machine's disk is nearly full. A preparation needs 12 GiB of free space.",

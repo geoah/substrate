@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -132,6 +135,67 @@ func TestPreparationIsNoPartOfADraft(t *testing.T) {
 	}
 }
 
+// What a preparation leaves untracked stays and is no part of a draft, and what
+// Git tracks comes from the repository, on every runtime.
+func TestPreparationKeepsWhatItLeft(t *testing.T) {
+	t.Parallel()
+	const command = `mkdir -p .venv/bin 'odd [x]*?\y ' src/made data empty
+echo 'echo tool' > .venv/bin/tool; echo odd > 'odd [x]*?\y /file'; echo made > src/made/file; echo local > "$(printf 'new\nline ')"
+echo data > data/file; git init -q nested; echo other > nested/file
+mkdir -p asked; echo asked > asked/file; echo '// setup' >> src/app.go; git add src/made`
+	const look = `sh .venv/bin/tool; cat 'odd [x]*?\y /file' src/made/file "$(printf 'new\nline ')" data/file nested/file; ls -d empty; ls asked 2>&1 | wc -l | tr -d ' '; git status --porcelain`
+	const found = "tool\nodd\nmade\nlocal\ndata\nother\nempty\n1\n"
+	const undone = "The setup changed files that Git tracks. They are again as they are on the branch: src/app.go. " +
+		"The setup made files that the repository's .gitignore asks Git to see. They were removed: asked/."
+	for name, fixture := range map[string]func(*testing.T, preparation) *guestFixture{
+		"docker":         func(t *testing.T, p preparation) *guestFixture { return newGuestFixture(t, ".", p) },
+		"host":           func(t *testing.T, p preparation) *guestFixture { f, _ := newHostFixture(t, p); return f },
+		"agentsubstrate": func(t *testing.T, p preparation) *guestFixture { return newActorFixture(t, p) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := fixture(t, preparation{Command: command})
+			f.baseSHA = f.commit(map[string]string{".gitignore": "/cache/\n!/asked/\n", "src/check.sh": "sh .venv/bin/tool && test ! -e .venv/more && git status --porcelain\n"})
+			scope := strings.Repeat("a", 64)
+			cp := f.ready(scope)
+			if s := f.status(scope).Prepared; !s.Ready || s.Note != undone {
+				t.Fatalf("the preparation says %+v", s)
+			}
+			if got := f.must(scope, &cp, look); got != found {
+				t.Fatalf("a command found:\n%s", got)
+			}
+			// Nothing in there is a change, whatever the command does to Git's
+			// settings.
+			if code, out := f.run(scope, &cp, "echo more > .venv/more; echo > .git/info/exclude; echo '// next' >> src/app.go", true); code != 0 || out != "[sandbox] Taken into the draft: src/app.go.\n" {
+				t.Fatalf("keep answered %d %q", code, out)
+			}
+			if got := f.must(scope, &cp, look); got != found+"M  src/app.go\n" {
+				t.Fatalf("after a change a command found:\n%s", got)
+			}
+			// A file that a draft adds in there is a part of it, like any other.
+			cp = f.edit(scope, cp, ".venv/bin/tool", "echo mine\n")
+			if got := f.must(scope, &cp, "sh .venv/bin/tool; git status --porcelain"); got != "mine\nA  .venv/bin/tool\nM  src/app.go\n" {
+				t.Fatalf("after a new file a command found:\n%s", got)
+			}
+			if code, out := f.run(scope, &cp, "echo 'echo yours' > .venv/bin/tool", true); code != 0 || out != "[sandbox] Taken into the draft: .venv/bin/tool.\n" {
+				t.Fatalf("a change of it answered %d %q", code, out)
+			}
+			cp = f.check(scope, cp)
+			if w, err := f.store.load(scope); err != nil || w.LastCheck == nil || w.LastCheck.ExitCode != 0 || w.LastCheck.Output != "yours\nA  .venv/bin/tool\nM  src/app.go\n" {
+				t.Fatalf("the check answered %+v, %v", w.LastCheck, err)
+			}
+			// The base moves on, and has what the setup had made.
+			f.commit(map[string]string{"src/made/file": "tracked\n", "data": "a file\n"})
+			f.look()
+			next := strings.Repeat("b", 64)
+			cp = f.opened(next)
+			if got := f.must(next, &cp, "sh .venv/bin/tool; cat src/made/file data; git status --porcelain"); got != "tool\ntracked\na file\n" {
+				t.Fatalf("on the next base a command found:\n%s", got)
+			}
+		})
+	}
+}
+
 func TestPreparedImageFollowsTheBase(t *testing.T) {
 	t.Parallel()
 	f := newGuestFixture(t, ".", preparation{Command: preparedTools + "; cat deps.lock >> cache/tools 2>/dev/null || true", Inputs: []string{"deps.lock", "no/such/file"}})
@@ -246,6 +310,24 @@ func TestPreparedCommandSeesTheNewerBase(t *testing.T) {
 	}
 	if got := f.must(other, &next, look); got != want {
 		t.Fatalf("the checkout without the image's commit:\n%s", got)
+	}
+}
+
+func TestPreparationSaysHowItEnded(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		minutes, code int
+		took          time.Duration
+		want          string
+	}{
+		{1, 7, time.Minute, "ended with exit code 7"},
+		{1, 137, time.Minute, "did not end within 1 minute and was stopped. Give it more time in the repository's settings, or look at what it waits for"},
+		{0, 137, 30 * time.Minute, "did not end within 30 minutes and was stopped. Give it more time in the repository's settings, or look at what it waits for"},
+		{0, 137, time.Minute, "was killed, most likely for using more than 4g of memory. Give it more memory, or let it do less at once"},
+	} {
+		if got := (&preparation{Minutes: tc.minutes}).ended(tc.code, tc.took, "4g"); got != tc.want {
+			t.Errorf("exit code %d after %s of %d minutes %q, want %q", tc.code, tc.took, tc.minutes, got, tc.want)
+		}
 	}
 }
 
@@ -652,6 +734,79 @@ func TestPreparedContainersAreTidied(t *testing.T) {
 	}
 }
 
+// A command that is over before the worker looks at the disk leaves it full.
+// The draft must be saved then, and the next command must run.
+func TestPreparedSandboxesMakeSpace(t *testing.T) {
+	t.Parallel()
+	f := newGuestFixture(t, ".", preparation{Command: preparedTools})
+	if look := newPreparedGuests(f.store).look; look > time.Second {
+		t.Fatalf("the worker looks at the disk every %s", look)
+	}
+	// What containers hold is what fills the disk.
+	var full atomic.Bool
+	f.store.guests.look = time.Second
+	f.store.guests.free = func(string) (uint64, error) {
+		if full.Load() && len(f.docker.names()) > 0 {
+			return guestFloor - 1, nil
+		}
+		full.Store(false)
+		return 100 << 30, nil
+	}
+	scope, other := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	cp, second := f.ready(scope), f.ready(other)
+	f.must(other, &second, "true")
+	f.must(scope, &cp, "true")
+
+	wrote := filepath.Join(t.TempDir(), "wrote")
+	stop := make(chan struct{})
+	go func() {
+		defer close(stop)
+		for ; t.Context().Err() == nil; time.Sleep(time.Millisecond) {
+			if _, err := os.Stat(wrote); err == nil {
+				full.Store(true)
+				return
+			}
+		}
+	}()
+	code, said := f.run(scope, &cp, "echo x >> src/app.go; touch "+wrote+"; sleep 0.2", true)
+	<-stop
+	if code != 0 || !strings.Contains(said, "The machine's disk was full at the end of this command. What it and earlier commands left in the sandboxes was removed, build output too. Run one that writes less.") {
+		t.Fatalf("a quick command that fills the disk ended with %d and said %q", code, said)
+	}
+	if names := f.docker.names(); len(names) != 0 {
+		t.Fatalf("on a full disk there still are %v", names)
+	}
+	if d := f.delta(scope); len(d.Changed) != 1 {
+		t.Fatalf("the draft has %v", d.Changed)
+	}
+
+	// Something fills it while no command runs.
+	f.must(scope, &cp, "true")
+	full.Store(true)
+	if code, said = f.run(scope, &cp, "true", false); code != 0 || !strings.Contains(said, "The machine's disk was full before this command, so what earlier commands left in the sandboxes was removed") {
+		t.Fatalf("a command on a disk that was full ended with %d and said %q", code, said)
+	}
+	if _, said = f.run(scope, &cp, "true", false); strings.Contains(said, "disk") {
+		t.Fatalf("the next one says it again: %q", said)
+	}
+	full.Store(true)
+	f.close(scope, cp)
+	if full.Load() || len(f.docker.names()) != 0 {
+		t.Fatalf("closing a draft made no space: %v", f.docker.names())
+	}
+}
+
+// What cannot be saved for want of space says so.
+func TestUnsavedDraftSaysTheDiskIsFull(t *testing.T) {
+	t.Parallel()
+	if err := unsaved(&fs.PathError{Op: "write", Path: "x", Err: syscall.ENOSPC}, "other"); !errors.Is(err, errUnsaved) {
+		t.Errorf("a full disk gives %v", err)
+	}
+	if err := unsaved(&fs.PathError{Op: "write", Path: "x", Err: syscall.EACCES}, "other"); err.Error() != "other" {
+		t.Errorf("a missing right gives %v", err)
+	}
+}
+
 func TestPreparedSandboxesLeaveDiskSpace(t *testing.T) {
 	t.Parallel()
 	f := newGuestFixture(t, ".", preparation{Command: preparedTools})
@@ -687,8 +842,8 @@ func TestPreparedSandboxesLeaveDiskSpace(t *testing.T) {
 		t.Fatalf("it changed the draft: %v", d.Changed)
 	}
 	name := f.store.guests.name(scope)
-	if f.docker.containers[name] == nil || f.docker.containers[name].running {
-		t.Fatal("it runs on")
+	if f.docker.containers[name] != nil {
+		t.Fatal("what it wrote is still there")
 	}
 	cp.Revision++
 	f.free.Store(100 << 30)
@@ -710,10 +865,12 @@ func TestPreparedSandboxesLeaveDiskSpace(t *testing.T) {
 
 	// Docker may keep its containers on another disk than the drafts.
 	f.dockerFree.Store(guestFloor - 1)
-	if _, err := f.call(scope, "workspace_exec", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Command: "true"}); !errors.Is(err, errDisk) || !strings.Contains(err.Error(), "clears what it can within a minute") {
+	if _, err := f.call(scope, "workspace_exec", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Command: "true"}); !errors.Is(err, errDisk) || !strings.Contains(err.Error(), "what commands left in the sandboxes was removed. Try once more") {
 		t.Fatalf("ran a command on Docker's full disk: %v", err)
 	}
 	cp.Revision++
+	f.dockerFree.Store(100 << 30)
+	f.must(scope, &cp, "true")
 	f.store.guests.profile().Command += " # changed"
 	f.now = f.now.Add(time.Minute)
 	f.dockerFree.Store(prepareFloor - 1)
@@ -761,12 +918,12 @@ func TestPreparationRunsApart(t *testing.T) {
 	if raw, err := os.ReadFile(filepath.Join(folder, "README.md")); err != nil || strings.Contains(string(raw), "changed") {
 		t.Fatalf("the image keeps what the command changed: %q, %v", raw, err)
 	}
-	if _, err := os.Stat(filepath.Join(folder, "stray")); err == nil {
-		t.Fatal("the image keeps a file that the command left")
+	if _, err := os.Stat(filepath.Join(folder, "stray")); err != nil {
+		t.Fatalf("the image lacks a file that the command left: %v", err)
 	}
 	other := strings.Repeat("b", 64)
 	next := f.opened(other)
-	if got := f.must(other, &next, "cat cache/status cache/head; git status --porcelain; cat src/app.go; test ! -e stray"); got != f.baseSHA+"\npackage src\n\nconst Version = \"v1\"\n" {
+	if got := f.must(other, &next, "cat cache/status cache/head; git status --porcelain; cat src/app.go stray"); got != f.baseSHA+"\npackage src\n\nconst Version = \"v1\"\nx\n" {
 		t.Fatalf("the image holds %q", got)
 	}
 	if got := f.must(scope, &cp, "cat src/app.go"); got != "package src // private\n" {
@@ -901,10 +1058,16 @@ func TestPreparedSandboxWithoutDocker(t *testing.T) {
 	if err := f.store.guests.update(t.Context(), true); !errors.Is(err, errSandbox) {
 		t.Fatalf("a look without Docker: %v", err)
 	}
-	if _, err := f.call(scope, "workspace_exec", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Command: "true"}); !errors.Is(err, errSandbox) {
-		t.Fatalf("a command without Docker: %v", err)
+	// The same call works once Docker is back, as nothing of this one is noted.
+	for _, background := range []bool{false, true} {
+		_, err := f.call(scope, "workspace_exec", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Command: "true", Background: background})
+		if err == nil || !strings.HasPrefix(err.Error(), "the command did not run, and the draft is kept as it is. ") || !strings.Contains(err.Error(), "Docker is installed, but it ") {
+			t.Fatalf("a command without Docker: %v", err)
+		}
 	}
-	cp.Revision++
+	if w, err := f.store.load(scope); err != nil || w.Revision != cp.Revision || w.Executions != 0 {
+		t.Fatalf("a command that did not run left %+v, %v", w, err)
+	}
 	// A docker command that was killed has no exit code. It is not the draft's.
 	f.docker.refuse = func(args []string) error {
 		if slices.Contains(args, "/usr/bin/timeout") {

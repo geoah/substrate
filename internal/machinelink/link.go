@@ -109,7 +109,47 @@ func newLink(ctx context.Context, conn net.Conn, also func() error) (*link, erro
 	return &link{conn: closing, http: client}, nil
 }
 
-func (l *link) RoundTrip(r *http.Request) (*http.Response, error) { return l.http.RoundTrip(r) }
+func (l *link) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := l.http.RoundTrip(r)
+	if err != nil {
+		return nil, l.lost(r.Context(), err)
+	}
+	resp.Body = &answer{ReadCloser: resp.Body, link: l, ctx: r.Context()}
+	return resp, nil
+}
+
+// lost makes err a machine.ErrLost where the channel ended under a request.
+// HTTP/2 tells its requests of an error just before it closes the connection,
+// so that is waited for.
+func (l *link) lost(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	select {
+	case <-l.conn.done:
+		return fmt.Errorf("%w: %w", machine.ErrLost, err)
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+	return err
+}
+
+// answer is the body of an answer, whose end may be lost as well.
+type answer struct {
+	io.ReadCloser
+	link *link
+	ctx  context.Context
+}
+
+func (a *answer) Read(p []byte) (int, error) {
+	n, err := a.ReadCloser.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		err = a.link.lost(a.ctx, err)
+	}
+	return n, err
+}
 
 func (l *link) Done() <-chan struct{} { return l.conn.done }
 

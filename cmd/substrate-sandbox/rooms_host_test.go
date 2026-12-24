@@ -60,6 +60,28 @@ func alive(t *testing.T, pidFile string) (int, bool) {
 	return pid, syscall.Kill(pid, 0) == nil
 }
 
+func TestHostCommandsFindMiseTools(t *testing.T) {
+	t.Parallel()
+	f, home := newHostFixture(t, preparation{Command: `mkdir -p ~/.local/share/mise/shims
+printf '#!/bin/sh\necho "shim of $1"\n' > ~/.local/share/mise/shims/invented-tool
+chmod +x ~/.local/share/mise/shims/invented-tool; invented-tool setup`})
+	scope := strings.Repeat("a", 64)
+	cp := f.ready(scope)
+	if said := f.must(scope, &cp, "invented-tool command"); said != "shim of command\n" {
+		t.Errorf("a command said %q", said)
+	}
+	shims := filepath.Join(home, ".local/share/mise/shims")
+	for want, env := range map[string][]string{
+		"PATH=/bin:" + shims:      {"HOME=" + home, "PATH=/bin"},
+		"PATH=" + shims + ":/bin": {"HOME=" + home, "PATH=" + shims + ":/bin"},
+		"PATH=/usr/bin:/bin":      {"PATH=/usr/bin:/bin"},
+	} {
+		if got := withMiseTools(env); got[len(got)-1] != want {
+			t.Errorf("%q becomes %q", env, got)
+		}
+	}
+}
+
 func TestHostSandboxWorksOnADraft(t *testing.T) {
 	t.Parallel()
 	f, home := newHostFixture(t, preparation{
@@ -106,6 +128,86 @@ mkdir -p cache; pwd -P > cache/where; ln -s "$(pwd -P)/cache/where" cache/link`,
 		if (tool.Name == "workspace_exec" || tool.Name == "workspace_check") && (strings.Contains(tool.Description, "offline") || !strings.Contains(tool.Description, "directly on the owner's machine")) {
 			t.Errorf("%s says %q", tool.Name, tool.Description)
 		}
+	}
+}
+
+// expandingRun is systemd-run as of version 258, as far as a command can tell:
+// it replaces braced variables and doubled dollars unless it is told not to.
+const expandingRun = `#!/bin/bash
+echo "$1" >> "$0.calls"
+if [ "$1" = --help ]; then echo '     --expand-environment=BOOL    Control expansion of environment variables'; exit; fi
+expand=yes
+while [ "$1" != -- ]; do
+  if [ "$1" = --expand-environment=no ]; then expand=no; fi
+  shift
+done
+shift
+if [ $expand = yes ]; then
+  all=()
+  for word; do all+=("$(printf %s "$word" | sed -E 's/[$][{][^}]*[}]//g; s/[$][$]/$/g')"); done
+  set -- "${all[@]}"
+fi
+exec "$@"
+`
+
+// The shell gets the text of a command as it was written, from systemd too.
+func TestHostCommandsReachTheShellAsWritten(t *testing.T) {
+	t.Parallel()
+	const line = `echo "$HOME|${HOME}|${UNSET-fallback}|$(($$ > 0))|%h|\$x"`
+	for name, emulated := range map[string]bool{"the machine's own systemd": false, "a systemd that expands": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, home := newHostFixture(t, preparation{Command: "mkdir -p cache; " + line + " > cache/setup", Start: line + " > cache/start"})
+			run := filepath.Join(t.TempDir(), "systemd-run")
+			if emulated {
+				if err := os.WriteFile(run, []byte(expandingRun), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				f.systemdRun = run
+				f.restart()
+			}
+			want := home + "|" + home + "|fallback|1|%h|$x\n"
+			scope := strings.Repeat("a", 64)
+			cp := f.ready(scope)
+			if got := f.must(scope, &cp, "cat cache/setup cache/start; "+line); got != want+want+want {
+				t.Fatalf("the shell got:\n%swant three times:\n%s", got, want)
+			}
+			f.configure(func(cfg *project) { cfg.Check = line })
+			f.look()
+			other := strings.Repeat("b", 64)
+			f.check(other, f.opened(other))
+			if w, err := f.store.load(other); err != nil || w.LastCheck == nil || w.LastCheck.Output != want {
+				t.Fatalf("the check answered %+v, %v", w.LastCheck, err)
+			}
+			if !emulated {
+				if len(f.store.guests.rooms.(*hostRooms).scope) == 0 && os.Getenv("SUBSTRATE_TEST_HOST_SCOPE") != "" {
+					t.Fatal("systemd keeps no scope for this user")
+				}
+				return
+			}
+			raw, err := os.ReadFile(run + ".calls")
+			if n := strings.Count(string(raw), "--help\n"); err != nil || n != 1 {
+				t.Errorf("systemd-run was asked %d times what it can do: %v", n, err)
+			}
+		})
+	}
+}
+
+// An older one refuses the option, so it is not told.
+func TestLiteralArgumentsOfAnOlderSystemd(t *testing.T) {
+	t.Parallel()
+	program := filepath.Join(t.TempDir(), "systemd-run")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := literalArguments(t.Context(), program); err == nil {
+		t.Fatal("a program that fails says what it can do")
+	}
+	if err := os.WriteFile(program, []byte("#!/bin/sh\necho '  --scope  Run this as scope'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if option, err := literalArguments(t.Context(), program); err != nil || len(option) != 0 {
+		t.Fatalf("it gets %q, %v", option, err)
 	}
 }
 
@@ -195,7 +297,7 @@ func TestHostCommandLimits(t *testing.T) {
 		}
 		t.Skip("systemd keeps no scope for this user, so there is no limit to the memory")
 	}
-	if code, out := run(roomCommand{argv: []string{"/bin/sh", "-c", "cat /proc/self/cgroup; head -c 1500m /dev/zero | tail -c 1400m > /dev/null"}}); code != 137 || !strings.Contains(out, name+".slice") {
+	if code, out := run(roomCommand{argv: []string{"/bin/sh", "-c", "cat /proc/self/cgroup; head -c 3000m /dev/zero | tail -c 2900m > /dev/null"}}); code != 137 || !strings.Contains(out, name+".slice") {
 		t.Errorf("a command over its memory ended with %d: %q", code, out)
 	}
 }

@@ -171,6 +171,7 @@ type actorRoom struct {
 	scope, image string
 	network      bool
 	awake        bool
+	late         bool          // it was to come to rest, and may still be awake
 	broken       bool          // its actor ended, and cannot start again with its files
 	resting      chan struct{} // closed when it rests, while it is brought to rest
 	tunnel       *actorTunnel
@@ -303,21 +304,25 @@ func (a *actorRooms) resume(ctx context.Context, name, image string) (bool, erro
 	if a.prepares(name) {
 		return a.made.resume(ctx, name, image)
 	}
-	usable := func() bool {
+	look := func() (usable, rests bool) {
 		r := a.know(ctx, name)
 		if r == nil {
-			return false
+			return false, false
 		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		return r.image == image && !r.broken
+		return r.image == image && !r.broken, !r.awake && r.resting == nil
 	}
-	if !usable() {
-		return false, nil
+	// A call that ends here says nothing about the actor.
+	if usable, _ := look(); !usable {
+		return false, context.Cause(ctx)
 	}
 	a.kill(ctx, name) // What an earlier command started must not go on.
-	if !usable() {
-		return false, nil
+	switch usable, rests := look(); {
+	case !usable:
+		return false, context.Cause(ctx)
+	case !rests:
+		return false, cmp.Or(context.Cause(ctx), errAsleep)
 	}
 	err := a.wake(ctx, name)
 	if err == nil {
@@ -344,45 +349,64 @@ func (a *actorRooms) kill(ctx context.Context, name string) {
 	a.know(ctx, name)
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.restLocked(ctx, name)
+}
+
+func (a *actorRooms) restLocked(ctx context.Context, name string) {
 	r := a.rooms[name]
 	if r == nil || !r.awake || r.resting != nil {
 		return
 	}
 	done, tunnel := make(chan struct{}), r.tunnel
-	r.awake, r.resting, r.tunnel = false, done, nil
+	r.awake, r.late, r.resting, r.tunnel = false, false, done, nil
 	a.behind.Go(func() {
 		tunnel.close()
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.limit)
 		defer cancel()
-		rests := a.rest(ctx, name)
+		rests, lost := a.rest(ctx, name)
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		r.broken = r.broken || !rests
+		if lost {
+			r.broken = true
+		} else if !rests {
+			r.awake, r.late = true, true
+		}
 		r.resting = nil
 		close(done)
 	})
 }
 
-// rest tells whether an actor came to rest. One that does not is deleted, as it
-// would keep its worker from others.
-func (a *actorRooms) rest(ctx context.Context, name string) bool {
+// restLate tries again with the actors that did not come to rest, as each keeps
+// a worker from others.
+func (a *actorRooms) restLate(ctx context.Context) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for name, r := range a.rooms {
+		if r.late {
+			a.restLocked(ctx, name)
+		}
+	}
+}
+
+// rest tells whether an actor came to rest, or else whether its files are lost.
+// Only the cluster's answer says that. Neither is so if the time ran out.
+func (a *actorRooms) rest(ctx context.Context, name string) (rests, lost bool) {
 	for until := time.Now().Add(a.limit / 2); ; {
 		_, err := a.ate(ctx, nil, "suspend", "actor", name, a.space())
 		if err == nil {
-			return true
+			return true, false
 		}
-		state, gone := a.state(ctx, name)
+		asking, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		state, gone := a.state(asking, name)
+		cancel()
 		switch {
 		case state == stateRest:
-			return true
+			return true, false
 		case gone || state == stateCrash:
-			return false
+			return false, true
 		case ctx.Err() != nil || time.Now().After(until):
-			slog.Warn("a sandbox actor does not come to rest and is deleted", "actor", name, "error", err)
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			defer cancel()
-			_, _ = a.ate(ctx, nil, "delete", "actor", name, a.space())
-			return false
+			slog.Warn("a sandbox actor does not come to rest", "actor", name, "error", err)
+			return false, false
 		}
 		// It may still be starting.
 		select {
@@ -412,6 +436,9 @@ func (a *actorRooms) remove(ctx context.Context, name string) {
 		return
 	}
 	a.know(ctx, name)
+	if ctx.Err() != nil {
+		return
+	}
 	a.mu.Lock()
 	r := a.rooms[name]
 	delete(a.rooms, name)
@@ -436,7 +463,9 @@ func (a *actorRooms) remove(ctx context.Context, name string) {
 	}
 }
 
-func notFound(err error) bool { return strings.Contains(strings.ToLower(err.Error()), "not found") }
+// notFound tells whether the cluster itself answered that it has no such thing.
+// The tool uses the same words for a cluster that it cannot find.
+func notFound(err error) bool { return strings.Contains(err.Error(), "code = NotFound") }
 
 func (a *actorRooms) list(ctx context.Context) ([]room, error) {
 	all, err := a.made.list(ctx)
@@ -480,6 +509,10 @@ func (a *actorRooms) read(ctx context.Context, into any, args ...string) error {
 
 func (a *actorRooms) folders() []string { return a.made.folders() }
 func (a *actorRooms) exclusive() bool   { return false }
+
+// away knows nothing: a command needs the cluster alone, whose calls have
+// limits and words of their own.
+func (a *actorRooms) away(context.Context) string { return "" }
 
 // What follows are the parts of Agent Substrate's records that the worker
 // reads or writes.
@@ -679,11 +712,12 @@ func (a *actorRooms) commit(ctx context.Context, name string, of preparedImage) 
 		return "", err
 	}
 	if _, err := a.ate(ctx, bytes.NewReader(raw), "create", "actor-template", "--filename=-"); err != nil {
-		forgetImage(context.WithoutCancel(ctx), image)
+		// The template may be there, and only the answer got lost.
+		a.discard(context.WithoutCancel(ctx), id, image)
 		return "", fmt.Errorf("Agent Substrate refuses the prepared sandbox: %w", err) //nolint:staticcheck // ST1005: a name.
 	}
 	if err := a.golden(ctx, id); err != nil {
-		a.discard(context.WithoutCancel(ctx), id)
+		a.discard(context.WithoutCancel(ctx), id, image)
 		return "", err
 	}
 	return id, nil
@@ -773,12 +807,15 @@ func (a *actorRooms) sweep(ctx context.Context) {
 	all, _ := a.templates(ctx)
 	for _, t := range all {
 		if _, known := t.image(); !known || !t.ready() {
-			a.discard(ctx, t.Metadata.Name)
+			a.discard(ctx, t.Metadata.Name, "")
 		}
 	}
 }
 
+// images is asked for once a minute, so what is late to rest gets its next try
+// here.
 func (a *actorRooms) images(ctx context.Context) ([]preparedImage, error) {
+	a.restLate(ctx)
 	// Docker says here where it keeps its files.
 	if _, err := a.made.images(ctx); err != nil {
 		return nil, err
@@ -796,13 +833,18 @@ func (a *actorRooms) images(ctx context.Context) ([]preparedImage, error) {
 	return images, nil
 }
 
-func (a *actorRooms) removeImage(ctx context.Context, id string) { a.discard(ctx, id) }
+func (a *actorRooms) removeImage(ctx context.Context, id string) { a.discard(ctx, id, "") }
 
-func (a *actorRooms) discard(ctx context.Context, id string) {
+// discard removes a template and its images. image is the one of a template that
+// may not be there.
+func (a *actorRooms) discard(ctx context.Context, id, image string) {
 	ctx, cancel := context.WithTimeout(ctx, roomLimit)
 	defer cancel()
 	var t actorTemplate
 	if err := a.read(ctx, &t, "get", "actor-template", id, a.space()); err != nil {
+		if notFound(err) {
+			forgetImage(ctx, image)
+		}
 		return
 	}
 	if _, err := a.ate(ctx, nil, "delete", "actor-template", id, a.space()); err != nil {
