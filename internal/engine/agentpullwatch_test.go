@@ -729,3 +729,18 @@ func TestWatchGivesUpOnlyAfterFailuresInARowOverAWhile(t *testing.T) {
 		}
 	}
 }
+
+func TestMergedPullEventLeavesOutCountsItDidNotRead(t *testing.T) {
+	unread := readPullSnapshot(pullEnded(pullReading("a"), true))
+	ev := pullEvent(&erow{}, pullNews{reasons: []string{pullMerged}}, unread, false, true, false)
+	for _, key := range []string{"passing", "failing", "pending", "total"} {
+		if _, ok := ev[key]; ok {
+			t.Errorf("%s reported for a reading with no checks", key)
+		}
+	}
+	read := readPullSnapshot(pullEnded(pullReading("a", "build:success"), true))
+	ev = pullEvent(&erow{}, pullNews{reasons: []string{pullMerged}}, read, false, true, false)
+	if ev["passing"] != 1 || ev["total"] != 1 {
+		t.Errorf("counts read were not reported: %v", ev)
+	}
+}
