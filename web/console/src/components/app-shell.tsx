@@ -50,7 +50,6 @@ import {
   packageTitle,
 } from "@/lib/collections"
 import {
-  ENVIRONMENT_KIND,
   isMachinery,
   isSeededOwnerData,
   sharedOwnerDataGroup,
@@ -228,13 +227,13 @@ export function crumbsFor(pathname: string, technical = false): Crumb[] {
             : action === "access"
               ? "Agent access"
               : rest[1]
-                ? "Environment"
+                ? section.one
                 : undefined
       if (label)
         crumbs.push(
           { label: section.label, to: section.to },
-          label === "Environment"
-            ? { label, record: { kind: ENVIRONMENT_KIND, id: rest[1] } }
+          label === section.one
+            ? { label, record: { kind: section.kind, id: rest[1] } }
             : { label }
         )
       else crumbs.push({ label: section.label })

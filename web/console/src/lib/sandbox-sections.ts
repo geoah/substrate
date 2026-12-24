@@ -1,31 +1,42 @@
+import {
+  CODE_REPOSITORY_KIND,
+  ENVIRONMENT_KIND,
+  ENVIRONMENT_PROVIDER_KIND,
+} from "@/lib/core-kinds"
+
 export const catalogSections = {
-  repositories: {
-    to: "/sandboxes/repositories",
-    label: "Code repositories",
-    create: "Add repository",
-    edit: "Edit repository",
-    description:
-      "Choose a GitHub.com repository, the branch to start from and which files the agent can change.",
-    empty: "Add a repository to give agents a starting point for code changes.",
-  },
-  providers: {
-    to: "/sandboxes/providers",
-    label: "Environment providers",
-    create: "Add provider",
-    edit: "Edit provider",
-    description:
-      "Group workers that run Docker or Agent Substrate. Each worker serves one environment.",
-    empty:
-      "Group one or more connected workers to start offering environments.",
-  },
   environments: {
     to: "/sandboxes/environments",
     label: "Environments",
     create: "Add environment",
     edit: "Edit environment",
+    one: "Environment",
+    kind: ENVIRONMENT_KIND,
     description:
-      "Pair a provider with an optional repository. Each environment uses a dedicated worker and starts sandboxes on demand.",
+      "A repository on one of your machines, with its tools installed. Agents work on the code there.",
     empty: "Add an environment, then grant agents access to its tools.",
+  },
+  machines: {
+    to: "/sandboxes/machines",
+    label: "Machines",
+    create: "Add machine",
+    edit: "Edit machine",
+    one: "Machine",
+    kind: ENVIRONMENT_PROVIDER_KIND,
+    description:
+      "The computers that agents run commands on. Substrate never picks one of its own: agents work only on what you add here.",
+    empty: "Add a connected worker to start offering environments.",
+  },
+  repositories: {
+    to: "/sandboxes/repositories",
+    label: "Repositories",
+    create: "Add repository",
+    edit: "Edit repository",
+    one: "Repository",
+    kind: CODE_REPOSITORY_KIND,
+    description:
+      "The GitHub repositories that agents work on, and the commands that set them up and test them.",
+    empty: "Add a repository to give agents a starting point for code changes.",
   },
 } as const
 

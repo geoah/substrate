@@ -258,6 +258,8 @@ const OWN_WORDS: Record<string, readonly string[]> = {
   "./lib/units.ts": ["a branch on the sample kind note"],
   // The execution environment kind in the seeded llm package.
   "./components/providers/connection-access.tsx": ["the catalogue environment"],
+  "./components/machines/environment-form.tsx": ["the catalogue environment"],
+  "./lib/machine-writes.ts": ["the catalogue environment"],
   // A range preset: the day so far.
   "./lib/observations-time.ts": ["the catalogue today"],
   "./lib/observations.ts": ["the catalogue today"],

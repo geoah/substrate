@@ -49,8 +49,8 @@ async function open(path: string, revision = 17) {
 it.each([
   ["repositories", "new", "Add repository"],
   ["repositories", "edit", "Edit repository"],
-  ["providers", "new", "Add provider"],
-  ["providers", "edit", "Edit provider"],
+  ["machines", "new", "Add machine"],
+  ["machines", "edit", "Edit machine"],
   ["environments", "new", "Add environment"],
   ["environments", "edit", "Edit environment"],
 ])(
@@ -80,6 +80,8 @@ it("keeps catalog forms behind server discovery even on a direct visit", async (
 
 it.each([
   ["/sandboxes/credentials", "/secrets"],
+  ["/sandboxes/providers", "/sandboxes/machines"],
+  ["/sandboxes/providers/new", "/sandboxes/machines/new"],
   [
     "/sandboxes/credentials/worker/token",
     "/sandboxes/environments/worker#repository-access",

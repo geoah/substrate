@@ -5,6 +5,12 @@ import {
 } from "@/lib/mcp-providers"
 import { readReference, type SubstrateRecord } from "@/lib/api/types"
 import { takesVariables } from "@/lib/environment-variables"
+import {
+  environmentStanding,
+  isMachine,
+  machineStanding,
+  type Standing,
+} from "@/lib/machines"
 import { refId } from "@/lib/tools"
 
 // Match agentgithub.ValidRepository. Checkout pins use the exact stored slug.
@@ -17,6 +23,13 @@ function validGithubSlug(slug: string) {
 
 export function githubCloneUrl(slug: string): string {
   return validGithubSlug(slug) ? "https://github.com/" + slug + ".git" : ""
+}
+
+/** The page of a commit; empty where the repository is not on GitHub. */
+export function githubCommitUrl(slug: string, commit: string): string {
+  return validGithubSlug(slug) && /^[0-9a-f]{7,64}$/.test(commit)
+    ? `https://github.com/${slug}/commit/${commit}`
+    : ""
 }
 
 export function githubSlug(input: string): string {
@@ -92,9 +105,12 @@ export function catalogMatches(
     provider.id !== refId(p.environmentProvider) ||
     provider.properties.enabled !== true ||
     !p.runtime ||
-    provider.properties.runtime !== p.runtime ||
     refId(p.provider) !== env.id ||
-    !workerIds(provider).includes(env.id)
+    // A machine takes each environment it is given, and runs it in what the
+    // environment names.
+    (!isMachine(provider) &&
+      (provider.properties.runtime !== p.runtime ||
+        !workerIds(provider).includes(env.id)))
   )
     return false
   if (!p.codeRepository)
@@ -143,7 +159,7 @@ export function checkoutRuntime(worker: CatalogWorker) {
   if (!worker.checkout || worker.invalidCheckout) return
   const value = worker.checkout.runtime
   if (value === undefined || value === "docker") return "docker"
-  if (value === "agentsubstrate") return value
+  if (value === "agentsubstrate" || value === "host") return value
   return undefined
 }
 
@@ -164,7 +180,19 @@ export function checkoutMismatch(
   )
 }
 
+/** The address of an environment on a machine, which leads nowhere but
+ * through the server's own connection to that machine
+ * (`internal/machine/protocol.go`). */
+const MACHINE_ORIGIN = "https://machines.invalid"
+
 export function checkoutOrigin(worker: CatalogWorker) {
+  if (
+    worker.authType === "none" &&
+    worker.url.startsWith(MACHINE_ORIGIN + "/") &&
+    worker.grantBinding &&
+    worker.checkout?.token === true
+  )
+    return MACHINE_ORIGIN
   if (
     worker.authType !== "bearer" ||
     worker.transport !== "streamablehttp" ||
@@ -366,7 +394,7 @@ export function runtimeName(row: SubstrateRecord) {
     : row.properties.runtime === "agentsubstrate"
       ? "Agent Substrate"
       : row.properties.runtime === "host"
-        ? "On the machine itself"
+        ? "directly on the machine"
         : "Runtime unspecified"
 }
 
@@ -380,10 +408,90 @@ export type Catalog = {
 /** Where a checkout token goes, as the owner reviews it. */
 type CheckoutTarget = { origin: string; worker: string; binding: string }
 
+/** The provider of an environment that runs on a machine. */
+export function machineOf(
+  env: SubstrateRecord,
+  catalog: Pick<Catalog, "providers">
+): SubstrateRecord | undefined {
+  const id = refId(env.properties.environmentProvider)
+  return catalog.providers.find((p) => p.id === id && isMachine(p))
+}
+
+/** How a provider stands. A machine says so itself; one that is reached by
+ * worker address stands as its connections do. */
+export function providerStanding(
+  provider: SubstrateRecord,
+  workers: readonly CatalogWorker[]
+): Standing {
+  if (isMachine(provider) || provider.properties.enabled !== true)
+    return machineStanding(provider)
+  const ids = workerIds(provider)
+  const ready = workers.filter(
+    (w) => ids.includes(w.id) && w.enabled && w.status === "connected"
+  ).length
+  return ready && ready === ids.length
+    ? { word: "Connected", tone: "ok" }
+    : ready
+      ? { word: "Partly connected", tone: "warn" }
+      : { word: "Not connected", tone: "bad" }
+}
+
+/** How an environment on a worker's address stands. */
+export function workerStanding(
+  env: SubstrateRecord,
+  catalog: Catalog
+): Standing {
+  const review = (word: string): Standing => ({ word, tone: "warn" })
+  if (!env.properties.enabled) return { word: "Paused", tone: "neutral" }
+  const provider = catalog.providers.find(
+    (p) => p.id === refId(env.properties.environmentProvider)
+  )
+  const worker = catalog.workers.find((w) => w.id === env.id)
+  const repo = catalog.repositories.find(
+    (r) => r.id === refId(env.properties.codeRepository)
+  )
+  if (provider && !provider.properties.enabled)
+    return { word: "Provider paused", tone: "neutral" }
+  if (!catalogMatches(env, provider, repo)) return review("Review settings")
+  if (!worker?.enabled || worker.status !== "connected")
+    return review("Check connection")
+  if (env.properties.environmentProvider && checkoutMismatch(env, worker))
+    return review("Incompatible worker")
+  if (
+    env.properties.checkoutBinding &&
+    (env.properties.checkoutBinding !== worker.grantBinding ||
+      !checkoutOrigin(worker))
+  )
+    return review("Review token")
+  return { word: "Enabled", tone: "ok" }
+}
+
+/** How an environment stands, on a machine or at a worker's address. */
+export function standingOf(env: SubstrateRecord, catalog: Catalog): Standing {
+  const machine = machineOf(env, catalog)
+  return machine
+    ? environmentStanding(env, machine)
+    : workerStanding(env, catalog)
+}
+
+/** The environments that run on a provider, by name. */
+export function environmentsOn(
+  provider: SubstrateRecord,
+  environments: readonly SubstrateRecord[]
+): SubstrateRecord[] {
+  return environments.filter(
+    (env) => refId(env.properties.environmentProvider) === provider.id
+  )
+}
+
 export function checkoutTarget(
   env: SubstrateRecord,
   catalog: Catalog
 ): CheckoutTarget | string {
+  const machine = machineOf(env, catalog)
+  // The server binds the token to the environment's own connection.
+  if (machine)
+    return { origin: "", worker: catalogLabel(machine), binding: machine.id }
   const worker = catalog.workers.find((w) => w.id === env.id)
   if (!env.properties.environmentProvider || !env.properties.codeRepository)
     return "Select a provider and code repository in the environment first."

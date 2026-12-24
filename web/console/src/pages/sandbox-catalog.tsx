@@ -9,6 +9,16 @@ import { Link, useNavigate } from "@tanstack/react-router"
 import { PlusIcon } from "lucide-react"
 
 import { EnvironmentDetails } from "@/components/agent/environment-details"
+import { EnvironmentForm } from "@/components/machines/environment-form"
+import { MachineEnvironment } from "@/components/machines/environment-page"
+import {
+  EnvironmentList,
+  MachineList,
+  RepositoryList,
+} from "@/components/machines/catalog-lists"
+import { MachineDetails } from "@/components/machines/machine-details"
+import { MachineForm } from "@/components/machines/machine-form"
+import { RepositoryEditor } from "@/components/machines/repository-editor"
 import { RepositoryScope } from "@/components/agent/repository-scope"
 import { PageHeader } from "@/components/identity/page-header"
 import { DocPage } from "@/components/identity/page-layout"
@@ -27,28 +37,39 @@ import {
   traitRecordsQueryOptions,
 } from "@/lib/api/bundles"
 import { walkPages } from "@/lib/api/compacted"
+import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
 import { splitKind } from "@/lib/api/http"
-import { createRecord, fetchRecordsPage, patchRecord } from "@/lib/api/records"
+import { MACHINES_FEATURE } from "@/lib/api/machines"
+import {
+  createRecord,
+  fetchRecordsPage,
+  patchRecord,
+  recordsQueryOptions,
+} from "@/lib/api/records"
 import { ApiError, type SubstrateRecord } from "@/lib/api/types"
 import {
+  AGENT_KIND,
+  ASSISTANT_AGENT,
+  CODE_REPOSITORY_KIND,
   ENVIRONMENT_KIND,
-  LLM_PACKAGE,
+  ENVIRONMENT_PROVIDER_KIND,
   MCP_SERVER_KIND,
 } from "@/lib/core-kinds"
+import { isMachine, type Standing } from "@/lib/machines"
 import {
   githubCloneUrl,
   githubSlug,
   repositoryDirectory,
   catalogLabel,
-  catalogMatches,
   catalogScope,
   catalogText,
   runtimeName,
   workerIds,
   sameCheckout,
   catalogWorker,
+  machineOf,
+  workerStanding,
   checkoutMismatch,
-  checkoutOrigin,
   checkoutRuntime,
   type Catalog,
 } from "@/lib/sandbox-catalog"
@@ -57,8 +78,8 @@ import { accountViewsOf } from "@/lib/sync"
 import { refId } from "@/lib/tools"
 
 const kinds = {
-  repositories: `${LLM_PACKAGE}/coderepository`,
-  providers: `${LLM_PACKAGE}/environmentprovider`,
+  repositories: CODE_REPOSITORY_KIND,
+  machines: ENVIRONMENT_PROVIDER_KIND,
   environments: ENVIRONMENT_KIND,
   workers: MCP_SERVER_KIND,
 }
@@ -119,21 +140,42 @@ function WorkerLink({ id, children }: { id: string; children: ReactNode }) {
   )
 }
 
+const rowsOf = {
+  repositories: "repositories",
+  machines: "providers",
+  environments: "environments",
+} as const
+
 export function SandboxCatalogPage({
   section,
   action,
   id,
+  machine,
+  repository,
 }: {
   section: Editable
-  /** `view` is one environment's own page; the others are edited alone. */
+  /** `view` is the page of one machine or environment. */
   action?: "new" | "edit" | "view"
   id?: string
+  /** What a new environment begins with. */
+  machine?: string
+  repository?: string
 }) {
+  const discovery = useQuery(discoveryQueryOptions)
+  const machines = hasFeature(discovery.data, MACHINES_FEATURE, 1)
+  const assistant = useQuery({
+    ...recordsQueryOptions({
+      kinds: [AGENT_KIND],
+      filter: { ids: [ASSISTANT_AGENT] },
+      first: 1,
+    }),
+    enabled: machines && section === "environments",
+  })
   const requested =
-    section === "repositories"
+    section === "repositories" && !machines
       ? [kinds.repositories]
-      : section === "providers"
-        ? [kinds.providers, kinds.workers, kinds.environments]
+      : section === "machines" && !machines
+        ? [kinds.machines, kinds.workers, kinds.environments]
         : Object.values(kinds)
   const queries = useQueries({ queries: requested.map(catalogQuery) })
   useLiveRecords(
@@ -143,14 +185,14 @@ export function SandboxCatalogPage({
   const rows = (kind: string) => queries[requested.indexOf(kind)]?.data ?? []
   const catalog: Catalog = {
     repositories: rows(kinds.repositories),
-    providers: rows(kinds.providers),
+    providers: rows(kinds.machines),
     environments: rows(kinds.environments),
     workers: rows(kinds.workers)
       .map(catalogWorker)
       .filter((worker) => worker.preset === "sandbox"),
   }
   const info = sections[section]
-  const row = catalog[section].find((e) => e.id === id)
+  const row = catalog[rowsOf[section]].find((e) => e.id === id)
   const title = !action
     ? info.label
     : action === "new"
@@ -159,34 +201,58 @@ export function SandboxCatalogPage({
         ? info.edit
         : row
           ? catalogLabel(row)
-          : "Environment"
+          : info.one
   const missing = action && action !== "new" && !row
+  const canAdd =
+    catalog[rowsOf[section]].length > 0 &&
+    (section !== "environments" || catalog.providers.length > 0)
   return (
     <DocPage>
       <PageHeader
         title={title}
-        stage="alpha"
-        description={action === "view" ? undefined : info.description}
+        stage={action && machines ? undefined : "alpha"}
+        description={
+          action === "view" || (action && machines)
+            ? undefined
+            : info.description
+        }
         actions={
-          action === "view" &&
-          row && (
-            <>
-              <Link
-                className={buttonVariants({ size: "sm", variant: "outline" })}
-                to="/sandboxes/environments/$id/access"
-                params={{ id: row.id }}
-              >
-                Agent access
-              </Link>
-              <Link
-                className={buttonVariants({ size: "sm", variant: "outline" })}
-                to="/sandboxes/environments/$id/edit"
-                params={{ id: row.id }}
-              >
-                Edit
-              </Link>
-            </>
-          )
+          action === "view" && row
+            ? section === "environments" &&
+              !(machines && machineOf(row, catalog)) && (
+                <>
+                  <Link
+                    className={buttonVariants({
+                      size: "sm",
+                      variant: "outline",
+                    })}
+                    to="/sandboxes/environments/$id/access"
+                    params={{ id: row.id }}
+                  >
+                    Agent access
+                  </Link>
+                  <Link
+                    className={buttonVariants({
+                      size: "sm",
+                      variant: "outline",
+                    })}
+                    to="/sandboxes/environments/$id/edit"
+                    params={{ id: row.id }}
+                  >
+                    Edit
+                  </Link>
+                </>
+              )
+            : machines &&
+              !action &&
+              canAdd && (
+                <Link
+                  className={buttonVariants({ size: "sm" })}
+                  to={`/sandboxes/${section}/new`}
+                >
+                  <PlusIcon /> {info.create}
+                </Link>
+              )
         }
       />
       {queries.some((q) => q.isError) ? (
@@ -212,8 +278,24 @@ export function SandboxCatalogPage({
             Back to {info.label.toLowerCase()}
           </Link>
         </Callout>
+      ) : machines && assistant.isPending && section === "environments" ? (
+        <Skeleton className="mt-6 h-16" />
+      ) : machines ? (
+        <MachineSection
+          section={section}
+          action={action}
+          row={row}
+          catalog={catalog}
+          machine={machine}
+          repository={repository}
+          assistant={!!assistant.data?.records.some((r) => !r.deletedAt)}
+        />
       ) : action === "view" && row ? (
-        <EnvironmentDetails key={row.id} env={row} catalog={catalog} />
+        section === "environments" ? (
+          <EnvironmentDetails key={row.id} env={row} catalog={catalog} />
+        ) : (
+          <Editor section={section} row={row} catalog={catalog} />
+        )
       ) : action ? (
         <Editor
           key={section + "/" + action + "/" + id}
@@ -228,6 +310,90 @@ export function SandboxCatalogPage({
   )
 }
 
+/** The pages of a server that keeps machines. What is reached by worker
+ * address keeps the forms below. */
+function MachineSection({
+  section,
+  action,
+  row,
+  catalog,
+  machine,
+  repository,
+  assistant,
+}: {
+  section: Editable
+  action?: "new" | "edit" | "view"
+  row?: SubstrateRecord
+  catalog: Catalog
+  machine?: string
+  repository?: string
+  assistant: boolean
+}) {
+  // The provider whose environments are set up by worker address.
+  const [worker, setWorker] = useState(() => {
+    const provider = catalog.providers.find((p) => p.id === machine)
+    return provider && !isMachine(provider) ? provider.id : undefined
+  })
+  if (section === "repositories")
+    return action ? (
+      <RepositoryEditor key={row?.id} row={row} catalog={catalog} />
+    ) : (
+      <RepositoryList catalog={catalog} />
+    )
+  if (section === "machines") {
+    if (!action) return <MachineList catalog={catalog} />
+    if (action === "view" && row)
+      return <MachineDetails key={row.id} machine={row} catalog={catalog} />
+    return row && !isMachine(row) ? (
+      <Editor key={row.id} section={section} row={row} catalog={catalog} />
+    ) : (
+      <MachineForm key={row?.id} row={row} catalog={catalog} />
+    )
+  }
+  if (!action) return <EnvironmentList catalog={catalog} />
+  const own = row && machineOf(row, catalog)
+  if (action === "view" && row)
+    return own ? (
+      <MachineEnvironment
+        key={row.id}
+        env={row}
+        machine={own}
+        catalog={catalog}
+        assistant={assistant}
+      />
+    ) : (
+      <EnvironmentDetails key={row.id} env={row} catalog={catalog} />
+    )
+  if (action === "new" && !catalog.providers.length)
+    return <EnvironmentList catalog={{ ...catalog, environments: [] }} />
+  const only = !catalog.providers.some(isMachine)
+  if (row ? !own : only || worker)
+    return (
+      <Editor
+        key={row?.id ?? worker}
+        section={section}
+        row={row}
+        catalog={catalog}
+        provider={worker ?? (only ? catalog.providers[0].id : undefined)}
+      />
+    )
+  return (
+    <EnvironmentForm
+      key={row?.id}
+      row={row}
+      catalog={catalog}
+      machine={machine}
+      repository={repository}
+      assistant={assistant}
+      onWorker={
+        !row && catalog.providers.some((p) => !isMachine(p))
+          ? setWorker
+          : undefined
+      }
+    />
+  )
+}
+
 function Entries({
   section,
   catalog,
@@ -235,9 +401,9 @@ function Entries({
   section: Editable
   catalog: Catalog
 }) {
-  const rows = catalog[section]
+  const rows = catalog[rowsOf[section]]
   const info = sections[section]
-  const workerNeeded = section === "providers" && !catalog.workers.length
+  const workerNeeded = section === "machines" && !catalog.workers.length
   const providerNeeded = section === "environments" && !catalog.providers.length
   return (
     <>
@@ -245,14 +411,14 @@ function Entries({
         title={
           section === "repositories"
             ? "Repositories"
-            : section === "providers"
-              ? "Providers"
+            : section === "machines"
+              ? "Machines"
               : "On demand"
         }
         hint={rows.length}
         actions={
           <>
-            {section === "providers" && <ConnectWorker />}
+            {section === "machines" && <ConnectWorker />}
             {!workerNeeded && !providerNeeded && (
               <Link
                 className={buttonVariants({ size: "sm" })}
@@ -266,15 +432,15 @@ function Entries({
       />
       {workerNeeded && (
         <p className={quiet}>
-          Connect a sandbox worker first, then select it in a provider.
+          Connect a sandbox worker first, then add the machine it runs on.
         </p>
       )}
       {providerNeeded && (
         <p className={quiet}>
-          <Link className={link} to="/sandboxes/providers">
-            Add an environment provider
+          <Link className={link} to="/sandboxes/machines">
+            Add a machine
           </Link>{" "}
-          to assign a worker.
+          first.
         </p>
       )}
       {!rows.length ? (
@@ -343,31 +509,13 @@ function Status({
   row: SubstrateRecord
   catalog: Catalog
 }) {
-  if (!row.properties.enabled) return <Pill tone="neutral">Paused</Pill>
-  if (section === "environments") {
-    const provider = catalog.providers.find(
-      (p) => p.id === refId(row.properties.environmentProvider)
-    )
-    const worker = catalog.workers.find((w) => w.id === row.id)
-    const repo = catalog.repositories.find(
-      (r) => r.id === refId(row.properties.codeRepository)
-    )
-    if (provider && !provider.properties.enabled)
-      return <Pill tone="neutral">Provider paused</Pill>
-    if (!catalogMatches(row, provider, repo))
-      return <Pill tone="warn">Review settings</Pill>
-    if (!worker?.enabled || worker.status !== "connected")
-      return <Pill tone="warn">Check connection</Pill>
-    if (row.properties.environmentProvider && checkoutMismatch(row, worker))
-      return <Pill tone="warn">Incompatible worker</Pill>
-    if (
-      row.properties.checkoutBinding &&
-      (row.properties.checkoutBinding !== worker.grantBinding ||
-        !checkoutOrigin(worker))
-    )
-      return <Pill tone="warn">Review token</Pill>
-  }
-  return <Pill tone="ok">Enabled</Pill>
+  const { word, tone }: Standing =
+    section === "environments"
+      ? workerStanding(row, catalog)
+      : row.properties.enabled
+        ? { word: "Enabled", tone: "ok" }
+        : { word: "Paused", tone: "neutral" }
+  return <Pill tone={tone}>{word}</Pill>
 }
 
 function EntryDetail({
@@ -380,7 +528,7 @@ function EntryDetail({
   catalog: Catalog
 }) {
   if (section === "repositories") return <RepositorySummary row={row} />
-  if (section === "providers") {
+  if (section === "machines") {
     const workers = workerIds(row)
     return (
       <>
@@ -476,7 +624,7 @@ function saveEntry(
       properties[key] = field(key) || absent
   } else {
     properties.enabled = form.has("enabled")
-    if (section === "providers") {
+    if (section === "machines") {
       const connections = form
         .getAll("connections")
         .filter((id) => typeof id === "string")
@@ -517,7 +665,7 @@ function saveEntry(
       if (!repo && field("codeRepository") !== "@none")
         throw new Error("Choose a repository or select No repository.")
       properties.provider = `${MCP_SERVER_KIND}/${worker}`
-      properties.environmentProvider = `${kinds.providers}/${provider.id}`
+      properties.environmentProvider = `${kinds.machines}/${provider.id}`
       properties.runtime = provider.properties.runtime
       properties.lifecycle = "ondemand"
       properties.codeRepository = repo
@@ -548,7 +696,11 @@ function saveEntry(
 
 type EditorProps = { row?: SubstrateRecord; catalog: Catalog }
 
-function Editor({ section, ...initial }: EditorProps & { section: Editable }) {
+function Editor({
+  section,
+  provider,
+  ...initial
+}: EditorProps & { section: Editable; provider?: string }) {
   // Pin the version and choices shown at load across live catalog updates.
   const [{ row, catalog }] = useState(initial)
   const client = useQueryClient()
@@ -600,10 +752,10 @@ function Editor({ section, ...initial }: EditorProps & { section: Editable }) {
         </Field>
         {section === "repositories" ? (
           <RepositoryFields row={row} />
-        ) : section === "providers" ? (
+        ) : section === "machines" ? (
           <ProviderFields row={row} catalog={catalog} />
         ) : (
-          <EnvironmentFields row={row} catalog={catalog} />
+          <EnvironmentFields row={row} catalog={catalog} provider={provider} />
         )}
         {section !== "repositories" && (
           <label className="flex items-center gap-2 font-medium">
@@ -617,8 +769,8 @@ function Editor({ section, ...initial }: EditorProps & { section: Editable }) {
         )}
         {row && (
           <Callout tone="warn">
-            {section === "providers"
-              ? "Pausing this provider blocks new work in linked environments. Direct connections keep working."
+            {section === "machines"
+              ? "Pausing this machine blocks new work in linked environments. Direct connections keep working."
               : section === "repositories"
                 ? "If you change the checkout, review each environment that uses it before starting new work."
                 : !row.properties.environmentProvider
@@ -782,8 +934,13 @@ function ProviderFields({ row, catalog }: EditorProps) {
   )
 }
 
-function EnvironmentFields({ row, catalog }: EditorProps) {
-  const initialProvider = refId(row?.properties.environmentProvider)
+function EnvironmentFields({
+  row,
+  catalog,
+  provider: preferred,
+}: EditorProps & { provider?: string }) {
+  const initialProvider =
+    refId(row?.properties.environmentProvider) ?? preferred
   const [providerId, setProviderId] = useState(initialProvider ?? "")
   const provider = catalog.providers.find((p) => p.id === providerId)
   const workers = catalog.workers.filter(
@@ -807,7 +964,7 @@ function EnvironmentFields({ row, catalog }: EditorProps) {
   const repo = catalog.repositories.find((r) => r.id === repoId)
   return (
     <>
-      <Field label="Environment provider">
+      <Field label="Machine">
         <select
           required
           className={select}
@@ -815,17 +972,19 @@ function EnvironmentFields({ row, catalog }: EditorProps) {
           value={providerId}
           onChange={(event) => setProviderId(event.target.value)}
         >
-          <option value="">Choose a provider</option>
-          {catalog.providers.map((p) => (
-            <option
-              key={p.id}
-              value={p.id}
-              disabled={!!row && !workerIds(p).includes(row.id)}
-            >
-              {catalogLabel(p)} · {runtimeName(p)}
-              {!p.properties.enabled ? " (paused)" : ""}
-            </option>
-          ))}
+          <option value="">Choose a machine</option>
+          {catalog.providers
+            .filter((p) => !isMachine(p))
+            .map((p) => (
+              <option
+                key={p.id}
+                value={p.id}
+                disabled={!!row && !workerIds(p).includes(row.id)}
+              >
+                {catalogLabel(p)} · {runtimeName(p)}
+                {!p.properties.enabled ? " (paused)" : ""}
+              </option>
+            ))}
         </select>
       </Field>
       <Field label="Worker connection">
@@ -853,36 +1012,34 @@ function EnvironmentFields({ row, catalog }: EditorProps) {
       </Field>
       {provider && !provider.properties.enabled && (
         <Callout tone="warn">
-          This provider is paused. Turn off Enabled to save a paused
-          environment.
+          This machine is paused. Turn off Enabled to save a paused environment.
         </Callout>
       )}
       {row && !catalog.providers.some((p) => workerIds(p).includes(row.id)) && (
         <Callout tone="warn">
           Add this worker to an{" "}
-          <Link className={link} to="/sandboxes/providers">
-            environment provider
+          <Link className={link} to="/sandboxes/machines">
+            machine
           </Link>{" "}
           before saving.
         </Callout>
       )}
       {provider && !workers.length && (
         <Callout tone="warn">
-          Each worker serves one environment. This provider has no available
-          worker.{" "}
-          <Link className={link} to="/sandboxes/providers">
-            Check provider connections
+          Each worker serves one environment. This machine has no free worker.{" "}
+          <Link className={link} to="/sandboxes/machines">
+            Check its connections
           </Link>
         </Callout>
       )}
       <p className={quiet}>
-        The worker must match the provider and checkout. Worktree workers fetch
+        The worker must match the machine and checkout. Worktree workers fetch
         the selected branch when a thread opens its workspace. Grant agents
         access after saving.
       </p>
       {row?.properties.checkoutBinding ? (
         <Callout tone="warn">
-          Before changing the provider or checkout, remove the token under{" "}
+          Before changing the machine or checkout, remove the token under{" "}
           <Link
             to="/sandboxes/environments/$id"
             params={{ id: row.id }}

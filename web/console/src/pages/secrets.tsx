@@ -417,7 +417,7 @@ function UseLink({ use }: { use: Pick<SecretUse, "kind" | "id" | "label"> }) {
     case ENVIRONMENT_PROVIDER_KIND:
       return (
         <Link
-          to="/sandboxes/providers/$id/edit"
+          to="/sandboxes/machines/$id"
           params={{ id: use.id }}
           className={link}
         >

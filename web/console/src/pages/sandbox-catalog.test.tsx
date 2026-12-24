@@ -89,7 +89,7 @@ const rows = {
 }
 
 function show(
-  section: "repositories" | "providers" | "environments",
+  section: "repositories" | "machines" | "environments",
   data: Record<string, unknown[]> = rows,
   mode?: "conflict" | "retry" | "paged" | "echo",
   suffix = ""
@@ -230,17 +230,17 @@ it("preserves the edit version when an update conflicts and keeps edits visible"
 })
 
 it("offers a worker connection first and rejects non-sandbox connections", async () => {
-  show("providers", { mcpserver: rows.mcpserver.slice(-1) })
+  show("machines", { mcpserver: rows.mcpserver.slice(-1) })
   expect((await screen.findByText("Connect worker")).getAttribute("href")).toBe(
     "/providers/mcp/new?preset=sandbox"
   )
-  expect(screen.queryByText("Add provider")).toBeNull()
+  expect(screen.queryByText("Add machine")).toBeNull()
   expect(screen.queryByText("Unrelated")).toBeNull()
 })
 
 it("requires at least one connection and creates a provider with the selected workers", async () => {
-  const { writes } = show("providers")
-  await edit("Add provider")
+  const { writes } = show("machines")
+  await edit("Add machine")
   set("Name", "New")
   fireEvent.click(screen.getByRole("button", { name: "Save" }))
   expect((await screen.findByRole("alert")).textContent).toMatch(/at least one/)
@@ -263,7 +263,7 @@ it("requires at least one connection and creates a provider with the selected wo
 })
 
 it("pauses a provider without dropping its workers", async () => {
-  const { writes } = show("providers")
+  const { writes } = show("machines")
   await edit("Edit Pool")
   fireEvent.click(screen.getByLabelText("Enabled"))
   await save()
@@ -284,7 +284,7 @@ it("reserves an unused worker from the selected provider and pins a checkout wit
   await edit("Add environment")
   expect(reads.filter((s) => s === "environment")).toHaveLength(2)
   set("Name", "Review")
-  set("Environment provider", "pool")
+  set("Machine", "pool")
   expect(screen.queryByRole("option", { name: "Worker taken" })).toBeNull()
   expect(screen.queryByRole("option", { name: "Worker other" })).toBeNull()
   set("Worker connection", "free")
@@ -322,7 +322,7 @@ it("adopts a legacy environment only after choosing its checkout, retaining the 
   expect(
     screen.getByLabelText<HTMLSelectElement>("Worker connection").disabled
   ).toBe(true)
-  set("Environment provider", "pool")
+  set("Machine", "pool")
   expect(
     screen.getByLabelText<HTMLSelectElement>("Code repository").checkValidity()
   ).toBe(false)
@@ -394,7 +394,7 @@ it("saves an isolated environment without repository or publishing settings", as
   const { writes } = show("environments")
   await edit("Add environment")
   set("Name", "Isolated")
-  set("Environment provider", "pool")
+  set("Machine", "pool")
   set("Worker connection", "free")
   await save()
   expect(writes[0].body).toEqual({
@@ -428,7 +428,7 @@ it("keeps a paused provider visible and blocks enabled environments", async () =
   expect(screen.queryByText("Enabled")).toBeNull()
   await edit("Add environment")
   set("Name", "Paused")
-  set("Environment provider", "pool")
+  set("Machine", "pool")
   set("Worker connection", "free")
   fireEvent.click(screen.getByRole("button", { name: "Save" }))
   expect((await screen.findByRole("alert")).textContent).toMatch(
@@ -850,7 +850,7 @@ it("never widens a folder to the whole repository or permits protected paths", a
 })
 
 it("distinguishes a direct connection from a provider-managed environment", async () => {
-  const { writes } = show("providers")
+  const { writes } = show("machines")
   expect(await screen.findByText("Agent Substrate")).toBeTruthy()
   expect(screen.getByText(/Production .direct connection./)).toBeTruthy()
   expect(screen.getByText("Worker taken").getAttribute("href")).toBe(
@@ -873,7 +873,7 @@ it("does not silently adopt a direct worker with a server-managed checkout", asy
   expect(await screen.findByText("Direct connection")).toBeTruthy()
   expect(screen.getByText(/Agent Substrate · Worker taken/)).toBeTruthy()
   await edit("Link provider to Pilot")
-  set("Environment provider", "pool")
+  set("Machine", "pool")
   expect(screen.getByText(/Linking is permanent/)).toBeTruthy()
   expect(
     screen.getByLabelText<HTMLSelectElement>("Code repository").checkValidity()
@@ -909,7 +909,7 @@ it("forgets a typed token when the form is closed", async () => {
 })
 
 it("blocks assigning a Docker checkout to an Agent Substrate provider", async () => {
-  const { writes } = show("providers", credentials())
+  const { writes } = show("machines", credentials())
   await edit("Edit Pool")
   set("Runtime", "agentsubstrate")
   fireEvent.click(screen.getByRole("button", { name: "Save" }))

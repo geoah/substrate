@@ -9,6 +9,7 @@ import { EnvironmentVariables } from "@/components/agent/environment-variables"
 import { RepositorySummary } from "@/components/agent/repository-summary"
 import { Facts } from "@/components/identity/facts"
 import { SectionHead } from "@/components/identity/section-head"
+import { Interrupts } from "@/components/machines/interrupts"
 import { SecretPicker } from "@/components/secrets/secret-picker"
 import { Button } from "@/components/ui/button"
 import { Callout } from "@/components/ui/callout"
@@ -25,6 +26,7 @@ import {
   catalogText,
   checkoutTarget,
   githubCloneUrl,
+  machineOf,
   runtimeName,
   type Catalog,
 } from "@/lib/sandbox-catalog"
@@ -92,35 +94,43 @@ export function EnvironmentDetails({
       ) && (
         <>
           <RepositoryAccess key={env.version} env={env} catalog={catalog} />
-          <SectionHead
-            title="Pull requests"
-            actions={
-              <Link
-                className={"text-[13px] " + link}
-                to="/sandboxes/environments/$id/edit"
-                params={{ id: env.id }}
-              >
-                {env.properties.githubAccount
-                  ? "Change account"
-                  : "Choose account"}
-              </Link>
-            }
-          />
-          <p className={quiet}>
-            {env.properties.githubAccount
-              ? "A GitHub account is linked. Substrate uses it for the pull requests you approve and to follow their checks."
-              : "No GitHub account yet. Choose one so that agents can open the pull requests you approve."}
-          </p>
+          <PullRequests env={env} />
         </>
       )}
     </>
   )
 }
 
+export function PullRequests({ env }: { env: SubstrateRecord }) {
+  const linked = !!env.properties.githubAccount
+  return (
+    <section aria-labelledby="environment-pulls">
+      <SectionHead
+        id="environment-pulls"
+        title="Pull requests"
+        actions={
+          <Link
+            className={"text-[13px] " + link}
+            to="/sandboxes/environments/$id/edit"
+            params={{ id: env.id }}
+          >
+            {linked ? "Change account" : "Choose account"}
+          </Link>
+        }
+      />
+      <p className={quiet}>
+        {linked
+          ? "A GitHub account is linked. Substrate uses it for the pull requests you approve and to follow their checks."
+          : "No GitHub account yet. Choose one so that agents can open the pull requests you approve."}
+      </p>
+    </section>
+  )
+}
+
 /** The token that fetches a private repository. Saving it is the owner's
  * word that the worker shown may have it, so the binding they saw goes with
  * the write. */
-function RepositoryAccess({
+export function RepositoryAccess({
   env,
   catalog,
 }: {
@@ -134,7 +144,14 @@ function RepositoryAccess({
   // form must be read again before it gets a token.
   const [target] = useState(current)
   const binding = catalogText(env, "checkoutBinding")
+  // The server itself keeps the token with an environment on a machine.
+  const onMachine = !!machineOf(env, catalog)
+  const reader = onMachine ? "Substrate’s program on the machine" : "the worker"
+  const set = onMachine
+    ? !!(env.properties.checkoutToken || env.properties.checkoutTokenFrom)
+    : !!binding
   const stale =
+    !onMachine &&
     !!binding &&
     binding !== catalog.workers.find((w) => w.id === env.id)?.grantBinding
   const changed =
@@ -153,6 +170,12 @@ function RepositoryAccess({
     return stale && stored.from === "kept" ? NOTHING_TYPED : stored
   }
   const [choice, setChoice] = useState(opening)
+  const stored = storedChoice(env, "checkoutToken")
+  // The server ties a chat to the token it began with.
+  const interrupts =
+    choice.from === "saved"
+      ? stored.from !== "saved" || stored.id !== choice.id
+      : writes(choice)
   const [error, setError] = useState("")
 
   const write = useSecretMutation({
@@ -162,7 +185,7 @@ function RepositoryAccess({
       const properties =
         next && typeof target !== "string"
           ? {
-              checkoutBinding: target.binding,
+              ...(onMachine ? {} : { checkoutBinding: target.binding }),
               ...secretProperties(
                 "checkoutToken",
                 await saved.settle(next, proposed, setChoice)
@@ -231,7 +254,7 @@ function RepositoryAccess({
         actions={
           !open && (
             <>
-              {binding && (
+              {set && (
                 <Button
                   size="sm"
                   variant="ghost"
@@ -246,7 +269,7 @@ function RepositoryAccess({
                   variant="outline"
                   onClick={() => setOpen(true)}
                 >
-                  {binding ? "Change token" : "Choose token"}
+                  {set ? "Change token" : "Choose token"}
                 </Button>
               )}
             </>
@@ -254,11 +277,15 @@ function RepositoryAccess({
         }
       />
       <p className={quiet}>
-        {binding
+        {set
           ? stale
             ? "The worker changed since you chose the token, so it doesn’t get it. Choose the token again or remove it."
-            : "A token is set. Only the worker gets it, to fetch the code. Commands and agents don’t."
-          : "A private repository needs a GitHub token that can read it. Only the worker gets it, to fetch the code. Commands and agents don’t."}
+            : "A token is set. Only " +
+              reader +
+              " gets it, to fetch the code. Commands and agents don’t."
+          : "A private repository needs a GitHub token that can read it. Only " +
+            reader +
+            " gets it, to fetch the code. Commands and agents don’t."}
       </p>
       {typeof target === "string" && (
         <p className={quiet + " mt-1"}>{target}</p>
@@ -286,10 +313,16 @@ function RepositoryAccess({
             disabled={write.isPending || changed}
           />
           <p className={quiet}>
-            Substrate sends it to <strong>{target.worker}</strong> at{" "}
-            <strong>{target.origin}</strong>. Go on only if you trust that
-            worker.
+            Substrate sends it to <strong>{target.worker}</strong>
+            {target.origin && (
+              <>
+                {" "}
+                at <strong>{target.origin}</strong>
+              </>
+            )}
+            . Go on only if you trust that {onMachine ? "machine" : "worker"}.
           </p>
+          {interrupts && !changed && <Interrupts />}
           {changed ? (
             <Callout tone="warn">
               The worker changed. Reload this page to look at it again.
@@ -330,7 +363,9 @@ function RepositoryAccess({
           setRemoving(false)
           setError("")
         }}
-      />
+      >
+        <Interrupts act="remove it" />
+      </ConfirmDialog>
     </section>
   )
 }

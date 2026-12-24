@@ -237,7 +237,7 @@ it("selects only the owning sandbox section on an edit page", async () => {
   renderGroups(GROUP_KINDS, "/sandboxes/repositories/worker/edit")
   const group = within(await screen.findByRole("group", { name: "Sandboxes" }))
   expect(group.getByRole("link", { current: "page" }).textContent).toBe(
-    "Code repositories"
+    "Repositories"
   )
   expect(
     group.getByRole("link", { name: "Activity" }).hasAttribute("aria-current")
@@ -248,7 +248,7 @@ it.each([
   ["Settings", "/settings", "General"],
   ["Settings", "/settings/sessions", "Sessions"],
   ["Sandboxes", "/sandboxes", "Activity"],
-  ["Sandboxes", "/sandboxes/repositories", "Code repositories"],
+  ["Sandboxes", "/sandboxes/repositories", "Repositories"],
 ])(
   "folds %s from its whole row at %s and lights one row",
   async (label, path, page) => {

@@ -1838,6 +1838,13 @@ const mirrors: Record<string, Record<string, boolean>> = {
  * struct in `internal/substrate`, each with the reason. Everything else they
  * export must be in the golden. */
 const notOnTheWire: Record<string, string> = {
+  // machines.ts
+  MachineToken:
+    "the answer of the machine's token route, which the golden does not reach",
+  MachineStatus:
+    "the answer of the machine's connect route, which the golden does not reach",
+  EnvironmentStatus:
+    "the answer of the environment's prepare route, which the golden does not reach",
   // actors.ts
   ActorInfo:
     "the console's reading of one actor record, built from a record's properties; the record itself is the SubstrateRecord the golden pins",

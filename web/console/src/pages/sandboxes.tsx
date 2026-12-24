@@ -7,7 +7,7 @@ import { ChevronRightIcon, PlusIcon } from "lucide-react"
 import { SandboxCatalogPage } from "./sandbox-catalog"
 import { githubCloneUrl } from "@/lib/sandbox-catalog"
 import { sandboxSections } from "@/lib/sandbox-sections"
-import { WorkspaceLease } from "@/components/agent/workspace-lease"
+import { ChatLink, OpenDrafts, Retry } from "@/components/agent/open-drafts"
 import { ApprovalCard } from "@/components/agent/approval-card"
 import { ApprovalReview } from "@/components/agent/approval-review"
 import { ExternalLink } from "@/components/external-link"
@@ -51,7 +51,6 @@ import { tableDateTime, shortDateTime } from "@/lib/format"
 import { mcpServerDetails, type MCPServerDetails } from "@/lib/mcp-providers"
 import {
   followsPull,
-  liveWorkspace,
   sandboxAction,
   taskStatus,
   watchKindLabel,
@@ -70,17 +69,6 @@ function RepositoryLink({ url }: { url: string }) {
     <ExternalLink href={url.replace(/\.git$/, "")} className={link}>
       {url}
     </ExternalLink>
-  )
-}
-
-function Retry({ what, retry }: { what: string; retry: () => void }) {
-  return (
-    <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
-      Couldn’t load {what}.
-      <Button size="sm" variant="outline" onClick={retry}>
-        Try again
-      </Button>
-    </div>
   )
 }
 
@@ -205,7 +193,7 @@ function SandboxOverview({
       <Requests names={names} />
       <ActiveWatches names={names} enabled={watchesEnabled} />
       {catalog ? (
-        <ThreadWorkspaces
+        <OpenDrafts
           names={
             new Map(
               environments.data?.records.map((e) => [
@@ -314,21 +302,6 @@ function SandboxOverview({
       )}
       <RecentWork names={names} />
     </>
-  )
-}
-
-function ChatLink({
-  thread,
-  review = false,
-}: {
-  thread?: string
-  review?: boolean
-}) {
-  if (!thread) return null
-  return (
-    <Link className={link} to="/agents" search={{ thread }}>
-      {review ? "Review in chat" : "Open chat"}
-    </Link>
   )
 }
 
@@ -526,91 +499,6 @@ function ActiveWatches({
           )
         })}
       </ul>
-    </section>
-  )
-}
-
-function ThreadWorkspaces({ names }: { names: Map<string, string> }) {
-  const now = useNow(30000)
-  const query = useQuery(
-    recordsQueryOptions({
-      kinds: [TASK_KIND],
-      first: 100,
-      orderBy: "updatedAt:desc",
-      expand: ["workspace", "thread"],
-      filter: {
-        properties: {
-          operation: { eq: "workspace_open" },
-          workspace: { exists: true },
-        },
-      },
-    })
-  )
-  const drafts = query.data?.records.filter((r) => liveWorkspace(r, now)) ?? []
-  return (
-    <section aria-labelledby="thread-workspaces">
-      <SectionHead id="thread-workspaces" title="Thread workspaces" />
-      {query.isError ? (
-        <Retry what="workspaces" retry={query.refetch} />
-      ) : !query.data ? (
-        <Skeleton className="h-16" />
-      ) : !drafts.length ? (
-        <p className={quiet}>
-          No active workspaces. Choose an environment in a chat to start work.
-        </p>
-      ) : (
-        <ul className={list}>
-          {drafts.map((task) => {
-            const records = query.data?.included
-            const workspace =
-              records?.[readReference(task.properties.workspace)?.path ?? ""]
-            const thread =
-              records?.[readReference(task.properties.thread)?.path ?? ""]
-            const [label, tone] = taskStatus(task.properties.phase)
-            return (
-              <li
-                key={task.id}
-                className="flex flex-wrap items-center justify-between gap-3 py-3"
-              >
-                <div className="min-w-0 flex-1 basis-48">
-                  <h3 className="font-medium">
-                    {threadSubject(thread) ||
-                      (typeof task.properties.goal === "string"
-                        ? task.properties.goal
-                        : "Working copy")}
-                  </h3>
-                  <div className="mt-1 flex flex-wrap items-center gap-2">
-                    <Pill tone={tone}>{label}</Pill>
-                    <span className={quiet}>
-                      {names.get(
-                        refId(workspace?.properties.environment) ?? ""
-                      )}
-                    </span>
-                    <ChatLink
-                      thread={
-                        refId(workspace?.properties.thread) ??
-                        refId(task.properties.thread)
-                      }
-                    />
-                  </div>
-                </div>
-                <WorkspaceLease
-                  draft={task}
-                  canEnd={
-                    Boolean(thread?.properties.environmentBinding) &&
-                    thread?.properties.status !== "running"
-                  }
-                />
-              </li>
-            )
-          })}
-        </ul>
-      )}
-      {query.data?.cursor && (
-        <p className={quiet}>
-          Showing workspaces from the latest 100 checkouts.
-        </p>
-      )}
     </section>
   )
 }

@@ -10,9 +10,10 @@ import { queryOptions } from "@tanstack/react-query"
 import { fetchChangesPage } from "./changes"
 import { walkPages } from "./compacted"
 import { CORE_AUTHORITY, CORE_PACKAGE_NAME, request, rootPath } from "./http"
+import { underFreeId } from "./named"
 import { createRecord, fetchRecordsPage, patchRecord } from "./records"
 import { SECRET_KIND, SECRET_NAME } from "./settings"
-import { ApiError, type SubstrateRecord } from "./types"
+import type { SubstrateRecord } from "./types"
 import {
   ENVIRONMENT_KIND,
   ENVIRONMENT_PROVIDER_KIND,
@@ -21,12 +22,7 @@ import {
   MODEL_PROVIDER_KIND,
   TRIGGER_KIND,
 } from "@/lib/core-kinds"
-import {
-  isOwnSecret,
-  secretCalled,
-  secretIdFor,
-  SecretNameError,
-} from "@/lib/secrets"
+import { isOwnSecret, secretCalled, SecretNameError } from "@/lib/secrets"
 
 /** What can use a secret, and the grants that say which agents reach it. */
 export const SECRET_USER_KINDS: readonly string[] = [
@@ -89,33 +85,23 @@ export const secretChangesQueryOptions = queryOptions({
   },
 })
 
-/** Makes a new secret called `name` under an id that follows the name and none
- * of `secrets` has. A deleted secret keeps its id, which no list shows, so a
- * refused id makes room for the next, unless the name was given to another
- * secret since `secrets` was read. */
-async function underFreeId<T>(
+/** Makes a new secret called `name` under a free id, unless the name was
+ * given to another secret since `secrets` was read. */
+function newSecret<T>(
   name: string,
   secrets: readonly SubstrateRecord[],
   make: (id: string) => Promise<T>
 ): Promise<T> {
-  const used = new Set(secrets.map((secret) => secret.id))
-  for (let left = 20; ; left--) {
-    const id = secretIdFor(name, used)
-    try {
-      return await make(id)
-    } catch (error) {
-      if (!(error instanceof ApiError) || error.code !== "conflict" || !left)
-        throw error
-      used.add(id)
-      const now = (await readEvery([SECRET_KIND], "secrets")).filter(
-        (secret) => isOwnSecret(secret) && !secret.deletedAt
+  const taken = secrets.map((secret) => secret.id)
+  return underFreeId(name, taken, "secret", make, async () => {
+    const now = (await readEvery([SECRET_KIND], "secrets")).filter(
+      (secret) => isOwnSecret(secret) && !secret.deletedAt
+    )
+    if (secretCalled(name, now))
+      throw new SecretNameError(
+        `You already have a secret called ${name}. Choose another name.`
       )
-      if (secretCalled(name, now))
-        throw new SecretNameError(
-          `You already have a secret called ${name}. Choose another name.`
-        )
-    }
-  }
+  })
 }
 
 /** Saves a new secret. `secrets` are the ones the owner has. */
@@ -123,7 +109,7 @@ export function createSecret(
   input: { name: string; value: string },
   secrets: readonly SubstrateRecord[]
 ): Promise<SubstrateRecord> {
-  return underFreeId(input.name, secrets, (id) =>
+  return newSecret(input.name, secrets, (id) =>
     createRecord(CORE_AUTHORITY, CORE_PACKAGE_NAME, SECRET_NAME, {
       id,
       ifVersion: 0,
@@ -152,7 +138,7 @@ export function createSSHKey(
   name: string,
   secrets: readonly SubstrateRecord[]
 ): Promise<string> {
-  return underFreeId(name, secrets, async (id) => {
+  return newSecret(name, secrets, async (id) => {
     await request("POST", rootPath("secrets", "ssh-key"), {
       secret: id,
       displayName: name,

@@ -85,6 +85,9 @@ export const ENVIRONMENT_KIND = `${LLM_PACKAGE}/environment`
 /** Where environments run: a machine, or workers set up by hand. */
 export const ENVIRONMENT_PROVIDER_KIND = `${LLM_PACKAGE}/environmentprovider`
 
+/** A GitHub repository with the commands and notes for work on it. */
+export const CODE_REPOSITORY_KIND = `${LLM_PACKAGE}/coderepository`
+
 /** An AI model provider: its endpoint and its key. */
 export const MODEL_PROVIDER_KIND = `${LLM_PACKAGE}/provider`
 
@@ -152,6 +155,9 @@ export const OWNER_CONTACT_SETTING_ID = `${CORE_PACKAGE}/ownerContact`
 export const KIND_KIND = `${CORE_PACKAGE}/kind`
 
 export const AGENT_KIND = `${CORE_PACKAGE}/agent`
+
+/** The owner's assistant, seeded with the repository. */
+export const ASSISTANT_AGENT = `${CORE_AUTHORITY}/assistant/moss`
 
 /** The function records. A tool entry and a trigger's `callable` are
  * references at one, so their paths start with this. */

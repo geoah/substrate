@@ -1,0 +1,274 @@
+/** One environment on a machine: how it stands, what it is made of, who may
+ * use it and the drafts in it. */
+
+import { useState, type ReactNode } from "react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { Link, useNavigate } from "@tanstack/react-router"
+
+import {
+  PullRequests,
+  RepositoryAccess,
+} from "@/components/agent/environment-details"
+import { EnvironmentVariables } from "@/components/agent/environment-variables"
+import { OpenDrafts } from "@/components/agent/open-drafts"
+import { ExternalLink } from "@/components/external-link"
+import { Facts } from "@/components/identity/facts"
+import { SectionHead } from "@/components/identity/section-head"
+import { EnvironmentState } from "@/components/machines/environment-state"
+import { Button, buttonVariants } from "@/components/ui/button"
+import { Callout } from "@/components/ui/callout"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
+import { Spinner } from "@/components/ui/spinner"
+import { agentName } from "@/lib/agent-chat"
+import { grantsQueryOptions } from "@/lib/api/agents"
+import { splitKind } from "@/lib/api/http"
+import { patchRecord } from "@/lib/api/records"
+import { deleteRecord } from "@/lib/api/sync"
+import type { SubstrateRecord } from "@/lib/api/types"
+import { ASSISTANT_AGENT, ENVIRONMENT_KIND } from "@/lib/core-kinds"
+import { letAgentWork } from "@/lib/machine-writes"
+import {
+  catalogLabel,
+  catalogText,
+  githubCloneUrl,
+  runtimeName,
+  type Catalog,
+} from "@/lib/sandbox-catalog"
+import { listWords, refId } from "@/lib/tools"
+
+const quiet = "text-[13px] text-muted-foreground"
+const link = "font-medium text-primary-text hover:underline"
+
+/** "2 processors, 4 GB memory"; empty where nothing is set. */
+function limits(env: SubstrateRecord): string {
+  const { cpus, memoryGiB } = env.properties
+  return [
+    typeof cpus === "number" &&
+      `${cpus} ${cpus === 1 ? "processor" : "processors"}`,
+    typeof memoryGiB === "number" && `${memoryGiB} GB memory`,
+  ]
+    .filter(Boolean)
+    .join(", ")
+}
+
+export function MachineEnvironment({
+  env,
+  machine,
+  catalog,
+  assistant,
+}: {
+  env: SubstrateRecord
+  machine: SubstrateRecord
+  catalog: Catalog
+  assistant: boolean
+}) {
+  const packages = env.properties.packages
+  const facts: Array<[string, ReactNode]> = [
+    [
+      "Machine",
+      <span key="machine">
+        <Link
+          className={link}
+          to="/sandboxes/machines/$id"
+          params={{ id: machine.id }}
+        >
+          {catalogLabel(machine)}
+        </Link>
+        , {runtimeName(env)}
+      </span>,
+    ],
+    ["Repository", <Repository key="repository" env={env} />],
+    [
+      "Internet",
+      env.properties.runtime === "host" || env.properties.network === true
+        ? "Commands can reach it"
+        : "Only while it gets ready",
+    ],
+  ]
+  if (limits(env)) facts.push(["A command gets", `At most ${limits(env)}`])
+  if (catalogText(env, "image"))
+    facts.push(["Image", catalogText(env, "image")])
+  if (Array.isArray(packages) && packages.length)
+    facts.push(["Packages", packages.join(", ")])
+  return (
+    <div className="[overflow-wrap:anywhere]">
+      <div className="mt-6">
+        <EnvironmentState env={env} machine={machine} />
+      </div>
+      <div className="mt-6">
+        <Facts rows={facts} />
+      </div>
+      <OpenDrafts names={new Map()} environment={env.id} />
+      <WhoMayUse env={env} assistant={assistant} />
+      <EnvironmentVariables env={env} />
+      <RepositoryAccess
+        key={catalogText(env, "checkoutBinding")}
+        env={env}
+        catalog={catalog}
+      />
+      <PullRequests env={env} />
+      <ManageEnvironment env={env} />
+    </div>
+  )
+}
+
+function Repository({ env }: { env: SubstrateRecord }) {
+  const slug = catalogText(env, "repository")
+  const url = githubCloneUrl(slug).replace(/\.git$/, "")
+  const directory = catalogText(env, "directory")
+  return (
+    <>
+      {url ? (
+        <ExternalLink href={url} className={link}>
+          {slug}
+        </ExternalLink>
+      ) : (
+        slug
+      )}
+      <span className={quiet}>
+        , branch {catalogText(env, "base")}
+        {directory && directory !== "." && `, folder ${directory}`}
+      </span>
+    </>
+  )
+}
+
+function WhoMayUse({
+  env,
+  assistant,
+}: {
+  env: SubstrateRecord
+  assistant: boolean
+}) {
+  const client = useQueryClient()
+  const grants = useQuery(grantsQueryOptions(env.id))
+  const agents = [
+    ...new Set(
+      (grants.data?.records ?? [])
+        .filter((g) => !g.deletedAt)
+        .map((g) => refId(g.properties.agent) ?? "")
+        .filter(Boolean)
+    ),
+  ]
+  const allow = useMutation({
+    mutationFn: () => letAgentWork(ASSISTANT_AGENT, env.id),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["records"] }),
+  })
+  const moss = agentName(ASSISTANT_AGENT)
+  return (
+    <section aria-labelledby="environment-agents">
+      <SectionHead
+        id="environment-agents"
+        title="Who may use it"
+        actions={
+          <Link
+            className={"text-[13px] " + link}
+            to="/sandboxes/environments/$id/access"
+            params={{ id: env.id }}
+          >
+            Change
+          </Link>
+        }
+      />
+      {grants.isError ? (
+        <p className={quiet}>Couldn’t load who may use it.</p>
+      ) : grants.data ? (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <p className="min-w-0 flex-1 basis-60 text-sm">
+            {agents.length
+              ? `${listWords(agents.map(agentName))}. Agents work in drafts here and ask you before they open a pull request.`
+              : "No agent yet."}
+          </p>
+          {assistant && !agents.includes(ASSISTANT_AGENT) && (
+            <Button
+              size="sm"
+              disabled={allow.isPending}
+              onClick={() => allow.mutate()}
+            >
+              {allow.isPending && <Spinner className="size-3.5" />}
+              Let {moss} use it
+            </Button>
+          )}
+        </div>
+      ) : null}
+      {allow.error && (
+        <Callout tone="bad" className="mt-3">
+          {allow.error.message}
+        </Callout>
+      )}
+    </section>
+  )
+}
+
+function ManageEnvironment({ env }: { env: SubstrateRecord }) {
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  const [removing, setRemoving] = useState(false)
+  const name = catalogLabel(env)
+  const paused = env.properties.enabled !== true
+  const toggle = useMutation({
+    mutationFn: () => {
+      const { authority, pkg, name: kind } = splitKind(ENVIRONMENT_KIND)
+      return patchRecord(authority, pkg, kind, env.id, {
+        properties: { enabled: paused },
+      })
+    },
+    onSuccess: () => client.invalidateQueries({ queryKey: ["records"] }),
+  })
+  const remove = useMutation({
+    mutationFn: () => deleteRecord(env),
+    onSuccess: async () => {
+      void navigate({ to: "/sandboxes/environments", replace: true })
+      await client.invalidateQueries({ queryKey: ["records"] })
+    },
+  })
+  return (
+    <section aria-labelledby="environment-manage">
+      <SectionHead id="environment-manage" title="Manage" />
+      <div className="flex flex-wrap items-center gap-2">
+        <Link
+          className={buttonVariants({ size: "sm", variant: "outline" })}
+          to="/sandboxes/environments/$id/edit"
+          params={{ id: env.id }}
+        >
+          Edit
+        </Link>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={toggle.isPending}
+          onClick={() => toggle.mutate()}
+        >
+          {paused ? "Resume" : "Pause"}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          className="text-destructive"
+          onClick={() => setRemoving(true)}
+        >
+          Remove
+        </Button>
+      </div>
+      {toggle.error && (
+        <Callout tone="bad" className="mt-3">
+          {toggle.error.message}
+        </Callout>
+      )}
+      <ConfirmDialog
+        open={removing}
+        title={`Remove ${name}?`}
+        consequence="Its open drafts are lost, and its files leave the machine. Your repository and its pull requests stay."
+        confirm="Remove"
+        destructive
+        pending={remove.isPending}
+        error={remove.error?.message}
+        onConfirm={() => remove.mutate()}
+        onClose={() => {
+          setRemoving(false)
+          remove.reset()
+        }}
+      />
+    </section>
+  )
+}

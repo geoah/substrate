@@ -12,7 +12,11 @@ import { Callout } from "@/components/ui/callout"
 import { Input } from "@/components/ui/input"
 import { Segmented } from "@/components/ui/segmented"
 import { Spinner } from "@/components/ui/spinner"
-import { useSavedSecrets } from "@/hooks/use-saved-secrets"
+import {
+  settledVariables,
+  useSavedSecrets,
+  type SavedSecrets,
+} from "@/hooks/use-saved-secrets"
 import { useSecretMutation } from "@/hooks/use-secret-mutation"
 import { splitKind } from "@/lib/api/http"
 import { patchRecord } from "@/lib/api/records"
@@ -59,16 +63,18 @@ export function EnvironmentVariables({
   // meanwhile is refused and not undone.
   const [base, setBase] = useState(env)
   const [rows, setRows] = useState(() => variableRows(env))
-  const [next, setNext] = useState(rows.length)
   const [attempted, setAttempted] = useState(false)
   const changed = !same(rows, variableRows(base))
   const reset = (record: SubstrateRecord) => {
     setBase(record)
     setRows(variableRows(record))
-    setNext(variableRows(record).length)
     setAttempted(false)
   }
-  if (!changed && env.version > base.version) reset(env)
+  if (env.version > base.version) {
+    if (!changed) reset(env)
+    // Something else of the environment moved, such as how it stands.
+    else if (same(variableRows(env), variableRows(base))) setBase(env)
+  }
 
   const change = (key: number, part: Partial<VariableRow>) =>
     setRows((held) =>
@@ -78,20 +84,9 @@ export function EnvironmentVariables({
   const save = useSecretMutation({
     mutationKey: ["environment-variables", env.id],
     mutationFn: async (draft: VariableRow[]) => {
-      const variables: Record<string, unknown>[] = []
-      for (const row of draft) {
-        const name = row.name.trim()
-        if (row.kind === "text") {
-          variables.push({ name, value: row.text })
-          continue
-        }
-        const settled = await saved.settle(row.secret, name, (secret) =>
-          change(row.key, { secret })
-        )
-        if (!settled || !("ref" in settled))
-          throw new Error(`Choose a secret for ${name}.`)
-        variables.push({ name, from: settled.ref })
-      }
+      const variables = await settledVariables(draft, saved, (key, secret) =>
+        change(key, { secret })
+      )
       const { authority, pkg, name } = splitKind(ENVIRONMENT_KIND)
       return patchRecord(authority, pkg, name, env.id, {
         ifVersion: base.version,
@@ -143,78 +138,103 @@ export function EnvironmentVariables({
         }}
       >
         <fieldset disabled={save.isPending} className="min-w-0">
-          {rows.length > 0 && (
-            <ul className="mb-3 divide-y rounded-surface border bg-background">
-              {rows.map((row) => (
-                <VariableFields
-                  key={row.key}
-                  row={row}
-                  saved={saved}
-                  problem={
-                    problems.get(row.key) ??
-                    (about?.key === row.key ? refused : undefined)
-                  }
-                  onChange={(part) => {
-                    if (save.error) save.reset()
-                    change(row.key, part)
-                  }}
-                  onRemove={() => {
-                    if (save.error) save.reset()
-                    setRows((held) => held.filter((r) => r.key !== row.key))
-                  }}
-                />
-              ))}
-            </ul>
-          )}
+          <VariableList
+            rows={rows}
+            saved={saved}
+            problem={(row) =>
+              problems.get(row.key) ??
+              (about?.key === row.key ? refused : undefined)
+            }
+            onChange={(update) => {
+              if (save.error) save.reset()
+              setRows(update)
+            }}
+          />
           {(problems.get("") ?? (refused && !about)) && (
-            <Callout tone="bad" className="mb-3">
+            <Callout tone="bad" className="mt-3">
               {problems.get("") ?? refused}
             </Callout>
           )}
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setRows((held) => [
-                  ...held,
-                  {
-                    key: next,
-                    name: "",
-                    kind: "text",
-                    text: "",
-                    secret: NOTHING_TYPED,
-                  },
-                ])
-                setNext(next + 1)
-              }}
-            >
-              <PlusIcon /> Add variable
-            </Button>
-            {changed && (
-              <div className="ml-auto flex gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    save.reset()
-                    reset(env)
-                  }}
-                >
-                  Undo changes
-                </Button>
-                <Button type="submit" size="sm">
-                  {save.isPending && <Spinner className="size-3" />}
-                  Save variables
-                </Button>
-              </div>
-            )}
-          </div>
+          {changed && (
+            <div className="mt-3 flex justify-end gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  save.reset()
+                  reset(env)
+                }}
+              >
+                Undo changes
+              </Button>
+              <Button type="submit" size="sm">
+                {save.isPending && <Spinner className="size-3" />}
+                Save variables
+              </Button>
+            </div>
+          )}
         </fieldset>
       </form>
     </section>
+  )
+}
+
+/** The rows of a list of variables and the button that adds one. The form
+ * around it saves them. */
+export function VariableList({
+  rows,
+  saved,
+  problem,
+  onChange,
+}: {
+  rows: readonly VariableRow[]
+  saved: SavedSecrets
+  problem: (row: VariableRow) => string | undefined
+  onChange: (update: (rows: VariableRow[]) => VariableRow[]) => void
+}) {
+  return (
+    <>
+      {rows.length > 0 && (
+        <ul className="mb-3 divide-y rounded-surface border bg-background">
+          {rows.map((row) => (
+            <VariableFields
+              key={row.key}
+              row={row}
+              saved={saved}
+              problem={problem(row)}
+              onChange={(part) =>
+                onChange((held) =>
+                  held.map((r) => (r.key === row.key ? { ...r, ...part } : r))
+                )
+              }
+              onRemove={() =>
+                onChange((held) => held.filter((r) => r.key !== row.key))
+              }
+            />
+          ))}
+        </ul>
+      )}
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        onClick={() =>
+          onChange((held) => [
+            ...held,
+            {
+              key: Math.max(-1, ...held.map((r) => r.key)) + 1,
+              name: "",
+              kind: "text",
+              text: "",
+              secret: NOTHING_TYPED,
+            },
+          ])
+        }
+      >
+        <PlusIcon /> Add variable
+      </Button>
+    </>
   )
 }
 
@@ -226,7 +246,7 @@ function VariableFields({
   onRemove,
 }: {
   row: VariableRow
-  saved: ReturnType<typeof useSavedSecrets>
+  saved: SavedSecrets
   problem?: string
   onChange: (part: Partial<VariableRow>) => void
   onRemove: () => void

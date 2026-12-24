@@ -562,10 +562,8 @@ it("separates catalog management from activity and confirms the exact private wo
   )
   const end = await workspaces.findByRole("button", { name: "End sandbox" })
   expect(
-    screen
-      .getByRole("link", { name: "Environment providers" })
-      .getAttribute("href")
-  ).toBe("/sandboxes/providers")
+    screen.getByRole("link", { name: "Machines" }).getAttribute("href")
+  ).toBe("/sandboxes/machines")
   expect(workspaces.getByText("Dinner for six")).toBeTruthy()
   fireEvent.click(end)
   expect(await screen.findByText(/permanently discards/)).toBeTruthy()

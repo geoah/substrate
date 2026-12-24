@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { discoveryQueryOptions } from "@/lib/api/discovery"
 import { createSecret, secretsQueryOptions } from "@/lib/api/secrets"
 import type { SubstrateRecord } from "@/lib/api/types"
+import type { VariableRow } from "@/lib/environment-variables"
 import type { SecretChoice } from "@/lib/secret-choice"
 import {
   cleanSecretValue,
@@ -95,4 +96,28 @@ export function secretProperties(
   return "ref" in settled
     ? { [`${property}From`]: settled.ref }
     : { [property]: settled.value }
+}
+
+/** What a record stores for a list of environment variables. A value typed
+ * for a secret is saved first, and `chosen` hears which row has it now. */
+export async function settledVariables(
+  rows: readonly VariableRow[],
+  saved: SavedSecrets,
+  chosen: (key: number, secret: SecretChoice) => void
+): Promise<Record<string, unknown>[]> {
+  const variables: Record<string, unknown>[] = []
+  for (const row of rows) {
+    const name = row.name.trim()
+    if (row.kind === "text") {
+      variables.push({ name, value: row.text })
+      continue
+    }
+    const settled = await saved.settle(row.secret, name, (secret) =>
+      chosen(row.key, secret)
+    )
+    if (!settled || !("ref" in settled))
+      throw new Error(`Choose a secret for ${name}.`)
+    variables.push({ name, from: settled.ref })
+  }
+  return variables
 }

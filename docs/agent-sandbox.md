@@ -16,10 +16,30 @@ live service access and warm workers.
 
 ## Configure a sandbox in the console
 
-Open **Manage → Sandboxes**. The owner sets up reusable resources here.
-An agent selects from the environments its grants allow.
+On a server that keeps [machines](machines.md), three steps under
+**Manage → Sandboxes** are enough, and the machine needs no other setup:
 
-1. Under **Code repositories**, choose **Add repository**. Paste a
+1. **Machines → Add machine**. Run the shown command on the machine, or let
+   the server connect over SSH. For SSH, compare the fingerprint that the
+   console shows with the one the machine prints before you confirm it.
+2. **Repositories → Add repository**. Give the address, the branch and the
+   commands that set the project up and check it.
+3. **Environments → Add environment**. Choose the repository, the machine and
+   where commands run there. One save prepares the environment and, unless
+   you turn it off, lets the assistant work in it: in drafts, with commands,
+   and with your approval before anything is published.
+
+The environment's page follows the preparation, says why one failed and
+prepares it again.
+
+### Use a worker that runs already
+
+A worker with a catalog of its own is a machine too: choose **A worker that
+already runs** when you add one. Servers without machines offer only this way.
+The owner sets up reusable resources here. An agent selects from the
+environments its grants allow.
+
+1. Under **Repositories**, choose **Add repository**. Paste a
    GitHub.com URL such as `https://github.com/geoah/substrate.git` or
    `git@github.com:geoah/substrate.git` and choose the base branch.
    Console shows the HTTPS clone URL and stores the same GitHub identity
@@ -29,13 +49,12 @@ An agent selects from the environments its grants allow.
    The agent can read the whole checkout. Keep secrets out of setup,
    instructions and checks. These fields are agent guidance. The worker's
    image and configured verification command still determine what runs.
-2. Under **Environment providers**, connect a worker and choose **Add
-   provider**. Choose **Docker** or **Agent Substrate** to match the
-   runtime already running on the workers you select. The list shows
-   configured providers. The operator provisions each worker, its image
+2. Under **Machines**, connect a worker and choose **Add machine**.
+   Choose **Docker** or **Agent Substrate** to match the runtime already
+   running on the workers you select. The list shows configured machines. The operator provisions each worker, its image
    and its approved checkout separately. A worker entering the catalog
    requires explicit grants.
-3. Under **Environments**, pair a provider and one of its available
+3. Under **Environments**, pair a machine and one of its available
    connections with a repository. Leave the repository empty for scripts,
    desktops or cloud lookups. Each environment has a dedicated connection,
    so its grants, bearer and private storage stay separate. Give agents

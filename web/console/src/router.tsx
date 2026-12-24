@@ -10,6 +10,7 @@ import {
   createRouter,
   redirect,
   useParams,
+  useSearch,
 } from "@tanstack/react-router"
 import { NuqsAdapter } from "nuqs/adapters/tanstack-router"
 
@@ -553,7 +554,7 @@ const sandboxAccessRoute = createRoute({
   component: SandboxAccessPage,
 })
 
-type SandboxEntry = "repositories" | "providers" | "environments"
+type SandboxEntry = "repositories" | "machines" | "environments"
 
 function sandboxEntryRoutes<P extends SandboxEntry>(section: P) {
   return [
@@ -561,11 +562,6 @@ function sandboxEntryRoutes<P extends SandboxEntry>(section: P) {
       getParentRoute: () => shellRoute,
       path: `/sandboxes/${section}` as const,
       component: () => <SandboxSectionPage section={section} />,
-    }),
-    createRoute({
-      getParentRoute: () => shellRoute,
-      path: `/sandboxes/${section}/new` as const,
-      component: () => <SandboxSectionPage section={section} action="new" />,
     }),
     createRoute({
       getParentRoute: () => shellRoute,
@@ -585,19 +581,85 @@ function sandboxEntryRoutes<P extends SandboxEntry>(section: P) {
   ] as const
 }
 
-const environmentRoute = createRoute({
+const newRepositoryRoute = createRoute({
   getParentRoute: () => shellRoute,
-  path: "/sandboxes/environments/$id",
-  component: function EnvironmentPage() {
-    const { id } = useParams({ strict: false })
+  path: "/sandboxes/repositories/new",
+  component: () => <SandboxSectionPage section="repositories" action="new" />,
+})
+
+const newMachineRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/sandboxes/machines/new",
+  component: () => <SandboxSectionPage section="machines" action="new" />,
+})
+
+/** What a new environment begins with, by id. */
+interface NewEnvironmentSearch {
+  machine?: string
+  repository?: string
+}
+
+const newEnvironmentRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/sandboxes/environments/new",
+  validateSearch: (raw: Record<string, unknown>): NewEnvironmentSearch => {
+    const out: NewEnvironmentSearch = {}
+    if (typeof raw.machine === "string") out.machine = raw.machine
+    if (typeof raw.repository === "string") out.repository = raw.repository
+    return out
+  },
+  component: function NewEnvironmentPage() {
+    const { machine, repository } = useSearch({ strict: false })
     return (
       <SandboxSectionPage
-        key={id}
         section="environments"
-        action="view"
-        id={id}
+        action="new"
+        machine={machine}
+        repository={repository}
       />
     )
+  },
+})
+
+function sandboxPageRoute<P extends "machines" | "environments">(section: P) {
+  return createRoute({
+    getParentRoute: () => shellRoute,
+    path: `/sandboxes/${section}/$id` as const,
+    component: function SandboxEntryPage() {
+      const { id } = useParams({ strict: false })
+      return (
+        <SandboxSectionPage key={id} section={section} action="view" id={id} />
+      )
+    },
+  })
+}
+
+// Saved links use these addresses of a machine.
+const oldMachinesRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/sandboxes/providers",
+  beforeLoad: () => {
+    throw redirect({ to: "/sandboxes/machines", replace: true })
+  },
+})
+
+const oldNewMachineRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/sandboxes/providers/new",
+  beforeLoad: () => {
+    throw redirect({ to: "/sandboxes/machines/new", replace: true })
+  },
+})
+
+const oldMachineRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/sandboxes/providers/$id/edit",
+  beforeLoad: ({ params }) => {
+    throw redirect({
+      to: "/sandboxes/machines/$id/edit",
+      params: { id: params.id },
+      replace: true,
+    })
   },
 })
 
@@ -726,10 +788,17 @@ const routeTree = rootRoute.addChildren([
     scheduledRoute,
     sandboxesRoute,
     ...sandboxEntryRoutes("repositories"),
-    ...sandboxEntryRoutes("providers"),
+    ...sandboxEntryRoutes("machines"),
     ...sandboxEntryRoutes("environments"),
     sandboxAccessRoute,
-    environmentRoute,
+    newRepositoryRoute,
+    newMachineRoute,
+    newEnvironmentRoute,
+    sandboxPageRoute("machines"),
+    sandboxPageRoute("environments"),
+    oldMachinesRoute,
+    oldNewMachineRoute,
+    oldMachineRoute,
     credentialsRoute,
     environmentCredentialsRoute,
     secretsRoute,

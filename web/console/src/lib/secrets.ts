@@ -15,6 +15,7 @@ import {
 } from "@/lib/core-kinds"
 import { mcpServerDetails } from "@/lib/mcp-providers"
 import { modelName } from "@/lib/operator-defaults"
+import { idFromName } from "@/lib/name-id"
 import { humanizeName } from "@/lib/record-schema"
 import { bundleIdOf, settingNameOf } from "@/lib/settings"
 import { cappedListWords, refId } from "@/lib/tools"
@@ -59,18 +60,7 @@ export function publicKeyOf(record: SubstrateRecord): string {
 
 /** An id for a secret called `name`, which none of `taken` has. */
 export function secretIdFor(name: string, taken: Iterable<string>): string {
-  const used = new Set(taken)
-  const base =
-    name
-      .normalize("NFKD")
-      .replace(/\p{M}+/gu, "")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .slice(0, 56)
-      .replace(/^-+|-+$/g, "") || "secret"
-  let id = base
-  for (let n = 2; used.has(id); n++) id = `${base}-${n}`
-  return id
+  return idFromName(name, taken, "secret")
 }
 
 /** A name that a new secret can't have, in words for the owner. */

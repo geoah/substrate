@@ -68,7 +68,8 @@ export function SecretPicker({
   /** The value may have several lines. */
   lines?: boolean
   /** Which saved secrets to offer: an SSH key is no token, and only an SSH
-   * key opens a machine. */
+   * key opens a machine. A key has many lines, so it is made or added in
+   * Secrets and only chosen here. */
   accepts?: "token" | "ssh-key" | "any"
   placeholder?: string
   required?: boolean
@@ -86,6 +87,7 @@ export function SecretPicker({
       accepts === "any" ||
       (accepts === "ssh-key") === !!publicKeyOf(secret)
   )
+  const typeable = accepts !== "ssh-key"
   const options = [
     ...(kept ? [{ value: KEPT, label: kept }] : []),
     ...secrets.map((secret) => ({
@@ -95,12 +97,12 @@ export function SecretPicker({
     ...(used && !secrets.some((secret) => secret.id === used)
       ? [{ value: used, label: used }]
       : []),
-    { value: NEW, label: "Type a new value" },
+    ...(typeable ? [{ value: NEW, label: "Type a new value" }] : []),
   ]
-  const choosing = supported && options.length > 1
+  const choosing = supported && (options.length > 1 || !typeable)
   const typed = choice.from === "typed" ? choice : undefined
-  const value = used ?? (typed ? NEW : KEPT)
-  const typing = !!typed || !supported
+  const value = used ?? (typed ? (typeable ? NEW : "") : KEPT)
+  const typing = typeable && (!!typed || !supported)
   const inputLabel = choosing ? `${label}: new value` : label
   const name = typed?.name ?? freeSecretName(proposed, saved.secrets)
   const same = secretCalled(name, saved.secrets)
@@ -206,7 +208,7 @@ export function SecretPicker({
           onClose={() => setMoving(false)}
         />
       )}
-      {typed && supported && (typed.value || mustSave) && (
+      {typed && typeable && supported && (typed.value || mustSave) && (
         <div className="space-y-2 rounded-lg bg-muted/40 px-3 py-2.5">
           {!mustSave && (
             <label className="flex items-center gap-2 text-[13px]">
