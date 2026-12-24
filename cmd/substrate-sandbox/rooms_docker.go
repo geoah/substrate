@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"os/exec"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,13 +24,7 @@ const (
 	preparedKeyLabel    = "dev.reamde.substrate.key"
 	preparedCommitLabel = "dev.reamde.substrate.commit"
 	preparedAtLabel     = "dev.reamde.substrate.prepared-at"
-
-	// The docker program reads variables of its own, HOME and DOCKER_HOST among
-	// them, so a command's travel under other names.
-	carriedVariable = "SUBSTRATE_VARIABLE_"
 )
-
-var variableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // dockerCLI runs one docker command, with env on top of the worker's own. The
 // error carries the exit code of a command that ran and failed.
@@ -105,25 +97,19 @@ func (d *dockerRooms) exec(ctx context.Context, name string, c roomCommand) erro
 	if c.stdin != nil {
 		run = append(run, "--interactive")
 	}
-	var env []string
-	var rename strings.Builder
-	for i, pair := range c.env {
-		variable, value, _ := strings.Cut(pair, "=")
-		if !variableName.MatchString(variable) {
-			return errors.New("a variable's name takes letters, digits and underscores")
-		}
-		carried := carriedVariable + strconv.Itoa(i)
-		env, run = append(env, carried+"="+value), append(run, "--env="+carried)
-		rename.WriteString("export " + variable + `="$` + carried + `"; unset ` + carried + "; ")
+	env, named, err := carry(c.env)
+	if err != nil {
+		return err
+	}
+	for _, pair := range env {
+		variable, _, _ := strings.Cut(pair, "=")
+		run = append(run, "--env="+variable)
 	}
 	run = append(run, name)
 	if c.limit > 0 {
 		run = append(run, "/usr/bin/timeout", "-s", "KILL", strconv.Itoa(max(int(c.limit.Seconds()), 1)))
 	}
-	if len(env) > 0 {
-		run = append(run, "/bin/sh", "-c", rename.String()+`exec "$@"`, "sandbox")
-	}
-	return d.docker(ctx, env, c.stdin, c.stdout, c.stderr, append(run, c.argv...)...)
+	return d.docker(ctx, env, c.stdin, c.stdout, c.stderr, slices.Concat(run, named, c.argv)...)
 }
 
 func (d *dockerRooms) kill(ctx context.Context, name string) {
@@ -210,3 +196,5 @@ func (d *dockerRooms) folders() []string {
 	}
 	return []string{d.root, containerdRoot}
 }
+
+func (d *dockerRooms) exclusive() bool { return false }

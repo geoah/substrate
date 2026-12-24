@@ -276,7 +276,8 @@ func (d *fakeDocker) names() []string {
 
 type guestFixture struct {
 	*worktreeFixture
-	docker     *fakeDocker // nil runs the real one
+	docker     *fakeDocker                    // nil runs the real one
+	login      func(context.Context) []string // of the user, where commands run on the machine
 	free       atomic.Uint64
 	dockerFree atomic.Uint64 // on the disk where Docker keeps its containers
 	looks      atomic.Int64  // above 0, the disk is full at that many looks from now
@@ -335,6 +336,11 @@ func (f *guestFixture) restart() {
 	if g := f.store.guests; g != nil {
 		if f.docker != nil {
 			g.rooms.(*dockerRooms).docker = f.docker.docker
+		}
+		if h, ok := g.rooms.(*hostRooms); ok {
+			h.login = f.login
+			// Folders come and go in the background, and the test's own go at its end.
+			f.t.Cleanup(h.behind.Wait)
 		}
 		g.look, g.free = 10*time.Millisecond, func(dir string) (uint64, error) {
 			switch dir {

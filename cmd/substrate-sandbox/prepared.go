@@ -34,6 +34,9 @@ type preparation struct {
 	Start string `json:"start,omitempty"`
 	// Network is the Docker network that Command runs in.
 	Network string `json:"network,omitempty"`
+	// Packages are system packages to install first, on a machine that is itself
+	// the sandbox.
+	Packages []string `json:"packages,omitempty"`
 	// Minutes bounds Command.
 	Minutes int `json:"minutes,omitempty"`
 }
@@ -48,6 +51,9 @@ const (
 	// is stopped. A resting container has to go for the former already.
 	prepareFloor = 12 << 30
 	guestFloor   = 1 << 30
+	// The same as prepareFloor for a machine that is itself the sandbox. Its
+	// images are checkouts, without an operating system.
+	hostFloor = 3 << 30
 
 	guestIdle   = 24 * time.Hour
 	maxGuests   = 4
@@ -66,6 +72,8 @@ var (
 	// Docker's own networks "host" and "container:name" are not among these.
 	networkPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 
+	packagePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9@/._:+=~-]{0,127}$`)
+
 	// preparationTurn admits one preparation at a time over all repositories.
 	preparationTurn sync.Mutex
 )
@@ -77,6 +85,9 @@ func (p *preparation) validate(scope string) error {
 	}
 	if p.Network != "" && !networkPattern.MatchString(p.Network) || p.Network == "host" {
 		return errors.New("prepare's network must name a Docker network other than the host's")
+	}
+	if len(p.Packages) > 128 || slices.ContainsFunc(p.Packages, func(name string) bool { return !packagePattern.MatchString(name) }) {
+		return errors.New("prepare takes up to 128 packages by their names")
 	}
 	for _, name := range slices.Concat(p.Inputs, p.Exclude) {
 		if !agentgithub.ValidPath(name) {
@@ -142,6 +153,7 @@ type preparedGuests struct {
 	rooms rooms
 	free  func(dir string) (uint64, error)
 	look  time.Duration // between two looks at the free disk space
+	floor uint64        // the free disk space that a preparation needs
 	id    string        // names this worker's images and rooms
 	soon  chan struct{}
 
@@ -158,8 +170,12 @@ type preparedGuests struct {
 
 func newPreparedGuests(s *workspaceStore) *preparedGuests {
 	id := digest([]byte(filepath.Clean(s.config.Directory)))[:12]
+	floor := uint64(prepareFloor)
+	if s.config.Worktree.Runtime == runtimeHost {
+		floor = hostFloor
+	}
 	return &preparedGuests{
-		store: s, rooms: newRooms(id, s.config.Worktree), free: freeBytes, look: 5 * time.Second,
+		store: s, rooms: newRooms(id, s.config.Directory, s.config.Worktree), free: freeBytes, look: 5 * time.Second, floor: floor,
 		id:   id,
 		soon: make(chan struct{}, 1),
 		run:  make(chan struct{}, 1),
@@ -221,7 +237,11 @@ func (g *preparedGuests) key(ctx context.Context, commit string) (string, error)
 			return "", errors.New("cannot read the preparation's inputs from the base commit")
 		}
 	}
-	raw, err := json.Marshal([]any{guestInit, g.store.image, p.Command, p.Exclude, string(inputs)})
+	from := []any{guestInit, g.store.image, p.Command, p.Exclude, string(inputs)}
+	if len(p.Packages) > 0 {
+		from = append(from, p.Packages)
+	}
+	raw, err := json.Marshal(from)
 	if err != nil {
 		return "", err
 	}
@@ -318,14 +338,24 @@ func (g *preparedGuests) update(ctx context.Context, fetch bool) error {
 		return i.key == key && (i.commit == base || now.Sub(i.at) < prepareEvery)
 	})
 	waits := g.failed.key == key && now.Before(g.failed.retryAt())
-	if !ready && !waits {
-		g.making = now
-	}
 	g.mu.Unlock()
 	if ready || waits {
 		return nil
 	}
+	free := func() {}
+	if g.rooms.exclusive() {
+		select {
+		case g.run <- struct{}{}:
+			free = func() { <-g.run }
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	g.mu.Lock()
+	g.making = s.now()
+	g.mu.Unlock()
 	err = g.prepare(ctx, base, key)
+	free()
 	g.mu.Lock()
 	g.making = time.Time{}
 	switch {
@@ -352,7 +382,7 @@ func (g *preparedGuests) update(ctx context.Context, fetch bool) error {
 func (g *preparedGuests) prepare(ctx context.Context, base, key string) (err error) {
 	preparationTurn.Lock()
 	defer preparationTurn.Unlock()
-	if g.short(prepareFloor) {
+	if g.short(g.floor) {
 		return errDisk
 	}
 	s, p, began := g.store, g.profile(), time.Now()
@@ -433,6 +463,16 @@ func (g *preparedGuests) usable(ctx context.Context, base string) error {
 	}
 	_, _, err := g.imageFor(ctx, base)
 	return err
+}
+
+// preparing says so if a preparation keeps commands waiting.
+func (g *preparedGuests) preparing() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.making.IsZero() || !g.rooms.exclusive() {
+		return ""
+	}
+	return g.unreadyLocked()
 }
 
 // unreadyLocked says why no image fits, in sentences for the agent.
@@ -520,7 +560,7 @@ func (g *preparedGuests) tidy(ctx context.Context) {
 		}
 	}
 	slices.SortStableFunc(guests, func(a, b room) int { return used[b.scope].Compare(used[a.scope]) })
-	kept, now, full := 0, g.store.now(), g.short(prepareFloor)
+	kept, now, full := 0, g.store.now(), g.short(g.floor)
 	for _, c := range guests {
 		if c.scope == prepareScope {
 			continue

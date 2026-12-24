@@ -150,6 +150,9 @@ func (g *preparedGuests) command(ctx context.Context, c guestCall) (out result, 
 	case g.run <- struct{}{}:
 		defer func() { <-g.run }()
 	case <-ctx.Done():
+		if why := g.preparing(); why != "" {
+			return result{}, errors.New(why)
+		}
 		return result{}, ctx.Err()
 	}
 	image, stale, err := g.imageFor(ctx, c.draft.SHA)
@@ -513,7 +516,7 @@ func (g *preparedGuests) script(ctx context.Context, name string, stdin io.Reade
 		stdout = &said
 	}
 	err := g.rooms.exec(ctx, name, roomCommand{
-		stdin: stdin, stdout: stdout, stderr: &said, argv: append([]string{"/bin/sh", "-c", script, "sandbox"}, args...),
+		stdin: stdin, stdout: stdout, stderr: &said, argv: append([]string{"/bin/sh", "-c", script, "sandbox"}, args...), own: true,
 	})
 	if ctx.Err() != nil {
 		return context.Cause(ctx)

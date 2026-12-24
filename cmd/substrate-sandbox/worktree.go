@@ -106,7 +106,7 @@ func (c *worktreeConfig) validate(p project, image string) error {
 			return errors.New("configure a disposable Agent Substrate template with live fetch, broker publishing and no baked checkout")
 		}
 	}
-	if err := validRuntime(c.Runtime); err != nil {
+	if err := c.validateRuntime(); err != nil {
 		return err
 	}
 	if c.Prepare != nil {
@@ -120,7 +120,7 @@ func (c *worktreeConfig) validate(p project, image string) error {
 	if p.ArtifactPath != "" {
 		return errors.New("artifactPath is not supported in worktree mode")
 	}
-	if !imageID.MatchString(image) {
+	if !c.validImage(image) {
 		return errors.New("worktree mode requires a pinned local image ID")
 	}
 	if err := agentgithub.ValidateProject(p.Repository, p.Base); err != nil {

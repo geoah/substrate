@@ -181,6 +181,10 @@ func (s *workspaceStore) tools() []mcp.Tool {
 	add("workspace_checkpoint", "Save the complete progress summary, next action and evidence references for a later run. Use the returned revision.", current+" completed next evidence", "", false)
 	options := ""
 	description := "Run the configured check offline. Copy command and image from status. Read status after interruption. Each attempt invalidates earlier verification."
+	onHost := s.config.Worktree != nil && s.config.Worktree.Runtime == runtimeHost
+	if onHost {
+		description = strings.Replace(description, "check offline", "check directly on the owner's machine, with network", 1)
+	}
 	if s.supportsBackground() {
 		options = "background"
 		description += " For long builds pass background=true and read workspace_status for checkRunning and lastCheck. Close cancels the check."
@@ -197,8 +201,13 @@ func (s *workspaceStore) tools() []mcp.Tool {
 		execDesc := "Run a command against the current edits inside the sandbox without changing check verification."
 		if s.guests != nil {
 			execOpts += " keep"
-			execDesc = "Run a shell command over the draft in the prepared sandbox: a full, writable checkout with the repository's tools and dependencies, offline. HEAD is the base and the draft is staged. " +
-				"It runs in bash where the image has it. A step that fails does not end it, and the exit code is the last step's. " +
+			execDesc = "Run a shell command over the draft in the prepared sandbox: a full, writable checkout with the repository's tools and dependencies, offline. "
+			if onHost {
+				execDesc = "Run a shell command over the draft directly on the owner's machine, in a full, writable checkout of the draft's own with the repository's tools and dependencies. " +
+					"Nothing contains the command: it has the network, the home folder and all rights of the user that it runs as. Change nothing outside the checkout unless the task needs it, such as a tool to install. "
+			}
+			execDesc += "HEAD is the base and the draft is staged. " +
+				"It runs in bash where that is installed. A step that fails does not end it, and the exit code is the last step's. " +
 				"Pass keep=true to take the files that the command changed into the draft if its exit code is 0, for example from a formatter or a generator. Join such steps with &&, so that nothing is kept after a failed one. Without it they are listed and gone at the next command, while build output that Git ignores stays. " +
 				"A long run needs background=true. Before workspace_check, run what the repository's guide asks for before a commit, such as its formatters."
 		}
@@ -360,6 +369,8 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 			if s.config.Worktree != nil {
 				if s.config.Worktree.Actor != nil {
 					status["runtime"] = "agent-substrate"
+				} else if s.config.Worktree.Runtime == runtimeHost {
+					status["runtime"] = runtimeHost
 				}
 				status["mode"] = "worktree"
 				status["backgroundCheckSeconds"] = s.config.Worktree.backgroundTimeout()
