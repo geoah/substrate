@@ -441,3 +441,33 @@ func TestClientChallengeScrubsHeaders(t *testing.T) {
 		}
 	}
 }
+
+// One call's answer is cut at the text it may hold, which its caller can raise
+// up to what the body may hold.
+func TestACallsAnswerIsCutAtItsLimit(t *testing.T) {
+	t.Setenv(egress.AllowVar, "127.0.0.1/32")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req jsonRPCReq
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		result := map[string]any{"protocolVersion": "2025-11-25", "serverInfo": map[string]any{"name": "FakeMCP"}}
+		if req.Method == "tools/call" {
+			result = map[string]any{"content": []map[string]any{{"type": "text", "text": strings.Repeat("a", MaxBrokerResult+1)}}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+	}))
+	t.Cleanup(srv.Close)
+	for limit, want := range map[int]int{0: MaxResultTextLen, MaxBrokerResult: MaxBrokerResult} {
+		c, err := NewClient(ClientConfig{URL: srv.URL, MaxText: limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := c.CallTool(t.Context(), "read", nil)
+		if err != nil || len(res.Content) != want {
+			t.Errorf("a limit of %d answers %d bytes, want %d: %v", limit, len(res.Content), want, err)
+		}
+	}
+}

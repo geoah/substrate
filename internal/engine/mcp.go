@@ -997,6 +997,11 @@ func (l *agentLoop) invokeRawMCPTool(ctx context.Context, row *erow, tool *resol
 		}
 		secrets = cfg.Secrets
 	}
+	if propString(row, "preset") == "sandbox" && (tool.remoteName == "workspace_publish" || tool.remoteName == "workspace_ci") {
+		// They bring whole files for this server to publish (finishWorkspace).
+		// The connection's `maxResultBytes` is about what a model reads.
+		cfg.MaxBytes, cfg.MaxText = mcp.DefaultClientMaxBytes, mcp.MaxBrokerResult
+	}
 	client, err := mcp.NewClient(cfg)
 	if err != nil {
 		return "", toolError(scrubSecretStrings(err.Error(), secrets)), false

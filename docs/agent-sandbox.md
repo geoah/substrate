@@ -1152,9 +1152,10 @@ dedicated space and delete abandoned `workspace-` actors before retrying.
 Keep the editable directory nonempty (deleting the last remaining file is
 refused; `"."` exposes the whole checkout except `.github`). For Agent
 Substrate workers, `workspace_publish` sends a compact delta
-carrying only changed, added and deleted paths plus the pinned base tree SHA (up
-to 960 KiB including space for JSON escaping and recovery metadata). Other
-large tool results retain their 512 KiB limit. The
+carrying only changed, added and deleted paths plus the pinned base tree SHA. It
+holds both versions of every changed file, up to 3 MiB as base64, which fits the
+largest file a draft may change. The connection's result limit does not apply to
+it. Other large tool results retain their 512 KiB limit. The
 server reconstructs the approved review, verifies the original subtree (or root
 manifest without `.github`) and every changed preimage against GitHub without
 downloading unchanged blobs, creates or updates the PR commit, and automatically

@@ -51,9 +51,10 @@ type Tool struct {
 // kept strictly below MaxResultTextLen so evidence persistence never truncates.
 const MaxLargeResult = 512 << 10
 
-// MaxBrokerResult leaves room for the JSON-RPC envelope within a 1 MiB
-// response. Only publication and its recovery carry both versions of a file.
-const MaxBrokerResult = MaxResultTextLen - (64 << 10)
+// MaxBrokerResult bounds a publication and its recovery, the only answers that
+// carry files. Both versions of the largest file a draft may change fit as
+// base64, and the answer with its envelope fits DefaultClientMaxBytes.
+const MaxBrokerResult = 3 << 20
 
 // LargeResult bypasses text summarization. Other tools keep MaxLargeResult.
 type LargeResult struct {
