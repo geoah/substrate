@@ -20,6 +20,7 @@ import (
 
 	"github.com/geoah/substrate/internal/testdb"
 	"github.com/geoah/substrate/internal/testenv"
+	"github.com/geoah/substrate/internal/tmpfstest"
 )
 
 // --- the gates ----------------------------------------------------------------
@@ -101,7 +102,7 @@ func startServer(t *testing.T) *server {
 	if err != nil {
 		t.Fatalf("resolving the checkout: %v", err)
 	}
-	dir := t.TempDir()
+	dir := tmpfstest.ProgramDir(t)
 
 	logDir := filepath.Join(repoRoot, ".dev", "providere2e")
 	if err := os.RemoveAll(logDir); err != nil {
