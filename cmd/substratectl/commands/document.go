@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -388,6 +390,18 @@ func nodeDocument(node *yaml.Node, where string) (*document, error) {
 	if hasKey(dataNode, "ifVersion") {
 		return nil, fmt.Errorf("%s writes `data.ifVersion`, which is `metadata.ifVersion`:\n"+
 			"a precondition is not authored content", where)
+	}
+	var data struct {
+		Keys map[string]any `yaml:"data"`
+	}
+	if err := node.Decode(&data); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", where, err)
+	}
+	for _, name := range slices.Sorted(maps.Keys(data.Keys)) {
+		if name != "properties" {
+			return nil, fmt.Errorf("%s writes `data.%s`, which no record has:\n"+
+				"a record's own keys are its properties, so write `data.properties.%s`", where, name, name)
+		}
 	}
 	var d document
 	if err := node.Decode(&d); err != nil {
