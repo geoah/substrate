@@ -23,6 +23,7 @@ import (
 	"github.com/geoah/substrate/internal/engine"
 	"github.com/geoah/substrate/internal/machinelink"
 	"github.com/geoah/substrate/internal/substrate"
+	"github.com/geoah/substrate/internal/tmpfstest"
 	"github.com/geoah/substrate/internal/vocabulary"
 	"github.com/geoah/substrate/kinds"
 )
@@ -122,11 +123,7 @@ func (b *lockedBuffer) String() string {
 
 func newRealAgent(t *testing.T, files map[string]string) *realAgent {
 	t.Helper()
-	// Another user than the test's has to be able to enter it.
-	home, err := os.MkdirTemp("", "machine-")
-	if err != nil {
-		t.Fatal(err)
-	}
+	home := tmpfstest.ProgramDir(t)
 	t.Cleanup(func() {
 		_ = filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
 			if err == nil && d.IsDir() {
@@ -134,7 +131,6 @@ func newRealAgent(t *testing.T, files map[string]string) *realAgent {
 			}
 			return nil
 		})
-		_ = os.RemoveAll(home)
 	})
 	a := &realAgent{t: t, home: home, remote: filepath.Join(home, "remote")}
 	run := func(dir, name string, args ...string) {

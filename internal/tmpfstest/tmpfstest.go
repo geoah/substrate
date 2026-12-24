@@ -6,6 +6,7 @@ package tmpfstest
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"syscall"
 	"testing"
 )
@@ -27,7 +28,8 @@ func Main(m *testing.M) int {
 // and the blob store fsync what they write, and sixteen parallel tests
 // fsyncing one ext4 journal serialize on it; a tmpfs fsync is free, and the
 // tests assert what the files hold, never that a power cut would keep them.
-// `TMPDIR=/tmp` is the opt-out.
+// `TMPDIR=/tmp` is the opt-out. Docker mounts /dev/shm noexec, so a test that
+// runs what it writes takes a ProgramDir for it.
 func Use() (cleanup func()) {
 	none := func() {}
 	if os.Getenv("TMPDIR") != "" {
@@ -52,7 +54,35 @@ func Use() (cleanup func()) {
 		return none
 	}
 	fmt.Fprintf(os.Stderr, "tmpfstest: TMPDIR=%s (tmpfs; set TMPDIR=/tmp to opt out)\n", dir)
+	moved = true
 	return func() { _ = os.RemoveAll(dir) }
+}
+
+// moved is whether Use pointed TMPDIR at the tmpfs.
+var moved bool
+
+// ProgramDir is a directory like t.TempDir() that programs can run from. Where
+// Use moved TMPDIR it is beside the test binary, which runs from there itself.
+func ProgramDir(t testing.TB) string {
+	t.Helper()
+	parent := os.TempDir()
+	if moved {
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		parent = filepath.Dir(self)
+	}
+	dir, err := os.MkdirTemp(parent, "substrate-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	return dir
 }
 
 // tmpfsMagic is TMPFS_MAGIC from linux/magic.h, what Statfs reports as the

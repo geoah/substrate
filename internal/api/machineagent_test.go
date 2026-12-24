@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/geoah/substrate/internal/machine"
+	"github.com/geoah/substrate/internal/tmpfstest"
 )
 
 const agentServer = "https://substrate.example.com"
@@ -156,7 +157,13 @@ esac`,
 func newAgentHome(t *testing.T) *agentHome {
 	t.Helper()
 	programs, _ := agentBuilds(t)
-	a := &agentHome{root: t.TempDir(), home: t.TempDir(), bin: t.TempDir()}
+	dir := tmpfstest.ProgramDir(t)
+	a := &agentHome{root: filepath.Join(dir, "root"), home: filepath.Join(dir, "home"), bin: filepath.Join(dir, "bin")}
+	for _, dir := range []string{a.home, a.bin} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, dir := range []string{"active", "etc", "run/systemd/system", "usr/local/bin", "usr/sbin", "var/lib/systemd/linger"} {
 		if err := os.MkdirAll(filepath.Join(a.root, dir), 0o755); err != nil {
 			t.Fatal(err)
