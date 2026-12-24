@@ -83,6 +83,7 @@ import {
   inBackground,
   sandboxAction,
   type BackgroundRun,
+  withoutWrapper,
 } from "@/lib/sandbox"
 import { toolResult } from "@/lib/tool-views"
 import { toolName } from "@/lib/tools"
@@ -399,7 +400,7 @@ function DecidedLine({ approval }: { approval: ApprovalView }) {
           ? `You declined ${tool}${approval.reason ? `: ${approval.reason}` : ""}`
           : ok
             ? `You approved ${tool}, and it ran`
-            : `You approved ${tool}, but it didn’t work${approval.error ? `: ${approval.error}` : ""}`}
+            : `You approved ${tool}, but it didn’t work${approval.error ? `: ${withoutWrapper(approval.error)}` : ""}`}
       </span>
     </span>
   )

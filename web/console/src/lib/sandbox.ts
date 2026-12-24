@@ -278,6 +278,15 @@ export interface BackgroundRun {
 
 const WRAPPED = /^<mcp-tool-result .*>\n([^]*)\n<\/mcp-tool-result>$/
 
+const WRAPPER_OPEN = /<mcp-tool-result\b(?:"[^"]*"|[^">])*>\s*/g
+const WRAPPER_CLOSE = /\s*<\/mcp-tool-result>/g
+
+/** A tool's answer without the tags the engine puts round it, for a sentence
+ * that a person reads. */
+export function withoutWrapper(text: string): string {
+  return text.replace(WRAPPER_OPEN, "").replace(WRAPPER_CLOSE, "")
+}
+
 /** What a check or a command answered that goes on in the background, from a
  * call's row or from its approval. */
 export function backgroundRun(
@@ -342,6 +351,8 @@ export function taskStatus(phase: unknown): [string, WatchStatusTone] {
       return ["Merged", "ok"]
     case "closed":
       return ["Discarded", "neutral"]
+    case "taken":
+      return ["Taken over", "ok"]
     default:
       return ["Outcome unconfirmed", "warn"]
   }
@@ -399,7 +410,7 @@ export function liveWorkspace(draft: SubstrateRecord, now: number) {
   const p = draft.properties
   return (
     p.operation === "workspace_open" &&
-    !["published", "merged", "closed"].includes(String(p.phase)) &&
+    !["published", "merged", "closed", "taken"].includes(String(p.phase)) &&
     typeof p.expiresAt === "string" &&
     Date.parse(p.expiresAt) > now
   )

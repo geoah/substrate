@@ -337,6 +337,16 @@ function SandboxOverview({
 function Requests({ names }: { names: Map<string, string> }) {
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const query = useQuery(toolRequestsQueryOptions())
+  // Two helpers ask for the same thing: the goal of each one's draft tells
+  // them apart.
+  const work = useQuery(recentWorkQueryOptions(WORK_SHOWN))
+  const goals = new Map(
+    (work.data?.records ?? []).flatMap((t) =>
+      typeof t.properties.remoteId === "string"
+        ? [[t.properties.remoteId, draftGoal(t.properties.goal)]]
+        : []
+    )
+  )
   if (query.isError)
     return <Retry what="sandbox requests" retry={query.refetch} />
   if (!query.data) return <Skeleton className="mt-6 h-12" />
@@ -346,6 +356,10 @@ function Requests({ names }: { names: Map<string, string> }) {
     const name = names.get(refId(view.mcp.server) ?? "")
     const pending = view.state === "pending"
     const expanded = expandedId === r.id
+    const args = view.rawArguments
+    const goal =
+      draftGoal(args?.goal) ??
+      (typeof args?.task === "string" ? goals.get(args.task) : undefined)
     return (
       <li key={r.id} className="py-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -362,6 +376,7 @@ function Requests({ names }: { names: Map<string, string> }) {
                     : "Approved"}
               </Pill>
             </div>
+            {goal && <p className="[overflow-wrap:anywhere]">{goal}</p>}
             <p className={quiet}>
               {[agentName(view.agent), name, tableDateTime(r.updatedAt)]
                 .filter(Boolean)
@@ -575,6 +590,13 @@ function RecentWork({
   )
 }
 
+/** The goal a draft was opened for, unless it only names the tool. */
+function draftGoal(goal: unknown): string | undefined {
+  return typeof goal === "string" && goal && !goal.startsWith("workspace_")
+    ? goal
+    : undefined
+}
+
 function WorkItem({
   task,
   names,
@@ -599,11 +621,7 @@ function WorkItem({
       ? (threadSubject(thread) ?? "Run against repository")
       : exec
         ? (threadSubject(thread) ?? "Run a command")
-        : typeof p.goal === "string" &&
-            p.goal &&
-            !p.goal.startsWith("workspace_")
-          ? p.goal
-          : "Work on files"
+        : (draftGoal(p.goal) ?? "Work on files")
   const kindLabel = repoScript
     ? "Repository script"
     : script

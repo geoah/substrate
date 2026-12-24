@@ -306,6 +306,35 @@ async function startDecline(
 const pressDecline = () =>
   fireEvent.click(screen.getByRole("button", { name: "Decline" }))
 
+describe("a call of a chat that was stopped", () => {
+  it("says that nobody goes on after it, only while it waits", async () => {
+    const asked = approval("pending", {
+      thread: { ref: "substrate.reamde.dev/llm/thread/t1" },
+    })
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes("/llm/thread/"))
+        return Response.json({
+          id: "t1",
+          kind: "substrate.reamde.dev/llm/thread",
+          properties: { status: "stopped" },
+          labels: {},
+          version: 3,
+          createdAt: "2026-11-09T10:00:00Z",
+          updatedAt: "2026-11-09T10:00:00Z",
+        })
+      if (url.includes("filter=")) return Response.json({ records: [] })
+      return Response.json(asked)
+    })
+    renderCard()
+    expect(
+      await screen.findByText(
+        "This chat was stopped. Approving runs this one call, and nobody goes on after it."
+      )
+    ).toBeTruthy()
+  })
+})
+
 describe("declining", () => {
   it.each(["", "  \n "])(
     "sends the state alone without words",

@@ -12,7 +12,7 @@ import {
   type AllowanceLimit,
 } from "@/lib/allowance"
 import { displayPlural, lowerFirst } from "@/lib/kind-names"
-import { nextRunNoticeOf } from "@/lib/api/transcript"
+import { nextRunNoticeOf, type TurnView } from "@/lib/api/transcript"
 import { readReference, type SubstrateRecord } from "@/lib/api/types"
 import { USD } from "@/lib/money"
 import { kindPatternWords } from "@/lib/tools"
@@ -165,6 +165,12 @@ export function nextRunAhead(
   const due = settled + (typeof retryAfter === "number" ? retryAfter : 0) * 1000
   const until = due + NEXT_RUN_GRACE_MS
   return now < until ? { soon: status === "overbudget", due, until } : undefined
+}
+
+/** Whether a call of the chat still works after its turn ended, as a
+ * sub-agent's does: stopping the chat ends it. */
+export function callStillWorks(turns: TurnView[]): boolean {
+  return turns.some((turn) => turn.tools.some((call) => call.job === "working"))
 }
 
 /** What a chat says while its next run is awaited. */

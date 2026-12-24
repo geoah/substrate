@@ -1104,6 +1104,62 @@ describe("Conversation", () => {
     expect(screen.getAllByRole("button", { name: "Stop" })).not.toHaveLength(0)
   })
 
+  it("offers Stop while a helper's call still works after the turn", async () => {
+    const rows = [
+      {
+        ...message("m1", 1, "tool", "{}"),
+        properties: {
+          turn: 1,
+          role: "tool",
+          content: "{}",
+          toolCallId: "c1",
+          name: "ask_helper",
+          job: { state: "working" },
+        },
+      },
+      {
+        ...message("m0", 1, "assistant", ""),
+        properties: {
+          turn: 1,
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: "c1", name: "ask_helper", arguments: "{}" }],
+        },
+      },
+    ]
+    stubRows(rows)
+    const settled = runningThread("t-70")
+    settled.properties = { status: "ok" }
+    mount("t-70", { threadRecord: settled })
+    expect(
+      await screen.findAllByRole("button", { name: "Stop" })
+    ).not.toHaveLength(0)
+  })
+
+  it("has no message box on a helper's own chat", async () => {
+    stubRows([message("m0", 0, "user", "do the part")])
+    const settled = runningThread("t-71")
+    settled.properties = { status: "ok" }
+    mount("t-71", {
+      threadRecord: settled,
+      agent: {
+        id: "helper",
+        kind: "substrate.reamde.dev/core/agent",
+        properties: { hiddenFromChat: true },
+        labels: {},
+        version: 1,
+        createdAt: "2026-10-17T10:00:00Z",
+        updatedAt: "2026-10-17T10:00:00Z",
+      },
+    })
+    expect(
+      await screen.findByText(
+        /works for another chat and takes no messages here/
+      )
+    ).toBeTruthy()
+    expect(screen.queryByRole("textbox")).toBeNull()
+  })
+
   it("offers Try again on a failed turn, which continues the thread", async () => {
     stubRows([message("m0", 0, "user", "question")])
     const failed = runningThread("t-13")

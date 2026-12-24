@@ -3,9 +3,12 @@ import { describe, expect, it } from "vitest"
 import type { SubstrateRecord } from "@/lib/api/types"
 import {
   backgroundRun,
+  liveWorkspace,
   sandboxStanding,
+  taskStatus,
   watchStatus,
   watchSummary,
+  withoutWrapper,
   workStatus,
 } from "@/lib/sandbox"
 
@@ -118,5 +121,38 @@ describe("backgroundRun", () => {
       JSON.stringify({ running: false }),
     ])
       expect(backgroundRun(output)).toBeUndefined()
+  })
+})
+
+describe("a draft that Moss took", () => {
+  it("reads Taken over and is no longer open", () => {
+    expect(taskStatus("taken")).toEqual(["Taken over", "ok"])
+    expect(taskStatus("closed")[0]).toBe("Discarded")
+    expect(taskStatus("someday")[0]).toBe("Outcome unconfirmed")
+    const draft = (phase: string) =>
+      record("d1", {
+        operation: "workspace_open",
+        phase,
+        expiresAt: "2030-01-02T10:00:00Z",
+      })
+    const now = Date.parse("2030-01-01T12:00:00Z")
+    expect(liveWorkspace(draft("edited"), now)).toBe(true)
+    expect(liveWorkspace(draft("taken"), now)).toBe(false)
+  })
+})
+
+describe("withoutWrapper", () => {
+  it("leaves the words of a failed call without the engine's tags", () => {
+    expect(
+      withoutWrapper(
+        '<mcp-tool-result server="Shop > tests" tool="workspace_open">\nworker at task capacity\n</mcp-tool-result>'
+      )
+    ).toBe("worker at task capacity")
+    expect(
+      withoutWrapper(
+        'tool failed: <mcp-tool-result server="shop" tool="workspace_open"> no room'
+      )
+    ).toBe("tool failed: no room")
+    expect(withoutWrapper("plain words")).toBe("plain words")
   })
 })
