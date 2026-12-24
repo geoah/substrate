@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/geoah/substrate/internal/machine"
+	"github.com/geoah/substrate/internal/machinelink"
 )
 
 // startWait is how long the agent's socket waits for the environments that were
@@ -35,6 +37,9 @@ const startWait = 2 * time.Second
 
 const agentUsage = "use `substrate-sandbox agent --state DIR` with --socket PATH, or with --connect URL and --token-file FILE"
 
+// maxTokenFile is more than any token of a machine has.
+const maxTokenFile = 4 << 10
+
 // runAgent is the command `agent`. It returns when a signal ends it.
 func runAgent(args []string) error {
 	flags := flag.NewFlagSet("agent", flag.ContinueOnError)
@@ -42,8 +47,15 @@ func runAgent(args []string) error {
 	socket := flags.String("socket", "", "Unix socket to serve on")
 	server := flags.String("connect", "", "address of the server to connect to")
 	tokenFile := flags.String("token-file", "", "file with the token for --connect")
+	proxy := flags.String("stdio-proxy", "", "Unix socket of a running agent to join to the standard streams, for the server")
 	if err := flags.Parse(args); err != nil {
 		return err
+	}
+	if *proxy != "" {
+		if flags.NFlag() != 1 || flags.NArg() != 0 {
+			return errors.New("--stdio-proxy goes with nothing else")
+		}
+		return machinelink.ProxyStdio(context.Background(), *proxy, os.Stdin, os.Stdout)
 	}
 	if flags.NArg() != 0 || *state == "" || (*socket == "") == (*server == "") || (*server == "") != (*tokenFile == "") {
 		return errors.New(agentUsage)
@@ -67,8 +79,21 @@ func runAgent(args []string) error {
 
 // connectAgent keeps a connection to the server open and serves the handler on
 // it until ctx ends or the server refuses the token.
-func connectAgent(context.Context, string, string, http.Handler) error {
-	return errors.New("this build cannot connect to a server by itself. Let the server connect over SSH")
+func connectAgent(ctx context.Context, server, tokenFile string, handler http.Handler) error {
+	file, err := os.Open(tokenFile)
+	if err != nil {
+		return err
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, maxTokenFile))
+	_ = file.Close()
+	if err != nil {
+		return err
+	}
+	token := strings.TrimSpace(string(raw))
+	if token == "" {
+		return fmt.Errorf("%s holds no token", tokenFile)
+	}
+	return machinelink.Connect(ctx, server, token, handler)
 }
 
 func serveSocket(ctx context.Context, path string, handler http.Handler) error {
@@ -76,9 +101,8 @@ func serveSocket(ctx context.Context, path string, handler http.Handler) error {
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{
-		Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 5 * time.Minute, MaxHeaderBytes: maxAgentHeader,
-	}
+	srv := machinelink.NewServer(handler)
+	srv.MaxHeaderBytes = maxAgentHeader
 	defer os.Remove(path)
 	end := context.AfterFunc(ctx, func() { _ = srv.Close() })
 	defer end()

@@ -20,6 +20,7 @@ import (
 
 	"github.com/geoah/substrate/internal/agentdesktop"
 	"github.com/geoah/substrate/internal/machine"
+	"github.com/geoah/substrate/internal/machinelink"
 	"github.com/geoah/substrate/internal/mcp"
 	functions "github.com/geoah/substrate/internal/runner"
 )
@@ -92,10 +93,17 @@ func legacyWorker() http.Handler {
 	return workerHandler(token, scriptImage, run, extra...)
 }
 
+// exitTokenRefused tells a service manager that starting the agent again
+// cannot help (EX_CONFIG).
+const exitTokenRefused = 78
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "agent" {
 		if err := runAgent(os.Args[2:]); err != nil {
 			slog.Error("the agent stopped", "error", err)
+			if errors.Is(err, machinelink.ErrTokenRefused) {
+				os.Exit(exitTokenRefused)
+			}
 			os.Exit(1)
 		}
 		return
