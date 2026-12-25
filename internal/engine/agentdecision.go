@@ -298,12 +298,19 @@ func (t *txn) putThreadSystemRowAs(threadID, id string, env map[string]any, wrot
 	if err != nil {
 		return "", err
 	}
+	return t.putThreadSystemContent(threadID, id, string(content), wrote, held)
+}
+
+// putThreadSystemContent writes the system row putThreadSystemRowAs describes
+// with its content as given: an envelope there, plain words for a notice
+// (agentresumenotice.go).
+func (t *txn) putThreadSystemContent(threadID, id, content string, wrote []changeEntry, held map[string]any) (string, error) {
 	turn, err := t.nextThreadTurn(threadID)
 	if err != nil {
 		return "", err
 	}
 	props := map[string]any{
-		"role": msgRoleSystem, "content": string(content),
+		"role": msgRoleSystem, "content": content,
 		"turn": turn, msgRelThread: threadID,
 	}
 	if len(wrote) > 0 {
@@ -456,6 +463,7 @@ func (ds *dataset) admitResume(ctx context.Context, threadID string, decider sub
 	if n > resumeBudgetPerHour {
 		ds.svc.log.Warn("substrate: resume: the thread's hourly resume budget is spent — the sweep will retry",
 			"thread", threadID, "resolutions", n)
+		ds.noteResumeWait(ctx, row, since, n)
 		return false
 	}
 	return true
@@ -475,7 +483,8 @@ func (ds *dataset) systemRowsSince(ctx context.Context, threadID string, since t
 	err = ds.db.QueryRowContext(ctx, `
 		SELECT count(*) FROM records e
 		WHERE e.kind = `+kind+` AND e.deleted_at IS NULL AND `+thread+`
-		  AND e.props->>'role' = `+b.arg(msgRoleSystem)+` AND e.created_at > `+b.arg(since),
+		  AND e.props->>'role' = `+b.arg(msgRoleSystem)+` AND e.created_at > `+b.arg(since)+`
+		  AND `+notResumeNotice(b),
 		b.args...).Scan(&n)
 	return n, err
 }

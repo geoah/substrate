@@ -34,6 +34,7 @@ var systemHands = map[string]string{
 	"actorfill.go:fillActorRecords":              "decides: the actor records a repository links and holds none of, written at an open",
 	"addonconsent.go:CompleteAppAddon":           "carries: the person's approval of an app's add-on onto the app's token record; held to the person's own unscoped hand, into a core kind that declares no writer:",
 	"agentjobs.go:settleInterruptedJobs":         "decides: an agent job cut short by a stop",
+	"agentresumenotice.go:sayResumeWait":         "decides: the notice that a thread's resume waits for the hourly budget, written once per wait",
 	"agentpause.go:patchSettled":                 "decides: whether a thread's next run waits at a limit",
 	"agents.go:claimAgentDelivery":               "decides: an agent delivery's claim",
 	"agents.go:settleInterruptedClaims":          "decides: claims a stop left in flight",

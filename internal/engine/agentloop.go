@@ -2534,6 +2534,10 @@ func (ds *dataset) threadRows(ctx context.Context, threadID string) ([]threadRow
 		if err := json.Unmarshal(raw, &props); err != nil {
 			return nil, err
 		}
+		// A notice that the chat waits is for the owner, not the model.
+		if isResumeNotice(props) {
+			continue
+		}
 		out = append(out, threadRow{id: id, props: props})
 	}
 	if err := rows.Err(); err != nil {
