@@ -11,7 +11,8 @@ data:
   # 1: the six metrics the observations sample shipped unprefixed
   # (`air_temperature`, `relative_humidity`, `illuminance`,
   # `atmospheric_pressure`, `energy`, `power`), now `environment/*`.
-  version: 1
+  # 2: `pm25` and `carbon_dioxide`, which air sensors and purifiers read.
+  version: 2
 ---
 kind: substrate.reamde.dev/core/bundle
 metadata:
@@ -21,5 +22,6 @@ data:
   package: environment
   description: >-
     Climate and energy metrics: temperature, humidity, light, air pressure,
-    energy and power, for any home, weather station or meter to report into.
+    fine dust, carbon dioxide, energy and power, for any home, weather station
+    or meter to report into.
   installs: []

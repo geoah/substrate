@@ -1,0 +1,334 @@
+# One thing a home can switch, move or read. A provider's adapter writes it
+# through `adopt`, one record for each part that is set by itself, so a wall
+# switch with two rockers is two devices.
+#
+# WHAT IT SAYS IS WHAT THE PROVIDER LAST SAID. Every property below `controls`
+# is the provider's, and only a function writes it: setting `on` here would
+# switch nothing, so it is refused. A device is set through `controldevices`,
+# which asks the provider, and the record follows.
+#
+# A PROPERTY FOR WHAT HOMES HAVE IN COMMON, A LIST FOR THE REST. What rooms are
+# grouped by, tables show and automations watch is a property of its own, with
+# its unit. Everything else a maker's device says or takes is an entry of
+# `details` that describes itself: its name, its unit, the words it may be and
+# whether it can be set. So a filter's life, a camera's microphone or a mode no
+# other maker has reaches the owner, the assistant and an automation without a
+# change of this package.
+#
+# The owner's are `name`, `category` and `room`: an adapter fills them and
+# leaves one alone once anybody else has written it.
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/smarthome/device
+data:
+  authority: substrate.reamde.dev
+  package: smarthome
+  description: >-
+    One thing in a home that can be switched, moved or read, such as a lamp,
+    a blind or a motion sensor. It says how that thing stood when its provider
+    last read it. A wall switch with two rockers is two of them.
+  purpose: primary
+  names:
+    singular: device
+  label:
+    singular: Device
+    plural: Devices
+  displayTemplate: "{name}"
+  properties:
+    name:
+      type: string
+      required: true
+      displayName: Name
+      description: what you call it, such as Reading lamp
+    category:
+      type: enum
+      default: other
+      displayName: Category
+      description: what sort of thing it is
+      values:
+        - value: light
+          label: Light
+        - value: switch
+          label: Switch
+        - value: outlet
+          label: Outlet
+        - value: blind
+          label: Blind or curtain
+        - value: fan
+          label: Fan
+        - value: purifier
+          label: Air purifier
+        - value: humidifier
+          label: Humidifier
+        - value: heating
+          label: Heating or AC
+        - value: media
+          label: TV or speaker
+        - value: vacuum
+          label: Vacuum
+        - value: sensor
+          label: Sensor
+        - value: button
+          label: Button
+        - value: lock
+          label: Lock
+        - value: door
+          label: Garage door or gate
+        - value: camera
+          label: Camera
+        - value: hub
+          label: Hub
+        - value: other
+          label: Other
+    room:
+      type: reference
+      kind: substrate.reamde.dev/smarthome/room
+      displayName: Room
+      description: the room it is in
+    manufacturer:
+      type: string
+      writer: function
+      displayName: Maker
+      description: who makes it
+    model:
+      type: string
+      writer: function
+      displayName: Model
+      description: the maker's name or number for it
+    # A value is the property it sets, in lowercase, and `other` stands for the
+    # entries of `details` that can be set. `fit` in the package's module drops
+    # every setting that is not listed.
+    controls:
+      type: enum
+      repeated: true
+      writer: function
+      displayName: Can be set
+      description: >-
+        what may be set on it; empty where it only reports, or where its account
+        does not let Substrate control its devices
+      values:
+        - value: "on"
+          label: On and off
+        - value: brightness
+          label: Brightness
+        - value: colortemperature
+          label: Warm or cool white
+        - value: color
+          label: Colour
+        - value: position
+          label: How far open
+        - value: fanspeed
+          label: Fan speed
+        - value: other
+          label: Other settings
+    # ---- how it stands ------------------------------------------------------
+    online:
+      type: bool
+      writer: function
+      displayName: Reachable
+      description: whether its provider can reach it
+    "on":
+      type: bool
+      writer: function
+      displayName: "On"
+      description: whether it is switched on
+    brightness:
+      type: int
+      min: 0
+      max: 100
+      writer: function
+      displayName: Brightness (%)
+      description: how bright a light is, as a percentage
+    colorTemperature:
+      type: int
+      min: 0
+      writer: function
+      displayName: White (K)
+      description: the white a light shows, in kelvin, from about 2000 (warm)
+        to 6500 (cool)
+    color:
+      type: string
+      pattern: "^#[0-9a-f]{6}$"
+      writer: function
+      displayName: Colour
+      description: "the colour a light shows, as #rrggbb"
+    position:
+      type: int
+      min: 0
+      max: 100
+      writer: function
+      displayName: Blind open (%)
+      description: >-
+        how far open a blind, shade or curtain is, as a percentage: 0 is closed
+        and 100 is fully open
+    fanSpeed:
+      type: int
+      min: 0
+      max: 100
+      writer: function
+      displayName: Fan speed (%)
+      description: how fast a fan or an air purifier runs, as a percentage
+    motion:
+      type: bool
+      writer: function
+      displayName: Motion
+      description: whether it sees somebody moving
+    open:
+      type: bool
+      writer: function
+      displayName: Door or window open
+      description: whether the door or window it watches is open
+    leak:
+      type: bool
+      writer: function
+      displayName: Water leak
+      description: whether it finds water where it should be dry
+    smoke:
+      type: bool
+      writer: function
+      displayName: Smoke or gas alarm
+      description: whether it finds smoke or carbon monoxide, or hears an
+        alarm that does
+    temperature:
+      type: quantity
+      unit: Cel
+      writer: function
+      displayName: Temperature
+      description: the air temperature it reads
+    humidity:
+      type: int
+      min: 0
+      max: 100
+      writer: function
+      displayName: Humidity (%)
+      description: the relative humidity it reads, as a percentage
+    illuminance:
+      type: quantity
+      unit: lx
+      writer: function
+      displayName: Light level
+      description: how bright it is around the sensor
+    pm25:
+      type: quantity
+      unit: ug/m3
+      writer: function
+      displayName: Fine dust (PM2.5)
+      description: the fine dust in the air it reads
+    co2:
+      type: quantity
+      unit: ppm
+      writer: function
+      displayName: Carbon dioxide
+      description: the carbon dioxide in the air it reads
+    power:
+      type: quantity
+      unit: W
+      writer: function
+      displayName: Power
+      description: how much power goes through it now
+    battery:
+      type: int
+      min: 0
+      max: 100
+      writer: function
+      displayName: Battery (%)
+      description: how much charge its battery has left, as a percentage
+    # Something that happens and is over, such as a press. A provider that is
+    # asked every few minutes tells of the last one alone.
+    event:
+      type: string
+      writer: function
+      displayName: Last event
+      description: the last thing that happened at it, such as press, long
+        press or ring
+    eventAt:
+      type: datetime
+      writer: function
+      displayName: Last event at
+      description: when that happened
+    since:
+      type: datetime
+      keyed: true
+      writer: function
+      displayName: Since
+      description: when each of its yes or no readings last changed, by the
+        reading, such as open
+    details:
+      type: object
+      repeated: true
+      writer: function
+      displayName: Everything else
+      description: >-
+        what else it says of itself and what else can be set on it, such as
+        how much of its filter is left
+      fields:
+        name:
+          type: string
+          displayName: Reading
+          description: what it is called, such as Filter left
+        value:
+          type: string
+          displayName: Now
+          description: how it stands, in digits or in words
+        unit:
+          type: string
+          displayName: Unit
+          description: what the number is in, such as %
+        settable:
+          type: bool
+          displayName: Can be set
+          description: whether it can be set
+        choices:
+          type: string
+          repeated: true
+          displayName: Choices
+          description: the words it may be, where it is one of a few
+        min:
+          type: float
+          displayName: From
+          description: the least it may be set to
+        max:
+          type: float
+          displayName: To
+          description: the most it may be set to
+        key:
+          type: string
+          required: true
+          displayName: Key
+          description: what a scene, an automation and your assistant may
+            name it by, whatever it is called, such as filterLife
+        metric:
+          type: reference
+          kind: substrate.reamde.dev/observations/metric
+          displayName: Kept as
+          description: the metric its history is kept under, where it is kept
+    # ---- where it comes from ------------------------------------------------
+    account:
+      type: reference
+      trait: substrate.reamde.dev/core/accountconfig
+      writer: function
+      displayName: Account
+      description: the connected account it is reached through
+    # Not `origin`, the word for the record an adapter alone built a row from:
+    # the console lets nobody edit such a row, and this one is the owner's too.
+    providerRecord:
+      type: reference
+      kind: any
+      writer: function
+      displayName: Taken from
+      description: the provider's own record of it
+    part:
+      type: string
+      writer: function
+      displayName: Part
+      description: >-
+        which part of the provider's device it is, such as one rocker of a
+        switch; empty where the device is all of it
+    # A trace names the thing that measured it by a record of this kind
+    # (docs/observations.md), and the device's page draws its charts by it.
+    source:
+      type: reference
+      kind: substrate.reamde.dev/observations/source
+      writer: function
+      displayName: Readings
+      description: the source its past readings are kept under

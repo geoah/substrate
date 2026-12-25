@@ -4,9 +4,9 @@ This page maps the vocabulary this binary ships, package by package: the five
 packages a repository is seeded with, `substrate.reamde.dev/core`,
 `substrate.reamde.dev/llm`, `substrate.reamde.dev/console`,
 `substrate.reamde.dev/observations` and `substrate.reamde.dev/assistant`
-(agents, no kinds), the seven well-known catalogues it can
-add (`health`, `labs`, `environment`, `clinical`, `routines`, `today` and
-`banking`, under the same authority), and the sample packages it can add, the LLM sample among them,
+(agents, no kinds), the eight well-known catalogues it can
+add (`health`, `labs`, `environment`, `clinical`, `routines`, `today`,
+`banking` and `smarthome`, under the same authority), and the sample packages it can add, the LLM sample among them,
 each copied into the repository's local namespace, `~`, when it is added. A
 kind is named `<authority>/<package>/<name>`;
 the tables give the name, and each heading gives the package as the tree
@@ -192,6 +192,35 @@ it.
 | `balance`      | One balance a bank reported for an account at one time.                                                                                     |
 | `transaction`  | One payment on an account: its signed amount, status, statement line and codes, and either its `counterparty` or, on a transfer, the owner's other account. |
 | `counterparty` | One merchant, organisation or person on the other side of payments, with the ways banks spell it. Its `contact` groups several under one.  |
+
+## substrate.reamde.dev/smarthome (a well-known catalogue)
+
+Your home's devices, whoever makes them. It requires the `environment`
+catalogue, whose metrics it keeps a room's climate under, and
+[the smart home providers](bundles-catalog.md#the-smart-home-providers) require
+it and fill it. [The smart home](smart-home.md) is the guide.
+
+| Kind         | What it is                                                                                                                                                                                                                                      |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `home`       | One place with devices in it: its time zone and position, which say when its automations run.                                                                                                                                                   |
+| `room`       | One room or other part of a home, and its `floor`. Rooms of one name at several providers are one record, whose `providerRecords` names each provider's own.                                                                                    |
+| `device`     | One thing that is switched, moved or read by itself, with its `category` and how it last stood. How it stands is written by its provider alone, `controls` lists what can be set on it, and `details` holds what only some devices say or take. |
+| `scene`      | A set of devices put the way you want at once: one a provider keeps and runs itself (`providerRecord`), or one of yours, whose `devices` and `settings` say how each ends up.                                                                   |
+| `automation` | Something the home does by itself: at a time, by the sun or when a device's reading passes a bound, it runs a scene, sets devices, or both.                                                                                                     |
+| `command`    | One request to one connected account, and how it ended. It is the queue the providers read ([decision 0375](decisions/0375-the-smart-home-asks-a-provider-through-a-queued-command.md)).                                                        |
+
+It ships nine functions, six triggers, eleven metrics (`smarthome/*`), the
+[tabs](console.md#a-collection) of its devices and automations, and the pages of
+a room and a device, which show what they read in the last day. Nothing in it
+reaches the network. Three functions are [tools](agents.md#offered-functions) an
+assistant is offered: `controldevices` (`control_devices`), `runscene`
+(`run_scene`) and `homestatus` (`home_status`). The providers call `adopt`, which
+also keeps what the devices read as [observations](observations.md). The triggers
+fire `planautomations`, which keeps one schedule trigger for each automation that
+runs by the clock or the sun, `checkautomations`, which starts the ones that watch
+a device, `placedevices`, which puts devices in a new room by their names, and
+`tidycommands`, which closes the requests nobody carried out in time. A schedule
+trigger that `planautomations` keeps calls `runautomation`.
 
 ## substrate.reamde.dev/routines (a well-known catalogue)
 

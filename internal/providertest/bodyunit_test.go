@@ -215,6 +215,7 @@ func TestBodyHelpersProviderOrigins(t *testing.T) {
 	if written := writeModules(t, beeperDir+"/bundle.yaml", dir); written != 1 {
 		t.Fatalf("wrote %d beeper modules, want 1", written)
 	}
+	writeSmarthomeModules(t, dir)
 	targets := map[string][]string{
 		"beeper":    {"messagessync"},
 		"google":    {"synccontacts", "syncgmail", "synccalendar", "syncdrive"},
@@ -250,6 +251,36 @@ func TestBodyHelpersSynci(t *testing.T) {
 		t.Fatalf("wrote %d synci bodies, want 4", written)
 	}
 	runBodyCases(t, bodyPython(t, dir), "py/test_synci.py", dir)
+}
+
+// TestBodyHelpersSmarthome runs internal/providertest/py/test_smarthome.py over
+// the smart home's modules, the ones its providers hold and the body that plans
+// an automation: what each works out without a substrate or a service.
+func TestBodyHelpersSmarthome(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeSmarthomeModules(t, dir)
+	const catalogue = "../../kinds/" + smarthomePackage
+	if written := writeModules(t, catalogue+"/smarthome.yaml", dir); written != 2 {
+		t.Fatalf("wrote %d smarthome modules, want smarthome.py and readings.py", written)
+	}
+	if written := writeBodies(t, catalogue+"/planautomations.yaml", dir, func(string) bool { return true }); written != 1 {
+		t.Fatalf("wrote %d bodies, want planautomations alone", written)
+	}
+	runBodyCases(t, bodyPython(t, dir), "py/test_smarthome.py", dir)
+}
+
+// writeSmarthomeModules writes what the smart home's providers hold: the text
+// they share, homesync.py, and each one's own beside it.
+func writeSmarthomeModules(t *testing.T, dir string) {
+	t.Helper()
+	for pkg, want := range map[string]int{
+		"aqara": 2, "homekit": 4, "hue": 4, "huecloud": 4, "matter": 5, "switchbot": 2, "unifi": 3,
+	} {
+		if written := writeModules(t, providersDir+"/"+pkg+"/bundle.yaml", dir); written != want {
+			t.Fatalf("wrote %d %s modules, want %d", written, pkg, want)
+		}
+	}
 }
 
 // writeModules writes every shared module the bundle document ships into dir

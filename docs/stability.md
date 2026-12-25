@@ -354,9 +354,10 @@ Any release may change these, whatever label stands near them:
 - **Console layouts**: every shipped record of
   `substrate.reamde.dev/console/recordview` and
   `substrate.reamde.dev/console/collectionview`, whichever package ships it.
-  The `console` package ships the collection views. Record views ship in
-  `health`, in `labs` and in two providers, and one may lay out a kind of
-  another package: `labs` ships a view of the seeded `metric` kind.
+  The `console` package and `smarthome` ship collection views. Record views
+  ship in `health`, in `labs`, in `smarthome` and in two providers, and one may
+  lay out a kind of another package: `labs` ships a view of the seeded `metric`
+  kind.
 - **Model lists**: the `llm/model` records the binary writes and keeps
   current, with the prices they carry, and the three keyless `llm/provider`
   rows a repository is created with, which the binary creates and never

@@ -17,6 +17,7 @@ import {
   Part,
   Quiet,
   UNBOUND,
+  isRefusal,
   useMetricReads,
   useMetricsReads,
   type BlockContext,
@@ -164,15 +165,19 @@ function BoundChart({
   onEmpty?: (hidden: boolean) => void
 }) {
   const whole = block.bucket === "whole"
+  const [alone, setAlone] = useState(false)
+  const shared = alone ? undefined : ctx.together.metrics.get(block)
   // A whole read is over the record's window, whatever the zoom.
   const { reads, readOf } = chartReads(
     bound,
     block,
     whole ? (bound.window ?? window) : window,
-    ctx.timezone
+    ctx.timezone,
+    shared
   )
   // A zoom keeps the line on screen until the zoomed read answers.
   const answer = useMetricsReads(reads, bound.observed, { hold: true })
+  if (shared && answer.errors.some(isRefusal)) setAlone(true)
   const infos = useMetricReads(block.metrics)
   const many = block.metrics.length > 1
   // Under `empty: hide` a chart none of whose metrics was measured over the

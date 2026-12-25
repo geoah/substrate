@@ -1,0 +1,2521 @@
+# The HomeKit bundle: whatever speaks HomeKit in the owner's own network, read and
+# set without its maker's cloud. That is a plug, a lamp or a blind on Wi-Fi, an air
+# purifier in a Thread network, or a bridge with fifty devices behind it, all by the
+# protocol Apple publishes for accessories. The server has to be in the home's network
+# or have a route into it (README.md, Operator setup).
+#
+# SIGN-IN is pairing. The owner types the eight digits printed on the accessory,
+# `homekitpair` proves with them that both sides know the code and trades keys, and
+# every session after that is opened with the keys. An accessory is paired with one
+# app at a time, so one that is in Apple Home has to leave it first, and `unpair` on
+# the account gives it up again without a reset.
+#
+# ONE ACCOUNT IS ONE PAIRING: an accessory, or a bridge and each one behind it. So
+# there is no connection record beside it, and the account has the address.
+# `accessory` keeps what each says in HomeKit's own words, and `adapthomekit` reads
+# what it is off that and hands it to the smart home, whose records are the ones to
+# look at. Nothing here is offered to an agent: the smart home's own tools set a
+# device, whoever makes it.
+#
+# WHAT IT KNOWS IS A TABLE. `homekit_api` names the services and the characteristics
+# that are kept, Apple's and makers' own, and what each is called in the smart home,
+# so another sort of accessory is a line there. Locks, garage doors, valves and alarms
+# are read and never set.
+#
+# An accessory tells of a change as it happens only while a session is open, and a
+# function ends within a minute, so it is read by the clock.
+kind: substrate.reamde.dev/core/package
+metadata:
+  id: providers.substrate.reamde.dev/homekit
+data:
+  authority: providers.substrate.reamde.dev
+  package: homekit
+  dialect: 6
+  # 1: accessories, paired by homekitpair, read by homekitsync, set by
+  # homekitcontrol and handed to substrate.reamde.dev/smarthome by adapthomekit.
+  version: 1
+---
+# ---- the bundle document: the install unit ------------------------------------
+kind: substrate.reamde.dev/core/bundle
+metadata:
+  id: providers.substrate.reamde.dev/homekit
+data:
+  authority: providers.substrate.reamde.dev
+  package: homekit
+  description: >-
+    Bring what works with Apple Home into the smart home, such as plugs, lamps,
+    blinds, air purifiers and bridges, and set it from Substrate, with no
+    maker's cloud in between.
+  requires:
+    - substrate.reamde.dev/smarthome
+  installs:
+    - providers.substrate.reamde.dev/homekit/account
+    - providers.substrate.reamde.dev/homekit/accessory
+    - providers.substrate.reamde.dev/homekit/homekitpair
+    - providers.substrate.reamde.dev/homekit/homekitsync
+    - providers.substrate.reamde.dev/homekit/homekitcontrol
+    - providers.substrate.reamde.dev/homekit/adapthomekit
+  modules:
+    # The same text as the other smart home providers', written here by
+    # kinds/substrate.reamde.dev/smarthome/src/embed.py.
+    homesync.py: |
+      """What every smart home provider does the same way: ask its service over HTTP,
+      read an account when its turn comes, keep the rows that mirror it, carry out
+      what the smart home asks of it, and hand those rows over.
+
+      Each smart home provider's bundle holds this text, since a bundle cannot import
+      another's module, and TestSmartHomeModulesAreOneText keeps the copies alike. What
+      is one service's own is in the module beside it."""
+
+      import concurrent.futures
+      import datetime
+      import functools
+      import hashlib
+      import http.client
+      import ipaddress
+      import json
+      import math
+      import re
+      import ssl
+      import time
+      import urllib.error
+      import urllib.parse
+      import urllib.request
+
+      ADOPT = "substrate.reamde.dev/smarthome/adopt"
+      COMMAND = "substrate.reamde.dev/smarthome/command"
+
+      # What a device may be set to, spelled as the smart home spells it. Anything else
+      # is one of the device's `details`.
+      SETTINGS = ("on", "brightness", "colorTemperature", "color", "position", "fanSpeed")
+      # Each `syncFrequency`, as the seconds between two scheduled reads.
+      CADENCE = {"off": None, "every5m": 300, "every15m": 900, "hourly": 3600, "daily": 86400}
+      # How far a reading moves before a row says so: a number, or a share of what it was
+      # where that is more, and a third number for one that has to rise further than it
+      # falls. A sensor's last digit changes at every read, and each change is kept for good.
+      STEPS = {
+          "temperature": (0.2, 0), "humidity": (2, 0), "illuminance": (5, 0.2), "pm25": (2, 0.15), "co2": (30, 0),
+          "power": (1, 0.1),
+      }
+      # Where something in the owner's own home may be. A key typed for it goes to no
+      # address outside these, and each bundle's `network` lists the same.
+      AT_HOME = tuple(ipaddress.ip_network(net) for net in (
+          "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fd00::/8"))
+      # The seconds one answer may take, the seconds a set of them may, and how many
+      # are asked for at once: a function has a minute for all of it.
+      PATIENCE, TOGETHER_FOR, AT_ONCE = 10, 30, 4
+      # How many accounts are read at once, and for how many seconds a run takes up
+      # another.
+      ACCOUNTS_AT_ONCE, TAKES_UP_FOR = 8, 15
+
+
+      class Refused(RuntimeError):
+          """The service said no, in a sentence for the account's owner. Asking the
+          same again gets the same answer. `also` is what else the account says from
+          then on: a credential that is refused is taken off it."""
+
+          def __init__(self, why, **also):
+              super().__init__(why)
+              self.also = also
+
+
+      class Later(RuntimeError):
+          """No answer, or one that says to ask again."""
+
+
+      # ---- reading records -----------------------------------------------------------
+
+
+      def now():
+          return datetime.datetime.now(datetime.timezone.utc)
+
+
+      def props(rec):
+          return (rec or {}).get("properties") or {}
+
+
+      def path(value):
+          """The record path a stored reference names, "" for none."""
+          if isinstance(value, dict):
+              value = value.get("ref")
+          return value if isinstance(value, str) else ""
+
+
+      def path_of(rec):
+          return "%s/%s" % (rec["kind"], rec["id"])
+
+
+      def stored(value):
+          """A stored value as a write gives it: a reference reads back as
+          {"ref": path}."""
+          if isinstance(value, dict) and "ref" in value:
+              return path(value)
+          return [stored(v) for v in value] if isinstance(value, list) else value
+
+
+      def clean(value):
+          """What a service said, as a record can hold it: without the zero characters
+          some pad a name with, and without a number that is none. One of either has all
+          that a run wrote refused."""
+          if isinstance(value, str):
+              return value.replace("\0", "")
+          if isinstance(value, dict):
+              return {clean(k): clean(v) for k, v in value.items()}
+          if isinstance(value, (list, tuple)):
+              return [clean(v) for v in value]
+          return None if isinstance(value, float) and not math.isfinite(value) else value
+
+
+      def at(host, value):
+          """The live record a reference names, or None. A kind is three segments, and
+          an id may hold a slash itself."""
+          parts = path(value).split("/", 3)
+          rec = host.records.get("/".join(parts[:3]), parts[3]) if len(parts) == 4 else None
+          return None if rec is None or rec.get("deletedAt") else rec
+
+
+      def every(host, kind, where):
+          """Every live record of a kind that fits, page by page."""
+          out, after = [], None
+          while True:
+              page = host.records.list([kind], where=where, first=500, after=after)
+              out.extend(page.get("records") or [])
+              after = page.get("cursor")
+              if not after:
+                  return out
+
+
+      # ---- what a service says, as the smart home says it -------------------------------
+
+
+      def number(value):
+          """A number a service gave as one or in digits. None for anything else, and for a
+          yes or no."""
+          if isinstance(value, bool):
+              return None
+          try:
+              value = value if isinstance(value, (int, float)) else float(value)
+          except (TypeError, ValueError):
+              return None
+          return value if math.isfinite(value) else None
+
+
+      def percent(value):
+          value = number(value)
+          return None if value is None else min(max(round(value), 0), 100)
+
+
+      def spaced(name):
+          """A service's name for something, as words: LowSpeed, lowSpeed and low_speed are
+          low speed."""
+          return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|[_\s]+", " ", str(name)).strip().lower()
+
+
+      def titled(name):
+          """The same as a label: Low speed."""
+          return spaced(name)[:1].upper() + spaced(name)[1:]
+
+
+      def keyed(name):
+          """The same as the `key` of a detail: LowSpeed is lowSpeed, and VOCDensity vocDensity."""
+          return re.sub("^(?:[A-Z]+(?![a-z])|[A-Z])", lambda first: first.group().lower(), name)
+
+
+      # ---- asking a service ------------------------------------------------------------
+
+
+      class _NoRedirect(urllib.request.HTTPRedirectHandler):
+          # A redirect would carry the account's keys to wherever it points.
+          def redirect_request(self, req, fp, code, msg, headers, newurl):
+              return None
+
+
+      class _NoFile(urllib.request.FileHandler):
+          def file_open(self, req):
+              raise urllib.error.URLError("non-http scheme refused")
+
+
+      class _NoFTP(urllib.request.FTPHandler):
+          def ftp_open(self, req):
+              raise urllib.error.URLError("non-http scheme refused")
+
+
+      class _NoData(urllib.request.DataHandler):
+          def data_open(self, req):
+              raise urllib.error.URLError("non-http scheme refused")
+
+
+      def _opener(*handlers):
+          # An empty ProxyHandler: the default opener honours http_proxy from the
+          # runner's environment, which would route the keys through it.
+          return urllib.request.build_opener(
+              _NoRedirect, urllib.request.ProxyHandler({}), _NoFile, _NoFTP, _NoData, *handlers)
+
+
+      _OPENER = _opener()
+
+
+      class _Known(urllib.request.HTTPSHandler):
+          """Speaks only to what shows one certificate, by its fingerprint. Things in a home
+          sign their own, so no authority vouches for them. Nothing is sent before the
+          certificate is seen."""
+
+          def __init__(self, service, certificate):
+              context = ssl.create_default_context()
+              context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+              super().__init__(context=context)
+              self.service, self.certificate = service, certificate
+
+          def https_open(self, req):
+              known = self
+
+              class Connection(http.client.HTTPSConnection):
+                  def connect(self):
+                      super().connect()
+                      if hashlib.sha256(self.sock.getpeercert(True)).hexdigest() != known.certificate:
+                          self.close()
+                          raise Refused(
+                              "What answers there is not %s this account was connected to: it shows another certificate, so "
+                              "nothing was sent to it. If yours was replaced or reset, clear Certificate on this account and "
+                              "press Sync now." % within(known.service))
+              return self.do_open(Connection, req, context=self._context)
+
+
+      def pinned(conf, read):
+          """What `read()` answers of something in the owner's home, and the certificate the
+          account knows it by from then on. One that refused is known by it as well: what it
+          was asked with, the next thing to answer at its address would be given too."""
+          known = {"certificate": conf["certificate"] or None}
+          try:
+              return read(), known
+          except Refused as e:
+              e.also = dict(known, **e.also)
+              raise
+
+
+      def certificate_of(service, base):
+          """The fingerprint of the certificate something in the owner's home shows, taken
+          down when an account first reaches it. Whatever is at the address then is what
+          the account trusts. Empty for one that has none, as a test's."""
+          parsed = urllib.parse.urlsplit(base)
+          if parsed.scheme != "https":
+              return ""
+          try:
+              shown = ssl.get_server_certificate((parsed.hostname, parsed.port or 443), timeout=PATIENCE)
+          except OSError as e:
+              raise unreached(service, e) from None
+          return hashlib.sha256(ssl.PEM_cert_to_DER_cert(shown)).hexdigest()
+
+
+      def within(service):
+          """A service as it is named inside a sentence: the Hue Bridge, SwitchBot."""
+          return "the " + service[4:] if service.startswith("The ") else service
+
+
+      def unreached(service, e):
+          """Why nothing answered, as the error to raise."""
+          e = getattr(e, "reason", None) or e
+          if isinstance(e, PermissionError):
+              return Refused("This server's sandbox blocked the connection to %s. The server's operator must add its address "
+                             "to SUBSTRATE_SANDBOX_EGRESS_ALLOW." % within(service))
+          return Later("%s could not be reached: %s." % (service, getattr(e, "strerror", None) or e or type(e).__name__))
+
+
+      def _is_loopback(name):
+          if name == "localhost":
+              return True
+          try:
+              return ipaddress.ip_address(name).is_loopback
+          except ValueError:
+              return False
+
+
+      def resolve_base(raw, hosts):
+          """The origin a service's requests go to: one of its own, the first where the
+          setting is empty, or an address on this machine for a test. Any other would be
+          handed the account's keys."""
+          parsed = urllib.parse.urlparse(str(raw or "").strip() or "https://" + hosts[0])
+          name = (parsed.hostname or "").lower()
+          if not (parsed.username or parsed.password or parsed.path.strip("/") or parsed.params
+                  or parsed.query or parsed.fragment):
+              if parsed.scheme == "https" and name in hosts and parsed.port in (None, 443):
+                  return "https://" + name
+              if parsed.scheme in ("http", "https") and _is_loopback(name):
+                  return "%s://%s" % (parsed.scheme, parsed.netloc)
+          raise Refused("The API address on the connection is not https://%s, so nothing was sent to it." % hosts[0])
+
+
+      def local_base(raw, service):
+          """The origin of something in the owner's home, by the address they typed or the
+          one they pasted from their browser: an IP address of a private network, with a
+          port where it is not 443."""
+          typed = str(raw or "").strip()
+          try:
+              ipaddress.IPv6Address(typed)
+              typed = "[%s]" % typed
+          except ValueError:
+              pass
+          parsed = urllib.parse.urlsplit(typed if "://" in typed else "https://" + typed)
+          name = (parsed.hostname or "").lower()
+          try:
+              if parsed.scheme in ("http", "https") and "@" not in parsed.netloc and parsed.port != 0:
+                  if _is_loopback(name):
+                      return "%s://%s" % (parsed.scheme, parsed.netloc)
+                  if any(ipaddress.ip_address(name) in net for net in AT_HOME):
+                      return "https://" + parsed.netloc
+          except ValueError:
+              # No such port, or a name.
+              pass
+          raise Refused("Type the IP address of %s into Address, such as 192.168.1.20. It has to be one in your home network."
+                        % within(service))
+
+
+      def request(service, method, url, headers, body=None, certificate=None):
+          """Ask a service once: the status and the JSON it answered with. Later where
+          there was no such answer or it says to ask again. `certificate` is the
+          fingerprint of the only one to speak to, for something in the owner's home."""
+          data = None if body is None else json.dumps(body).encode("utf-8")
+          said = {"Accept": "application/json", "User-Agent": "substrate-smarthome/1.0"}
+          if data is not None:
+              said["Content-Type"] = "application/json; charset=utf-8"
+          req = urllib.request.Request(url, data=data, headers=dict(said, **headers), method=method)
+          opener = _opener(_Known(service, certificate)) if certificate else _OPENER
+          try:
+              try:
+                  answer = opener.open(req, timeout=PATIENCE)
+              except urllib.error.HTTPError as e:
+                  answer = e
+              with answer:
+                  status, raw = answer.status, answer.read()
+          except (OSError, http.client.HTTPException) as e:
+              raise unreached(service, e) from None
+          if status in (408, 429) or status >= 500:
+              raise Later("%s answered “try again later” (HTTP %d)." % (service, status))
+          try:
+              return status, json.loads(raw or b"{}")
+          except ValueError:
+              raise Later("%s answered HTTP %d with something that is not JSON." % (service, status)) from None
+
+
+      def together(ask, things, at_once=AT_ONCE):
+          """`ask(thing)` for each, a few at a time, in order: its answer, or the Refused
+          or Later it raised. One that got no answer is asked once more, so a dropped
+          connection costs nothing."""
+          ends = time.monotonic() + TOGETHER_FOR
+
+          def one(thing):
+              for again in (True, False):
+                  if time.monotonic() > ends:
+                      return Later("There was no time left to ask.")
+                  try:
+                      return ask(thing)
+                  except Refused as e:
+                      return e
+                  except Later as e:
+                      if not again:
+                          return e
+                      time.sleep(1)
+
+          with concurrent.futures.ThreadPoolExecutor(at_once) as pool:
+              return list(pool.map(one, things))
+
+
+      # ---- from the service to its rows --------------------------------------------------
+
+
+      def _due(host, p):
+          """Whether the schedule may read an account now. A run ends a few seconds after
+          its tick, so a minute short of the wait is the next tick's turn."""
+          wait = CADENCE.get(p.get("syncFrequency") or "every15m")
+          if wait is None or p.get("syncPaused"):
+              return False
+          last = host.observed.parse_instant(p.get("lastSyncedAt"))
+          return last is None or (now() - last).total_seconds() >= wait - 60
+
+
+      def _asked_for(input):
+          """The account a delivery is about, by its path or its id: the record that
+          changed, the one a settled command names, or the one a caller did. None is the
+          schedule."""
+          record = (input.get("envelope") or {}).get("record")
+          if record:
+              return path(props(record).get("account")) if record["kind"] == COMMAND else path_of(record)
+          return (input.get("args") or {}).get("account")
+
+
+      def _names(wanted, account):
+          return wanted in (account["id"], path_of(account))
+
+
+      def _outcome(host, p, message, wrong):
+          """What an account says once something was done for it, `wrong` being why it was
+          not. A request of its owner's is answered either way."""
+          said = {
+              "syncState": "erroring" if wrong else "ok",
+              "syncMessage": message,
+              "syncError": wrong,
+              "syncErrorAt": host.observed.instant(now()) if wrong else None,
+          }
+          if p.get("syncRequestedAt"):
+              said["syncRequestedAck"] = p["syncRequestedAt"]
+          return said
+
+
+      def sign_in(input, host, step, due=lambda account: False):
+          """Take an account one step on in signing in: the one a delivery is about, or on
+          the schedule each that is `due`.
+
+          It is a function of its own, beside the sync, so what the service gave is
+          stored before anything else can fail: a service hands some credentials out
+          once. `step(account)` answers what the account says from now on, the
+          credentials and in `syncMessage` what comes next. To unpair is asked for once,
+          so an account that could not be is asked no more."""
+          wanted, told = _asked_for(input), {}
+          for account in (input.get("config") or {}).get("accounts") or []:
+              if not (_names(wanted, account) if wanted else due(account)):
+                  continue
+              wrong, p = None, account["properties"]
+              try:
+                  said = step(account)
+              except Refused as e:
+                  wrong, said = str(e), dict({"unpair": None} if p.get("unpair") else {}, **e.also)
+              except Later as e:
+                  if wanted:
+                      raise host.Temporary(str(e)) from None
+                  # Raising would throw away what the accounts before it were given.
+                  host.log("%s: %s" % (account["id"], e))
+                  continue
+              except Exception as e:
+                  if wanted:
+                      raise
+                  host.log("%s: %s: %s" % (account["id"], type(e).__name__, e))
+                  continue
+              told[account["id"]] = wrong or said["syncMessage"]
+              host.effects.patch(account["kind"], account["id"], properties=clean(dict(
+                  _outcome(host, p, told[account["id"]], wrong), **said)))
+          return {"output": {"accounts": told}}
+
+
+      def sync(input, host, read, ready=lambda account: True):
+          """Read the accounts a delivery is about, else each whose turn has come, and say
+          on each how it went.
+
+          `read(account)` asks the service for everything before it stages a row, so an
+          account that could not be read keeps the rows it has. It answers what it read,
+          in words, and what the account says from then on, and hands `mirror` the account
+          it was given, which says when the read `began`. `ready(account)` is whether an
+          account is signed in: the schedule leaves one that is not alone.
+
+          What a run did is stored once it ends, and all of it is lost if it is cut off. So
+          the accounts are read side by side, the one read longest ago first, and the next
+          run takes up those this one has no time for."""
+          wanted, by_hand = _asked_for(input), bool((input.get("envelope") or {}).get("record"))
+          ends = time.monotonic() + TAKES_UP_FOR
+
+          def chosen(account):
+              p = account["properties"]
+              if by_hand and p.get("syncPaused"):
+                  return False
+              return _names(wanted, account) if wanted else ready(account) and _due(host, p)
+
+          def one(account):
+              """What the account says from now on, None where there was no time to read it."""
+              if time.monotonic() > ends:
+                  return None
+              p, began, wrong, also = account["properties"], now(), None, {}
+              try:
+                  message, also = read(dict(account, began=began))
+              except Refused as e:
+                  message = wrong = str(e)
+                  also = e.also
+              except Later as e:
+                  if by_hand:
+                      # The dispatcher tries it again within minutes, and says so on the
+                      # account.
+                      raise host.Temporary(str(e)) from None
+                  message = wrong = str(e)
+              except Exception as e:
+                  if wanted:
+                      raise
+                  # An answer nobody thought of is this account's trouble alone.
+                  host.log("%s: %s: %s" % (account["id"], type(e).__name__, e))
+                  message = wrong = "What it answered could not be read. Press Sync now to see why."
+              ended = now()
+              said = dict(_outcome(host, p, message, wrong), lastSyncedAt=host.observed.instant(ended), **also)
+              if not by_hand:
+                  # The dispatcher times only the runs an account's own change starts.
+                  said["lastSyncStartedAt"] = host.observed.instant(began)
+                  said["lastSyncDurationMs"] = int((ended - began).total_seconds() * 1000)
+              return clean(said)
+
+          accounts = sorted(filter(chosen, (input.get("config") or {}).get("accounts") or []),
+                            key=lambda account: str(account["properties"].get("lastSyncedAt") or ""))
+          with concurrent.futures.ThreadPoolExecutor(ACCOUNTS_AT_ONCE) as pool:
+              answers = list(pool.map(one, accounts))
+          told = {}
+          for account, said in zip(accounts, answers):
+              if said is not None:
+                  told[account["id"]] = said["syncMessage"]
+                  host.effects.patch(account["kind"], account["id"], properties=said)
+          return {"output": {"accounts": told}}
+
+
+      def row_id(host, account, kind, key):
+          """The id of the row that mirrors one thing of an account, `key` being the
+          service's own id for it."""
+          _, package, name = kind.rsplit("/", 2)
+          return host.ids.external(package, account["id"], "%s/%s" % (name, key))
+
+
+      def tally(*counts):
+          """What a read found, as its account says it: Read 2 rooms and 1 scene."""
+          said = ["%d %s%s" % (n, noun, "" if n == 1 else "s") for noun, n in counts]
+          return "Read %s." % " and ".join(filter(None, (", ".join(said[:-1]), said[-1])))
+
+
+      def few(names):
+          """Names on one line, a long list saying how many it leaves out."""
+          return ", ".join(names[:5]) + (" and %d more" % (len(names) - 5) if len(names) > 5 else "")
+
+
+      def steady(said, had, steps, name=None):
+          """What a service said, with each number that hardly moved left as it was.
+          `steps` is one of `STEPS` for each name a number goes by, at any depth, a number
+          called `value` going by the name of what it is the value of."""
+          if isinstance(said, dict):
+              had = had if isinstance(had, dict) else {}
+              return {k: steady(v, had.get(k), steps, name if k == "value" else k) for k, v in said.items()}
+          if isinstance(said, list):
+              had = had if isinstance(had, list) and len(had) == len(said) else [None] * len(said)
+              return [steady(v, was, steps, name) for v, was in zip(said, had)]
+          is_now, was = number(said), number(had)
+          if name in steps and is_now is not None and was is not None:
+              least, share, *rise = steps[name]
+              if rise and is_now > was:
+                  least = rise[0]
+              return had if abs(is_now - was) < max(least, share * abs(was)) else said
+          return said
+
+
+      def mirror(host, account, kind, rows, whole=True, steps=None):
+          """Keep an account's rows of one kind as the service has them now. `rows` is
+          what each says by the service's own id for it, a value left out being one the
+          service did not give this time. What changed is written, a number once it moved by
+          its step (`steady`), and the row of a thing the service no longer lists is
+          deleted, unless the list was not the `whole` of it. Deletions go first: a room
+          made again under another id is the room it was, once nothing else is.
+
+          A row that was written after the read began, by a command or by another read,
+          says something newer than this one was told, and stays as it is."""
+          owner = path_of(account)
+          held = {rec["id"]: rec for rec in every(host, kind, {"account": {"eq": owner}})}
+          newer = {rid for rid, rec in held.items() if host.observed.parse_instant(rec["updatedAt"]) > account["began"]}
+          listed = {row_id(host, account, kind, key): said for key, said in rows.items()}
+          for rid in held if whole else ():
+              if rid not in listed and rid not in newer:
+                  host.effects.delete(kind, rid)
+          for rid, said in listed.items():
+              have = props(held.get(rid))
+              said = steady(clean(dict(said, account=owner)), have, steps or {})
+              changed = {k: v for k, v in said.items() if not have or stored(have.get(k)) != v}
+              if changed and rid not in newer:
+                  host.effects.put(kind, rid, properties=changed)
+
+
+      def out_of_reach(host, rows):
+          """Say of some rows that what each mirrors gives no answer. They keep how it stood."""
+          for row in rows:
+              if props(row).get("reachable"):
+                  host.effects.patch(row["kind"], row["id"], properties={"reachable": False})
+
+
+      # ---- from its rows to the smart home -------------------------------------------------
+
+
+      def detail(key, name, value=None, unit=None, choices=None, least=None, most=None, settable=False, metric=None):
+          """One of a device's `details`: something that only some devices say or take, by the
+          `key` that never changes and the `name` people read. None for one that says nothing
+          and takes nothing. A yes or no that can be set is on or off, and one that cannot is
+          yes or no."""
+          if isinstance(value, bool):
+              value = ("off", "on")[value] if settable else ("no", "yes")[value]
+              choices = ["off", "on"] if settable else None
+          elif isinstance(value, (int, float)):
+              value = ("%.3f" % value).rstrip("0").rstrip(".")
+          if not value and not settable:
+              return None
+          said = dict(key=key, name=name, value=value or None, unit=unit, choices=choices, min=least, max=most,
+                      settable=settable or None, metric=metric)
+          return {k: v for k, v in said.items() if v is not None}
+
+
+      def adapt(input, host, tell):
+          """Hand one changed row to the smart home, whose `adopt` decides what its records
+          are. `tell(row)` says what the row is there, as `adopt` takes it, and a row that
+          is gone takes its records with it. What a device of an account that is only read
+          would take is left out, as its row's `controllable` says."""
+          change = input["envelope"]["change"]
+          ref = "%s/%s" % (change["kind"], change["id"])
+          row = at(host, ref)
+          given = {"gone": [ref]} if row is None else dict(tell(row), account=path(props(row).get("account")))
+          for device in given.get("devices") or []:
+              details = [d for d in device.get("details") or [] if d]
+              if not props(row).get("controllable"):
+                  device["controls"] = None
+                  details = [{k: v for k, v in d.items() if k not in ("settable", "min", "max")} for d in details]
+              device.update(readAt=row["updatedAt"],
+                            details=[d for d in details if d.get("value") or d.get("settable")] or None)
+          return {"output": host.functions.call(ADOPT, given)}
+
+
+      # ---- from the smart home to the service ------------------------------------------------
+
+
+      def carry_out(input, host, service, set_row, run_scene=None, at_once=AT_ONCE):
+          """Carry one command out and say on it how it ended.
+
+          `set_row(account, row, asked)` sets one of the provider's devices, `asked` being
+          the settings of each of its parts: those of SETTINGS, and any of its `details` by
+          the key it has there. It answers what the row says from now on and why any part
+          was refused, by the part. `run_scene(account, row)` runs one of the scenes the
+          provider keeps. A service that cannot be reached at all is tried again until the
+          command is too old."""
+          rec = host.records.get(COMMAND, input["envelope"]["change"]["id"])
+          p = props(rec)
+          if p.get("status") != "pending" or rec.get("deletedAt"):
+              return {"output": {"skipped": "it is settled already"}}
+          until = host.observed.parse_instant(p.get("expiresAt"))
+          try:
+              if until and until < now():
+                  status, missed = "expired", ["%s could not be asked in time." % service]
+              else:
+                  done, missed = _carry(input, host, p, until, set_row, run_scene, at_once)
+                  status = "done" if done else "failed"
+          except Refused as e:
+              status, missed = "failed", [str(e)]
+          except Later as e:
+              raise host.Temporary(str(e)) from None
+          missed = clean(missed)
+          host.effects.patch(COMMAND, rec["id"], properties={
+              "status": status, "settledAt": host.observed.instant(now()), "error": " ".join(missed) or None})
+          return {"output": {"status": status, "missed": missed}}
+
+
+      def _wanted(p):
+          """What a command asks of each device, by the device's path."""
+          out = {}
+          for link in p.get("devices") or []:
+              out.setdefault(path(link), {}).update({k: link[k] for k in SETTINGS if link.get(k) is not None})
+          for one_more in p.get("settings") or []:
+              out.setdefault(path(one_more.get("device")), {})[one_more.get("key")] = one_more.get("value")
+          return out
+
+
+      def _takes(device, name, value):
+          """Whether a device may be set so. Whoever wrote the command, a lock or a garage
+          door is set to nothing here: only what the provider said may be set is."""
+          p = props(device)
+          if name in SETTINGS:
+              return name.lower() in (p.get("controls") or [])
+          entry = next((d for d in p.get("details") or [] if d["key"] == name), {})
+          least, most, choices = entry.get("min"), entry.get("max"), entry.get("choices")
+          if not entry.get("settable") or (choices and value not in choices):
+              return False
+          if least is None and most is None:
+              return True
+          value = number(value)
+          return value is not None and (least is None or value >= least) and (most is None or value <= most)
+
+
+      def _standing(asked, later):
+          """What is left to set of what a command asks of a device, `later` being what one
+          after it does. Where the two differ the later one has the last word: a lamp shows a
+          white or a colour, and one that is to be off is at no level."""
+          looks, left = ("colorTemperature", "color"), {}
+          for name, value in asked.items():
+              alike = looks if name in looks else (name,)
+              if any(also in later for also in alike) and later.get(name) != value:
+                  continue
+              if later.get("on") is False and name in looks + ("brightness", "fanSpeed"):
+                  continue
+              left[name] = value
+          return left
+
+
+      def _carry(input, host, p, until, set_row, run_scene, at_once):
+          """How many things of a command were done, and why each of the others was not."""
+          owner = path(p.get("account"))
+          account = next((a for a in (input.get("config") or {}).get("accounts") or [] if path_of(a) == owner), None)
+          if account is None:
+              raise Refused("The account it was for is gone.")
+          if account["properties"].get("access") != "control":
+              raise Refused("This account is only read. Set its Access to “Read and control” to have it carried out.")
+          # A command that waited for the service may come after one that was asked for
+          # later, or beside it, and the last word stands.
+          newer = every(host, COMMAND, {
+              "account": {"eq": owner}, "status": {"in": ["done", "pending"]},
+              "expiresAt": {"gt": p["expiresAt"]}}) if until else []
+          newer = sorted(map(props, newer), key=lambda command: command["expiresAt"])
+          if p.get("scene"):
+              scene = at(host, p["scene"])
+              row = at(host, props(scene).get("providerRecord"))
+              if row is None or run_scene is None or path(props(scene).get("account")) != owner:
+                  raise Refused("The scene is no longer one of this account's.")
+              # A scene is asked for with what goes on top of it, which waits for its turn.
+              if any(command["status"] == "done" for command in newer):
+                  raise Refused("Something else was set on this account before the scene could run.")
+              run_scene(account, row)
+              return 1, []
+          if any(command.get("scene") and command["status"] == "done" for command in newer):
+              # What a service's own scene sets, it does not say.
+              raise Refused("A scene was run on this account before this could be set.")
+          later = [_wanted(command) for command in newer]
+          rows, missed = {}, []
+          for ref, wanted in _wanted(p).items():
+              device = at(host, ref)
+              name = props(device).get("name") or ref
+              mine = path(props(device).get("account")) == owner
+              row = at(host, props(device).get("providerRecord")) if mine else None
+              given = {k: v for k, v in wanted.items() if _takes(device, k, v)}
+              left = functools.reduce(_standing, (one.get(ref) or {} for one in later), given)
+              if row is None:
+                  missed.append("%s is not one of this account's devices." % name)
+              elif not given:
+                  missed.append("%s does not take that." % name)
+              elif not left:
+                  missed.append("%s was set again before this could reach it." % name)
+              else:
+                  _, asked, names = rows.setdefault(path_of(row), (row, {}, {}))
+                  part = props(device).get("part") or ""
+                  asked[part], names[part] = left, name
+          done, silent = 0, None
+          answers = together(lambda item: set_row(account, item[0], item[1]), rows.values(), at_once)
+          for (row, asked, names), answer in zip(rows.values(), answers):
+              if isinstance(answer, (Refused, Later)):
+                  silent = silent or (answer if isinstance(answer, Later) else None)
+                  missed += ["%s: %s" % (name, answer) for name in names.values()]
+                  continue
+              said, refused = answer
+              changed = {k: v for k, v in clean(said).items() if stored(props(row).get(k)) != v}
+              if changed:
+                  host.effects.patch(row["kind"], row["id"], properties=changed)
+              missed += ["%s: %s" % (names[part], why) for part, why in refused.items()]
+              done += len(asked) - len(refused)
+          if silent and not done:
+              raise silent
+          return done, missed
+    hap_links.py: |
+      """How HomeKit's messages reach an accessory: HTTP over TCP for one on Wi-Fi or a
+      cable, as Apple publishes it, and CoAP (RFC 7252) over UDP for one in a Thread
+      network, as the aiohomekit project worked it out (github.com/Jc2k/aiohomekit,
+      controller/coap).
+
+      `reach` picks the way by the account's address, and both ways do the same things:
+      `post` carries a step of pairing, and once `hap` has `secured` one, `accessories` lists
+      what is there, `read` and `write` are what one says and takes, and `leave` ends the
+      pairing."""
+
+      import http.client
+      import io
+      import json
+      import secrets
+      import socket
+      import struct
+      import time
+      import urllib.parse
+      import uuid
+
+      from cryptography.exceptions import InvalidTag
+      from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+
+      from homesync import PATIENCE, Later, Refused, local_base, unreached
+
+      # The items of a pairing message, by HomeKit's number for each, and the method that
+      # removes a pairing.
+      METHOD, IDENTIFIER, SALT, PUBLIC_KEY, PROOF, SEALED, STATE, ERROR, SIGNATURE = 0, 1, 2, 3, 4, 5, 6, 7, 10
+      REMOVE = b"\4"
+      # What is asked over CoAP of one characteristic, and of the accessory whole.
+      WRITE, READ, DATABASE = 2, 3, 9
+      # The format of a characteristic by its number over CoAP, and how a value is packed.
+      FORMATS = {1: "bool", 4: "uint8", 6: "uint16", 8: "uint32", 10: "uint64", 16: "int", 20: "float", 25: "string"}
+      SHAPES = {"bool": "<?", "uint8": "<B", "uint16": "<H", "uint32": "<I", "uint64": "<Q", "int": "<i", "float": "<f"}
+      # How the types that are Apple's own end. Such a one goes by the number in front.
+      APPLE = "-0000-1000-8000-0026BB765291"
+
+
+      # ---- what a message carries --------------------------------------------------------
+
+
+      def tlv(items):
+          """Items as a type, a length and a value each, a long value in pieces."""
+          out = b""
+          for kind, value in items.items():
+              for at in range(0, len(value) or 1, 255):
+                  piece = value[at:at + 255]
+                  out += bytes([kind, len(piece)]) + piece
+          return out
+
+
+      def untlv(said):
+          """The items in what `tlv` wrote, in order. A list has several of one type, and
+          an empty item between them."""
+          out, at, more = [], 0, False
+          while at + 1 < len(said):
+              kind, size = said[at], said[at + 1]
+              piece = said[at + 2:at + 2 + size]
+              if more and out[-1][0] == kind:
+                  out[-1] = (kind, out[-1][1] + piece)
+              else:
+                  out.append((kind, piece))
+              more, at = size == 255, at + 2 + size
+          return out
+
+
+      def seal(key, label, said, beside=None):
+          return ChaCha20Poly1305(key).encrypt(bytes(4) + label, said, beside)
+
+
+      def unseal(key, label, said, beside=None):
+          return ChaCha20Poly1305(key).decrypt(bytes(4) + label, said, beside)
+
+
+      def turn(n):
+          """The label of the n-th message under one key."""
+          return struct.pack("<Q", n)
+
+
+      def short(kind):
+          """A type as it is looked up: Apple's own by its number, a maker's whole."""
+          kind = kind.upper().removesuffix(APPLE)
+          return kind if "-" in kind else kind.lstrip("0")
+
+
+      # ---- finding an accessory ------------------------------------------------------------
+
+
+      def reach(account, patience=PATIENCE):
+          """The way to the accessory of an account. A Thread network has IPv6 addresses
+          alone, and what is on Wi-Fi is asked for by its other one."""
+          p = account["properties"]
+          address = urllib.parse.urlsplit(local_base(p.get("address"), "The accessory")).hostname
+          port = int(p.get("port") or 0)
+          if ":" in address:
+              return Coap(address, port or 5683, patience)
+          if port:
+              return Http(address, port, patience)
+          found = announced(address)
+          # The one the account is paired with may have moved to another port.
+          found = [one for one in found if one.get("id") == p.get("accessoryId")] or found
+          if not found:
+              raise Later("The accessory at %s does not say which port it answers on. Check the address and that it has "
+                          "power, or type the port into Port." % address)
+          if len(found) > 1:
+              raise Refused("%d accessories answer at %s: %s. Type the port of the one you mean into Port." % (
+                  len(found), address, ", ".join("%s on port %d" % (one["called"], one["port"]) for one in found)))
+          return Http(address, found[0]["port"], patience, chip=found[0].get("ff") in ("1", "3"))
+
+
+      def announced(address):
+          """The HomeKit accessories at an address, as they answer when they are asked
+          (multicast DNS, RFC 6762). One keeps silent to a server in another network than its
+          own."""
+          asked = struct.pack(">6H", 0, 0, 1, 0, 0, 0) + b"\4_hap\4_tcp\5local\0" + struct.pack(">2H", 12, 0x8001)
+          try:
+              with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as asking:
+                  asking.settimeout(0.7)
+                  for _ in range(3):
+                      try:
+                          asking.connect((address, 5353))
+                          asking.send(asked)
+                          return listed(asking.recv(9000))
+                      except PermissionError:
+                          raise
+                      except OSError:
+                          # Nothing answers there, or nothing did yet.
+                          continue
+          except PermissionError as e:
+              raise unreached("The accessory at %s" % address, e) from None
+          return []
+
+
+      def listed(said):
+          """The accessories in such an answer: the port of each, what it is called and what
+          it says beside that."""
+          out = {}
+          try:
+              for owner, kind, at, size in _records(said):
+                  one = out.setdefault(owner, {"called": owner.partition("._hap._tcp")[0]})
+                  if kind == 33:
+                      one["port"] = int.from_bytes(said[at + 4:at + 6], "big")
+                  elif kind == 16:
+                      ends = at + size
+                      while at < ends:
+                          name, _, value = said[at + 1:at + 1 + said[at]].decode("utf-8", "replace").partition("=")
+                          one[name], at = value, at + 1 + said[at]
+          except (IndexError, struct.error):
+              return []
+          return [one for one in out.values() if one.get("port")]
+
+
+      def _records(said):
+          """The records of a DNS message: whose each is, its type, where what it says
+          starts and how long that is."""
+          _, _, questions, *counts = struct.unpack_from(">6H", said)
+          at = 12
+          for _ in range(questions):
+              at = _name(said, at)[1] + 4
+          for _ in range(sum(counts)):
+              owner, at = _name(said, at)
+              kind, _, _, size = struct.unpack_from(">HHIH", said, at)
+              yield owner, kind, at + 10, size
+              at += 10 + size
+
+
+      def _name(said, at):
+          """A name in a DNS message and where it ends. The rest of one may be written
+          elsewhere in the message."""
+          parts, ends = [], None
+          for _ in range(128):
+              if not said[at]:
+                  break
+              if said[at] >= 0xC0:
+                  ends, at = ends or at + 2, int.from_bytes(said[at:at + 2], "big") & 0x3FFF
+              else:
+                  parts.append(said[at + 1:at + 1 + said[at]].decode("utf-8", "replace"))
+                  at += 1 + said[at]
+          return ".".join(parts), ends or at + 1
+
+
+      # ---- on Wi-Fi or a cable ------------------------------------------------------------------
+
+
+      class _Heard(io.RawIOBase):
+          """What an accessory answers, opened, as the file `http.client` reads."""
+
+          def __init__(self, piece):
+              super().__init__()
+              self.piece, self.left = piece, b""
+
+          def readable(self):
+              return True
+
+          def readinto(self, room):
+              self.left = self.left or self.piece()
+              size = min(len(room), len(self.left))
+              room[:size], self.left = self.left[:size], self.left[size:]
+              return size
+
+
+      class Http:
+          """An accessory on Wi-Fi or a cable. Once it is `secured`, all that either side says
+          goes in sealed frames of at most 1024 bytes."""
+
+          def __init__(self, address, port, patience, chip=False):
+              self.who, self.host = "The accessory at %s port %d" % (address, port), address
+              # One with Apple's chip in it is paired by another method than one without.
+              self.method, self.keys = b"\1" if chip else b"\0", None
+              try:
+                  self.socket = socket.create_connection((address, port), timeout=PATIENCE)
+              except OSError as e:
+                  raise unreached(self.who, e) from None
+              self.socket.settimeout(patience)
+              self.file = self.socket.makefile("rb")
+
+          def secured(self, reads, writes):
+              self.keys, self.heard, self.told = (reads, writes), 0, 0
+
+          def makefile(self, _):
+              return io.BufferedReader(_Heard(self._piece))
+
+          def _piece(self):
+              """The next of what it says, nothing once it hung up."""
+              if not self.keys:
+                  return self.file.read1(4096)
+              size = self.file.read(2)
+              if len(size) < 2:
+                  return b""
+              said = unseal(self.keys[0], turn(self.heard), self.file.read(int.from_bytes(size, "little") + 16), size)
+              self.heard += 1
+              return said
+
+          def _ask(self, method, path, sort=None, body=b""):
+              """The status and the body of one answer. A request goes out in one piece,
+              which some accessories need."""
+              lines = ["%s %s HTTP/1.1" % (method, path), "Host: " + self.host]
+              if sort:
+                  lines += ["Content-Type: " + sort, "Content-Length: %d" % len(body)]
+              said = "\r\n".join(lines + ["", ""]).encode("ascii") + body
+              if self.keys:
+                  frames = [said[at:at + 1024] for at in range(0, len(said), 1024)]
+                  said = b""
+                  for frame in frames:
+                      size = struct.pack("<H", len(frame))
+                      said += size + seal(self.keys[1], turn(self.told), frame, size)
+                      self.told += 1
+              try:
+                  self.socket.sendall(said)
+                  answer = http.client.HTTPResponse(self)
+                  answer.begin()
+                  return answer.status, answer.read()
+              except OSError as e:
+                  raise unreached(self.who, e) from None
+              except (http.client.HTTPException, InvalidTag):
+                  raise Later("%s answered something that cannot be read." % self.who) from None
+
+          def _json(self, method, path, body=None):
+              sort = None if body is None else "application/hap+json"
+              status, said = self._ask(method, path, sort, b"" if body is None else json.dumps(
+                  body, separators=(",", ":")).encode("utf-8"))
+              try:
+                  said = json.loads(said or b"{}")
+              except ValueError:
+                  raise Later("%s answered something that is not JSON." % self.who) from None
+              if status >= 400 and "characteristics" not in said:
+                  raise Later("%s answered HTTP %d." % (self.who, status))
+              return said
+
+          def post(self, path, said):
+              status, said = self._ask("POST", "/" + path, "application/pairing+tlv8", said)
+              if status != 200:
+                  # What went wrong inside it says nothing of whether it knows the account.
+                  raise Later("%s answered HTTP %d." % (self.who, status))
+              return said
+
+          def accessories(self):
+              """Everything there is: one accessory, or a bridge and each one behind it."""
+              said = self._json("GET", "/accessories").get("accessories") or []
+              return [{"aid": str(one["aid"]), "services": [{
+                  "iid": service["iid"], "type": short(service["type"]), "primary": bool(service.get("primary")),
+                  "characteristics": [self._about(c) for c in service.get("characteristics") or []],
+              } for service in one.get("services") or []]} for one in said]
+
+          @staticmethod
+          def _about(said):
+              may = set(said.get("perms") or [])
+              return {
+                  "iid": said["iid"], "type": short(said["type"]), "format": said.get("format"), "reads": "pr" in may,
+                  # A lock wants a write to be timed, and nothing that does is set here.
+                  "set": "pw" in may and not may & {"tw", "aa"}, "min": said.get("minValue"), "max": said.get("maxValue"),
+                  "step": said.get("minStep"), "choices": said.get("valid-values"), "value": said.get("value"),
+              }
+
+          def read(self, wanted):
+              """The status and the value of each characteristic asked for, (accessory,
+              characteristic) each."""
+              said = {}
+              for at in range(0, len(wanted), 48):
+                  ids = ",".join("%s.%d" % (aid, one["iid"]) for aid, one in wanted[at:at + 48])
+                  for one in self._json("GET", "/characteristics?id=" + ids).get("characteristics") or []:
+                      said[str(one.get("aid")), one.get("iid")] = one.get("status") or 0, one.get("value")
+              return [said.get((aid, one["iid"]), (-1, None)) for aid, one in wanted]
+
+          def write(self, wanted):
+              """Set characteristics, (accessory, characteristic, value) each, and answer the
+              status of each."""
+              said = self._json("PUT", "/characteristics", {"characteristics": [
+                  {"aid": int(aid), "iid": one["iid"], "value": value} for aid, one, value in wanted]})
+              wrong = {(str(one.get("aid")), one.get("iid")): one.get("status") or 0
+                       for one in said.get("characteristics") or []}
+              return [wrong.get((aid, one["iid"]), 0) for aid, one, _ in wanted]
+
+          def leave(self, me):
+              """Have the pairing of `me` removed, and answer why it was not, 0 where it was."""
+              return _reason(self.post("pairings", tlv({STATE: b"\1", METHOD: REMOVE, IDENTIFIER: me})))
+
+
+      def _reason(said):
+          """The number HomeKit gives for why a step of pairing failed, 0 for one that did
+          not."""
+          return int.from_bytes(dict(untlv(said)).get(ERROR, b""), "little")
+
+
+      # ---- in a Thread network ---------------------------------------------------------------------
+
+
+      def _option(step, value):
+          """One option of a CoAP message: how far its number is from the one before it, and
+          its value."""
+          return bytes([min(step, 13) << 4 | len(value)] + [step - 13] * (step >= 13)) + value
+
+
+      def _parse(said):
+          """A CoAP message's type, code, number and token, its options by their numbers, and
+          what it carries."""
+          first, code, number = struct.unpack_from(">BBH", said)
+          at = 4 + (first & 15)
+          token, options, option = said[4:at], {}, 0
+          while at < len(said) and said[at] != 0xFF:
+              step, size, at = said[at] >> 4, said[at] & 15, at + 1
+              if step == 13:
+                  step, at = 13 + said[at], at + 1
+              if size == 13:
+                  size, at = 13 + said[at], at + 1
+              option += step
+              options[option] = said[at:at + size]
+              at += size
+          return first >> 4 & 3, code, number, token, options, said[at + 1:]
+
+
+      def _each(said, which, item):
+          """The items of one of the lists an answer holds."""
+          return [dict(untlv(value)) for kind, value in untlv(said.get(which, b"")) if kind == item]
+
+
+      def _kind(raw):
+          """A type off the bytes it comes in, short or whole."""
+          number = int.from_bytes(raw, "little")
+          return short(str(uuid.UUID(int=number)) if number >> 32 else "%X" % number)
+
+
+      def _packed(shape, value):
+          return struct.pack(SHAPES[shape], value)
+
+
+      def _unpacked(shape, raw):
+          raw = raw or b""
+          if shape == "string":
+              return raw.decode("utf-8", "replace").strip("\0 ") or None
+          fits = shape in SHAPES and len(raw) == struct.calcsize(SHAPES[shape])
+          return struct.unpack(SHAPES[shape], raw)[0] if fits else None
+
+
+      class Coap:
+          """An accessory in a Thread network. Once it is `secured`, every request goes to one
+          address, sealed, with the pieces it asks for packed after each other."""
+
+          PATHS = {"pair-setup": b"1", "pair-verify": b"2"}
+          method = b"\0"
+
+          def __init__(self, address, port, patience):
+              self.who, self.patience = "The accessory at %s port %d" % (address, port), patience
+              self.number = secrets.randbelow(1 << 16)
+              try:
+                  family, kind, protocol, _, there = socket.getaddrinfo(address, port, type=socket.SOCK_DGRAM)[0]
+                  self.socket = socket.socket(family, kind, protocol)
+                  self.socket.connect(there)
+              except OSError as e:
+                  raise unreached(self.who, e) from None
+
+          def secured(self, reads, writes):
+              self.keys, self.turns = (reads, writes), 0
+
+          def post(self, path, said):
+              return self._post(self.PATHS[path], said)
+
+          def _post(self, path, payload):
+              """What it answers, put together from however many blocks it comes in (RFC
+              7959)."""
+              whole, block = b"", None
+              while True:
+                  code, options, part = self._ask(path, block, payload)
+                  if code != 0x44:
+                      raise Later("%s answered CoAP %d.%02d." % (self.who, code >> 5, code & 31))
+                  whole += part
+                  said = int.from_bytes(options.get(23, b""), "big")
+                  if not said & 8:
+                      return whole
+                  # The next block of the same size. The question is not asked again.
+                  block, payload = (said >> 4) + 1 << 4 | said & 7, b""
+
+          def _ask(self, path, block, payload):
+              """One request and its answer. A request that brings none is sent again as it
+              was, after 2 seconds and after 4 more, so the accessory knows it for the same
+              one and does it once."""
+              self.number = self.number + 1 & 0xFFFF
+              token, options = secrets.token_bytes(4), b""
+              if path:
+                  options = _option(11, path)
+              if block is not None:
+                  options += _option(12 if path else 23, block.to_bytes((block.bit_length() + 7) // 8, "big"))
+              sent = struct.pack(">BBH", 0x44, 0x02, self.number) + token + options + (b"\xff" + payload if payload else b"")
+              ends, again, wait = time.monotonic() + self.patience, 0, 2
+              while True:
+                  clock = time.monotonic()
+                  if clock >= ends:
+                      raise unreached(self.who, OSError("it did not answer"))
+                  try:
+                      if clock >= again:
+                          self.socket.send(sent)
+                          again, wait = clock + wait, wait * 2
+                      self.socket.settimeout(min(again, ends) - clock)
+                      kind, code, number, whose, options, said = _parse(self.socket.recv(2048))
+                  except (TimeoutError, IndexError, struct.error):
+                      continue
+                  except OSError as e:
+                      raise unreached(self.who, e) from None
+                  if kind == 0:
+                      self.socket.send(struct.pack(">BBH", 0x60, 0, number))
+                  if code and whose == token:
+                      return code, options, said
+                  if kind == 2 and number == self.number:
+                      # It has the request, and answers by itself once it is done.
+                      again = ends
+
+          def _do(self, requests):
+              """The status and the body it answers each request with, all of them sent as
+              one: what is asked, the number of the characteristic, and what goes with it."""
+              label, self.turns = turn(self.turns), self.turns + 1
+              sent = b"".join(struct.pack("<BBBHH", 0, what, n, which, len(body)) + body
+                              for n, (what, which, body) in enumerate(requests))
+              out, at = [], 0
+              try:
+                  said = unseal(self.keys[0], label, self._post(b"", seal(self.keys[1], label, sent)))
+                  for _ in requests:
+                      _, _, status, size = struct.unpack_from("<BBBH", said, at)
+                      out.append((status, said[at + 5:at + 5 + size]))
+                      at += 5 + size
+              except (InvalidTag, struct.error):
+                  raise Later("%s answered something that cannot be read." % self.who) from None
+              return out
+
+          def accessories(self):
+              """Everything there is, which is one accessory."""
+              [(status, said)] = self._do([(DATABASE, 0, b"")])
+              if status:
+                  raise Later("%s did not say what it has (HomeKit status %d)." % (self.who, status))
+              return [{"aid": str(int.from_bytes(one.get(0x1A, b"\1"), "little")), "services": [{
+                  "iid": int.from_bytes(service.get(0x07, b""), "little"), "type": _kind(service[0x06]),
+                  "primary": bool(int.from_bytes(service.get(0x0F, b""), "little") & 1),
+                  "characteristics": [self._about(c) for c in _each(service, 0x14, 0x13)],
+              } for service in _each(one, 0x16, 0x15)]} for one in _each(dict(untlv(said)), 0x18, 0x19)]
+
+          @staticmethod
+          def _about(said):
+              may, shape = int.from_bytes(said.get(0x0A, b""), "little"), FORMATS.get(said.get(0x0C, b"\0")[0])
+              bounds = said.get(0x0D, b"")
+              return {
+                  "iid": int.from_bytes(said[0x05], "little"), "type": _kind(said[0x04]), "format": shape,
+                  "reads": bool(may & 0x10), "set": bool(may & 0x20) and not may & 0x0C,
+                  "min": _unpacked(shape, bounds[:len(bounds) // 2]), "max": _unpacked(shape, bounds[len(bounds) // 2:]),
+                  "step": _unpacked(shape, said.get(0x0E)), "choices": list(said[0x11]) if said.get(0x11) else None,
+              }
+
+          def read(self, wanted):
+              """As Http's. A few at a time, so no answer is long."""
+              out = []
+              for at in range(0, len(wanted), 12):
+                  some = wanted[at:at + 12]
+                  answers = self._do([(READ, one["iid"], b"") for _, one in some])
+                  out += [(status, None if status else _unpacked(one["format"], dict(untlv(said)).get(1)))
+                          for (_, one), (status, said) in zip(some, answers)]
+              return out
+
+          def write(self, wanted):
+              return [status for status, _ in self._do([
+                  (WRITE, one["iid"], tlv({1: _packed(one["format"], value)})) for _, one, value in wanted])]
+
+          def leave(self, me):
+              """As Http's, by the characteristic that holds the pairings."""
+              [which] = [c["iid"] for one in self.accessories() for service in one["services"] if service["type"] == "55"
+                         for c in service["characteristics"] if c["type"] == "50"]
+              said = tlv({STATE: b"\1", METHOD: REMOVE, IDENTIFIER: me})
+              [(status, answer)] = self._do([(WRITE, which, tlv({1: said}))])
+              return status or _reason(dict(untlv(answer)).get(1, b""))
+    hap.py: |
+      """How a HomeKit accessory and an account prove to each other who they are (the HomeKit
+      Accessory Protocol).
+
+      `pair` has an accessory take the account for its controller, once, with the eight
+      digits printed on it. A `session` is opened with the keys that came of it, and `unpair`
+      gives the accessory up again. `hap_links` carries the messages, the same ones on Wi-Fi
+      and in a Thread network."""
+
+      import contextlib
+      import hashlib
+      import secrets
+      import uuid
+
+      from cryptography.exceptions import InvalidSignature, InvalidTag
+      from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+      from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+      from cryptography.hazmat.primitives.hashes import SHA512
+      from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+      from hap_links import (ERROR, IDENTIFIER, METHOD, PROOF, PUBLIC_KEY, SALT, SEALED, SIGNATURE, STATE, reach, seal, tlv,
+                             unseal, untlv)
+      from homesync import Later, Refused, path_of
+
+      # The seconds an answer may take while pairing, which is long arithmetic for a
+      # small processor. There are three of them in the minute a function has.
+      PAIRING = 15
+
+      # Why an accessory does not pair, by HomeKit's number for it.
+      SAYS = {
+          2: "The accessory says that is not its setup code. Type it again, as it is printed on it.",
+          4: "The accessory is paired with as many apps as it takes.",
+          5: "The accessory was given a hundred wrong codes and takes no more until it is reset.",
+          6: "The accessory is paired with another app. Remove it from that app, without resetting it, and press Sync now. "
+             "If no app has it any more, reset the accessory and set it up from the start.",
+      }
+
+
+      class Unknown(Refused):
+          """What answers is not the accessory the account was paired with, or is and knows
+          the account no more."""
+
+
+      class Forgotten(Unknown):
+          """The accessory proved who it is, and knows the account no more."""
+
+
+      NOT_IT = "What answers there does not prove that it is the accessory this account was paired with"
+      STRANGER = NOT_IT + ". Check the address. If the accessory was reset, type its setup code again."
+
+
+      @contextlib.contextmanager
+      def _proven():
+          """What does not prove who it is gets nothing more, whatever is wrong with what it
+          said."""
+          try:
+              yield
+          except (KeyError, ValueError, InvalidSignature, InvalidTag):
+              raise Unknown(STRANGER) from None
+
+
+      def _key(secret, name, use=b"Info"):
+          """One of the keys that a shared secret gives."""
+          return HKDF(SHA512(), 32, name + b"-Salt", name + b"-" + use).derive(secret)
+
+
+      # The 3072-bit group of RFC 5054.
+      PRIME = int(
+          "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B"
+          "302B0A6DF25F14374FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7EDEE386BFB5A899FA5AE9F24117C4B1FE6"
+          "49286651ECE45B3DC2007CB8A163BF0598DA48361C55D39A69163FA8FD24CF5F83655D23DCA3AD961C62F356208552BB9ED529077096966D"
+          "670C354E4ABC9804F1746C08CA18217C32905E462E36CE3BE39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9DE2BCBF695581718"
+          "3995497CEA956AE515D2261898FA051015728E5A8AAAC42DAD33170D04507A33A85521ABDF1CBA64ECFB850458DBEF0A8AEA71575D060C7D"
+          "B3970F85A6E1E4C7ABF5AE8CDB0933D71E8C94E04A25619DCEE3D2261AD2EE6BF12FFA06D98A0864D87602733EC86A64521F2B18177B200C"
+          "BBE117577A615D6C770988C0BAD946E208E24FA074E5AB3143DB5BFCE0FD108E4B82D120A93AD2CAFFFFFFFFFFFFFFFF", 16)
+
+
+      def _srp(code, salt, theirs):
+          """What shows that both sides know the code while neither says it (SRP-6a, RFC
+          5054, with SHA-512): our public key, our proof, the secret both then share, and
+          the proof the accessory owes."""
+          def digest(*parts):
+              return hashlib.sha512(b"".join(parts)).digest()
+
+          def number(*parts):
+              return int.from_bytes(digest(*parts), "big")
+
+          def wide(value):
+              return value.to_bytes(384, "big")
+
+          other = int.from_bytes(theirs, "big")
+          if not other % PRIME:
+              # It would make the secret the same whatever the code is.
+              raise ValueError(theirs)
+          mine = secrets.randbits(256)
+          public = wide(pow(5, mine, PRIME))
+          known = number(salt, digest(b"Pair-Setup:", code))
+          mixed, k = number(public, theirs), number(wide(PRIME), wide(5))
+          secret = digest(wide(pow(other - k * pow(5, known, PRIME), mine + mixed * known, PRIME)))
+          group = bytes(a ^ b for a, b in zip(digest(wide(PRIME)), digest(b"\5")))
+          proof = digest(group, digest(b"Pair-Setup"), salt, public, theirs, secret)
+          return public, proof, secret, digest(public, proof, secret)
+
+
+      def _step(link, path, said, gone=Unknown):
+          """What the accessory answers one step of pairing or of opening a session with,
+          `gone` being the error for one that knows the account no more."""
+          answer = dict(untlv(link.post(path, tlv(said))))
+          reason = int.from_bytes(answer.get(ERROR, b""), "little")
+          if reason in (3, 7):
+              raise Later("The accessory asked to be tried again later.")
+          if reason and path == "pair-verify":
+              raise gone("The accessory no longer knows this account. Type its setup code to pair with it again.")
+          if reason:
+              # The accessory counts the wrong codes it is given, so none is tried twice.
+              raise Refused(SAYS.get(reason) or "The accessory did not pair (HomeKit error %d)." % reason,
+                            **{"setupCode": None} if reason == 2 else {})
+          return answer
+
+
+      def _name(account):
+          """What an accessory knows an account by, the same each time."""
+          return str(uuid.uuid5(uuid.NAMESPACE_URL, path_of(account))).encode("ascii")
+
+
+      def _let_go(account):
+          """Whether the accessory forgot a try to pair with it whose last answer was lost,
+          which it does by the key that the account kept of it."""
+          tried = account["properties"].get("pairingKey")
+          try:
+              return bool(tried) and not _opened(account, bytes.fromhex(tried)).leave(_name(account))
+          except Unknown:
+              return False
+
+
+      def _begun(account):
+          """The way to an accessory that takes another app, and its first answer. One that is
+          paired takes none, but the pairing it has may be the account's own."""
+          for freed in (False, True):
+              link = reach(account, PAIRING)
+              try:
+                  return link, _step(link, "pair-setup", {STATE: b"\1", METHOD: link.method})
+              except Refused:
+                  if freed or not _let_go(account):
+                      raise
+
+
+      def pair(account, code):
+          """Have the accessory take the account for its controller. It answers what the
+          account needs from then on: who the accessory is, the key it proves that with, and
+          the key the account does. That is nothing where the two are paired already."""
+          me = _name(account)
+          if account["properties"].get("controllerKey"):
+              with contextlib.suppress(Unknown):
+                  session(account)
+                  return {}
+          with _proven():
+              link, said = _begun(account)
+              public, proof, secret, owed = _srp(code.encode("ascii"), said[SALT], said[PUBLIC_KEY])
+              said = _step(link, "pair-setup", {STATE: b"\3", PUBLIC_KEY: public, PROOF: proof})
+              if not secrets.compare_digest(said[PROOF], owed):
+                  raise ValueError("proof")
+              mine, key = Ed25519PrivateKey.generate(), _key(secret, b"Pair-Setup-Encrypt")
+              ours = mine.public_key().public_bytes_raw()
+              signed = mine.sign(_key(secret, b"Pair-Setup-Controller-Sign") + me + ours)
+              try:
+                  said = _step(link, "pair-setup", {STATE: b"\5", SEALED: seal(
+                      key, b"PS-Msg05", tlv({IDENTIFIER: me, PUBLIC_KEY: ours, SIGNATURE: signed}))})
+              except Later as e:
+                  # It may have taken the account by now, and only this key frees it again.
+                  raise Refused("%s That was the last step of pairing with it. Press Sync now to try again." % e,
+                                pairingKey=mine.private_bytes_raw().hex()) from None
+              said = dict(untlv(unseal(key, b"PS-Msg06", said[SEALED])))
+              them, theirs = said[IDENTIFIER], said[PUBLIC_KEY]
+              Ed25519PublicKey.from_public_bytes(theirs).verify(
+                  said[SIGNATURE], _key(secret, b"Pair-Setup-Accessory-Sign") + them + theirs)
+              return {"accessoryId": them.decode("ascii"), "accessoryKey": theirs.hex(),
+                      "controllerKey": mine.private_bytes_raw().hex(), "pairingKey": None}
+
+
+      def session(account):
+          """The way to the accessory an account is paired with, once each has proved to the
+          other who it is."""
+          with _proven():
+              return _opened(account, *(bytes.fromhex(account["properties"][name]) for name in (
+                  "controllerKey", "accessoryKey")))
+
+
+      def _opened(account, mine, theirs=None):
+          """A session by the key `mine`. Without `theirs`, the accessory's, nobody knows whom it
+          is with, so it is good for having that key forgotten and for nothing else."""
+          p, me, link = account["properties"], _name(account), reach(account)
+          with _proven():
+              once = X25519PrivateKey.generate()
+              ours = once.public_key().public_bytes_raw()
+              said = _step(link, "pair-verify", {STATE: b"\1", PUBLIC_KEY: ours})
+              other = said[PUBLIC_KEY]
+              secret = once.exchange(X25519PublicKey.from_public_bytes(other))
+              key = _key(secret, b"Pair-Verify-Encrypt")
+              said = dict(untlv(unseal(key, b"PV-Msg02", said[SEALED])))
+              if theirs:
+                  Ed25519PublicKey.from_public_bytes(theirs).verify(
+                      said[SIGNATURE], other + p["accessoryId"].encode("ascii") + ours)
+              signed = Ed25519PrivateKey.from_private_bytes(mine).sign(ours + me + other)
+              _step(link, "pair-verify", {STATE: b"\3", SEALED: seal(
+                  key, b"PV-Msg03", tlv({IDENTIFIER: me, SIGNATURE: signed}))}, Forgotten)
+          link.secured(_key(secret, b"Control", b"Read-Encryption-Key"), _key(secret, b"Control", b"Write-Encryption-Key"))
+          return link
+
+
+      def unpair(account):
+          """Have the accessory forget the account, so that another app can take it. It may have
+          forgotten it already, but only one that proves who it is can say so. Else the account
+          keeps its key, without which an accessory that still has the account must be reset."""
+          try:
+              reason = session(account).leave(_name(account))
+          except Forgotten:
+              return
+          except Unknown:
+              raise Refused(
+                  NOT_IT + ", so the account keeps its key. Check the address and unpair again. If the accessory was reset, it "
+                  "has forgotten this account already, and you can delete the account.") from None
+          if reason:
+              raise Refused("The accessory did not let go of this account (HomeKit error %d)." % reason)
+    homekit_api.py: |
+      """What HomeKit accessories say of themselves, what each is in the smart home, and what
+      setting one takes.
+
+      An accessory is services, such as a lamp or a temperature sensor, and a service is
+      characteristics, such as its brightness. HomeKit numbers both. `SERVICES` and `SAYS`
+      name the ones that are kept, `SORTS` is what a service makes a device, and `DETAILS`
+      what else a characteristic is called there. So another sort of thing is a line in each,
+      and a maker's own characteristic is one too.
+
+      Nothing here opens a connection. The functions that need one hand in what `hap` opens,
+      whose library `adapthomekit` runs without."""
+
+      import colorsys
+      import copy
+
+      from homesync import (STEPS, Later, Refused, detail, every, keyed, mirror, number, out_of_reach, path_of, percent,
+                            props, steady, tally)
+
+      ACCESSORY = "providers.substrate.reamde.dev/homekit/accessory"
+
+      SERVICES = {
+          "3E": "AccessoryInformation", "40": "Fan", "41": "GarageDoorOpener", "43": "Lightbulb", "45": "LockMechanism",
+          "47": "Outlet", "49": "Switch", "4A": "Thermostat", "7E": "SecuritySystem", "7F": "CarbonMonoxideSensor",
+          "80": "ContactSensor", "81": "Door", "82": "HumiditySensor", "83": "LeakSensor", "84": "LightSensor",
+          "85": "MotionSensor", "86": "OccupancySensor", "87": "SmokeSensor", "89": "StatelessProgrammableSwitch",
+          "8A": "TemperatureSensor", "8B": "Window", "8C": "WindowCovering", "8D": "AirQualitySensor", "96": "Battery",
+          "97": "CarbonDioxideSensor", "B7": "Fan", "BA": "FilterMaintenance", "BB": "AirPurifier", "BC": "HeaterCooler",
+          "BD": "HumidifierDehumidifier", "CF": "IrrigationSystem", "D0": "Valve", "D7": "Faucet", "D8": "Television",
+          "110": "CameraStream", "113": "Speaker", "121": "Doorbell", "228": "SmartSpeaker",
+          # Netatmo's own.
+          "6237CEFC-9F4D-54B2-8033-2EDA0053B811": "NoiseSensor",
+      }
+      SAYS = {
+          "20": "Manufacturer", "21": "Model", "23": "Name", "52": "FirmwareRevision", "E3": "ConfiguredName",
+          "8": "Brightness", "D": "CoolingThresholdTemperature", "E": "CurrentDoorState", "F": "CurrentHeatingCoolingState",
+          "10": "CurrentRelativeHumidity", "11": "CurrentTemperature", "12": "HeatingThresholdTemperature", "13": "Hue",
+          "1D": "LockCurrentState", "22": "MotionDetected", "24": "ObstructionDetected", "25": "On", "26": "OutletInUse",
+          "28": "RotationDirection", "29": "RotationSpeed", "2F": "Saturation", "33": "TargetHeatingCoolingState",
+          "34": "TargetRelativeHumidity", "35": "TargetTemperature", "66": "SecuritySystemCurrentState",
+          "68": "BatteryLevel", "69": "CarbonMonoxideDetected", "6A": "ContactSensorState", "6B": "CurrentAmbientLightLevel",
+          "6D": "CurrentPosition", "70": "LeakDetected", "71": "OccupancyDetected", "76": "SmokeDetected",
+          "77": "StatusFault", "79": "StatusLowBattery", "7A": "StatusTampered", "7B": "TargetHorizontalTiltAngle",
+          "7C": "TargetPosition", "7D": "TargetVerticalTiltAngle", "8F": "ChargingState", "90": "CarbonMonoxideLevel",
+          "92": "CarbonDioxideDetected", "93": "CarbonDioxideLevel", "95": "AirQuality", "A7": "LockPhysicalControls",
+          "A8": "TargetAirPurifierState",
+          "A9": "CurrentAirPurifierState", "AB": "FilterLifeLevel", "AC": "FilterChangeIndication", "AF": "CurrentFanState",
+          "B0": "Active", "B1": "CurrentHeaterCoolerState", "B2": "TargetHeaterCoolerState",
+          "B3": "CurrentHumidifierDehumidifierState", "B4": "TargetHumidifierDehumidifierState", "B5": "WaterLevel",
+          "B6": "SwingMode", "BF": "TargetFanState", "C3": "OzoneDensity", "C4": "NitrogenDioxideDensity",
+          "C5": "SulphurDioxideDensity", "C6": "PM2.5Density", "C7": "PM10Density", "C8": "VOCDensity",
+          "C9": "RelativeHumidityDehumidifierThreshold", "CA": "RelativeHumidityHumidifierThreshold",
+          "CE": "ColorTemperature", "D2": "InUse", "E0": "CurrentMediaState", "119": "Volume", "11A": "Mute",
+          # Makers' own: Eve's,
+          "E863F10A-079E-48FF-8F27-9C2605A29F52": "Volts", "E863F126-079E-48FF-8F27-9C2605A29F52": "Amperes",
+          "E863F10D-079E-48FF-8F27-9C2605A29F52": "Watts", "E863F10C-079E-48FF-8F27-9C2605A29F52": "KilowattHours",
+          "E863F10F-079E-48FF-8F27-9C2605A29F52": "AirPressure", "E863F12E-079E-48FF-8F27-9C2605A29F52": "ValvePosition",
+          # ConnectSense's, Koogeek's two and VOCOlinc's,
+          "00000008-0000-1000-8000-001D4B474349": "Volts", "00000009-0000-1000-8000-001D4B474349": "Amperes",
+          "0000000A-0000-1000-8000-001D4B474349": "Watts", "0000000C-0000-1000-8000-001D4B474349": "KilowattHours",
+          "4AAAF931-0DEC-11E5-B939-0800200C9A66": "Watts", "7BBBA96E-EB2D-11E5-A837-0800200C9A66": "Watts",
+          "FC093458-18F0-4B1D-8360-BB68A3FCC9C5": "Watts",
+          # Netatmo's and Airversa's.
+          "B3BBFABC-D78C-5B8D-948C-5DAC1EE2CDE5": "Noise", "00000006-5E50-11EC-B400-0A80FF2603DE": "SleepMode",
+      }
+      # How far a reading moves before a row says so.
+      MOVES = {
+          "CurrentTemperature": STEPS["temperature"], "CurrentRelativeHumidity": STEPS["humidity"], "Watts": STEPS["power"],
+          "CurrentAmbientLightLevel": STEPS["illuminance"], "PM2.5Density": STEPS["pm25"], "PM10Density": STEPS["pm25"],
+          "CarbonDioxideLevel": STEPS["co2"], "CarbonMonoxideLevel": (2, 0), "VOCDensity": (30, 0.2),
+          "OzoneDensity": (10, 0.1), "NitrogenDioxideDensity": (10, 0.1), "SulphurDioxideDensity": (10, 0.1),
+          "Volts": (5, 0), "Amperes": (0.1, 0.1), "KilowattHours": (0.1, 0), "AirPressure": (1, 0),
+          "Noise": (5, 0), "ValvePosition": (5, 0),
+      }
+
+      # The services that are a device of their own, and what sort each is.
+      SORTS = {
+          "Lightbulb": "light", "Switch": "switch", "Outlet": "outlet", "WindowCovering": "blind", "Fan": "fan",
+          "AirPurifier": "purifier", "HumidifierDehumidifier": "humidifier", "Thermostat": "heating",
+          "HeaterCooler": "heating", "Television": "media", "SmartSpeaker": "media", "LockMechanism": "lock",
+          "GarageDoorOpener": "door", "Door": "door",
+          "Window": "other", "SecuritySystem": "other", "Valve": "other", "Faucet": "other", "IrrigationSystem": "other",
+      }
+      # Of those, the ones that nobody sets from here: what lets somebody in, and water.
+      GUARDED = (
+          "LockMechanism", "GarageDoorOpener", "Door", "Window", "SecuritySystem", "Valve", "Faucet", "IrrigationSystem")
+      # What an accessory with none of them is, by the first of these that it has.
+      READ_ONLY = (("CameraStream", "camera"), ("Doorbell", "camera"), ("StatelessProgrammableSwitch", "button"))
+
+      # What each of the smart home's settings sets.
+      SETS = {
+          "on": ("On", "Active"), "brightness": ("Brightness",), "colorTemperature": ("ColorTemperature",),
+          "color": ("Hue", "Saturation"), "position": ("TargetPosition",), "fanSpeed": ("RotationSpeed",),
+      }
+      # A speed ends the automatic mode, which would choose another.
+      BY_HAND = ("TargetAirPurifierState", "TargetFanState")
+      # Everything else somebody would ask about: what it is called, and its unit, the words its
+      # numbers mean from 0 up, or `YES` where it is yes or no.
+      YES = object()
+      DETAILS = {
+          "TargetAirPurifierState": ("Mode", ("manual", "automatic")),
+          "TargetFanState": ("Fan mode", ("manual", "automatic")),
+          "TargetHeatingCoolingState": ("Mode", ("off", "heat", "cool", "automatic")),
+          "TargetHeaterCoolerState": ("Mode", ("automatic", "heat", "cool")),
+          "TargetHumidifierDehumidifierState": ("Mode", ("automatic", "humidify", "dehumidify")),
+          "SleepMode": ("Sleep mode", YES),
+          "TargetTemperature": ("Set to", "°C"),
+          "HeatingThresholdTemperature": ("Heats to", "°C"),
+          "CoolingThresholdTemperature": ("Cools to", "°C"),
+          "TargetRelativeHumidity": ("Humidity set to", "%"),
+          "RelativeHumidityHumidifierThreshold": ("Humidifies to", "%"),
+          "RelativeHumidityDehumidifierThreshold": ("Dehumidifies to", "%"),
+          "CurrentAirPurifierState": ("Doing", ("nothing", "idle", "purifying")),
+          "CurrentHeatingCoolingState": ("Doing", ("nothing", "heating", "cooling")),
+          "CurrentHeaterCoolerState": ("Doing", ("nothing", "idle", "heating", "cooling")),
+          "CurrentHumidifierDehumidifierState": ("Doing", ("nothing", "idle", "humidifying", "dehumidifying")),
+          "CurrentFanState": ("Fan", ("off", "idle", "blowing")),
+          "CurrentMediaState": ("Doing", ("playing", "paused", "stopped")),
+          "RotationDirection": ("Direction", ("clockwise", "counterclockwise")),
+          "SwingMode": ("Swings", YES),
+          "TargetHorizontalTiltAngle": ("Slats tilted to", "°"),
+          "TargetVerticalTiltAngle": ("Slats turned to", "°"),
+          "LockPhysicalControls": ("Buttons locked", YES),
+          "FilterLifeLevel": ("Filter left", "%"),
+          "FilterChangeIndication": ("Filter due", YES),
+          "WaterLevel": ("Water left", "%"),
+          "AirQuality": ("Air quality", ("unknown", "excellent", "good", "fair", "inferior", "poor")),
+          "PM10Density": ("Coarse dust (PM10)", "µg/m³"),
+          "VOCDensity": ("Volatile compounds", "µg/m³"),
+          "OzoneDensity": ("Ozone", "µg/m³"),
+          "NitrogenDioxideDensity": ("Nitrogen dioxide", "µg/m³"),
+          "SulphurDioxideDensity": ("Sulphur dioxide", "µg/m³"),
+          "CarbonMonoxideLevel": ("Carbon monoxide", "ppm"),
+          "CarbonDioxideDetected": ("Too much carbon dioxide", YES),
+          "AirPressure": ("Air pressure", "hPa"),
+          "Noise": ("Noise", "dB"),
+          "ValvePosition": ("Valve open", "%"),
+          "OccupancyDetected": ("Somebody there", YES),
+          "LockCurrentState": ("Lock", ("unlocked", "locked", "jammed", "unknown")),
+          "CurrentDoorState": ("Door", ("open", "closed", "opening", "closing", "stopped")),
+          "ObstructionDetected": ("Something in the way", YES),
+          "SecuritySystemCurrentState": ("Alarm", ("on, at home", "on, away", "on, at night", "off", "going off")),
+          "InUse": ("Running", YES),
+          "OutletInUse": ("In use", YES),
+          "Volts": ("Voltage", "V"),
+          "Amperes": ("Current", "A"),
+          "KilowattHours": ("Energy used", "kWh"),
+          "Volume": ("Volume", "%"),
+          "Mute": ("Muted", YES),
+          "ChargingState": ("Charging", ("no", "yes", "has no charger")),
+          "StatusLowBattery": ("Battery low", YES),
+          "StatusTampered": ("Tampered with", YES),
+          "StatusFault": ("Has a fault", YES),
+      }
+      # HomeKit's numbers for no answer: from a device that its bridge cannot reach, and from one
+      # that is busy, has no room for another question, or takes too long.
+      AWAY = (-70402, -70403, -70407, -70408)
+
+
+      # ---- the account ---------------------------------------------------------------------
+
+
+      def paired(account):
+          return bool(account["properties"].get("controllerKey"))
+
+
+      def step(host, account, pair, unpair):
+          """The next step of an account's pairing: its owner types the code printed on the
+          accessory, and the accessory takes the account for its controller. Or they give it
+          up, so that another app can have it."""
+          p = account["properties"]
+          if p.get("unpair"):
+              if paired(account):
+                  unpair(account)
+                  out_of_reach(host, rows_of(host, account))
+              return dict.fromkeys(("unpair", "setupCode", "pairingKey", "accessoryId", "accessoryKey", "controllerKey")) | {
+                  "syncState": "throttled", "syncMessage":
+                  "Unpaired. Another app can pair with the accessory now. Type its setup code to have it here again."}
+          typed = str(p.get("setupCode") or "")
+          if not typed:
+              return {"syncState": "throttled", "syncMessage":
+                      "Type the eight digits printed on the accessory into Setup code on this account."}
+          code = "".join(c for c in typed if c in "0123456789")
+          if len(code) != 8:
+              raise Refused("A setup code has eight digits, such as 123-45-678.", setupCode=None)
+          return dict(pair(account, "%s-%s-%s" % (code[:3], code[3:5], code[5:])), setupCode=None,
+                      syncMessage="Paired with the accessory, which is read next.")
+
+
+      # ---- reading accessories ----------------------------------------------------------------
+
+
+      def rows_of(host, account):
+          return every(host, ACCESSORY, {"account": {"eq": path_of(account)}})
+
+
+      def told(value):
+          """A value as a row keeps it: a number to the hundredth, which is more than any of
+          these is good for, and a name without the spaces some makers leave at its end."""
+          return round(value, 2) if isinstance(value, float) else value.strip() if isinstance(value, str) else value
+
+
+      def kept(service):
+          """What of a service its accessory's row keeps, and has yet to be read."""
+          return {
+              "sort": SERVICES[service["type"]], "iid": service["iid"], "primary": service["primary"],
+              "says": {SAYS[c["type"]]: {name: told(v) for name, v in c.items() if name not in ("type", "reads") and not (
+                  v is None or v is False)} for c in service["characteristics"] if c["type"] in SAYS and c["reads"]},
+          }
+
+
+      def fill(link, some, had=None):
+          """Read every characteristic of some (accessory, services), and answer the
+          accessories that gave no answer for one of theirs. That one keeps the value it
+          `had`."""
+          wanted = [(aid, one) for aid, services in some for service in services for one in service["says"].values()]
+          away = set()
+          for (aid, one), (status, value) in zip(wanted, link.read(wanted)):
+              if status in AWAY:
+                  away.add(aid)
+                  value = (had or {}).get((aid, one["iid"]), one.get("value"))
+              elif status:
+                  value = None
+              one.pop("value", None)
+              if value is not None:
+                  one["value"] = told(value)
+          return away
+
+
+      def read(host, account, connect):
+          """Mirror the accessory of an account, or each one behind it where it is a bridge.
+          One that gives no answer is out of reach, and its row keeps how it stood."""
+          if not paired(account):
+              raise Refused("Type the accessory's setup code into this account first.")
+          held, rows = rows_of(host, account), {}
+          had = {(props(row)["aid"], one["iid"]): one.get("value") for row in held
+                 for service in props(row).get("services") or [] for one in service.get("says", {}).values()}
+          try:
+              link = connect(account)
+              some = [(one["aid"], [kept(s) for s in one["services"] if s["type"] in SERVICES]) for one in link.accessories()]
+              if not some:
+                  # One that is starting may not know yet what it has.
+                  raise Later("The accessory said nothing of itself.")
+              away = fill(link, some, had)
+          except (Later, Refused):
+              out_of_reach(host, held)
+              raise
+          for aid, services in some:
+              about = {name: one.get("value") for service in services if service["sort"] == "AccessoryInformation"
+                       for name, one in service["says"].items()}
+              rows[aid] = {
+                  "aid": aid, "name": about.get("Name"), "manufacturer": about.get("Manufacturer"),
+                  "model": about.get("Model"), "firmware": about.get("FirmwareRevision"), "reachable": aid not in away,
+                  "controllable": account["properties"].get("access") == "control",
+                  "services": [named(s) for s in services if s["sort"] != "AccessoryInformation"],
+              }
+          mirror(host, account, ACCESSORY, rows, steps=MOVES)
+          if len(rows) == 1:
+              return "Read %s." % ([row["name"] for row in rows.values()][0] or "the accessory")
+          return tally(("device", len(rows)))
+
+
+      def named(service):
+          """A service with the name it has, the one its owner gave it first."""
+          names = [service["says"].pop(which, {}).get("value") for which in ("ConfiguredName", "Name")]
+          name = next(filter(None, names), None)
+          return {k: v for k, v in dict(service, name=name).items() if v}
+
+
+      # ---- what an accessory is in the smart home ------------------------------------------------
+
+
+      def devices(services):
+          """The devices an accessory is, by the part each is: the services of each, the one
+          it is for first. A sensor goes with the first device, and one of a sort that device
+          has already is a device too. A camera's streams and a remote's buttons, which there
+          are several of, say nothing that is kept."""
+          services = sorted(services or [], key=lambda s: not s.get("primary"))
+          out = [[s] for s in services if s["sort"] in SORTS]
+          for service in services:
+              if service["sort"] in SORTS or service["sort"] in dict(READ_ONLY) or not service.get("says"):
+                  continue
+              if not out or service["sort"] in [s["sort"] for s in out[0]]:
+                  out.append([service])
+              else:
+                  out[0].append(service)
+          return {"" if n == 0 else str(some[0]["iid"]): some for n, some in enumerate(out or [[]])}
+
+
+      def together(services):
+          """What some services say, by HomeKit's name for it, the first that says one
+          having the word."""
+          out = {}
+          for service in services:
+              for name, one in service.get("says", {}).items():
+                  out.setdefault(name, one)
+          return out
+
+
+      def guarded(services, everything):
+          """Whether a device is only ever read, `everything` being what its accessory has. A
+          heater beside a faucet is the one of its water."""
+          return bool(services) and (
+              services[0]["sort"] in GUARDED or any(service["sort"] == "Faucet" for service in everything))
+
+
+      def settable(says, name):
+          """Whether something may be set. What an accessory is doing is only read, whatever it
+          says of that."""
+          return bool((says.get(name) or {}).get("set")) and not name.startswith("Current")
+
+
+      def allowed(one, words):
+          """The words a characteristic may be set to, by the number each is."""
+          least, most = one.get("min", 0), one.get("max", len(words))
+          return {n: word for n, word in enumerate(words) if least <= n <= most and n in one.get("choices", [n])}
+
+
+      def entry(name, one, may):
+          """One of a device's `details`, and whether it may be set."""
+          called, how = DETAILS[name]
+          value, key = one.get("value"), keyed(name)
+          if how is YES:
+              return None if value is None else detail(key, called, bool(value), settable=may)
+          if isinstance(how, tuple):
+              word = None if value is None else dict(enumerate(how)).get(int(value))
+              choices = list(allowed(one, how).values()) if may else None
+              return detail(key, called, word, choices=choices, settable=may)
+          return detail(key, called, value, how, least=one.get("min"), most=one.get("max"), settable=may)
+
+
+      def fastest(says):
+          """What a fan counts its speed up to, which some do to 3."""
+          return (says.get("RotationSpeed") or {}).get("max") or 100
+
+
+      def stands(host, says):
+          """How a device stands, in the smart home's words."""
+          quantity = host.observed.quantity
+
+          def value(*names):
+              return next((says[n]["value"] for n in names if (says.get(n) or {}).get("value") is not None), None)
+
+          def truth(*names):
+              return None if value(*names) is None else bool(value(*names))
+          smoke, white = [truth("SmokeDetected"), truth("CarbonMonoxideDetected")], number(value("ColorTemperature"))
+          hue, share, speed = value("Hue"), value("Saturation"), number(value("RotationSpeed"))
+          # A door that is on its way is open.
+          door = None if value("CurrentDoorState") is None else value("CurrentDoorState") != 1
+          return {
+              "on": truth("On", "Active"), "brightness": percent(value("Brightness")),
+              "colorTemperature": round(1e5 / white) * 10 if white else None,
+              "color": None if hue is None or share is None else "#%02x%02x%02x" % tuple(
+                  round(255 * part) for part in colorsys.hsv_to_rgb(hue / 360, share / 100, 1)),
+              "position": percent(value("CurrentPosition")),
+              "fanSpeed": None if speed is None else percent(100 * speed / fastest(says)),
+              "motion": truth("MotionDetected"), "open": truth("ContactSensorState") if door is None else door,
+              "leak": truth("LeakDetected"), "smoke": None if smoke == [None, None] else True in smoke,
+              "temperature": quantity(value("CurrentTemperature"), "Cel"),
+              "humidity": percent(value("CurrentRelativeHumidity")),
+              "illuminance": quantity(value("CurrentAmbientLightLevel"), "lx"),
+              "pm25": quantity(value("PM2.5Density"), "ug/m3"), "co2": quantity(value("CarbonDioxideLevel"), "ppm"),
+              "power": quantity(value("Watts"), "W"), "battery": percent(value("BatteryLevel")),
+          }
+
+
+      def called(p, services, nth):
+          """What a device is called. An accessory that is several gives each a name, the
+          accessory's own again where nobody chose one, or none."""
+          name, own = p.get("name") or p.get("model") or "HomeKit accessory", services[0].get("name") if services else None
+          if nth is None:
+              return name
+          if not own or own.lower() == name.lower():
+              return "%s %d" % (name, nth)
+          return own if name.lower() in own.lower() else "%s %s" % (name, own)
+
+
+      def tell(host, row):
+          """What a row is in the smart home. HomeKit keeps the rooms in the Home app, so a
+          device is put in the one its name says."""
+          p, out = props(row), []
+          found = devices(p.get("services"))
+          has = {service["sort"] for service in p.get("services") or []}
+          reads = next((sort for service, sort in READ_ONLY if service in has), "sensor")
+          if reads == "button" and any(service.endswith("Sensor") for service in has):
+              reads = "sensor"
+          for nth, (part, services) in enumerate(found.items(), 1):
+              says, main = together(services), services[0]["sort"] if services else None
+              watched = guarded(services, p.get("services"))
+              device = dict(
+                  stands(host, says), providerRecord=path_of(row), part=part or None,
+                  name=called(p, services, nth if len(found) > 1 else None),
+                  category=SORTS.get(main) or (("sensor" if part else reads) if has else "hub"),
+                  manufacturer=p.get("manufacturer"), model=p.get("model"), online=p.get("reachable"),
+                  controls=None if watched else [name.lower() for name, sets in SETS.items()
+                                                 if any(settable(says, one) for one in sets)] or None,
+                  details=[entry(name, says[name], settable(says, name) and not watched)
+                           for name in DETAILS if name in says])
+              if main in ("Door", "Window"):
+                  # What is a blind's place is a door that is open.
+                  device.update(open=None if device["position"] is None else device["position"] > 0, position=None)
+              out.append(device)
+          return {"devices": out}
+
+
+      # ---- setting an accessory --------------------------------------------------------------------
+
+
+      def fitted(one, value):
+          """A value as a characteristic takes it: within its bounds, in its steps, and a
+          whole number where it is one."""
+          if one.get("format") == "bool":
+              return bool(value)
+          least, most, step_by = one.get("min"), one.get("max"), one.get("step") or (0 if one.get("format") == "float" else 1)
+          if step_by:
+              value = round((value - (least or 0)) / step_by) * step_by + (least or 0)
+          value = value if least is None else max(value, least)
+          value = value if most is None else min(value, most)
+          return round(float(value), 4) if one.get("format") == "float" else int(value)
+
+
+      def changes(says, asked):
+          """What to write so that a device is what is asked, (characteristic, value) each."""
+          out = []
+
+          def put(name, value):
+              if settable(says, name):
+                  out.append((says[name], fitted(says[name], value)))
+          for name, value in asked.items():
+              if name == "color":
+                  red, green, blue = (int(value[at:at + 2], 16) / 255 for at in (1, 3, 5))
+                  hue, share, _ = colorsys.rgb_to_hsv(red, green, blue)
+                  put("Hue", hue * 360)
+                  put("Saturation", share * 100)
+              elif name == "colorTemperature":
+                  put("ColorTemperature", 1e6 / value)
+              elif name == "fanSpeed":
+                  for mode in BY_HAND:
+                      put(mode, 0)
+                  # The slowest it has, rather than none at all.
+                  put("RotationSpeed", max(value * fastest(says) / 100, (says.get("RotationSpeed") or {}).get("step") or 1))
+              elif name in SETS:
+                  for which in SETS[name]:
+                      put(which, value)
+              else:
+                  which = name[:1].upper() + name[1:]
+                  how = DETAILS[which][1] if which in DETAILS else None
+                  if how is YES:
+                      put(which, value == "on")
+                  elif isinstance(how, tuple):
+                      put(which, how.index(value))
+                  elif how:
+                      put(which, number(value))
+          return out
+
+
+      def set_row(link, row, asked):
+          """Set one accessory, as homesync's `carry_out` asks, and read back what it made of
+          it."""
+          had, p = props(row), copy.deepcopy(props(row))
+          found, todo, refused = devices(p.get("services")), [], {}
+          for part, settings in asked.items():
+              services = found.get(part) or []
+              one = [] if guarded(services, p["services"]) else changes(together(services), settings)
+              if one:
+                  todo += [(part, characteristic, value) for characteristic, value in one]
+              else:
+                  refused[part] = "It does not take that."
+          if todo:
+              for (part, one, value), status in zip(todo, link.write([(p["aid"], one, value) for _, one, value in todo])):
+                  if status:
+                      refused[part] = "It could not be reached." if status in AWAY else (
+                          "It did not take that (HomeKit status %d)." % status)
+                  else:
+                      one["value"] = value
+          if len(refused) == len(asked):
+              return {}, refused
+          services = [service for part in asked for service in found.get(part) or []]
+          fill(link, [(p["aid"], services)])
+          for part, one, value in todo:
+              says = together(found[part])
+              if part not in refused and one is says.get("TargetPosition") and "CurrentPosition" in says:
+                  # A blind takes a while, and is read again by then.
+                  says["CurrentPosition"]["value"] = value
+          return {"services": steady(p["services"], had["services"], MOVES), "reachable": True}, refused
+---
+# ---- one accessory or bridge, as it is reached ------------------------------------------
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: providers.substrate.reamde.dev/homekit/account
+data:
+  authority: providers.substrate.reamde.dev
+  package: homekit
+  description: >-
+    One HomeKit accessory, or a bridge with all that is behind it, and how
+    it is reached. It has the address, the keys the two were paired with,
+    whether Substrate may set it, how often it is read, and how the last read
+    went.
+  purpose: internal
+  names:
+    singular: account
+  traits:
+    - substrate.reamde.dev/core/accountconfig
+    - substrate.reamde.dev/core/sync
+  displayTemplate: "{displayName}"
+  properties:
+    # ---- the accountconfig trait's own, which no sign-in here fills ---------
+    tokenRef:
+      type: secret
+      writer: system
+      displayName: Token reference
+      description: part of the accountconfig trait; an accessory is paired
+        with instead, by the properties below
+    tokenStatus:
+      type: string
+      writer: system
+      displayName: Connection status
+      description: part of the accountconfig trait; how the account is doing
+        is in syncState and syncMessage
+    grantedScopes:
+      type: string
+      repeated: true
+      writer: system
+      displayName: Granted scopes
+      description: part of the accountconfig trait; the accessory has no scopes
+    # ---- where it is and how it was paired ----------------------------------
+    address:
+      type: string
+      required: true
+      writer: person
+      displayName: Address
+      description: >-
+        the accessory's IP address, such as 192.168.1.30 for one on Wi-Fi
+        or fd12:3456:789a:1::42 for one in a Thread network; the package's
+        README says how to find it
+    port:
+      type: int
+      min: 1
+      max: 65535
+      writer: person
+      displayName: Port
+      description: the port it answers on; left empty, one on Wi-Fi is asked
+        for it, and one in a Thread network answers on 5683
+    # The accessory takes a code once, so the function takes it off again.
+    setupCode:
+      type: secret
+      writer:
+        - person
+        - function
+      displayName: Setup code
+      description: the eight digits printed on the accessory, such as 123-45-678;
+        they are used to pair with it and then taken off this account
+    accessoryId:
+      type: string
+      writer: function
+      displayName: HomeKit ID
+      description: the accessory's own id, such as 1A:2B:3C:4D:5E:6F
+    accessoryKey:
+      type: string
+      writer: function
+      displayName: Accessory's key
+      description: the public key the accessory proves itself with
+    controllerKey:
+      type: secret
+      writer: function
+      displayName: Account's key
+      description: the key this account proves itself with; the accessory
+        was given the public half when they were paired
+    # An accessory that took the account while its answer was lost lets go of it by
+    # this key alone.
+    pairingKey:
+      type: secret
+      writer: function
+      displayName: Key of a cut-off try
+      description: the account's key in a try to pair that was cut off at
+        its last step; the next try has the accessory forget it
+    # ---- the owner's settings -----------------------------------------------
+    displayName:
+      type: string
+      default: HomeKit
+      writer: person
+      displayName: Name
+      description: what you call this accessory or bridge
+    # Off until the owner says otherwise (decision record 0255), and a choice
+    # of two rather than a switch: the console files a switch under what an
+    # account brings in.
+    access:
+      type: enum
+      values:
+        - value: read
+          label: Read only
+        - value: control
+          label: Read and control
+      required: true
+      default: read
+      writer: person
+      displayName: Access
+      description: >-
+        whether Substrate may set this account's devices or only read how
+        they stand; your assistant, scenes and automations set nothing on
+        an account that is only read
+    syncFrequency:
+      type: enum
+      values:
+        - value: "off"
+          label: Off
+        - value: every5m
+          label: Every 5 minutes
+        - value: every15m
+          label: Every 15 minutes
+        - value: hourly
+          label: Every hour
+        - value: daily
+          label: Once a day
+      required: true
+      default: every5m
+      writer: person
+      displayName: Sync frequency
+      description: how often the accessory is asked how the devices stand;
+        what Substrate sets itself shows at once
+    # A choice of one, not a switch: the console files a switch under what an
+    # account brings in, and makes no account while none of them is on.
+    unpair:
+      type: enum
+      values:
+        - value: now
+          label: Unpair now
+      writer:
+        - person
+        - function
+      displayName: Unpair
+      description: has the accessory forget this account, so that another
+        app such as Apple Home can take it; do it before you delete the account
+    # ---- the sync trait -----------------------------------------------------
+    syncRequestedAt:
+      type: datetime
+      writer: person
+      displayName: Sync requested
+      description: stamp this to read the account now
+    syncPaused:
+      type: bool
+      writer: person
+      displayName: Paused
+      description: while true, nothing reads this account; its devices can
+        still be set
+    syncState:
+      type: string
+      writer: [function, agent]
+      displayName: Sync state
+      description: "never | running | ok | erroring | throttled"
+    syncMessage:
+      type: string
+      writer: [function, agent]
+      displayName: Sync message
+      description: what the last read brought, or why it could not be done
+    lastSyncedAt:
+      type: datetime
+      writer: [function, agent]
+      displayName: Last synced
+      description: when the last read ended
+    lastSyncStartedAt:
+      type: datetime
+      writer: [function, agent]
+      displayName: Last sync started
+      description: when the last read began
+    lastSyncDurationMs:
+      type: int
+      writer: [function, agent]
+      displayName: Last sync duration (ms)
+      description: how long the last read took
+    syncRequestedAck:
+      type: datetime
+      writer: [function, agent]
+      displayName: Sync request acknowledged
+      description: the last syncRequestedAt that was acted on
+    syncProgress:
+      type: json
+      writer: [function, agent]
+      displayName: Sync progress
+      description: part of the sync trait; a read is one step, so nothing
+        is written here
+    syncError:
+      type: string
+      writer: [function, agent]
+      displayName: Sync error
+      description: why the last read failed; empty once one succeeds
+    syncErrorAt:
+      type: datetime
+      writer: [function, agent]
+      displayName: Sync error at
+      description: when syncError was written
+    syncStreams:
+      type: json
+      writer: [function, agent]
+      displayName: Sync streams
+      description: part of the sync trait; an account is read whole, so nothing
+        is written here
+---
+# ---- mirror: an accessory ----------------------------------------------------------------
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: providers.substrate.reamde.dev/homekit/accessory
+data:
+  authority: providers.substrate.reamde.dev
+  package: homekit
+  description: >-
+    One HomeKit accessory as it describes itself: what it is, and what each
+    part of it said last. A bridge is one, and each device behind it is another.
+  purpose: supporting
+  names:
+    singular: accessory
+  label:
+    singular: HomeKit accessory
+    plural: HomeKit accessories
+  displayTemplate: "{name|model|aid}"
+  properties:
+    account:
+      type: reference
+      kind: providers.substrate.reamde.dev/homekit/account
+      required: true
+      onDelete: cascade
+      displayName: HomeKit account
+      description: the account it is reached through
+    aid:
+      type: string
+      required: true
+      displayName: Accessory ID
+      description: its number at the address it is reached at, 1 for the one
+        that answers there
+    name:
+      type: string
+      displayName: Name
+      description: what it calls itself; a name given in the Home app stays
+        there
+    manufacturer:
+      type: string
+      displayName: Maker
+      description: who makes it, in its own words
+    model:
+      type: string
+      displayName: Model
+      description: its maker's name for it, such as MSS210
+    firmware:
+      type: string
+      displayName: Firmware
+      description: the version of the software on it
+    reachable:
+      type: bool
+      displayName: Reachable
+      description: whether it answered the last read, or its bridge reached
+        it
+    services:
+      type: json
+      displayName: What it says
+      description: each part of it, such as a lamp or a temperature sensor,
+        with what that said last, in HomeKit's own words
+    controllable:
+      type: bool
+      displayName: May be set
+      description: whether its account lets Substrate set it
+---
+# ---- function 1: pair with an accessory --------------------------------------------------------
+# A function of its own: the accessory trades keys once and takes no other app until
+# it is given up, so the keys are stored before anything else can fail.
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: providers.substrate.reamde.dev/homekit/homekitpair
+data:
+  authority: providers.substrate.reamde.dev
+  package: homekit
+  description: >-
+    Pair with a HomeKit accessory, with the setup code its owner typed off
+    it, or give it up again. It runs once a code is there.
+  runtime: python
+  timeout: PT60S
+  effect: external
+  arguments:
+    - name: account
+      type: string
+      required: true
+      description: the id of the account to pair
+  returns:
+    - name: accounts
+      type: json
+      required: true
+      description: how it went, by the account's id
+  permissions:
+    reads:
+      kinds:
+        - providers.substrate.reamde.dev/homekit/accessory
+      budgets:
+        calls: 20
+        rows: 10000
+    writes:
+      - providers.substrate.reamde.dev/homekit/account
+      - providers.substrate.reamde.dev/homekit/accessory
+    network:
+      - "10.0.0.0/8"
+      - "172.16.0.0/12"
+      - "192.168.0.0/16"
+      - "fd00::/8"
+      - "127.0.0.1"
+      - "::1"
+      - "localhost"
+  source: |
+    # /// script
+    # requires-python = ">=3.11"
+    # dependencies = [
+    #   "cryptography==51.0.1",
+    # ]
+    # ///
+    """Pair with the accessory of an account, or give it up."""
+
+    from hap import pair, unpair
+    from homekit_api import step
+    from homesync import sign_in
+
+
+    def main(input, host):
+        return sign_in(input, host, lambda account: step(host, account, pair, unpair))
+---
+# ---- function 2: read the accessories --------------------------------------------------------------
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: providers.substrate.reamde.dev/homekit/homekitsync
+data:
+  authority: providers.substrate.reamde.dev
+  package: homekit
+  description: >-
+    Read how a HomeKit accessory stands and what it measures, and each device
+    behind it where it is a bridge.
+  runtime: python
+  timeout: PT60S
+  effect: write
+  arguments:
+    - name: account
+      type: string
+      description: the id of the account to read now; every account whose
+        turn has come when left out
+  returns:
+    - name: accounts
+      type: json
+      required: true
+      description: what was read of each account, by its id
+  permissions:
+    reads:
+      kinds:
+        - providers.substrate.reamde.dev/homekit/accessory
+      budgets:
+        calls: 500
+        rows: 10000
+    writes:
+      - providers.substrate.reamde.dev/homekit/account
+      - providers.substrate.reamde.dev/homekit/accessory
+    network:
+      - "10.0.0.0/8"
+      - "172.16.0.0/12"
+      - "192.168.0.0/16"
+      - "fd00::/8"
+      - "127.0.0.1"
+      - "::1"
+      - "localhost"
+  source: |
+    # /// script
+    # requires-python = ">=3.11"
+    # dependencies = [
+    #   "cryptography==51.0.1",
+    # ]
+    # ///
+    """Read the HomeKit accounts whose turn it is."""
+
+    from hap import session
+    from homekit_api import paired, read
+    from homesync import sync
+
+
+    def main(input, host):
+        return sync(input, host, lambda account: (read(host, account, session), {}), paired)
+---
+# ---- function 3: carry out what the smart home asks ------------------------------------------------
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: providers.substrate.reamde.dev/homekit/homekitcontrol
+data:
+  authority: providers.substrate.reamde.dev
+  package: homekit
+  description: >-
+    Carry out one command of the smart home on a HomeKit accessory or bridge.
+    It sets the devices the command names and says on the command how it went.
+  runtime: python
+  timeout: PT60S
+  effect: external
+  returns:
+    - name: status
+      type: string
+      description: done, failed or expired, as written on the command
+    - name: missed
+      type: string
+      repeated: true
+      description: each device that was not set, and why
+    - name: skipped
+      type: string
+      description: why nothing was done
+  permissions:
+    reads:
+      kinds:
+        - substrate.reamde.dev/smarthome/command
+        - substrate.reamde.dev/smarthome/device
+        - providers.substrate.reamde.dev/homekit/accessory
+      budgets:
+        calls: 500
+        rows: 1000
+    writes:
+      - substrate.reamde.dev/smarthome/command
+      - providers.substrate.reamde.dev/homekit/accessory
+    network:
+      - "10.0.0.0/8"
+      - "172.16.0.0/12"
+      - "192.168.0.0/16"
+      - "fd00::/8"
+      - "127.0.0.1"
+      - "::1"
+      - "localhost"
+  source: |
+    # /// script
+    # requires-python = ">=3.11"
+    # dependencies = [
+    #   "cryptography==51.0.1",
+    # ]
+    # ///
+    """Carry out one command of the smart home on a HomeKit accessory or bridge."""
+
+    from hap import session
+    from homekit_api import set_row
+    from homesync import carry_out
+
+
+    def main(input, host):
+        links = []
+
+        def one(account, row, asked):
+            # A command is one account's, and an accessory has room for few sessions.
+            if not links:
+                links.append(session(account))
+            return set_row(links[0], row, asked)
+        return carry_out(input, host, "The accessory", one, at_once=1)
+---
+# ---- function 4: the rows, as the smart home's records ------------------------------------------------
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: providers.substrate.reamde.dev/homekit/adapthomekit
+data:
+  authority: providers.substrate.reamde.dev
+  package: homekit
+  description: >-
+    Say what a HomeKit accessory is in the smart home, and how it stands.
+    It runs whenever a row changes.
+  runtime: python
+  timeout: PT30S
+  effect: write
+  returns:
+    - name: written
+      type: int
+      required: true
+      description: how many of the smart home's records were written
+    - name: deleted
+      type: int
+      required: true
+      description: how many of them were deleted
+  permissions:
+    reads:
+      kinds:
+        - providers.substrate.reamde.dev/homekit/accessory
+    call:
+      - substrate.reamde.dev/smarthome/adopt
+  source: |
+    """Hand a HomeKit accessory to the smart home."""
+
+    from homekit_api import tell
+    from homesync import adapt
+
+
+    def main(input, host):
+        return adapt(input, host, lambda row: tell(host, row))

@@ -29,7 +29,7 @@ import { metricInfoOf, type MetricInfo } from "@/lib/observations"
 import type { TimeRange } from "@/lib/observations-time"
 import { indexPending } from "@/lib/observations-reads"
 import { splitRecordPath } from "@/lib/record-path"
-import type { Bound } from "@/lib/record-view"
+import type { Bound, readTogether } from "@/lib/record-view"
 import { cn } from "@/lib/utils"
 
 /** Why a block that reads a window has nothing to read: its view binds
@@ -52,6 +52,8 @@ export interface BlockContext {
   onZoom: (range: TimeRange) => void
   onReset: () => void
   timezone: string
+  /** What the view's blocks that read alike read together. */
+  together: ReturnType<typeof readTogether>
 }
 
 /** A section the console cannot draw, said where it would be. */
@@ -204,6 +206,15 @@ function refusedEntry(error: unknown): number | undefined {
     if (m) return Number(m[1])
   }
   return undefined
+}
+
+/** Whether the server refused a read for what it asks. It refuses one whole
+ * for a single entry it does not admit, and in a read that blocks share
+ * (`readTogether`) that entry may be another block's: a block whose shared
+ * read was refused reads its own alone, so only the one at fault says why. */
+// eslint-disable-next-line react-refresh/only-export-components -- the check every block shares
+export function isRefusal(error: Error | null): boolean {
+  return error instanceof ApiError && error.status === 422
 }
 
 /** What a several-metric read answers, and the metrics it dropped. */

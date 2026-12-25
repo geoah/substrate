@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from "vitest"
 
+import type { AggregateRead } from "@/lib/api/observations"
 import type { KindInfo, SubstrateRecord } from "@/lib/api/types"
 import { METRIC_TRAIT, OBSERVED_TRAIT } from "@/lib/core-kinds"
 import { propSpecsByName } from "@/lib/record-schema"
@@ -43,6 +44,7 @@ import {
   spansListParams,
   spansOf,
   spansTotalsRead,
+  readTogether,
   statsReads,
   tableIdentityColumn,
   tableParams,
@@ -1042,6 +1044,36 @@ describe("the reads of version 2", () => {
     ])
   })
 
+  it("reads the charts that read alike together, and gives each the reads its own metrics are in", () => {
+    const refs = Array.from({ length: 18 }, (_, i) => `${METRIC}/body/m${i}`)
+    const chart = (metric: string, more: Record<string, unknown> = {}) =>
+      blockIn({
+        chart: {
+          metrics: [{ ref: metric }],
+          reducers: [{ reducer: "avg" }],
+          ...more,
+        },
+      }) as ChartBlock
+    const alike = refs.map((ref) => chart(ref, { label: ref }))
+    const apart = chart(PULSE, { bucket: "hour" })
+    const { metrics } = readTogether([...alike, apart])
+    expect(metrics.get(alike[0])).toEqual(refs)
+    expect(metrics.has(apart)).toBe(false)
+    const readsOf = (b: ChartBlock) =>
+      chartReads(bound, b, bound.window!, athens, metrics.get(b))
+    const first = readsOf(alike[0])
+    expect(first.reads.map((r) => r.aggregate.metrics?.length)).toEqual([16])
+    expect(first.readOf).toEqual([0])
+    // The same read, key for key, so the cache makes it once.
+    expect(readsOf(alike[15])).toEqual(first)
+    // The seventeenth metric is in the second read, the one read it needs.
+    const last = readsOf(alike[16])
+    expect(
+      last.reads.map((r) => r.aggregate.metrics?.map((m) => m.ref))
+    ).toEqual([refs.slice(16)])
+    expect(last.readOf).toEqual([0])
+  })
+
   it("refuses a statistic on a raw read", () => {
     expect(
       problemIn({
@@ -1112,6 +1144,32 @@ describe("the reads of version 2", () => {
     expect(
       statsReads(bound, { ...block, baseline: 0 }, athens).baseline
     ).toEqual([])
+  })
+
+  it("reads the items of the blocks that read alike together, and gives each block the reads its own are in", () => {
+    const pulse = stats([{ metric: { ref: PULSE }, reducer: "avg" }])
+    const twice = stats([
+      { metric: { ref: STEPS }, reducer: "sum" },
+      { metric: { ref: PULSE }, from: "summaries" },
+    ])
+    const alone = stats([{ metric: { ref: PULSE } }], 7)
+    const { items } = readTogether([pulse, twice, alone])
+    expect(items.get(pulse)).toEqual([...pulse.items, ...twice.items])
+    expect(items.has(alone)).toBe(false)
+    const readsOf = (b: StatsBlock) =>
+      statsReads(bound, b, athens, new Map(), undefined, items.get(b))
+    const refs = (reads: AggregateRead[]) =>
+      reads.map((r) => r.aggregate.metrics?.map((m) => m.ref))
+    const one = readsOf(pulse)
+    expect(refs(one.value)).toEqual([[PULSE, STEPS]])
+    expect(refs(one.baseline)).toEqual([[PULSE, STEPS]])
+    expect(one.itemRead).toEqual([0])
+    expect(one.itemBaseline).toEqual([0])
+    const both = readsOf(twice)
+    expect(refs(both.value)).toEqual([[PULSE, STEPS], [PULSE]])
+    expect(both.value[0]).toEqual(one.value[0])
+    expect(both.itemRead).toEqual([0, 1])
+    expect(both.itemDays).toEqual([one.itemDays[0], one.itemDays[0]])
   })
 
   it("issues no baseline read over a record's own open window, and one over a last window", () => {

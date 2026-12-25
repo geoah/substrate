@@ -170,8 +170,8 @@ async function aggregateReads(view: RecordView, kind: string): Promise<number> {
 
 /** The aggregate reads each shipped view issues, by view id. A change to
  * one of these numbers is a change to what a page costs the engine: raise
- * it only with the view's reads batched as far as `statsReads` and
- * `chartReads` can. */
+ * it only with the view's reads batched as far as `statsReads`,
+ * `chartReads` and `readTogether` can. */
 const READS: Record<string, number> = {
   // The chart's three metrics in one read, and the stage totals: the stats
   // and the breakdown read the sleep's own properties.
@@ -190,6 +190,12 @@ const READS: Record<string, number> = {
   "substrate.reamde.dev/labs/labreport": 0,
   "substrate.reamde.dev/labs/labresult": 0,
   "substrate.reamde.dev/labs/metric": 0,
+  // Each metric in a block of its own, so that one with nothing to show
+  // leaves nothing behind. The charts read alike, so all of them are one
+  // read, and so are the tiles. A device's page draws the last two views.
+  "substrate.reamde.dev/smarthome/room": 2,
+  "substrate.reamde.dev/smarthome/device-1-room": 2,
+  "substrate.reamde.dev/smarthome/device-2-self": 2,
 }
 
 describe("the shipped record views", () => {

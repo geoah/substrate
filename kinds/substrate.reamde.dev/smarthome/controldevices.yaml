@@ -1,0 +1,142 @@
+# ---- the tool: set devices ----------------------------------------------------
+# The one way an agent, the console or an app switches anything, whoever
+# makes it. It asks and does not wait: each account's provider carries its
+# command out within seconds and writes what became of it on the command
+# (command.yaml), which `homestatus` reads back.
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: substrate.reamde.dev/smarthome/controldevices
+data:
+  authority: substrate.reamde.dev
+  package: smarthome
+  description: >-
+    Set lights, blinds, switches, outlets, fans and air purifiers at home,
+    whoever makes them. Say which by name, by room or by category, and what
+    they should be. A room or a category sets every device in it that takes
+    the setting and leaves the others alone. A blind is set by position (100
+    is open, 0 is closed), never by on. Give the light category with a room
+    to switch only its lights. The providers carry it out within seconds;
+    home_status says how it went.
+  runtime: python
+  timeout: PT15S
+  effect: external
+  offer:
+    agents: true
+    name: control_devices
+  arguments:
+    - name: devices
+      type: string
+      repeated: true
+      description: the devices to set, each by its name, such as Reading lamp,
+        or by its id
+    - name: rooms
+      type: string
+      repeated: true
+      description: the rooms whose devices to set, each by its name or id,
+        or by the name of a floor for every room on it
+    - name: category
+      type: enum
+      values:
+        - light
+        - switch
+        - outlet
+        - blind
+        - fan
+        - purifier
+        - humidifier
+        - heating
+        - media
+        - vacuum
+        - other
+      description: the one sort of device to set, in the rooms named or in
+        every room
+    - name: "on"
+      type: bool
+      description: true switches them on and false switches them off
+    - name: brightness
+      type: int
+      description: how bright to make lights, from 1 to 100; it switches them
+        on
+    - name: colorTemperature
+      type: int
+      description: the white lights show, in kelvin, from about 2200 (warm)
+        to 6500 (cool)
+    - name: color
+      type: string
+      description: "the colour lights show, as #rrggbb"
+    - name: position
+      type: int
+      description: how far to open blinds, shades and curtains, from 0 (closed)
+        to 100 (fully open)
+    - name: fanSpeed
+      type: int
+      description: how fast to run fans and air purifiers, from 0 (off) to
+        100
+    - name: settings
+      type: json
+      description: 'what only some devices take, each setting by its name
+        with what it is to be, such as {"mode": "automatic"}; home_status
+        lists them under takes'
+  returns:
+    - name: sent
+      type: string
+      repeated: true
+      description: each device that was asked for and what it is to be
+    - name: notSent
+      type: string
+      repeated: true
+      description: what was asked of a device named and left out, and why
+    - name: commands
+      type: string
+      repeated: true
+      description: the ids of the commands, one for each provider account
+  permissions:
+    reads:
+      kinds:
+        - substrate.reamde.dev/smarthome/home
+        - substrate.reamde.dev/smarthome/room
+        - substrate.reamde.dev/smarthome/device
+      budgets:
+        calls: 200
+        rows: 5000
+    writes:
+      - substrate.reamde.dev/smarthome/command
+  source: |
+    """Set the devices somebody names, by asking each one's provider."""
+
+    from smarthome import (DEVICE, ask, fit, in_rooms, left_out, one, path, path_of, place, props, rooms_named,
+                           rooms_of, settings, wishes)
+
+
+    def main(input, host):
+        args = input.get("args") or {}
+        wanted = settings(args, args.get("settings"))
+        if not wanted:
+            raise RuntimeError("Nothing to set. Say what the devices should be: on, brightness, "
+                               "colorTemperature, color, position, fanSpeed or settings.")
+        named, asked, category = args.get("devices") or [], args.get("rooms") or [], args.get("category")
+        if not (named or asked or category):
+            raise RuntimeError("No devices named. Give devices, rooms or category.")
+        rooms = rooms_of(host)
+        inside = rooms_named(asked, rooms)
+        chosen = [d for d in in_rooms(host, DEVICE, rooms)
+                  if (not asked or path(props(d).get("room")) in inside)
+                  and (not category or props(d).get("category") == category)]
+        if named:
+            picked = [one(name, chosen, "device", lambda d: place(d, rooms), rooms.values()) for name in named]
+            chosen = list({path_of(d): d for d in picked}.values())
+        targets, missed = [], []
+        for device in chosen:
+            given = fit(device, wanted)
+            if given:
+                targets.append((device, given))
+            if named and left_out(device, wanted):
+                missed.append("%s: %s" % (place(device, rooms), left_out(device, wanted)))
+        if not targets:
+            raise RuntimeError("Nothing was sent. " + (" ".join(m + "." for m in missed) or
+                               "No device there takes “%s”." % wishes(wanted)))
+        return {"output": {
+            "sent": ["%s: %s" % (place(d, rooms), wishes(given, d)) for d, given in targets],
+            "notSent": missed,
+            "commands": ask(host, targets),
+        }}

@@ -1,0 +1,58 @@
+# ---- the queue is kept short --------------------------------------------------
+# A command is settled by the provider that carries it out. One whose
+# provider was removed, or whose trigger is off, is nobody's, so it is closed
+# here. A settled one is kept a week, long enough to see what went wrong.
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: substrate.reamde.dev/smarthome/tidycommands
+data:
+  authority: substrate.reamde.dev
+  package: smarthome
+  description: >-
+    Close the requests that no provider carried out in time. It also deletes
+    the ones that were settled more than a week ago.
+  runtime: python
+  timeout: PT30S
+  effect: write
+  returns:
+    - name: expired
+      type: int
+      required: true
+      description: how many were closed because nobody carried them out
+    - name: deleted
+      type: int
+      required: true
+      description: how many were deleted
+  permissions:
+    reads:
+      kinds:
+        - substrate.reamde.dev/smarthome/command
+      budgets:
+        calls: 20
+        rows: 10000
+    writes:
+      - substrate.reamde.dev/smarthome/command
+  source: |
+    """Close the commands nobody carried out, and delete the old ones."""
+
+    import datetime
+
+    from smarthome import COMMAND, every, now, props
+
+    KEPT = datetime.timedelta(days=7)
+
+
+    def main(input, host):
+        moment, expired, deleted = now(), 0, 0
+        for rec in every(host, [COMMAND]):
+            p = props(rec)
+            if p.get("status") == "pending":
+                if (host.observed.parse_instant(p.get("expiresAt")) or moment) < moment:
+                    host.effects.patch(COMMAND, rec["id"], properties={
+                        "status": "expired", "settledAt": host.observed.instant(moment),
+                        "error": "Its provider did not carry it out in time."})
+                    expired += 1
+            elif (host.observed.parse_instant(p.get("settledAt")) or moment) < moment - KEPT:
+                host.effects.delete(COMMAND, rec["id"])
+                deleted += 1
+        return {"output": {"expired": expired, "deleted": deleted}}

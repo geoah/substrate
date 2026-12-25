@@ -843,6 +843,9 @@ metric once, so a stats block issues one more read for each further way it
 reads a metric it already reads (another `from`, `statistic` or `unit`);
 items that read a metric the same way share one read, each adding its
 reducer. Items naming a `code` read in reads of their own, grouped by code.
+Charts of one view that differ in their metrics alone share one read, and so
+do stats blocks that differ in their items alone. A chart to a metric, each
+under `empty: hide`, costs what one chart of them all does.
 A `baseline` repeats every value read once, by the calendar day over the
 days before the window, a gauge's `first` or `last` as `avg`. A chart splits its metrics over more reads only
 where their buckets together pass the server's bucket budget. The server

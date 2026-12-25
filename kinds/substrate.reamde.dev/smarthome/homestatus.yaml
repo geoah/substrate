@@ -1,0 +1,183 @@
+# ---- the tool: how the home stands --------------------------------------------
+# Reads this package's records alone, so it says what each provider last said
+# and asks none of them now.
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: substrate.reamde.dev/smarthome/homestatus
+data:
+  authority: substrate.reamde.dev
+  package: smarthome
+  description: >-
+    Say how things stand at home: the rooms and each device in them with its
+    id, how it is now and what can be set on it, the scenes, the automations
+    and when they run next, and what went wrong in the last day. It answers
+    with what each device's provider last reported, which may be some minutes
+    old. Times are by the clock of the home, or UTC where it has no time zone.
+  runtime: python
+  timeout: PT15S
+  effect: read
+  offer:
+    agents: true
+    name: home_status
+  arguments:
+    - name: rooms
+      type: string
+      repeated: true
+      description: the rooms to say, each by its name or id, or by the name
+        of a floor; every room when left out
+    - name: category
+      type: enum
+      values:
+        - light
+        - switch
+        - outlet
+        - blind
+        - fan
+        - purifier
+        - humidifier
+        - heating
+        - media
+        - vacuum
+        - sensor
+        - button
+        - lock
+        - door
+        - camera
+        - hub
+        - other
+      description: the one sort of device to say
+  returns:
+    - name: rooms
+      type: json
+      repeated: true
+      description: "each room with a device to say: room (its name, floor
+        and home), id, and devices, each with id, name, category, state, and
+        takes, what control_devices takes for it"
+    - name: scenes
+      type: string
+      repeated: true
+      description: the scenes that can be run, each with its room
+    - name: automations
+      type: string
+      repeated: true
+      description: the automations, each with when it runs next by its home's
+        clock, or why it does not
+    - name: problems
+      type: string
+      repeated: true
+      description: what the providers could not carry out in the last day,
+        the ten newest
+  permissions:
+    reads:
+      kinds:
+        - substrate.reamde.dev/smarthome/home
+        - substrate.reamde.dev/smarthome/room
+        - substrate.reamde.dev/smarthome/device
+        - substrate.reamde.dev/smarthome/scene
+        - substrate.reamde.dev/smarthome/automation
+        - substrate.reamde.dev/smarthome/command
+      budgets:
+        calls: 200
+        rows: 8000
+  source: |
+    """How the home stands, from the records its providers' adapters keep."""
+
+    import datetime
+    import zoneinfo
+
+    from smarthome import (AUTOMATION, COMMAND, DEVICE, HOME, SCENE, SETTINGS, called, every, in_rooms, name_of,
+                           now, others_taken, path, path_of, place, props, rooms_named, rooms_of, words)
+
+    # What a device reads, and how it is said. A bool names both answers.
+    READS = (
+        ("motion", ("motion", "no motion")),
+        ("open", ("door or window open", "door or window shut")),
+        ("leak", ("water leak", "no water leak")),
+        ("smoke", ("smoke or gas alarm", "no smoke")),
+        ("temperature", "%s °C"),
+        ("humidity", "%s%% humidity"),
+        ("illuminance", "%s lx"),
+        ("pm25", "%s µg/m³ of fine dust"),
+        ("co2", "%s ppm of carbon dioxide"),
+        ("power", "%s W"),
+        ("battery", "battery at %s%%"),
+    )
+
+
+    def state(p, when):
+        """How a device stands, in words, `when` saying an instant by its home's clock."""
+        def since(name):
+            turned = (p.get("since") or {}).get(name)
+            return " since %s" % when(turned) if turned else ""
+        said = ["not reachable" + since("online")] if p.get("online") is False else []
+        said += [words(p) + since("on")] if words(p) else []
+        for name, form in READS:
+            value = p.get(name)
+            if value is None:
+                continue
+            if isinstance(form, tuple):
+                said.append(form[0 if value else 1] + since(name))
+            else:
+                said.append(form % (value.get("value") if isinstance(value, dict) else value))
+        if p.get("event"):
+            said.append("%s on %s" % (p["event"], when(p["eventAt"])) if p.get("eventAt") else p["event"])
+        said += ["%s: %s%s" % (name_of(d), d["value"], " " + d["unit"] if d.get("unit") else "")
+                 for d in p.get("details") or [] if d.get("value")]
+        return ", ".join(said) or "nothing reported"
+
+
+    def clock(host, instant, homes, home="", form="%A {} %B at %H:%M, {}"):
+        """An instant by the clock of the home it is about, or of the only one there
+        is, and in UTC where that says no time zone."""
+        about = [rec for rec in homes if path_of(rec) == home] or homes
+        zone = (props(about[0]).get("timezone") if len(about) == 1 else None) or "UTC"
+        when = host.observed.parse_instant(instant).astimezone(zoneinfo.ZoneInfo(zone))
+        return when.strftime(form).format(when.day, zone)
+
+
+    def automation(host, rec, homes):
+        p = props(rec)
+        if p.get("problem"):
+            return "%s: cannot run. %s" % (called(rec), p["problem"])
+        if p.get("enabled") is False:
+            return "%s: turned off" % called(rec)
+        if p.get("nextRunAt"):
+            return "%s: next on %s" % (called(rec), clock(host, p["nextRunAt"], homes, path(p.get("home"))))
+        return "%s: %s" % (called(rec), "watching a device" if p.get("starts") == "device" else "not planned yet")
+
+
+    def main(input, host):
+        args = input.get("args") or {}
+        category = args.get("category")
+        rooms, homes = rooms_of(host), every(host, [HOME])
+        asked = args.get("rooms") or []
+        inside = rooms_named(asked, rooms)
+        grouped = {}
+        for device in sorted(in_rooms(host, DEVICE, rooms), key=called):
+            p = props(device)
+            room = path(p.get("room"))
+            if (asked and room not in inside) or (category and p.get("category") != category):
+                continue
+            home = path(props(rooms.get(room)).get("home"))
+            said = {"id": device["id"], "name": called(device), "category": p.get("category"),
+                    "state": state(p, lambda instant, home=home: clock(host, instant, homes, home, "%a {} %b %H:%M"))}
+            takes = [name for name in SETTINGS if name.lower() in (p.get("controls") or [])] + others_taken(device)
+            if takes:
+                said["takes"] = takes
+            grouped.setdefault(room if room in rooms else "", []).append(said)
+        out = []
+        for ref in sorted(grouped, key=lambda r: (not r, rooms[r]["spoken"] if r else "")):
+            entry = {"room": rooms[ref]["spoken"], "id": rooms[ref]["id"]} if ref else {"room": "In no room"}
+            out.append(dict(entry, devices=grouped[ref]))
+        since = now() - datetime.timedelta(days=1)
+        failed = [c for c in every(host, [COMMAND], {"error": {"exists": True}})
+                  if (host.observed.parse_instant(props(c).get("settledAt")) or since) > since]
+        failed.sort(key=lambda c: props(c)["settledAt"], reverse=True)
+        return {"output": {
+            "rooms": out,
+            "scenes": [place(s, rooms) for s in sorted(in_rooms(host, SCENE, rooms), key=called)
+                       if not asked or path(props(s).get("room")) in inside],
+            "automations": [automation(host, a, homes) for a in sorted(every(host, [AUTOMATION]), key=called)],
+            "problems": ["%s (%s): %s" % (props(c).get("summary"), clock(host, props(c)["settledAt"], homes),
+                                          props(c)["error"]) for c in failed[:10]],
+        }}

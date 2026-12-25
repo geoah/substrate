@@ -1,0 +1,137 @@
+# One thing asked of one connected account: devices to set, or a scene it
+# keeps to run. It is the queue between the smart home and the providers
+# (decision record 0375). A scene of the owner's may set lamps of one provider
+# and blinds of another, the catalogue cannot name a provider's functions,
+# since it does not know which are installed, and a function that calls
+# another loses the retries a dropped connection needs. So the catalogue
+# writes one of these for each account, and each provider's own trigger
+# carries out its accounts' commands.
+#
+# EACH SETTING IS A STATE, NEVER A TOGGLE, so one sent again after a lost
+# answer changes nothing. One nobody carried out by `expiresAt` is never sent:
+# lamps do not go on hours later because a server came back.
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/smarthome/command
+data:
+  authority: substrate.reamde.dev
+  package: smarthome
+  description: >-
+    One request to a provider to set some devices or run a scene, and how
+    it ended. The provider's function carries it out within seconds.
+  purpose: internal
+  names:
+    singular: command
+  label:
+    singular: Command
+    plural: Commands
+  displayTemplate: "{summary}"
+  properties:
+    summary:
+      type: string
+      displayName: Summary
+      description: what it asks for, such as Reading lamp on at 40%
+    account:
+      type: reference
+      trait: substrate.reamde.dev/core/accountconfig
+      required: true
+      displayName: Account
+      description: the connected account that carries it out
+    devices:
+      type: reference
+      kind: substrate.reamde.dev/smarthome/device
+      repeated: true
+      displayName: Devices
+      description: the devices to set and how
+      properties:
+        "on":
+          type: bool
+          description: whether to switch it on or off
+        brightness:
+          type: int
+          min: 1
+          max: 100
+          description: how bright to make a light, as a percentage
+        colorTemperature:
+          type: int
+          min: 1000
+          max: 12000
+          description: the white a light shows, in kelvin
+        color:
+          type: string
+          pattern: "^#[0-9a-fA-F]{6}$"
+          description: "the colour a light shows, as #rrggbb"
+        position:
+          type: int
+          min: 0
+          max: 100
+          description: how far to open a blind, 0 closed and 100 fully open
+        fanSpeed:
+          type: int
+          min: 0
+          max: 100
+          description: how fast to run a fan or an air purifier, as a percentage
+    settings:
+      type: object
+      repeated: true
+      displayName: Other settings
+      description: >-
+        what to set that only some devices have, such as the mode of an air
+        purifier; the device lists each under Everything else
+      fields:
+        device:
+          type: reference
+          kind: substrate.reamde.dev/smarthome/device
+          required: true
+          displayName: Device
+          description: the device to set
+        key:
+          type: string
+          required: true
+          displayName: Setting
+          description: the setting, by the key the device lists it under,
+            such as mode
+        value:
+          type: string
+          required: true
+          displayName: Set to
+          description: what to set it to, such as automatic, on or 40
+    scene:
+      type: reference
+      kind: substrate.reamde.dev/smarthome/scene
+      displayName: Scene
+      description: the scene to run, one the account keeps
+    automation:
+      type: reference
+      kind: substrate.reamde.dev/smarthome/automation
+      displayName: Asked by
+      description: the automation that asked, where one did
+    expiresAt:
+      type: datetime
+      displayName: Good until
+      description: when it is too late to carry it out
+    status:
+      type: state
+      displayName: Status
+      description: pending until the provider has answered
+      states:
+        - pending
+        - done
+        - failed
+        - expired
+      initial: pending
+      transitions:
+        - from: pending
+          to: done
+        - from: pending
+          to: failed
+        - from: pending
+          to: expired
+    settledAt:
+      type: datetime
+      displayName: Settled
+      description: when it was carried out, failed or ran out of time
+    error:
+      type: string
+      displayName: What went wrong
+      description: why it was not carried out, or which devices were not set

@@ -1,0 +1,762 @@
+# The `smarthome` catalogue: homes, their rooms, the devices in them, scenes
+# and automations, whoever makes the devices. A provider (Philips Hue, UniFi,
+# SwitchBot, Aqara, HomeKit) mirrors its service under its own kinds, and
+# its adapter writes this package's records from them, so a room holds the
+# lamps of one maker and the blinds of another, and one tool sets both.
+#
+# FROM A PROVIDER TO HERE goes through one function, `adopt`. A provider's
+# adapter hands it what one mirror row says and holds no write on this
+# package's kinds, so what a room is, and what is left alone because the
+# owner changed it, is decided once.
+#
+# WHAT IS KEPT. `adopt` also writes what the devices read as observations: how
+# warm a room was, when a door opened, how long a lamp was on. So a provider
+# that hands over a reading has its history kept with no code of its own
+# (docs/smart-home.md).
+#
+# FROM HERE TO A PROVIDER goes through one kind, `command` (decision record
+# 0375). This package names no provider, since it cannot know which are
+# installed: it writes what it asks of an account, and that provider's own
+# trigger carries it out and says how it ended. Nothing here reaches the
+# network.
+#
+# WHO MAY CONTROL A HOME. Each account's `access` starts as "Read only", and
+# its owner changes it to "Read and control" (decision record 0255). Until
+# then the account's devices are read and take no setting, and the provider
+# refuses a command written anyway.
+#
+# THE TOOLS (`control_devices`, `run_scene`, `home_status`) are the
+# assistant's. A provider offers none of its own, so an agent sees one way to
+# switch a lamp, whoever makes it.
+kind: substrate.reamde.dev/core/package
+metadata:
+  id: substrate.reamde.dev/smarthome
+data:
+  authority: substrate.reamde.dev
+  package: smarthome
+  dialect: 6
+  # 1: home, room, device, scene, automation and the command queue; `adopt`
+  # for the providers' adapters, which also keeps what the devices read; the
+  # three tools; and automations that run by the clock, by the sun and by
+  # what a device reads.
+  version: 1
+---
+# ---- the bundle document: the install unit ------------------------------------
+# The triggers (triggers.yaml), the metrics its readings are kept under
+# (metrics.yaml) and the console's tabs and pages (views.yaml) are data beside
+# it.
+kind: substrate.reamde.dev/core/bundle
+metadata:
+  id: substrate.reamde.dev/smarthome
+data:
+  authority: substrate.reamde.dev
+  package: smarthome
+  description: >-
+    Your home's rooms, lamps, blinds, switches, sensors and air purifiers,
+    whoever makes them, with scenes, automations and what they read over time.
+    Connect a provider such as Philips Hue to fill it.
+  # A room's climate is kept under the shared metrics, which a weather station
+  # writes too.
+  requires:
+    - substrate.reamde.dev/environment
+  requiresAtLeast:
+    substrate.reamde.dev/environment: 2
+  installs:
+    - substrate.reamde.dev/smarthome/home
+    - substrate.reamde.dev/smarthome/room
+    - substrate.reamde.dev/smarthome/device
+    - substrate.reamde.dev/smarthome/scene
+    - substrate.reamde.dev/smarthome/automation
+    - substrate.reamde.dev/smarthome/command
+    - substrate.reamde.dev/smarthome/adopt
+    - substrate.reamde.dev/smarthome/placedevices
+    - substrate.reamde.dev/smarthome/controldevices
+    - substrate.reamde.dev/smarthome/runscene
+    - substrate.reamde.dev/smarthome/homestatus
+    - substrate.reamde.dev/smarthome/planautomations
+    - substrate.reamde.dev/smarthome/runautomation
+    - substrate.reamde.dev/smarthome/checkautomations
+    - substrate.reamde.dev/smarthome/tidycommands
+  modules:
+    readings.py: |
+      """What the devices of a home read, kept as observations: a trace for each reading
+      of a device and UTC day, with a point where the reading changed. A point stands
+      until the next one of its stream, in whichever trace that is, so what stays as it
+      was costs nothing and needs no point of its own."""
+
+      import collections
+      import datetime
+
+      from smarthome import DEVICE, at, changes, now, path, props
+
+      METRIC = "substrate.reamde.dev/observations/metric"
+      SOURCE = "substrate.reamde.dev/observations/source"
+      TRACE = "substrate.reamde.dev/observations/trace"
+
+      # What is kept of a device: the metric, the unit or the words for no and yes, and
+      # whether it is the room it reads and not the device itself.
+      KEPT = {
+          "temperature": ("environment/air_temperature", "Cel", True),
+          "humidity": ("environment/relative_humidity", "percent", True),
+          "illuminance": ("environment/illuminance", "lx", True),
+          "pm25": ("environment/pm25", "ug/m3", True),
+          "co2": ("environment/carbon_dioxide", "ppm", True),
+          "motion": ("smarthome/motion", ("clear", "detected"), True),
+          "leak": ("smarthome/leak", ("dry", "wet"), True),
+          "smoke": ("smarthome/smoke", ("clear", "detected"), True),
+          "open": ("smarthome/opening", ("closed", "open"), False),
+          "on": ("smarthome/switched", ("off", "on"), False),
+          "online": ("smarthome/connection", ("disconnected", "connected"), False),
+          "power": ("environment/power", "W", False),
+          "battery": ("smarthome/battery", "percent", False),
+          "brightness": ("smarthome/brightness", "percent", False),
+          "position": ("smarthome/position", "percent", False),
+          "fanSpeed": ("smarthome/fan_speed", "percent", False),
+      }
+      WORDS = {name: how for name, (_, how, _) in KEPT.items() if isinstance(how, tuple)}
+
+      Reading = collections.namedtuple("Reading", "metric unit indoors value")
+
+
+      def standing(p):
+          """What a device reads now, by the reading. One that cannot be reached reads
+          nothing but that."""
+          out, reached = {}, p.get("online") is not False
+          for name, (metric, how, indoors) in KEPT.items():
+              value = p.get(name)
+              if value is None or not (reached or name == "online"):
+                  continue
+              if name in WORDS:
+                  out[name] = Reading(metric, None, indoors, how[bool(value)])
+              else:
+                  out[name] = Reading(metric, how, indoors, str(value["value"] if isinstance(value, dict) else value))
+          for d in p.get("details") or []:
+              if d.get("metric") and d.get("value") and reached:
+                  out["details/" + d["key"]] = Reading(
+                      path(d["metric"]).split("/", 3)[3], d.get("unit"), False, d["value"])
+          return out
+
+
+      class History:
+          def __init__(self, host):
+              self.host, self.days = host, {}
+
+          def source(self, device):
+              return "%s/%s" % (SOURCE, self.host.observed.record_id("smarthome", "", device))
+
+          def point(self, device, p, name, reading, room, when, hold=None):
+              """Put a point on the day it falls on. A reading whose value is None says that
+              nothing was known from then on."""
+              observed, when = self.host.observed, when.astimezone(datetime.timezone.utc)
+              start = when.replace(hour=0, minute=0, second=0, microsecond=0)
+              about = room if reading.indoors and room else "%s/%s" % (DEVICE, device)
+              rid = observed.record_id("smarthome", "", device, name, *(
+                  [room.split("/", 3)[3]] if about == room else []), start.date().isoformat())
+              _, points = self.days.setdefault(rid, ({
+                  "metric": "%s/%s" % (METRIC, reading.metric), "source": self.source(device), "about": about,
+                  "form": "gauge", "unit": reading.unit and self.host.units.canonical(reading.unit), "hold": hold,
+                  "at": observed.instant(start), "endsAt": observed.instant(start + datetime.timedelta(days=1)),
+                  "origins": [path(p["providerRecord"])], "adapter": "smarthome@1",
+              }, []))
+              points.append((int((when - start).total_seconds() * 1000), reading.value))
+
+          def follow(self, device, before, after, given):
+              """Keep what a device reads now and did not before, and answer what its record
+              says of that. `given` may say `at`, when each yes or no last turned by its
+              provider's own clock, and `readAt`, when all of it was read."""
+              observed, moment = self.host.observed, now()
+              parse, ref = observed.parse_instant, self.source(device)
+              read = min(parse(given.get("readAt")) or moment, moment)
+              source, room = at(self.host, ref), path(after.get("room"))
+              left = path(props(source).get("about"))
+              said = changes(source, {
+                  "name": after.get("name") or device, "manufacturer": after.get("manufacturer"),
+                  "hardwareModel": after.get("model"), "about": room or None, "account": path(after.get("account")) or None})
+              if said:
+                  self.host.effects.put(SOURCE, ref.split("/", 3)[3], properties=said)
+              before = before if source else {}
+              was, reads, since = standing(before), standing(after), dict(before.get("since") or {})
+              for name in dict(was, **reads):
+                  old, new, when = was.get(name), reads.get(name), read
+                  if old and old.indoors and room != left:
+                      # The room it left hears no more of it.
+                      self.point(device, before, name, old._replace(value=None), left, read)
+                      old = None
+                  if name in WORDS and new:
+                      turned, known = parse((given.get("at") or {}).get(name)), parse(since.get(name))
+                      # What a reading that is back after a while says it turned at was before
+                      # it went, and a clock that runs ahead names a moment yet to come.
+                      fresh = turned and (turned > known if known else source is None)
+                      if fresh:
+                          when = min(turned, read)
+                          if new == old:
+                              # It turned and turned back between two reads.
+                              no, yes = WORDS[name]
+                              self.point(device, after, name, new._replace(value=yes if new.value == no else no), room,
+                                         when - datetime.timedelta(seconds=1))
+                              old = None
+                      if fresh or before.get(name) != after.get(name):
+                          since[name] = observed.instant(turned if fresh else read)
+                  if new and new != old:
+                      self.point(device, after, name, new, room, when)
+                  elif old and not new:
+                      self.point(device, before, name, old._replace(value=None), room, read)
+              happened, seen = parse(after.get("eventAt")), parse(before.get("eventAt"))
+              if after.get("event") and happened and (seen is None or happened > seen):
+                  self.point(device, after, "event", Reading("smarthome/event", None, False, after["event"]), "",
+                             min(happened, moment), hold="PT0S")
+              return {"source": ref, "since": {k: v for k, v in since.items() if after.get(k) is not None} or None}
+
+          def end(self, device, p):
+              """Say of a device that is gone that nothing is known from now on."""
+              for name, reading in standing(p).items():
+                  self.point(device, p, name, reading._replace(value=None), path(p.get("room")), now())
+
+          def write(self):
+              """Write each day that gained a point. A metric its owner deleted is kept no
+              more."""
+              kept = self.read(METRIC, {said["metric"].split("/", 3)[3] for said, _ in self.days.values()})
+              held = self.read(TRACE, self.days)
+              for rid, (said, points) in self.days.items():
+                  have = held.get(rid) or {}
+                  offsets, values = list(have.get("offsets") or []), list(have.get("codes") or have.get("values") or [])
+                  for ms, value in points:
+                      if said["hold"] or not values or values[-1] != value:
+                          offsets.append(max([ms] + offsets[-1:]))
+                          values.append(value)
+                  if len(offsets) > len(have.get("offsets") or []) and said["metric"].split("/", 3)[3] in kept:
+                      self.host.effects.put(TRACE, rid, properties=dict(
+                          said, offsets=offsets, **{"values" if said["unit"] else "codes": values}))
+
+          def read(self, kind, ids):
+              """The live records of a kind that have one of the ids."""
+              ids, out = sorted(ids), {}
+              for n in range(0, len(ids), 500):
+                  page = self.host.list(filter={"kinds": [kind], "ids": ids[n:n + 500]}, first=500)
+                  out.update({rec["id"]: props(rec) for rec in page.get("records") or []})
+              return out
+    smarthome.py: |
+      """What the smart home's functions share: finding a thing by its name, the
+      settings a device takes, the commands that ask a provider for them, and what
+      an automation does."""
+
+      import datetime
+      import re
+      import unicodedata
+      import uuid
+
+      HOME = "substrate.reamde.dev/smarthome/home"
+      ROOM = "substrate.reamde.dev/smarthome/room"
+      DEVICE = "substrate.reamde.dev/smarthome/device"
+      SCENE = "substrate.reamde.dev/smarthome/scene"
+      AUTOMATION = "substrate.reamde.dev/smarthome/automation"
+      COMMAND = "substrate.reamde.dev/smarthome/command"
+
+      # A command nobody carried out by then is never sent.
+      GOOD_FOR = datetime.timedelta(minutes=10)
+      # The days an automation runs on, in the order `weekday()` counts them.
+      DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+      LIGHT = ("brightness", "colorTemperature", "color")
+      SETTINGS = ("on",) + LIGHT + ("position", "fanSpeed")
+      # What somebody may write for on and for off.
+      ON_OFF = {"on": True, "true": True, "yes": True, "1": True, "off": False, "false": False, "no": False, "0": False}
+      BOUNDS = {
+          "brightness": (1, 100, "a percentage from 1 to 100"),
+          "colorTemperature": (1000, 12000, "a number of kelvin from 1000 to 12000"),
+          "position": (0, 100, "a percentage from 0 (closed) to 100 (fully open)"),
+          "fanSpeed": (0, 100, "a percentage from 0 to 100"),
+      }
+      # What each value of a device's `controls` lets somebody set, in words.
+      TAKES = {
+          "on": "on and off",
+          "brightness": "brightness",
+          "colortemperature": "warm or cool white",
+          "color": "colour",
+          "position": "how far open",
+          "fanspeed": "fan speed",
+      }
+
+
+      def now():
+          return datetime.datetime.now(datetime.timezone.utc)
+
+
+      def props(rec):
+          return (rec or {}).get("properties") or {}
+
+
+      def path(value):
+          """The record path a stored reference names, "" for none."""
+          if isinstance(value, dict):
+              value = value.get("ref")
+          return value if isinstance(value, str) else ""
+
+
+      def path_of(rec):
+          return "%s/%s" % (rec["kind"], rec["id"])
+
+
+      def stored(value):
+          """A stored value as a write gives it: a reference reads back as
+          {"ref": path}."""
+          if isinstance(value, dict):
+              return path(value) if "ref" in value else {k: stored(v) for k, v in value.items()}
+          return [stored(v) for v in value] if isinstance(value, list) else value
+
+
+      def changes(rec, wanted):
+          """What of `wanted` a record does not already say. A record that is new, or
+          that was deleted and is back, says none of it."""
+          have = {} if rec is None or rec.get("deletedAt") else props(rec)
+          return {k: v for k, v in wanted.items() if not have or stored(have.get(k)) != v}
+
+
+      def called(rec):
+          return str(props(rec).get("name") or rec.get("id") or "")
+
+
+      def at(host, value):
+          """The live record a reference names, or None. A kind is three segments,
+          and an id may hold a slash itself."""
+          parts = path(value).split("/", 3)
+          if len(parts) < 4:
+              return None
+          rec = host.records.get("/".join(parts[:3]), parts[3])
+          return None if rec is None or rec.get("deletedAt") else rec
+
+
+      def every(host, kinds, where=None):
+          """Every live record of the kinds, page by page."""
+          out, after = [], None
+          while True:
+              page = host.records.list(kinds, where=where, first=500, after=after)
+              out.extend(page.get("records") or [])
+              after = page.get("cursor")
+              if not after:
+                  return out
+
+
+      # ---- finding a thing by what somebody calls it -----------------------------
+
+
+      def plain(text):
+          """A name as two are compared: its lowercase words and digits alone, or all
+          of it where it has none, such as one emoji. A letter typed with its accent
+          beside it is the letter that has it."""
+          said = unicodedata.normalize("NFC", str(text or "").casefold()).strip()
+          return re.sub(r"[\W_]+", " ", said).strip() or said
+
+
+      def find(query, records, spoken, rooms=()):
+          """What a name means, the closest reading that means anything: an id or a
+          path, a whole name, then every word of it somewhere in what `spoken` says
+          of a record (its name and its room). With one of `rooms` in it, only what is in
+          that room or called after it: a Bedroom lamp is not the Lamp in the Kids
+          bedroom."""
+          asked = str(query or "").strip()
+          for rec in records:
+              if asked in (rec["id"], path_of(rec)):
+                  return [rec]
+          want = plain(asked)
+          if not want:
+              return []
+          whole = [rec for rec in records if plain(called(rec)) == want]
+          if whole:
+              return whole
+          words, inside = set(want.split()), said_room(asked, rooms)
+          found = [rec for rec in records if words <= set(plain(spoken(rec)).split())]
+          return [rec for rec in found if inside in (None, path(props(rec).get("room")), said_room(called(rec), rooms))]
+
+
+      def one(query, records, noun, spoken, rooms=()):
+          """The one record a name means. Two that fit are a refusal that names both,
+          so whoever asked can say which."""
+          found = find(query, records, spoken, rooms)
+          if len(found) == 1:
+              return found[0]
+          listed = "; ".join("%s (id %s)" % (spoken(rec), rec["id"])
+                             for rec in sorted(found or records, key=called)[:20])
+          if found:
+              raise RuntimeError("%d %ss could be “%s”. Name one by its id: %s." % (len(found), noun, query, listed))
+          raise RuntimeError("There is no %s called “%s”. %s" % (
+              noun, query, "There are: %s." % listed if listed else "There are no %ss yet." % noun))
+
+
+      def place(rec, rooms):
+          """A device or a scene with its room, as somebody says it."""
+          room = rooms.get(path(props(rec).get("room")))
+          return "%s in %s" % (called(rec), called(room)) if room else called(rec)
+
+
+      def rooms_of(host):
+          """Every room by its path. `spoken` is what somebody may call one by: its
+          name, its floor and its home."""
+          found = {path_of(rec): rec for rec in every(host, [HOME, ROOM])}
+          rooms = {ref: rec for ref, rec in found.items() if rec["kind"] == ROOM}
+          for room in rooms.values():
+              home = found.get(path(props(room).get("home")))
+              room["spoken"] = ", ".join(filter(None, (
+                  called(room), props(room).get("floor"), called(home) if home else "")))
+          return rooms
+
+
+      def in_rooms(host, kind, rooms):
+          """Every device or scene, with its room as one of `rooms` or none. A room that was
+          merged into another is that one, though what was in it still names the one it
+          had."""
+          found, meant = every(host, [kind]), {ref: ref for ref in rooms}
+          for rec in found:
+              ref = path(props(rec).get("room"))
+              if ref and ref not in meant:
+                  room = at(host, ref)
+                  meant[ref] = path_of(room) if room else None
+              if ref:
+                  rec["properties"]["room"] = meant[ref]
+          return found
+
+
+      def said_room(name, rooms):
+          """The path of the room whose name a device's name holds, the longest where several
+          do: a Living room lamp is in the Living room. None where it holds none, or two that
+          are as long."""
+          named = {}
+          for room in rooms:
+              if " %s " % plain(called(room)) in " %s " % plain(name):
+                  named.setdefault(len(plain(called(room))), []).append(path_of(room))
+          longest = named[max(named)] if named else []
+          return longest[0] if len(longest) == 1 else None
+
+
+      def rooms_named(asked, rooms):
+          """The paths of the rooms meant. Each of `asked` is a room's name or id, or
+          the name of a floor, which is every room on it."""
+          chosen, known = [], list(rooms.values())
+          for query in filter(plain, asked):
+              floor = [rec for rec in known if plain(props(rec).get("floor")) == plain(query)]
+              if floor and not any(plain(called(rec)) == plain(query) for rec in known):
+                  chosen += floor
+              else:
+                  chosen.append(one(query, known, "room", lambda rec: rec["spoken"]))
+          return {path_of(rec) for rec in chosen}
+
+
+      # ---- settings ----------------------------------------------------------------
+
+
+      def settings(given, others=None):
+          """The settings among `given`, checked, and `others`, the ones only some
+          devices have, by their names. Each says what a device is to be, so one sent
+          twice changes nothing more."""
+          if not isinstance(others or {}, dict):
+              raise RuntimeError("settings names each setting and what it is to be, such as {\"mode\": \"automatic\"}.")
+          others = {str(name).strip(): value for name, value in (others or {}).items() if value not in (None, "")}
+          given = dict({name: others.pop(name) for name in SETTINGS if name in others}, **given)
+          out = {}
+          for name in SETTINGS:
+              value = given.get(name)
+              if value is None or value == "":
+                  continue
+              if name == "on":
+                  out[name] = ON_OFF.get(plain(str(value)))
+                  if out[name] is None:
+                      raise RuntimeError("on is yes or no, not %s." % value)
+              elif name == "color":
+                  color = "#" + str(value).strip().lower().lstrip("#")
+                  if not re.match(r"^#[0-9a-f]{6}$", color):
+                      raise RuntimeError("“%s” is not a colour. Give it as #rrggbb, such as #ff8800." % value)
+                  out[name] = color
+              else:
+                  low, high, words = BOUNDS[name]
+                  try:
+                      # Somebody may write 40% or 2700 K.
+                      number = int(round(float(str(value).strip().rstrip("%kK"))))
+                  except (ValueError, OverflowError):
+                      number = None
+                  if number is None or not low <= number <= high:
+                      raise RuntimeError("%s is %s, not %s." % (name, words, value))
+                  out[name] = number
+          if out.get("fanSpeed") == 0:
+              del out["fanSpeed"]
+              out["on"] = False
+          # Off is off: a level sent with it would switch some lamps back on.
+          if out.get("on") is False:
+              out = {k: v for k, v in out.items() if k in ("on", "position")}
+          return dict(out, **others)
+
+
+      def detail_of(device, name):
+          """The entry of a device's `details` that a name means: the key it has there,
+          else what it is called there."""
+          listed, said = props(device).get("details") or [], plain(name)
+          return next((d for d in listed if d["key"] == name), None) or next(
+              (d for d in listed if said and said in (plain(d["key"]), plain(d.get("name")))), None)
+
+
+      def name_of(detail):
+          """What a device calls one of its `details`."""
+          return detail.get("name") or detail["key"]
+
+
+      def suits(detail, value):
+          """A value as one of a device's `details` is set to it, None where that takes no
+          such thing."""
+          if not (detail or {}).get("settable"):
+              return None
+          said = str(value).strip() if not isinstance(value, bool) else "on" if value else "off"
+          if detail.get("choices"):
+              return next((word for word in detail["choices"] if plain(word) == plain(said)), None)
+          least, most = detail.get("min"), detail.get("max")
+          if least is None and most is None:
+              return said or None
+          try:
+              number = float(said)
+          except ValueError:
+              return None
+          if (least is not None and number < least) or (most is not None and number > most):
+              return None
+          return "%g" % number
+
+
+      def untaken(device, wanted):
+          """The names of the settings of `wanted` this device does not take."""
+          takes = props(device).get("controls") or []
+          return [name for name, value in wanted.items() if (
+              name.lower() not in takes if name in SETTINGS else suits(detail_of(device, name), value) is None)]
+
+
+      def fit(device, wanted):
+          """The settings of `wanted` this device takes. A level is set on something
+          that is on, so naming one switches it on."""
+          left, out = untaken(device, wanted), {}
+          for name, value in wanted.items():
+              if name in left:
+                  continue
+              if name in SETTINGS:
+                  out[name] = value
+              else:
+                  out[detail_of(device, name)["key"]] = suits(detail_of(device, name), value)
+          if "on" in (props(device).get("controls") or []) and any(k in out for k in LIGHT + ("fanSpeed",)):
+              out.setdefault("on", True)
+          return out
+
+
+      def others_taken(device):
+          """The settings of a device that only some devices have, each with what it may be
+          set to: Mode: manual or automatic."""
+          out = []
+          for d in props(device).get("details") or []:
+              if d.get("settable"):
+                  may = " or ".join(d.get("choices") or []) or (
+                      "%g to %g" % (d.get("min") or 0, d["max"]) if d.get("max") is not None else "any text")
+                  out.append("%s: %s" % (name_of(d), may))
+          return out
+
+
+      def refusal(device):
+          """Why nothing in a request suits a device, and what to do about it."""
+          takes = [TAKES[t] for t in props(device).get("controls") or [] if t in TAKES] + others_taken(device)
+          if takes:
+              return "it only takes %s" % ", ".join(takes)
+          return ("it takes no settings. It only reports, or its account is read only: set Access to "
+                  "Read and control on %s" % (path(props(device).get("account")) or "its account"))
+
+
+      def left_out(device, wanted):
+          """What of a request a device does not take and why, "" where it takes it all."""
+          names = untaken(device, wanted)
+          if not names:
+              return ""
+          return refusal(device) if len(names) == len(wanted) else "without %s, since %s" % (
+              ", ".join(names), refusal(device))
+
+
+      def words(given):
+          """Settings, or how a device stands, as somebody says them."""
+          out = []
+          if given.get("on") is False:
+              out.append("off")
+          elif given.get("on"):
+              out.append("on at %d%%" % given["brightness"] if given.get("brightness") is not None else "on")
+              if given.get("colorTemperature") is not None:
+                  out.append("%d K" % given["colorTemperature"])
+              if given.get("color"):
+                  out.append(given["color"])
+              if given.get("fanSpeed") is not None:
+                  out.append("fan at %d%%" % given["fanSpeed"])
+          if given.get("position") is not None:
+              out.append({0: "closed", 100: "open"}.get(given["position"], "%d%% open" % given["position"]))
+          return ", ".join(out)
+
+
+      def wishes(given, device=None):
+          """Settings as somebody says them, with the ones only some devices have, by what
+          the device calls them: on, mode: automatic."""
+          out = [words(given)]
+          for key, value in given.items():
+              if key not in SETTINGS:
+                  name = name_of(detail_of(device, key) or {"key": key})
+                  # A name that starts with a capital word, such as HDR, keeps it.
+                  out.append("%s: %s" % (name if name[1:2].isupper() else name[:1].lower() + name[1:], value))
+          return ", ".join(filter(None, out))
+
+
+      # ---- asking the providers ----------------------------------------------------
+
+
+      def targets(look, rec, missed):
+          """What a scene or an automation sets, as (device, settings) pairs. `look`
+          answers the live record a reference names, or None. A device that is gone
+          or takes none of it goes into `missed`, and the rest are still set."""
+          out, links, others = [], {path(link): link for link in props(rec).get("devices") or []}, {}
+          for one_more in props(rec).get("settings") or []:
+              others.setdefault(path(one_more.get("device")), {})[one_more.get("name")] = one_more.get("value")
+          for ref in dict.fromkeys([*links, *others]):
+              device = look(ref)
+              if device is None:
+                  missed.append("one of its devices is gone")
+                  continue
+              try:
+                  wanted = settings(links.get(ref) or {}, others.get(ref))
+              except RuntimeError as e:
+                  missed.append("%s: %s" % (called(device), str(e).rstrip(".")))
+                  continue
+              if fit(device, wanted):
+                  out.append((device, fit(device, wanted)))
+              if left_out(device, wanted) or not wanted:
+                  missed.append("%s: %s" % (called(device), left_out(device, wanted) or "nothing is set on it"))
+          return out
+
+
+      def sets(rec):
+          """The paths of the devices a scene, an automation or a command names."""
+          p = props(rec)
+          return {path(link) for link in p.get("devices") or []} | {path(s.get("device")) for s in p.get("settings") or []}
+
+
+      def scene_targets(look, scene, missed):
+          """A scene its provider keeps is asked for whole."""
+          return [(scene, None)] if path(props(scene).get("providerRecord")) else targets(look, scene, missed)
+
+
+      def all_targets(look, automation, missed):
+          """What an automation sets: its scene, then the devices it names itself, so
+          those have the last word."""
+          scene = look(props(automation).get("scene"))
+          return (scene_targets(look, scene, missed) if scene else []) + targets(look, automation, missed)
+
+
+      def ask(host, wanted, automation=None):
+          """Stage the commands that carry `wanted` out, and return their ids: one for
+          each provider's scene, then one for each account with every device of it, the
+          last settings named for a device winning."""
+          asked = []
+          devices = {}
+          for rec, given in wanted:
+              account = path(props(rec).get("account"))
+              if given is None:
+                  asked.append((account, {"summary": "Scene %s" % called(rec), "scene": path_of(rec)}))
+              else:
+                  devices.setdefault(account, {})[path_of(rec)] = (rec, given)
+          for account, chosen in sorted(devices.items()):
+              split = [(ref, {k: v for k, v in given.items() if k in SETTINGS},
+                        {k: v for k, v in given.items() if k not in SETTINGS}) for ref, (_, given) in chosen.items()]
+              asked.append((account, {
+                  "summary": summary(chosen.values()),
+                  "devices": [dict(common, ref=ref) for ref, common, _ in split if common] or None,
+                  "settings": [{"device": ref, "key": key, "value": value}
+                               for ref, _, others in split for key, value in others.items()] or None,
+              }))
+          ids = []
+          for account, command in asked:
+              command.update(account=account, expiresAt=host.observed.instant(now() + GOOD_FOR))
+              if automation is not None:
+                  command["automation"] = path_of(automation)
+              ids.append(uuid.uuid4().hex)
+              host.effects.put(COMMAND, ids[-1], properties=command)
+          return ids
+
+
+      def summary(chosen):
+          """What a command asks for, on one line: Reading lamp, Floor lamp on at 40%."""
+          alike = {}
+          for rec, given in chosen:
+              alike.setdefault(wishes(given, rec), []).append(called(rec))
+          said = []
+          for how, names in alike.items():
+              more = " and %d more" % (len(names) - 3) if len(names) > 3 else ""
+              said.append("%s%s %s" % (", ".join(names[:3]), more, how))
+          return "; ".join(said)[:240]
+
+
+      # ---- automations ---------------------------------------------------------------
+
+
+      class Cannot(Exception):
+          """Why an automation cannot run as it stands, for its owner to read."""
+
+
+      def home_of(look, p, homes):
+          """The home whose clock and sun an automation runs by."""
+          if p.get("home"):
+              home = look(p["home"])
+              if home is None:
+                  raise Cannot("Its home is gone. Pick another.")
+          elif len(homes) == 1:
+              home = homes[0]
+          else:
+              raise Cannot("There are %d homes. Pick the one it is for." % len(homes) if homes else
+                           "Add a home and set its time zone, so it knows what time it is there.")
+          if not props(home).get("timezone"):
+              raise Cannot("Set the time zone of %s, so it knows what time it is there." % called(home))
+          return home
+
+
+      def watched_value(automation, device):
+          """The reading an automation watches: yes or no, a number or a word, None where
+          the device does not say."""
+          p = props(automation)
+          if p.get("reading") != "other":
+              value = props(device).get(p.get("reading"))
+              return float(value["value"]) if isinstance(value, dict) else value
+          value = (detail_of(device, p.get("detail")) or {}).get("value")
+          if value is None or p.get("equals"):
+              return value
+          if value in ("on", "off", "yes", "no"):
+              # What can be set is on or off, and what cannot is yes or no.
+              return value in ("on", "yes")
+          try:
+              return float(value)
+          except ValueError:
+              return value
+
+
+      def met(automation, device):
+          """Whether the reading an automation watches is where it starts it, None
+          where the device does not say. Both bounds together are a range."""
+          p, value = props(automation), watched_value(automation, device)
+          if value is None:
+              return None
+          if isinstance(value, str):
+              return plain(value) == plain(p["equals"]) if p.get("equals") else None
+          if isinstance(value, bool):
+              return value == (p.get("becomes") is not False)
+          above, below = p.get("above"), p.get("below")
+          if above is None and below is None:
+              return None
+          return (above is None or value > above) and (below is None or value < below)
+
+
+      def run(host, automation, stamp=None):
+          """Do what an automation does, and stamp that it ran. `stamp` is written with
+          it, so one write says everything the run changed."""
+          missed = []
+          ids = ask(host, all_targets(lambda ref: at(host, ref), automation, missed), automation)
+          changed = dict(stamp or {}, lastRunAt=host.observed.instant(now()))
+          # One that could ask for nothing has not had its one run.
+          if ids and props(automation).get("once"):
+              changed["enabled"] = False
+          host.effects.patch(AUTOMATION, automation["id"], properties=changed)
+          for why in missed:
+              host.log("%s: %s" % (called(automation), why))
+          return {"commands": ids, "notSent": missed}

@@ -1,0 +1,2658 @@
+# The Matter bundle: whatever speaks Matter in the owner's own network, read and
+# set without its maker's cloud. That is a lamp or a plug on Wi-Fi, a sensor in a
+# Thread network, or a bridge with fifty devices behind it, whoever makes them.
+# The server has to be in the home's network or have a route into it (README.md,
+# Operator setup).
+#
+# SIGN-IN is pairing. A Matter device takes several apps at a time, and an app that
+# has it turns its pairing mode on and shows a code for it. The owner types that
+# code, `matterpair` proves with it that both sides know the code and gives the
+# device a certificate, and every session after that is opened with certificates.
+# The device stays in the other apps, and `unpair` on the account takes this one out.
+#
+# ONE ACCOUNT IS ONE DEVICE, or a bridge and each one behind it, and a fabric of its
+# own, which is Matter's word for all that one app has. So there is no connection
+# record beside it, and the account has the address. `device` keeps what each says
+# in Matter's own words, `room` the rooms that a bridge lists, and `adaptmatter`
+# reads what they are off those and hands them to the smart home, whose records are
+# the ones to look at. Nothing here is offered to an agent: the smart home's own
+# tools set a device, whoever makes it.
+#
+# WHAT IT KNOWS IS A TABLE. `matter_api` names the types of device and the attributes
+# that are kept, and what each is called in the smart home, so another sort of
+# device is a line there. Locks, doors, valves, and what heats water or cooks are
+# read and never set.
+#
+# A device tells of a change as it happens only while a session is open, and a
+# function ends within a minute, so it is read by the clock.
+kind: substrate.reamde.dev/core/package
+metadata:
+  id: providers.substrate.reamde.dev/matter
+data:
+  authority: providers.substrate.reamde.dev
+  package: matter
+  dialect: 6
+  # 1: devices and the rooms of a bridge, paired by matterpair, read by
+  # mattersync, set by mattercontrol and handed to
+  # substrate.reamde.dev/smarthome by adaptmatter.
+  version: 1
+---
+# ---- the bundle document: the install unit ------------------------------------
+kind: substrate.reamde.dev/core/bundle
+metadata:
+  id: providers.substrate.reamde.dev/matter
+data:
+  authority: providers.substrate.reamde.dev
+  package: matter
+  description: >-
+    Bring Matter devices into the smart home beside the apps that have them,
+    such as lamps, plugs, blinds, thermostats and bridges, and set them from
+    Substrate, with no maker's cloud in between.
+  requires:
+    - substrate.reamde.dev/smarthome
+  installs:
+    - providers.substrate.reamde.dev/matter/account
+    - providers.substrate.reamde.dev/matter/room
+    - providers.substrate.reamde.dev/matter/device
+    - providers.substrate.reamde.dev/matter/matterpair
+    - providers.substrate.reamde.dev/matter/mattersync
+    - providers.substrate.reamde.dev/matter/mattercontrol
+    - providers.substrate.reamde.dev/matter/adaptmatter
+  modules:
+    # The same text as the other smart home providers', written here by
+    # kinds/substrate.reamde.dev/smarthome/src/embed.py.
+    homesync.py: |
+      """What every smart home provider does the same way: ask its service over HTTP,
+      read an account when its turn comes, keep the rows that mirror it, carry out
+      what the smart home asks of it, and hand those rows over.
+
+      Each smart home provider's bundle holds this text, since a bundle cannot import
+      another's module, and TestSmartHomeModulesAreOneText keeps the copies alike. What
+      is one service's own is in the module beside it."""
+
+      import concurrent.futures
+      import datetime
+      import functools
+      import hashlib
+      import http.client
+      import ipaddress
+      import json
+      import math
+      import re
+      import ssl
+      import time
+      import urllib.error
+      import urllib.parse
+      import urllib.request
+
+      ADOPT = "substrate.reamde.dev/smarthome/adopt"
+      COMMAND = "substrate.reamde.dev/smarthome/command"
+
+      # What a device may be set to, spelled as the smart home spells it. Anything else
+      # is one of the device's `details`.
+      SETTINGS = ("on", "brightness", "colorTemperature", "color", "position", "fanSpeed")
+      # Each `syncFrequency`, as the seconds between two scheduled reads.
+      CADENCE = {"off": None, "every5m": 300, "every15m": 900, "hourly": 3600, "daily": 86400}
+      # How far a reading moves before a row says so: a number, or a share of what it was
+      # where that is more, and a third number for one that has to rise further than it
+      # falls. A sensor's last digit changes at every read, and each change is kept for good.
+      STEPS = {
+          "temperature": (0.2, 0), "humidity": (2, 0), "illuminance": (5, 0.2), "pm25": (2, 0.15), "co2": (30, 0),
+          "power": (1, 0.1),
+      }
+      # Where something in the owner's own home may be. A key typed for it goes to no
+      # address outside these, and each bundle's `network` lists the same.
+      AT_HOME = tuple(ipaddress.ip_network(net) for net in (
+          "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fd00::/8"))
+      # The seconds one answer may take, the seconds a set of them may, and how many
+      # are asked for at once: a function has a minute for all of it.
+      PATIENCE, TOGETHER_FOR, AT_ONCE = 10, 30, 4
+      # How many accounts are read at once, and for how many seconds a run takes up
+      # another.
+      ACCOUNTS_AT_ONCE, TAKES_UP_FOR = 8, 15
+
+
+      class Refused(RuntimeError):
+          """The service said no, in a sentence for the account's owner. Asking the
+          same again gets the same answer. `also` is what else the account says from
+          then on: a credential that is refused is taken off it."""
+
+          def __init__(self, why, **also):
+              super().__init__(why)
+              self.also = also
+
+
+      class Later(RuntimeError):
+          """No answer, or one that says to ask again."""
+
+
+      # ---- reading records -----------------------------------------------------------
+
+
+      def now():
+          return datetime.datetime.now(datetime.timezone.utc)
+
+
+      def props(rec):
+          return (rec or {}).get("properties") or {}
+
+
+      def path(value):
+          """The record path a stored reference names, "" for none."""
+          if isinstance(value, dict):
+              value = value.get("ref")
+          return value if isinstance(value, str) else ""
+
+
+      def path_of(rec):
+          return "%s/%s" % (rec["kind"], rec["id"])
+
+
+      def stored(value):
+          """A stored value as a write gives it: a reference reads back as
+          {"ref": path}."""
+          if isinstance(value, dict) and "ref" in value:
+              return path(value)
+          return [stored(v) for v in value] if isinstance(value, list) else value
+
+
+      def clean(value):
+          """What a service said, as a record can hold it: without the zero characters
+          some pad a name with, and without a number that is none. One of either has all
+          that a run wrote refused."""
+          if isinstance(value, str):
+              return value.replace("\0", "")
+          if isinstance(value, dict):
+              return {clean(k): clean(v) for k, v in value.items()}
+          if isinstance(value, (list, tuple)):
+              return [clean(v) for v in value]
+          return None if isinstance(value, float) and not math.isfinite(value) else value
+
+
+      def at(host, value):
+          """The live record a reference names, or None. A kind is three segments, and
+          an id may hold a slash itself."""
+          parts = path(value).split("/", 3)
+          rec = host.records.get("/".join(parts[:3]), parts[3]) if len(parts) == 4 else None
+          return None if rec is None or rec.get("deletedAt") else rec
+
+
+      def every(host, kind, where):
+          """Every live record of a kind that fits, page by page."""
+          out, after = [], None
+          while True:
+              page = host.records.list([kind], where=where, first=500, after=after)
+              out.extend(page.get("records") or [])
+              after = page.get("cursor")
+              if not after:
+                  return out
+
+
+      # ---- what a service says, as the smart home says it -------------------------------
+
+
+      def number(value):
+          """A number a service gave as one or in digits. None for anything else, and for a
+          yes or no."""
+          if isinstance(value, bool):
+              return None
+          try:
+              value = value if isinstance(value, (int, float)) else float(value)
+          except (TypeError, ValueError):
+              return None
+          return value if math.isfinite(value) else None
+
+
+      def percent(value):
+          value = number(value)
+          return None if value is None else min(max(round(value), 0), 100)
+
+
+      def spaced(name):
+          """A service's name for something, as words: LowSpeed, lowSpeed and low_speed are
+          low speed."""
+          return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|[_\s]+", " ", str(name)).strip().lower()
+
+
+      def titled(name):
+          """The same as a label: Low speed."""
+          return spaced(name)[:1].upper() + spaced(name)[1:]
+
+
+      def keyed(name):
+          """The same as the `key` of a detail: LowSpeed is lowSpeed, and VOCDensity vocDensity."""
+          return re.sub("^(?:[A-Z]+(?![a-z])|[A-Z])", lambda first: first.group().lower(), name)
+
+
+      # ---- asking a service ------------------------------------------------------------
+
+
+      class _NoRedirect(urllib.request.HTTPRedirectHandler):
+          # A redirect would carry the account's keys to wherever it points.
+          def redirect_request(self, req, fp, code, msg, headers, newurl):
+              return None
+
+
+      class _NoFile(urllib.request.FileHandler):
+          def file_open(self, req):
+              raise urllib.error.URLError("non-http scheme refused")
+
+
+      class _NoFTP(urllib.request.FTPHandler):
+          def ftp_open(self, req):
+              raise urllib.error.URLError("non-http scheme refused")
+
+
+      class _NoData(urllib.request.DataHandler):
+          def data_open(self, req):
+              raise urllib.error.URLError("non-http scheme refused")
+
+
+      def _opener(*handlers):
+          # An empty ProxyHandler: the default opener honours http_proxy from the
+          # runner's environment, which would route the keys through it.
+          return urllib.request.build_opener(
+              _NoRedirect, urllib.request.ProxyHandler({}), _NoFile, _NoFTP, _NoData, *handlers)
+
+
+      _OPENER = _opener()
+
+
+      class _Known(urllib.request.HTTPSHandler):
+          """Speaks only to what shows one certificate, by its fingerprint. Things in a home
+          sign their own, so no authority vouches for them. Nothing is sent before the
+          certificate is seen."""
+
+          def __init__(self, service, certificate):
+              context = ssl.create_default_context()
+              context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+              super().__init__(context=context)
+              self.service, self.certificate = service, certificate
+
+          def https_open(self, req):
+              known = self
+
+              class Connection(http.client.HTTPSConnection):
+                  def connect(self):
+                      super().connect()
+                      if hashlib.sha256(self.sock.getpeercert(True)).hexdigest() != known.certificate:
+                          self.close()
+                          raise Refused(
+                              "What answers there is not %s this account was connected to: it shows another certificate, so "
+                              "nothing was sent to it. If yours was replaced or reset, clear Certificate on this account and "
+                              "press Sync now." % within(known.service))
+              return self.do_open(Connection, req, context=self._context)
+
+
+      def pinned(conf, read):
+          """What `read()` answers of something in the owner's home, and the certificate the
+          account knows it by from then on. One that refused is known by it as well: what it
+          was asked with, the next thing to answer at its address would be given too."""
+          known = {"certificate": conf["certificate"] or None}
+          try:
+              return read(), known
+          except Refused as e:
+              e.also = dict(known, **e.also)
+              raise
+
+
+      def certificate_of(service, base):
+          """The fingerprint of the certificate something in the owner's home shows, taken
+          down when an account first reaches it. Whatever is at the address then is what
+          the account trusts. Empty for one that has none, as a test's."""
+          parsed = urllib.parse.urlsplit(base)
+          if parsed.scheme != "https":
+              return ""
+          try:
+              shown = ssl.get_server_certificate((parsed.hostname, parsed.port or 443), timeout=PATIENCE)
+          except OSError as e:
+              raise unreached(service, e) from None
+          return hashlib.sha256(ssl.PEM_cert_to_DER_cert(shown)).hexdigest()
+
+
+      def within(service):
+          """A service as it is named inside a sentence: the Hue Bridge, SwitchBot."""
+          return "the " + service[4:] if service.startswith("The ") else service
+
+
+      def unreached(service, e):
+          """Why nothing answered, as the error to raise."""
+          e = getattr(e, "reason", None) or e
+          if isinstance(e, PermissionError):
+              return Refused("This server's sandbox blocked the connection to %s. The server's operator must add its address "
+                             "to SUBSTRATE_SANDBOX_EGRESS_ALLOW." % within(service))
+          return Later("%s could not be reached: %s." % (service, getattr(e, "strerror", None) or e or type(e).__name__))
+
+
+      def _is_loopback(name):
+          if name == "localhost":
+              return True
+          try:
+              return ipaddress.ip_address(name).is_loopback
+          except ValueError:
+              return False
+
+
+      def resolve_base(raw, hosts):
+          """The origin a service's requests go to: one of its own, the first where the
+          setting is empty, or an address on this machine for a test. Any other would be
+          handed the account's keys."""
+          parsed = urllib.parse.urlparse(str(raw or "").strip() or "https://" + hosts[0])
+          name = (parsed.hostname or "").lower()
+          if not (parsed.username or parsed.password or parsed.path.strip("/") or parsed.params
+                  or parsed.query or parsed.fragment):
+              if parsed.scheme == "https" and name in hosts and parsed.port in (None, 443):
+                  return "https://" + name
+              if parsed.scheme in ("http", "https") and _is_loopback(name):
+                  return "%s://%s" % (parsed.scheme, parsed.netloc)
+          raise Refused("The API address on the connection is not https://%s, so nothing was sent to it." % hosts[0])
+
+
+      def local_base(raw, service):
+          """The origin of something in the owner's home, by the address they typed or the
+          one they pasted from their browser: an IP address of a private network, with a
+          port where it is not 443."""
+          typed = str(raw or "").strip()
+          try:
+              ipaddress.IPv6Address(typed)
+              typed = "[%s]" % typed
+          except ValueError:
+              pass
+          parsed = urllib.parse.urlsplit(typed if "://" in typed else "https://" + typed)
+          name = (parsed.hostname or "").lower()
+          try:
+              if parsed.scheme in ("http", "https") and "@" not in parsed.netloc and parsed.port != 0:
+                  if _is_loopback(name):
+                      return "%s://%s" % (parsed.scheme, parsed.netloc)
+                  if any(ipaddress.ip_address(name) in net for net in AT_HOME):
+                      return "https://" + parsed.netloc
+          except ValueError:
+              # No such port, or a name.
+              pass
+          raise Refused("Type the IP address of %s into Address, such as 192.168.1.20. It has to be one in your home network."
+                        % within(service))
+
+
+      def request(service, method, url, headers, body=None, certificate=None):
+          """Ask a service once: the status and the JSON it answered with. Later where
+          there was no such answer or it says to ask again. `certificate` is the
+          fingerprint of the only one to speak to, for something in the owner's home."""
+          data = None if body is None else json.dumps(body).encode("utf-8")
+          said = {"Accept": "application/json", "User-Agent": "substrate-smarthome/1.0"}
+          if data is not None:
+              said["Content-Type"] = "application/json; charset=utf-8"
+          req = urllib.request.Request(url, data=data, headers=dict(said, **headers), method=method)
+          opener = _opener(_Known(service, certificate)) if certificate else _OPENER
+          try:
+              try:
+                  answer = opener.open(req, timeout=PATIENCE)
+              except urllib.error.HTTPError as e:
+                  answer = e
+              with answer:
+                  status, raw = answer.status, answer.read()
+          except (OSError, http.client.HTTPException) as e:
+              raise unreached(service, e) from None
+          if status in (408, 429) or status >= 500:
+              raise Later("%s answered “try again later” (HTTP %d)." % (service, status))
+          try:
+              return status, json.loads(raw or b"{}")
+          except ValueError:
+              raise Later("%s answered HTTP %d with something that is not JSON." % (service, status)) from None
+
+
+      def together(ask, things, at_once=AT_ONCE):
+          """`ask(thing)` for each, a few at a time, in order: its answer, or the Refused
+          or Later it raised. One that got no answer is asked once more, so a dropped
+          connection costs nothing."""
+          ends = time.monotonic() + TOGETHER_FOR
+
+          def one(thing):
+              for again in (True, False):
+                  if time.monotonic() > ends:
+                      return Later("There was no time left to ask.")
+                  try:
+                      return ask(thing)
+                  except Refused as e:
+                      return e
+                  except Later as e:
+                      if not again:
+                          return e
+                      time.sleep(1)
+
+          with concurrent.futures.ThreadPoolExecutor(at_once) as pool:
+              return list(pool.map(one, things))
+
+
+      # ---- from the service to its rows --------------------------------------------------
+
+
+      def _due(host, p):
+          """Whether the schedule may read an account now. A run ends a few seconds after
+          its tick, so a minute short of the wait is the next tick's turn."""
+          wait = CADENCE.get(p.get("syncFrequency") or "every15m")
+          if wait is None or p.get("syncPaused"):
+              return False
+          last = host.observed.parse_instant(p.get("lastSyncedAt"))
+          return last is None or (now() - last).total_seconds() >= wait - 60
+
+
+      def _asked_for(input):
+          """The account a delivery is about, by its path or its id: the record that
+          changed, the one a settled command names, or the one a caller did. None is the
+          schedule."""
+          record = (input.get("envelope") or {}).get("record")
+          if record:
+              return path(props(record).get("account")) if record["kind"] == COMMAND else path_of(record)
+          return (input.get("args") or {}).get("account")
+
+
+      def _names(wanted, account):
+          return wanted in (account["id"], path_of(account))
+
+
+      def _outcome(host, p, message, wrong):
+          """What an account says once something was done for it, `wrong` being why it was
+          not. A request of its owner's is answered either way."""
+          said = {
+              "syncState": "erroring" if wrong else "ok",
+              "syncMessage": message,
+              "syncError": wrong,
+              "syncErrorAt": host.observed.instant(now()) if wrong else None,
+          }
+          if p.get("syncRequestedAt"):
+              said["syncRequestedAck"] = p["syncRequestedAt"]
+          return said
+
+
+      def sign_in(input, host, step, due=lambda account: False):
+          """Take an account one step on in signing in: the one a delivery is about, or on
+          the schedule each that is `due`.
+
+          It is a function of its own, beside the sync, so what the service gave is
+          stored before anything else can fail: a service hands some credentials out
+          once. `step(account)` answers what the account says from now on, the
+          credentials and in `syncMessage` what comes next. To unpair is asked for once,
+          so an account that could not be is asked no more."""
+          wanted, told = _asked_for(input), {}
+          for account in (input.get("config") or {}).get("accounts") or []:
+              if not (_names(wanted, account) if wanted else due(account)):
+                  continue
+              wrong, p = None, account["properties"]
+              try:
+                  said = step(account)
+              except Refused as e:
+                  wrong, said = str(e), dict({"unpair": None} if p.get("unpair") else {}, **e.also)
+              except Later as e:
+                  if wanted:
+                      raise host.Temporary(str(e)) from None
+                  # Raising would throw away what the accounts before it were given.
+                  host.log("%s: %s" % (account["id"], e))
+                  continue
+              except Exception as e:
+                  if wanted:
+                      raise
+                  host.log("%s: %s: %s" % (account["id"], type(e).__name__, e))
+                  continue
+              told[account["id"]] = wrong or said["syncMessage"]
+              host.effects.patch(account["kind"], account["id"], properties=clean(dict(
+                  _outcome(host, p, told[account["id"]], wrong), **said)))
+          return {"output": {"accounts": told}}
+
+
+      def sync(input, host, read, ready=lambda account: True):
+          """Read the accounts a delivery is about, else each whose turn has come, and say
+          on each how it went.
+
+          `read(account)` asks the service for everything before it stages a row, so an
+          account that could not be read keeps the rows it has. It answers what it read,
+          in words, and what the account says from then on, and hands `mirror` the account
+          it was given, which says when the read `began`. `ready(account)` is whether an
+          account is signed in: the schedule leaves one that is not alone.
+
+          What a run did is stored once it ends, and all of it is lost if it is cut off. So
+          the accounts are read side by side, the one read longest ago first, and the next
+          run takes up those this one has no time for."""
+          wanted, by_hand = _asked_for(input), bool((input.get("envelope") or {}).get("record"))
+          ends = time.monotonic() + TAKES_UP_FOR
+
+          def chosen(account):
+              p = account["properties"]
+              if by_hand and p.get("syncPaused"):
+                  return False
+              return _names(wanted, account) if wanted else ready(account) and _due(host, p)
+
+          def one(account):
+              """What the account says from now on, None where there was no time to read it."""
+              if time.monotonic() > ends:
+                  return None
+              p, began, wrong, also = account["properties"], now(), None, {}
+              try:
+                  message, also = read(dict(account, began=began))
+              except Refused as e:
+                  message = wrong = str(e)
+                  also = e.also
+              except Later as e:
+                  if by_hand:
+                      # The dispatcher tries it again within minutes, and says so on the
+                      # account.
+                      raise host.Temporary(str(e)) from None
+                  message = wrong = str(e)
+              except Exception as e:
+                  if wanted:
+                      raise
+                  # An answer nobody thought of is this account's trouble alone.
+                  host.log("%s: %s: %s" % (account["id"], type(e).__name__, e))
+                  message = wrong = "What it answered could not be read. Press Sync now to see why."
+              ended = now()
+              said = dict(_outcome(host, p, message, wrong), lastSyncedAt=host.observed.instant(ended), **also)
+              if not by_hand:
+                  # The dispatcher times only the runs an account's own change starts.
+                  said["lastSyncStartedAt"] = host.observed.instant(began)
+                  said["lastSyncDurationMs"] = int((ended - began).total_seconds() * 1000)
+              return clean(said)
+
+          accounts = sorted(filter(chosen, (input.get("config") or {}).get("accounts") or []),
+                            key=lambda account: str(account["properties"].get("lastSyncedAt") or ""))
+          with concurrent.futures.ThreadPoolExecutor(ACCOUNTS_AT_ONCE) as pool:
+              answers = list(pool.map(one, accounts))
+          told = {}
+          for account, said in zip(accounts, answers):
+              if said is not None:
+                  told[account["id"]] = said["syncMessage"]
+                  host.effects.patch(account["kind"], account["id"], properties=said)
+          return {"output": {"accounts": told}}
+
+
+      def row_id(host, account, kind, key):
+          """The id of the row that mirrors one thing of an account, `key` being the
+          service's own id for it."""
+          _, package, name = kind.rsplit("/", 2)
+          return host.ids.external(package, account["id"], "%s/%s" % (name, key))
+
+
+      def tally(*counts):
+          """What a read found, as its account says it: Read 2 rooms and 1 scene."""
+          said = ["%d %s%s" % (n, noun, "" if n == 1 else "s") for noun, n in counts]
+          return "Read %s." % " and ".join(filter(None, (", ".join(said[:-1]), said[-1])))
+
+
+      def few(names):
+          """Names on one line, a long list saying how many it leaves out."""
+          return ", ".join(names[:5]) + (" and %d more" % (len(names) - 5) if len(names) > 5 else "")
+
+
+      def steady(said, had, steps, name=None):
+          """What a service said, with each number that hardly moved left as it was.
+          `steps` is one of `STEPS` for each name a number goes by, at any depth, a number
+          called `value` going by the name of what it is the value of."""
+          if isinstance(said, dict):
+              had = had if isinstance(had, dict) else {}
+              return {k: steady(v, had.get(k), steps, name if k == "value" else k) for k, v in said.items()}
+          if isinstance(said, list):
+              had = had if isinstance(had, list) and len(had) == len(said) else [None] * len(said)
+              return [steady(v, was, steps, name) for v, was in zip(said, had)]
+          is_now, was = number(said), number(had)
+          if name in steps and is_now is not None and was is not None:
+              least, share, *rise = steps[name]
+              if rise and is_now > was:
+                  least = rise[0]
+              return had if abs(is_now - was) < max(least, share * abs(was)) else said
+          return said
+
+
+      def mirror(host, account, kind, rows, whole=True, steps=None):
+          """Keep an account's rows of one kind as the service has them now. `rows` is
+          what each says by the service's own id for it, a value left out being one the
+          service did not give this time. What changed is written, a number once it moved by
+          its step (`steady`), and the row of a thing the service no longer lists is
+          deleted, unless the list was not the `whole` of it. Deletions go first: a room
+          made again under another id is the room it was, once nothing else is.
+
+          A row that was written after the read began, by a command or by another read,
+          says something newer than this one was told, and stays as it is."""
+          owner = path_of(account)
+          held = {rec["id"]: rec for rec in every(host, kind, {"account": {"eq": owner}})}
+          newer = {rid for rid, rec in held.items() if host.observed.parse_instant(rec["updatedAt"]) > account["began"]}
+          listed = {row_id(host, account, kind, key): said for key, said in rows.items()}
+          for rid in held if whole else ():
+              if rid not in listed and rid not in newer:
+                  host.effects.delete(kind, rid)
+          for rid, said in listed.items():
+              have = props(held.get(rid))
+              said = steady(clean(dict(said, account=owner)), have, steps or {})
+              changed = {k: v for k, v in said.items() if not have or stored(have.get(k)) != v}
+              if changed and rid not in newer:
+                  host.effects.put(kind, rid, properties=changed)
+
+
+      def out_of_reach(host, rows):
+          """Say of some rows that what each mirrors gives no answer. They keep how it stood."""
+          for row in rows:
+              if props(row).get("reachable"):
+                  host.effects.patch(row["kind"], row["id"], properties={"reachable": False})
+
+
+      # ---- from its rows to the smart home -------------------------------------------------
+
+
+      def detail(key, name, value=None, unit=None, choices=None, least=None, most=None, settable=False, metric=None):
+          """One of a device's `details`: something that only some devices say or take, by the
+          `key` that never changes and the `name` people read. None for one that says nothing
+          and takes nothing. A yes or no that can be set is on or off, and one that cannot is
+          yes or no."""
+          if isinstance(value, bool):
+              value = ("off", "on")[value] if settable else ("no", "yes")[value]
+              choices = ["off", "on"] if settable else None
+          elif isinstance(value, (int, float)):
+              value = ("%.3f" % value).rstrip("0").rstrip(".")
+          if not value and not settable:
+              return None
+          said = dict(key=key, name=name, value=value or None, unit=unit, choices=choices, min=least, max=most,
+                      settable=settable or None, metric=metric)
+          return {k: v for k, v in said.items() if v is not None}
+
+
+      def adapt(input, host, tell):
+          """Hand one changed row to the smart home, whose `adopt` decides what its records
+          are. `tell(row)` says what the row is there, as `adopt` takes it, and a row that
+          is gone takes its records with it. What a device of an account that is only read
+          would take is left out, as its row's `controllable` says."""
+          change = input["envelope"]["change"]
+          ref = "%s/%s" % (change["kind"], change["id"])
+          row = at(host, ref)
+          given = {"gone": [ref]} if row is None else dict(tell(row), account=path(props(row).get("account")))
+          for device in given.get("devices") or []:
+              details = [d for d in device.get("details") or [] if d]
+              if not props(row).get("controllable"):
+                  device["controls"] = None
+                  details = [{k: v for k, v in d.items() if k not in ("settable", "min", "max")} for d in details]
+              device.update(readAt=row["updatedAt"],
+                            details=[d for d in details if d.get("value") or d.get("settable")] or None)
+          return {"output": host.functions.call(ADOPT, given)}
+
+
+      # ---- from the smart home to the service ------------------------------------------------
+
+
+      def carry_out(input, host, service, set_row, run_scene=None, at_once=AT_ONCE):
+          """Carry one command out and say on it how it ended.
+
+          `set_row(account, row, asked)` sets one of the provider's devices, `asked` being
+          the settings of each of its parts: those of SETTINGS, and any of its `details` by
+          the key it has there. It answers what the row says from now on and why any part
+          was refused, by the part. `run_scene(account, row)` runs one of the scenes the
+          provider keeps. A service that cannot be reached at all is tried again until the
+          command is too old."""
+          rec = host.records.get(COMMAND, input["envelope"]["change"]["id"])
+          p = props(rec)
+          if p.get("status") != "pending" or rec.get("deletedAt"):
+              return {"output": {"skipped": "it is settled already"}}
+          until = host.observed.parse_instant(p.get("expiresAt"))
+          try:
+              if until and until < now():
+                  status, missed = "expired", ["%s could not be asked in time." % service]
+              else:
+                  done, missed = _carry(input, host, p, until, set_row, run_scene, at_once)
+                  status = "done" if done else "failed"
+          except Refused as e:
+              status, missed = "failed", [str(e)]
+          except Later as e:
+              raise host.Temporary(str(e)) from None
+          missed = clean(missed)
+          host.effects.patch(COMMAND, rec["id"], properties={
+              "status": status, "settledAt": host.observed.instant(now()), "error": " ".join(missed) or None})
+          return {"output": {"status": status, "missed": missed}}
+
+
+      def _wanted(p):
+          """What a command asks of each device, by the device's path."""
+          out = {}
+          for link in p.get("devices") or []:
+              out.setdefault(path(link), {}).update({k: link[k] for k in SETTINGS if link.get(k) is not None})
+          for one_more in p.get("settings") or []:
+              out.setdefault(path(one_more.get("device")), {})[one_more.get("key")] = one_more.get("value")
+          return out
+
+
+      def _takes(device, name, value):
+          """Whether a device may be set so. Whoever wrote the command, a lock or a garage
+          door is set to nothing here: only what the provider said may be set is."""
+          p = props(device)
+          if name in SETTINGS:
+              return name.lower() in (p.get("controls") or [])
+          entry = next((d for d in p.get("details") or [] if d["key"] == name), {})
+          least, most, choices = entry.get("min"), entry.get("max"), entry.get("choices")
+          if not entry.get("settable") or (choices and value not in choices):
+              return False
+          if least is None and most is None:
+              return True
+          value = number(value)
+          return value is not None and (least is None or value >= least) and (most is None or value <= most)
+
+
+      def _standing(asked, later):
+          """What is left to set of what a command asks of a device, `later` being what one
+          after it does. Where the two differ the later one has the last word: a lamp shows a
+          white or a colour, and one that is to be off is at no level."""
+          looks, left = ("colorTemperature", "color"), {}
+          for name, value in asked.items():
+              alike = looks if name in looks else (name,)
+              if any(also in later for also in alike) and later.get(name) != value:
+                  continue
+              if later.get("on") is False and name in looks + ("brightness", "fanSpeed"):
+                  continue
+              left[name] = value
+          return left
+
+
+      def _carry(input, host, p, until, set_row, run_scene, at_once):
+          """How many things of a command were done, and why each of the others was not."""
+          owner = path(p.get("account"))
+          account = next((a for a in (input.get("config") or {}).get("accounts") or [] if path_of(a) == owner), None)
+          if account is None:
+              raise Refused("The account it was for is gone.")
+          if account["properties"].get("access") != "control":
+              raise Refused("This account is only read. Set its Access to “Read and control” to have it carried out.")
+          # A command that waited for the service may come after one that was asked for
+          # later, or beside it, and the last word stands.
+          newer = every(host, COMMAND, {
+              "account": {"eq": owner}, "status": {"in": ["done", "pending"]},
+              "expiresAt": {"gt": p["expiresAt"]}}) if until else []
+          newer = sorted(map(props, newer), key=lambda command: command["expiresAt"])
+          if p.get("scene"):
+              scene = at(host, p["scene"])
+              row = at(host, props(scene).get("providerRecord"))
+              if row is None or run_scene is None or path(props(scene).get("account")) != owner:
+                  raise Refused("The scene is no longer one of this account's.")
+              # A scene is asked for with what goes on top of it, which waits for its turn.
+              if any(command["status"] == "done" for command in newer):
+                  raise Refused("Something else was set on this account before the scene could run.")
+              run_scene(account, row)
+              return 1, []
+          if any(command.get("scene") and command["status"] == "done" for command in newer):
+              # What a service's own scene sets, it does not say.
+              raise Refused("A scene was run on this account before this could be set.")
+          later = [_wanted(command) for command in newer]
+          rows, missed = {}, []
+          for ref, wanted in _wanted(p).items():
+              device = at(host, ref)
+              name = props(device).get("name") or ref
+              mine = path(props(device).get("account")) == owner
+              row = at(host, props(device).get("providerRecord")) if mine else None
+              given = {k: v for k, v in wanted.items() if _takes(device, k, v)}
+              left = functools.reduce(_standing, (one.get(ref) or {} for one in later), given)
+              if row is None:
+                  missed.append("%s is not one of this account's devices." % name)
+              elif not given:
+                  missed.append("%s does not take that." % name)
+              elif not left:
+                  missed.append("%s was set again before this could reach it." % name)
+              else:
+                  _, asked, names = rows.setdefault(path_of(row), (row, {}, {}))
+                  part = props(device).get("part") or ""
+                  asked[part], names[part] = left, name
+          done, silent = 0, None
+          answers = together(lambda item: set_row(account, item[0], item[1]), rows.values(), at_once)
+          for (row, asked, names), answer in zip(rows.values(), answers):
+              if isinstance(answer, (Refused, Later)):
+                  silent = silent or (answer if isinstance(answer, Later) else None)
+                  missed += ["%s: %s" % (name, answer) for name in names.values()]
+                  continue
+              said, refused = answer
+              changed = {k: v for k, v in clean(said).items() if stored(props(row).get(k)) != v}
+              if changed:
+                  host.effects.patch(row["kind"], row["id"], properties=changed)
+              missed += ["%s: %s" % (names[part], why) for part, why in refused.items()]
+              done += len(asked) - len(refused)
+          if silent and not done:
+              raise silent
+          return done, missed
+    colors.py: |
+      """A lamp's colour: the smart home names one #rrggbb, and a lamp takes a point of the CIE
+      1931 diagram.
+
+      The bundles whose lamps do hold this text, written there by `embed.py` beside it."""
+
+
+      def hex_of(xy):
+          """A point of the CIE 1931 diagram as #rrggbb at full brightness, with the
+          matrix Philips gives for its lamps."""
+          if not xy or not xy.get("y"):
+              return None
+          x, z = xy["x"] / xy["y"], (1 - xy["x"] - xy["y"]) / xy["y"]
+          linear = (1.656492 * x - 0.354851 - 0.255038 * z, 1.655397 - 0.707196 * x + 0.036152 * z,
+                    0.051713 * x - 0.121364 + 1.011530 * z)
+          top = max(linear)
+          if top <= 0:
+              return None
+          levels = (max(level / top, 0) for level in linear)
+          return "#%02x%02x%02x" % tuple(
+              round(255 * (12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055)) for v in levels)
+
+
+      def xy_of(color):
+          """The point of the CIE 1931 diagram a #rrggbb names. Black names none, so it is
+          taken for white."""
+          levels = [int(color[n:n + 2], 16) / 255 for n in (1, 3, 5)]
+          r, g, b = (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in levels)
+          if not any(levels):
+              r = g = b = 1
+          x = 0.664511 * r + 0.154324 * g + 0.162028 * b
+          y = 0.283881 * r + 0.668433 * g + 0.047685 * b
+          z = 0.000088 * r + 0.072310 * g + 0.986039 * b
+          return {"x": round(x / (x + y + z), 4), "y": round(y / (x + y + z), 4)}
+    matter_links.py: |
+      """How Matter's messages reach a device: over UDP, each sent again until the device says
+      that it has it, and sealed once there is a session (Matter Core Specification, chapters 4
+      and 10 and appendix A).
+
+      A device has endpoints, an endpoint has clusters, such as OnOff, and a cluster has
+      attributes and takes commands, each by its number. `matter` opens a session on a `Link`,
+      which then `read`s attributes, `write`s one and has the device `do` a command."""
+
+      import contextlib
+      import secrets
+      import socket
+      import struct
+      import time
+      import urllib.parse
+
+      from cryptography.exceptions import InvalidTag
+      from cryptography.hazmat.primitives.ciphers.aead import AESCCM
+
+      from homesync import PATIENCE, Later, Refused, local_base, unreached
+
+      # What a message is about: the session it is part of, or what the device is.
+      CHANNEL, MODEL = 0, 1
+      # The messages about a session that `matter` does not send, and those about a device.
+      ARRIVED, STATUS = 0x10, 0x40
+      ANSWER, READ, REPORT, WRITE, WRITTEN, DO, DONE = 1, 2, 5, 6, 7, 8, 9
+      # What a message says of itself: it is from the side that began, another has arrived, it is
+      # to be answered with that.
+      BEGAN, SAYS_SO, WANTS_IT = 1, 2, 4
+      # The version of the messages about a device, which each of them says.
+      REVISION = {255: 11}
+      # How many attributes one message asks for. Every device answers so many.
+      AT_A_TIME = 9
+      # Why a device did not do something, by Matter's number for it.
+      WHY = {
+          0x7E: "It does not let this account do that.", 0x81: "It does not take that.",
+          0x86: "It does not take that.", 0x87: "It does not take that value.", 0x88: "It does not take that.",
+          0x94: "Its bridge got no answer from it.", 0x9C: "It is busy.",
+          0xCB: "It does not take that now.",
+      }
+
+
+      class Unwilling(Refused):
+          """The device was asked for something and did not do it."""
+
+          def __init__(self, status):
+              super().__init__(WHY.get(status) or "It did not take that (Matter status %d)." % status)
+
+
+      # ---- what a message carries -----------------------------------------------------------
+
+
+      class Path(dict):
+          """Fields that Matter writes as a list, as it does where something is and the names in
+          a certificate. Any other dict it writes as a structure."""
+
+
+      class Signed(int):
+          """A number that may be below 0. Matter writes one in another way, whatever it is."""
+
+
+      def tlv(value, tag=None):
+          """A value as Matter writes it, `tag` being the number it goes by in what it is part
+          of."""
+          if value is None or isinstance(value, bool):
+              kind, body = 0x14 if value is None else 0x08 + value, b""
+          elif isinstance(value, int):
+              signed = value < 0 or isinstance(value, Signed)
+              size = next(n for n in range(4) if (value if value >= 0 else ~value) >> ((8 << n) - signed) == 0)
+              kind, body = size if signed else 4 + size, value.to_bytes(1 << size, "little", signed=signed)
+          elif isinstance(value, (str, bytes)):
+              raw = value.encode("utf-8") if isinstance(value, str) else value
+              size = int(len(raw) > 255)
+              kind = (0x0C if isinstance(value, str) else 0x10) + size
+              body = len(raw).to_bytes(1 << size, "little") + raw
+          else:
+              kind = 0x17 if isinstance(value, Path) else 0x15 if isinstance(value, dict) else 0x16
+              items = value.items() if isinstance(value, dict) else ((None, one) for one in value)
+              body = b"".join(tlv(one, at) for at, one in items) + b"\x18"
+          return bytes([kind]) + body if tag is None else bytes([0x20 | kind, tag]) + body
+
+
+      def untlv(said):
+          """The value that `tlv` wrote. A ValueError where nothing did."""
+          try:
+              return _next(said, 0)[1]
+          except (IndexError, struct.error):
+              raise ValueError("Matter does not write that") from None
+
+
+      def _next(said, at):
+          """The tag and the value that start at a place, and where the next one does."""
+          form, kind = said[at] >> 5, said[at] & 31
+          size = (0, 1, 2, 4, 2, 4, 6, 8)[form]
+          tag, at = int.from_bytes(said[at + 1:at + 1 + size], "little") if size else None, at + 1 + size
+          if kind in (0x15, 0x16, 0x17):
+              out = [] if kind == 0x16 else {}
+              while said[at] & 31 != 0x18:
+                  name, value, at = _next(said, at)
+                  if kind == 0x16:
+                      out.append(value)
+                  else:
+                      out[name] = value
+              return tag, out, at + 1
+          if kind in (0x08, 0x09, 0x14):
+              return tag, None if kind == 0x14 else kind == 0x09, at
+          size = 1 << (kind & 3)
+          if kind < 0x08:
+              return tag, struct.unpack_from("<" + ("bhiq" if kind < 4 else "BHIQ")[kind & 3], said, at)[0], at + size
+          if kind < 0x0C:
+              return tag, struct.unpack_from("<f" if size == 4 else "<d", said, at)[0], at + size
+          if kind > 0x14:
+              raise ValueError(kind)
+          length, at = int.from_bytes(said[at:at + size], "little"), at + size
+          raw = said[at:at + length]
+          return tag, raw if kind >= 0x10 else raw.decode("utf-8", "replace"), at + length
+
+
+      # ---- the way to a device ------------------------------------------------------------------
+
+
+      class Link:
+          """The way to the device of an account. This side starts every conversation, one at a
+          time, and each is a number that both sides' messages have."""
+
+          def __init__(self, account, patience=PATIENCE):
+              p = account["properties"]
+              address = urllib.parse.urlsplit(local_base(p.get("address"), "The device")).hostname
+              port = int(p.get("port") or 5540)
+              self.who, self.patience = "The device at %s port %d" % (address, port), patience
+              # Until there is a session, the device knows this side by a number it chose.
+              self.me, self.keys, self.ours, self.theirs = secrets.token_bytes(8), None, 0, 0
+              self.count, self.talk, self.heard, self.last = secrets.randbits(28), secrets.randbits(16), set(), None
+              try:
+                  family, kind, protocol, _, there = socket.getaddrinfo(address, port, type=socket.SOCK_DGRAM)[0]
+                  self.socket = socket.socket(family, kind, protocol)
+                  self.socket.connect(there)
+              except OSError as e:
+                  raise unreached(self.who, e) from None
+
+          def secured(self, ours, theirs, keys, nodes):
+              """Seal all that is said from now on. `ours` and `theirs` are what each side knows
+              the session by, `keys` what came of opening it, and `nodes` who the two are."""
+              self.ours, self.theirs, self.heard = ours, theirs, set()
+              self.keys = [AESCCM(keys[at:at + 16]) for at in (0, 16)]
+              self.nodes = [struct.pack("<Q", node) for node in nodes]
+
+          def close(self):
+              """Tell the device that the session is over, or that none came of it. It has room
+              for few, and says nothing to that."""
+              general, why = (0, 3) if self.keys else (1, 2)
+              if self.keys:
+                  self.begin()
+              with contextlib.suppress(OSError):
+                  self.socket.send(self._message(CHANNEL, STATUS, struct.pack("<HIH", general, CHANNEL, why), 0))
+              self.socket.close()
+
+          def begin(self):
+              self.talk, self.last = self.talk + 1 & 0xFFFF, None
+
+          def _message(self, protocol, sort, said, flags, arrived=None, talk=None):
+              """The next message as it goes out."""
+              self.count += 1
+              head = struct.pack("<BHBI", 0 if self.keys else 4, self.theirs, 0, self.count)
+              flags |= BEGAN if arrived is None else BEGAN | SAYS_SO
+              body = struct.pack("<BBHH", flags, sort, self.talk if talk is None else talk, protocol)
+              body += (b"" if arrived is None else struct.pack("<I", arrived)) + said
+              if not self.keys:
+                  return head + self.me + body
+              return head + self.keys[0].encrypt(head[3:] + self.nodes[0], body, head)
+
+          def _heard(self, said):
+              """What one message is, None for one that is not for this session: its number, what
+              it says of itself, its sort, its conversation, what it is about, the number of the
+              message it says has arrived, and what it carries."""
+              flags, session, _, count = struct.unpack_from("<BHBI", said)
+              at = 8 + 8 * bool(flags & 4) + (0, 8, 2, 0)[flags & 3]
+              head, body = said[:at], said[at:]
+              if session != self.ours or (not self.keys and (flags & 3 != 1 or head[-8:] != self.me)):
+                  return None
+              if self.keys:
+                  body = self.keys[1].decrypt(head[3:8] + self.nodes[1], body, head)
+              flags, sort, talk, protocol = struct.unpack_from("<BBHH", body)
+              arrived = struct.unpack_from("<I", body, 6)[0] if flags & SAYS_SO else None
+              # The device starts none here, such as one on a subscription.
+              return None if flags & BEGAN else (
+                  count, flags, sort, talk, protocol, arrived, body[6 if arrived is None else 10:])
+
+          def say(self, protocol, sort, said, answer=True):
+              """Say one thing, and answer what the device says to it: what that is about, its
+              sort and what it carries. It is sent again, after a longer wait each time, until
+              the device says that it has arrived, which may be long before it answers."""
+              # What the device said last is acknowledged here too, as that alone may have been lost.
+              sent = self._message(protocol, sort, said, WANTS_IT, self.last)
+              number, ends, again, wait = self.count, time.monotonic() + self.patience, 0, 0.5
+              while True:
+                  clock = time.monotonic()
+                  if clock >= ends:
+                      raise unreached(self.who, OSError("it did not answer"))
+                  try:
+                      if clock >= again:
+                          self.socket.send(sent)
+                          again, wait = clock + wait, wait * 1.6
+                      self.socket.settimeout(min(again, ends) - clock)
+                      heard = self._heard(self.socket.recv(2048))
+                      if heard is None:
+                          continue
+                      count, flags, sort, talk, protocol, arrived, said = heard
+                      if flags & WANTS_IT:
+                          self.socket.send(self._message(CHANNEL, ARRIVED, b"", 0, count, talk))
+                  except (TimeoutError, InvalidTag, struct.error):
+                      continue
+                  except OSError as e:
+                      raise unreached(self.who, e) from None
+                  if count in self.heard or talk != self.talk:
+                      # It had not heard yet that this one arrived.
+                      continue
+                  self.heard.add(count)
+                  self.last = count if flags & WANTS_IT else self.last
+                  if arrived == number:
+                      again = ends
+                      if not answer:
+                          return None
+                  if (protocol, sort) != (CHANNEL, ARRIVED):
+                      return protocol, sort, said
+
+          # ---- what a device is asked ----
+
+          @contextlib.contextmanager
+          def _plain(self):
+              try:
+                  yield
+              except (KeyError, TypeError, ValueError):
+                  raise Later("%s answered something that cannot be read." % self.who) from None
+
+          def _ask(self, sort, said, wanted):
+              """What the device answers, as long as it is of the sort that was `wanted`."""
+              protocol, sort, said = self.say(MODEL, sort, tlv({**said, **REVISION}))
+              said = untlv(said) if protocol == MODEL else {}
+              if sort == ANSWER and said.get(0):
+                  raise Unwilling(said[0])
+              if (protocol, sort) != (MODEL, wanted):
+                  raise ValueError(sort)
+              return said
+
+          def read(self, wanted):
+              """What the device says of attributes, by (endpoint, cluster, attribute). None for
+              the endpoint asks every one that has it. What the device does not have, or does
+              not tell, is left out."""
+              out = {}
+              for at in range(0, len(wanted), AT_A_TIME):
+                  self.begin()
+                  with self._plain():
+                      said = self._ask(READ, {0: [
+                          Path({n: number for n, number in zip((2, 3, 4), one) if number is not None})
+                          for one in wanted[at:at + AT_A_TIME]], 3: True}, REPORT)
+                      while True:
+                          for told in filter(None, (one.get(1) for one in said.get(1) or [])):
+                              where = tuple(told[1][n] for n in (2, 3, 4))
+                              if 5 in told[1]:
+                                  # One more of a list that is too long for a message.
+                                  out.setdefault(where, []).append(told.get(2))
+                              else:
+                                  out[where] = told.get(2)
+                          if not said.get(3):
+                              break
+                          said = self._ask(ANSWER, {0: 0}, REPORT)
+                      if not said.get(4):
+                          self.say(MODEL, ANSWER, tlv({0: 0, **REVISION}), answer=False)
+              return out
+
+          def write(self, endpoint, cluster, attribute, value, signed=False):
+              self.begin()
+              with self._plain():
+                  [said] = self._ask(WRITE, {0: False, 1: False, 2: [{
+                      1: Path({2: endpoint, 3: cluster, 4: attribute}), 2: Signed(value) if signed else value}]}, WRITTEN)[0]
+                  status = said[1][0]
+              if status:
+                  raise Unwilling(status)
+
+          def do(self, endpoint, cluster, command, fields=None):
+              """Have the device do something, and answer what it said to that."""
+              self.begin()
+              with self._plain():
+                  [said] = self._ask(DO, {0: False, 1: False, 2: [{
+                      0: Path({0: endpoint, 1: cluster, 2: command}), 1: fields or {}}]}, DONE)[1]
+                  if 0 in said:
+                      return said[0].get(1) or {}
+                  status = said[1][1][0]
+              if status:
+                  raise Unwilling(status)
+              return {}
+    matter.py: |
+      """How a Matter device and an account prove to each other who they are (Matter Core
+      Specification, chapters 3, 4, 6 and 11).
+
+      An account is a fabric of its own, which is a key whose certificates say who belongs to
+      it. `pair` shows a device that both sides know the code another app has it take one with,
+      and gives it a certificate, so the device has this account beside that app. A `session` is
+      opened with the certificates, and `unpair` has the device forget the account.
+      `matter_links` carries the messages."""
+
+      import contextlib
+      import datetime
+      import hashlib
+      import hmac
+      import secrets
+      import struct
+
+      from cryptography import x509
+      from cryptography.exceptions import InvalidSignature, InvalidTag
+      from cryptography.hazmat.primitives.asymmetric import ec
+      from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
+      from cryptography.hazmat.primitives.ciphers.aead import AESCCM
+      from cryptography.hazmat.primitives.hashes import SHA256
+      from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+      from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+      from homesync import Later, Refused
+      from matter_links import CHANNEL, STATUS, Link, Path, tlv, untlv
+
+      # The seconds an answer may take while pairing, which is long arithmetic for a small
+      # processor.
+      PAIRING = 15
+      # Who is who in an account's fabric, which is one of its own, so the numbers are the same
+      # in each.
+      ROOT, FABRIC, ACCOUNT, DEVICE = 1, 1, 1, 2
+      # The maker Matter has for an app that is nobody's product.
+      MAKER = 0xFFF1
+      # The clusters that take part in pairing, at a device's endpoint 0.
+      GENERAL, CREDENTIALS = 0x30, 0x3E
+
+      STRANGER = ("What answers there does not prove that it is the device this account was paired with. Check the "
+                  "address. If the device was reset, or its pairing with this account removed, type a new pairing code.")
+      FULL = "The device has as many apps as it takes. Remove it from one of them, and type a new pairing code."
+
+
+      class Unknown(Refused):
+          """What answers is not the device the account was paired with, or is and knows the
+          account no more."""
+
+
+      @contextlib.contextmanager
+      def _proven(otherwise=STRANGER):
+          """What does not prove who it is gets nothing more, whatever is wrong with what it
+          said."""
+          try:
+              yield
+          except (KeyError, TypeError, ValueError, struct.error, InvalidSignature, InvalidTag):
+              raise Unknown(otherwise) from None
+
+
+      def _step(link, sort, said, wanted=STATUS):
+          """What the device answers one step of pairing or of opening a session with."""
+          protocol, sort, told = link.say(CHANNEL, sort, said)
+          if (protocol, sort) == (CHANNEL, STATUS):
+              general, _, why = struct.unpack_from("<HIH", told)
+              if (general, why, wanted) == (0, 0, STATUS):
+                  return b""
+              if why == 1:
+                  raise Unknown("The device no longer knows this account. Type a new pairing code to pair with it again.")
+              if why == 4:
+                  raise Later("The device asked to be tried again later.")
+              raise ValueError(why)
+          if (protocol, sort) != (CHANNEL, wanted):
+              raise ValueError(sort)
+          return told
+
+
+      # ---- arithmetic -------------------------------------------------------------------------
+
+
+      def _hash(*parts):
+          return hashlib.sha256(b"".join(parts)).digest()
+
+
+      def _mac(key, said):
+          return hmac.digest(key, said, "sha256")
+
+
+      def _derive(secret, salt, use, size=16):
+          """A key that a secret gives."""
+          return HKDF(SHA256(), size, salt or None, use).derive(secret)
+
+
+      def _raw(key):
+          """A public key as Matter writes one."""
+          return key.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+
+
+      def _public(raw):
+          return ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), raw)
+
+
+      def _sign(key, said):
+          return b"".join(n.to_bytes(32, "big") for n in decode_dss_signature(key.sign(said, ec.ECDSA(SHA256()))))
+
+
+      # The curve P-256: the field its points are in, how many there are, and the one they are
+      # all multiples of. `cryptography` adds none, which showing that a code is known takes.
+      PRIME = 2 ** 256 - 2 ** 224 + 2 ** 192 + 2 ** 96 - 1
+      ORDER = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+
+
+      def _point(raw):
+          """A point as two numbers. A ValueError for one that is not on the curve."""
+          numbers = _public(raw).public_numbers()
+          return numbers.x, numbers.y
+
+
+      def _add(a, b):
+          if a is None or b is None:
+              return a or b
+          if a[0] == b[0]:
+              if (a[1] + b[1]) % PRIME == 0:
+                  return None
+              slope = 3 * (a[0] * a[0] - 1) * pow(2 * a[1], -1, PRIME)
+          else:
+              slope = (b[1] - a[1]) * pow(b[0] - a[0], -1, PRIME)
+          x = (slope * slope - a[0] - b[0]) % PRIME
+          return x, (slope * (a[0] - x) - a[1]) % PRIME
+
+
+      def _times(n, point):
+          out = None
+          while n:
+              if n & 1:
+                  out = _add(out, point)
+              point, n = _add(point, point), n >> 1
+          return out
+
+
+      def _written(point):
+          x, y = point
+          return b"\4" + x.to_bytes(32, "big") + y.to_bytes(32, "big")
+
+
+      # The two points that SPAKE2+ hides a code behind (RFC 9383), one for each side.
+      OURS = _point(bytes.fromhex("02886e2f97ace46e55ba9dd7242579f2993b64e16ef3dcab95afd497333d8fa12f"))
+      THEIRS = _point(bytes.fromhex("03d8bbd6c639c62937b04d997f38c3770719c629d7014d49a24b4f98baa1292b49"))
+      BASE = _point(bytes.fromhex("036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296"))
+
+
+      # ---- pairing --------------------------------------------------------------------------------
+
+
+      def _shown(link, code):
+          """Open a session with a device that is being paired: each side shows that it knows the
+          code, and neither says it (PASE, which is SPAKE2+)."""
+          number = 1 + secrets.randbelow(0xFFFF)
+          asked = tlv({1: secrets.token_bytes(32), 2: number, 3: 0, 4: False})
+          try:
+              told = _step(link, 0x20, asked, 0x21)
+          except Later as e:
+              raise Later("%s A device takes another app only while its pairing mode is on, which lasts about fifteen "
+                          "minutes." % e) from None
+          except ValueError:
+              raise Refused("What answers there takes no other app now. Check the address, turn pairing mode on in an app "
+                            "that has the device, and type the code it shows.", pairingCode=None) from None
+          said = untlv(told)
+          rounds, salt = said[4][1], said[4][2]
+          if not 1000 <= rounds <= 100000:
+              raise ValueError(rounds)
+          known = hashlib.pbkdf2_hmac("sha256", struct.pack("<I", code), salt, rounds, 80)
+          first, second = (int.from_bytes(known[at:at + 40], "big") % ORDER for at in (0, 40))
+          once = 1 + secrets.randbelow(ORDER - 1)
+          ours = _written(_add(_times(once, BASE), _times(first, OURS)))
+          proof = untlv(_step(link, 0x22, tlv({1: ours}), 0x23))
+          theirs, (x, y) = proof[1], _times(first, THEIRS)
+          shared = _add(_point(theirs), (x, PRIME - y))
+          parts = (_hash(b"CHIP PAKE V1 Commissioning", asked, told), b"", b"", _written(OURS), _written(THEIRS), ours,
+                   theirs, _written(_times(once, shared)), _written(_times(second, shared)), first.to_bytes(32, "big"))
+          secret = _hash(*(struct.pack("<Q", len(part)) + part for part in parts))
+          proves = _derive(secret[:16], b"", b"ConfirmationKeys", 32)
+          if not hmac.compare_digest(proof[2], _mac(proves[16:], ours)):
+              raise Refused("That is not the code of the device there. Check the address, and type the code that the app "
+                            "shows now: each time it turns pairing mode on there is another.", pairingCode=None)
+          _step(link, 0x24, tlv({1: _mac(proves[:16], theirs)}))
+          link.secured(number, said[3], _derive(secret[16:], b"", b"SessionKeys", 48), (0, 0))
+
+
+      def _certificate(root, key, who):
+          """A certificate of the fabric for the key of `who`, by Matter's number for each of the
+          names it has, signed by the fabric's own. Matter takes it in a shorter form than the
+          X.509 one that is signed."""
+          top, serial = {20: ROOT}, 1 << 62 | secrets.randbits(62)
+          # The names are the 1st, the 4th and the 5th of the sort Matter has of its own.
+          names = [x509.Name([x509.NameAttribute(
+              x509.ObjectIdentifier("1.3.6.1.4.1.37244.1.%d" % {17: 1, 20: 4, 21: 5}[sort]), "%016X" % number)
+              for sort, number in whose.items()]) for whose in (who, top)]
+          own = who == top
+          mark, by = (x509.SubjectKeyIdentifier.from_public_key(one) for one in (key, root.public_key()))
+          # A second into 2000, as Matter takes 0, where its years start, for no date at all.
+          signed = (x509.CertificateBuilder().subject_name(names[0]).issuer_name(names[1])
+                    .public_key(key).serial_number(serial)
+                    .not_valid_before(datetime.datetime(2000, 1, 1, 0, 0, 1))
+                    .not_valid_after(datetime.datetime(9999, 12, 31, 23, 59, 59))
+                    .add_extension(x509.BasicConstraints(own, None), True)
+                    .add_extension(x509.KeyUsage(not own, False, False, False, False, own, own, False, False), True))
+          if not own:
+              signed = signed.add_extension(x509.ExtendedKeyUsage(
+                  [x509.ExtendedKeyUsageOID.CLIENT_AUTH, x509.ExtendedKeyUsageOID.SERVER_AUTH]), True)
+          signed = (signed.add_extension(mark, False)
+                    .add_extension(x509.AuthorityKeyIdentifier(by.digest, None, None), False).sign(root, SHA256()))
+          return tlv({
+              1: serial.to_bytes(8, "big"), 2: 1, 3: Path(top), 4: 1, 5: 0, 6: Path(who), 7: 1, 8: 1, 9: _raw(key),
+              10: Path({1: {1: own}, 2: 0x60 if own else 1, **({} if own else {3: [2, 1]}), 4: mark.digest, 5: by.digest}),
+              11: b"".join(n.to_bytes(32, "big") for n in decode_dss_signature(signed.signature))})
+
+
+      def _fabric_key(account):
+          return ec.derive_private_key(int(account["properties"]["fabricKey"], 16), ec.SECP256R1())
+
+
+      def _group_key(root):
+          """The key that everything in a fabric has, which hides from anybody else whom a
+          session is asked for."""
+          return _derive(root.private_numbers().private_value.to_bytes(32, "big"), b"", b"substrate group key")
+
+
+      def pair(account, code):
+          """Have the device take the account beside the apps it has. It answers what the account
+          needs from then on: the key of its fabric, and the one the device proves itself
+          with."""
+          root, link = ec.generate_private_key(ec.SECP256R1()), Link(account, PAIRING)
+          try:
+              with _proven("What answers there does not pair as a Matter device does. Check the address and the port."):
+                  _shown(link, code)
+                  # The device undoes what follows unless it is all over by then.
+                  began = link.do(0, GENERAL, 0, {0: 60, 1: 0})[0]
+                  if began == 4:
+                      raise Later("The device is busy with another try, which it gives up within minutes.")
+                  theirs = x509.load_der_x509_csr(untlv(link.do(0, CREDENTIALS, 4, {0: secrets.token_bytes(32)})[0])[1]
+                                                  ).public_key()
+                  link.do(0, CREDENTIALS, 0x0B, {0: _certificate(root, root.public_key(), {20: ROOT})})
+                  took = link.do(0, CREDENTIALS, 6, {
+                      0: _certificate(root, theirs, {17: DEVICE, 21: FABRIC}), 2: _group_key(root), 3: ACCOUNT, 4: MAKER})[0]
+              if began or took:
+                  raise Refused(FULL if took == 5 else "The device did not take this account (Matter status %d of %d)." % (
+                      took, began), pairingCode=None)
+              given = {"fabricKey": "%064x" % root.private_numbers().private_value, "deviceKey": _raw(theirs).hex()}
+              # The first session has to be there still when the device is told, over one that the
+              # certificates opened, that the pairing is over.
+              with session({"properties": dict(account["properties"], **given)}) as by_key:
+                  try:
+                      ended = by_key.do(0, GENERAL, 4).get(0)
+                  except Later:
+                      # It may have ended the pairing by now, and only its answer was lost. The next
+                      # read says whether it did.
+                      return given
+                  if ended:
+                      raise Refused("The device did not end the pairing (Matter status %d)." % ended)
+                  with contextlib.suppress(Refused, Later):
+                      # What other apps list this one as.
+                      by_key.do(0, CREDENTIALS, 9, {0: "Substrate"})
+          finally:
+              link.close()
+          return given
+
+
+      # ---- a session -----------------------------------------------------------------------------------
+
+
+      @contextlib.contextmanager
+      def session(account):
+          """The way to the device an account is paired with, once each has proved to the other
+          who it is."""
+          link = Link(account)
+          try:
+              with _proven():
+                  _met(link, _fabric_key(account), bytes.fromhex(account["properties"]["deviceKey"]))
+              yield link
+          finally:
+              link.close()
+
+
+      def _met(link, root, theirs):
+          """Open a session with a device by the key it has had since it was paired, `theirs`
+          (CASE, which is SIGMA-I)."""
+          top, fabric = _raw(root.public_key()), struct.pack(">Q", FABRIC)
+          group = _derive(_group_key(root), _derive(top[1:], fabric, b"CompressedFabric", 8), b"GroupKey v1.0")
+          mine, once = (ec.generate_private_key(ec.SECP256R1()) for _ in range(2))
+          number, chance, ours = 1 + secrets.randbelow(0xFFFF), secrets.token_bytes(32), _raw(once.public_key())
+          asked = tlv({1: chance, 2: number, 3: _mac(group, chance + top + struct.pack("<QQ", FABRIC, DEVICE)), 4: ours})
+          told = _step(link, 0x30, asked, 0x31)
+          said = untlv(told)
+          secret = once.exchange(ec.ECDH(), _public(said[3]))
+          proof = untlv(AESCCM(_derive(secret, group + said[1] + said[3] + _hash(asked), b"Sigma2")).decrypt(
+              b"NCASE_Sigma2N", said[4], None))
+          signature = encode_dss_signature(*(int.from_bytes(proof[3][at:at + 32], "big") for at in (0, 32)))
+          _public(theirs).verify(signature, tlv({n: v for n, v in (
+              (1, proof[1]), (2, proof.get(2)), (3, said[3]), (4, ours)) if v is not None}), ec.ECDSA(SHA256()))
+          own = _certificate(root, mine.public_key(), {17: ACCOUNT, 21: FABRIC})
+          last = tlv({1: AESCCM(_derive(secret, group + _hash(asked, told), b"Sigma3")).encrypt(
+              b"NCASE_Sigma3N", tlv({1: own, 3: _sign(mine, tlv({1: own, 3: ours, 4: said[3]}))}), None)})
+          _step(link, 0x32, last)
+          link.secured(number, said[2], _derive(secret, group + _hash(asked, told, last), b"SessionKeys", 48),
+                       (ACCOUNT, DEVICE))
+
+
+      def unpair(account):
+          """Have the device forget the account. One that has forgotten it already cannot prove who
+          it is, so nobody knows whether it was that one or another that says so."""
+          try:
+              with session(account) as link:
+                  index = link.read([(0, CREDENTIALS, 5)])[0, CREDENTIALS, 5]
+                  left = link.do(0, CREDENTIALS, 0x0A, {0: index}).get(0)
+          except Unknown:
+              raise Refused("What answers there does not know this account, so the account keeps its keys. Check the address "
+                            "and unpair again. If the address is right, the device has forgotten this account already, and you "
+                            "can delete the account.") from None
+          if left:
+              raise Refused("The device did not let go of this account (Matter status %d)." % left)
+    matter_api.py: |
+      """What Matter devices say of themselves, what each is in the smart home, and what
+      setting one takes.
+
+      A device has endpoints, such as one for each socket of a power strip, and a bridge has
+      one for each device behind it. An endpoint says what types of thing it is, and has
+      clusters, such as OnOff, whose attributes are how it stands. Matter numbers all of them.
+      `TYPES` and `CLUSTERS` name the ones that are kept, and `DETAILS` is what else an
+      attribute is called in the smart home. So another sort of thing is a line in each.
+
+      Nothing here opens a connection. The functions that need one hand in what `matter` opens,
+      whose library `adaptmatter` runs without."""
+
+      import colorsys
+      import contextlib
+      import copy
+
+      from colors import hex_of, xy_of
+      from homesync import (STEPS, Later, Refused, at, detail, every, keyed, mirror, number, out_of_reach, path, path_of,
+                            percent, props, row_id, steady, tally)
+
+      DEVICE = "providers.substrate.reamde.dev/matter/device"
+      ROOM = "providers.substrate.reamde.dev/matter/room"
+
+      # What each type of endpoint is in the smart home, by the word for it there. An endpoint
+      # may be of several types, and is the first of these that one of them is.
+      TYPES = {
+          "light": {0x0100: "OnOffLight", 0x0101: "DimmableLight", 0x010C: "ColorTemperatureLight",
+                    0x010D: "ExtendedColorLight"},
+          "outlet": {0x010A: "OnOffPlugInUnit", 0x010B: "DimmablePlugInUnit"},
+          "switch": {0x010F: "MountedOnOffControl", 0x0110: "MountedDimmableLoadControl"},
+          "blind": {0x0202: "WindowCovering", "Covering": "CoveringClosure"},
+          "purifier": {0x002D: "AirPurifier"},
+          "fan": {0x002B: "Fan", 0x007A: "ExtractorHood"},
+          "heating": {0x0072: "RoomAirConditioner", 0x0301: "Thermostat", 0x0309: "HeatPump"},
+          "media": {0x0022: "Speaker", 0x0023: "CastingVideoPlayer", 0x0028: "BasicVideoPlayer"},
+          "vacuum": {0x0074: "RoboticVacuumCleaner"},
+          "lock": {0x000A: "DoorLock"},
+          "door": {0x0230: "Closure", "GarageDoor": "GarageDoorClosure", "Gate": "GateClosure", "Door": "DoorClosure"},
+          "camera": {0x0141: "AudioDoorbell", 0x0142: "Camera", 0x0143: "VideoDoorbell", 0x0144: "FloodlightCamera",
+                     0x0145: "SnapshotCamera", 0x0148: "Doorbell"},
+          "other": {0x0017: "SolarPower", 0x0018: "BatteryStorage", 0x0027: "ModeSelect", 0x0040: "IrrigationSystem",
+                    0x0042: "WaterValve", 0x0070: "Refrigerator", 0x0073: "LaundryWasher", 0x0075: "Dishwasher",
+                    0x0078: "Cooktop", 0x0079: "MicrowaveOven", 0x007B: "Oven", 0x007C: "LaundryDryer", 0x0140: "Intercom",
+                    0x0146: "Chime", 0x0303: "Pump", 0x050C: "EnergyEvse", 0x050F: "WaterHeater", "Window": "WindowClosure",
+                    "Barrier": "BarrierClosure", "Cabinet": "CabinetClosure"},
+          "sensor": {0x0015: "ContactSensor", 0x002C: "AirQualitySensor", 0x0041: "WaterFreezeDetector",
+                     0x0043: "WaterLeakDetector", 0x0044: "RainSensor", 0x0045: "SoilSensor",
+                     0x0071: "TemperatureControlledCabinet", 0x0076: "SmokeCoAlarm", 0x0077: "CookSurface",
+                     0x0106: "LightSensor", 0x0107: "OccupancySensor", 0x0302: "TemperatureSensor", 0x0305: "PressureSensor",
+                     0x0306: "FlowSensor", 0x0307: "HumiditySensor", 0x0510: "ElectricalSensor",
+                     0x0511: "ElectricalUtilityMeter", 0x0512: "MeterReferencePoint", 0x0513: "ElectricalEnergyTariff",
+                     0x0514: "ElectricalMeter", 0x0850: "OnOffSensor"},
+          # What sets other things, and has nothing of its own to set.
+          "button": {0x000B: "DoorLockController", 0x000F: "GenericSwitch", 0x0029: "CastingVideoClient",
+                     0x002A: "VideoRemoteControl", 0x0103: "OnOffLightSwitch", 0x0104: "DimmerSwitch",
+                     0x0105: "ColorDimmerSwitch", 0x0147: "CameraController", 0x0203: "WindowCoveringController",
+                     0x023E: "ClosureController", 0x0304: "PumpController", 0x030A: "ThermostatController",
+                     0x0840: "ControlBridge"},
+          "hub": {0x000E: "Aggregator", 0x0090: "NetworkInfrastructureManager", 0x0091: "ThreadBorderRouter"},
+          # A type that Matter gained since, and those that say nothing of what a device is.
+          "unknown": {},
+          "": {0x0011: "PowerSource", 0x0012: "OtaRequestor", 0x0013: "BridgedNode", 0x0014: "OtaProvider",
+               0x0016: "RootNode", 0x0019: "SecondaryNetworkInterface", 0x0024: "ContentApp",
+               0x0130: "JointFabricAdministrator", 0x0231: "ClosurePanel", 0x050D: "DeviceEnergyManagement"},
+      }
+      # What a Closure closes, by the tag it has for that.
+      CLOSURE, CLOSES = 0x44, ("Covering", "Window", "Barrier", "Cabinet", "Gate", "GarageDoor", "Door")
+      NAMES = {code: name for some in TYPES.values() for code, name in some.items()}
+      SORTS = {name: sort for sort, some in TYPES.items() for name in some.values()}
+      # The sorts that are a device each. What is only of the others is one device together.
+      EACH = ("light", "outlet", "switch", "blind", "purifier", "fan", "heating", "media", "vacuum", "lock", "door", "other",
+              "unknown")
+      # Of those, the ones that are set from here. What lets somebody in, water, and what heats
+      # it or cooks is only read.
+      TAKES = ("light", "outlet", "switch", "blind", "purifier", "fan", "heating", "media", "vacuum")
+      # What a switch and a level are of. Others have the clusters too, for a sensor's display or
+      # a lamp that does not dim.
+      SWITCHED = ("light", "outlet", "switch", "purifier", "fan", "heating", "media", "vacuum", "other", "unknown")
+      DIMMED = ("DimmableLight", "ColorTemperatureLight", "ExtendedColorLight", "DimmablePlugInUnit",
+                "MountedDimmableLoadControl", "Speaker", "CastingVideoPlayer", "BasicVideoPlayer")
+
+      # What is kept of a cluster: the attribute, and what a row calls it.
+      MODES = {0: "ApplianceModes", 1: "ApplianceMode"}
+      STATE = {3: "OperationalStateList", 4: "OperationalState", 5: "OperationalError"}
+      CLUSTERS = {
+          0x0006: {0: "OnOff"},
+          0x0008: {0: "CurrentLevel", 3: "MaxLevel"},
+          0x002F: {0x0C: "BatPercentRemaining", 0x0E: "BatChargeLevel"},
+          0x0045: {0: "StateValue"},
+          0x0048: STATE, 0x0060: STATE, 0x0061: STATE,
+          0x0049: MODES, 0x0051: MODES, 0x0052: MODES, 0x0059: MODES, 0x005E: MODES, 0x009E: MODES,
+          0x0050: {0: "ModeSelectDescription", 2: "SelectModes", 3: "SelectMode"},
+          0x0054: {0: "RunModes", 1: "RunMode"},
+          0x0055: {0: "CleanModes", 1: "CleanMode"},
+          0x0056: {0: "TemperatureSetpoint"},
+          0x005B: {0: "AirQuality"},
+          0x005C: {1: "SmokeState", 2: "COState", 6: "HardwareFaultAlert", 7: "EndOfServiceAlert"},
+          0x0071: {0: "HepaFilter", 1: "HepaFilterDirection", 2: "HepaFilterChange"},
+          0x0072: {0: "CarbonFilter", 1: "CarbonFilterDirection", 2: "CarbonFilterChange"},
+          0x0081: {4: "ValveState"},
+          0x0090: {4: "Voltage", 5: "ActiveCurrent", 8: "ActivePower"},
+          0x0091: {1: "CumulativeEnergyImported"},
+          0x0101: {0: "LockState", 3: "DoorState"},
+          0x0102: {0: "CoveringType", 0x0E: "LiftPercent100ths", 0x0F: "TiltPercent100ths"},
+          0x0104: {3: "ClosureState"},
+          0x0201: {0: "LocalTemperature", 0x11: "OccupiedCoolingSetpoint", 0x12: "OccupiedHeatingSetpoint",
+                   0x15: "MinHeatSetpointLimit", 0x16: "MaxHeatSetpointLimit", 0x17: "MinCoolSetpointLimit",
+                   0x18: "MaxCoolSetpointLimit", 0x19: "MinSetpointDeadBand", 0x1C: "SystemMode", 0x29: "RunningState"},
+          0x0202: {0: "FanMode", 1: "FanModeSequence", 2: "PercentSetting", 3: "PercentCurrent", 0x0B: "AirflowDirection"},
+          0x0300: {0: "CurrentHue", 1: "CurrentSaturation", 3: "CurrentX", 4: "CurrentY", 7: "ColorTemperatureMireds",
+                   8: "ColorMode", 0x400B: "MinMireds", 0x400C: "MaxMireds"},
+          0x0400: {0: "Illuminance"}, 0x0402: {0: "Temperature"}, 0x0403: {0: "Pressure"}, 0x0404: {0: "Flow"},
+          0x0405: {0: "RelativeHumidity"}, 0x0406: {0: "Occupancy"}, 0x0430: {1: "SoilMoisture"},
+          0x040C: {0: "CarbonMonoxide", 8: "CarbonMonoxideUnit"}, 0x040D: {0: "CarbonDioxide", 8: "CarbonDioxideUnit"},
+          0x0413: {0: "NitrogenDioxide", 8: "NitrogenDioxideUnit"}, 0x0415: {0: "Ozone", 8: "OzoneUnit"},
+          0x042A: {0: "PM25", 8: "PM25Unit"}, 0x042B: {0: "Formaldehyde", 8: "FormaldehydeUnit"},
+          0x042C: {0: "PM1", 8: "PM1Unit"}, 0x042D: {0: "PM10", 8: "PM10Unit"}, 0x042E: {0: "TVOC", 8: "TVOCUnit"},
+          0x042F: {0: "Radon", 8: "RadonUnit"},
+          0x0506: {0: "PlaybackState"},
+      }
+      PLACES = [(name, (cluster, code)) for cluster, some in CLUSTERS.items() for code, name in some.items()]
+      WHERE = dict(PLACES)
+      # What says who a device is, for the one that answers and for one behind a bridge, which
+      # lists its rooms, and the endpoints that something measures for.
+      BASIC, BRIDGED, ACTIONS, TOPOLOGY = 0x28, 0x39, 0x25, 0x9C
+      ABOUT = {1: "manufacturer", 3: "model", 5: "name", 0x0A: "firmware", 0x11: "reachable"}
+      KEPT = {BASIC: ABOUT, BRIDGED: ABOUT, ACTIONS: {1: "EndpointLists"}, TOPOLOGY: {0: "AvailableEndpoints"}, **CLUSTERS}
+      # What an endpoint is: its types, its clusters, the endpoints below it, and its tags.
+      DESCRIPTOR, IS, HAS, BELOW, TAGS = 0x1D, 0, 1, 3, 4
+
+      # How far a reading moves before a row says so, in Matter's units: hundredths of a degree
+      # and of a percent, 10,000 times the logarithm of the light, and thousandths of a watt.
+      MOVES = {
+          "Temperature": (20, 0), "LocalTemperature": (20, 0), "RelativeHumidity": (200, 0), "Illuminance": (800, 0),
+          "PM25": STEPS["pm25"], "PM10": STEPS["pm25"], "PM1": STEPS["pm25"], "CarbonDioxide": STEPS["co2"],
+          "CarbonMonoxide": (2, 0), "TVOC": (0, 0.2), "Ozone": (0, 0.2), "NitrogenDioxide": (0, 0.2),
+          "Formaldehyde": (0, 0.2), "Radon": (0, 0.2), "ActivePower": (1000, 0.1), "Voltage": (5000, 0),
+          "ActiveCurrent": (100, 0.1), "CumulativeEnergyImported": (100000, 0), "Pressure": (1, 0), "Flow": (1, 0.1),
+          "BatPercentRemaining": (2, 0),
+      }
+
+      # Everything else somebody would ask about: what it is called, and its unit, the words its
+      # numbers mean, or `YES` where it is yes or no.
+      YES = object()
+      SYSTEM = {0: "off", 1: "automatic", 3: "cool", 4: "heat", 5: "emergency heat", 6: "precooling", 7: "fan only", 8: "dry",
+                9: "sleep"}
+      SPEEDS = {0: "off", 1: "low", 2: "medium", 3: "high", 4: "on", 5: "automatic", 6: "smart"}
+      DOING = {0: "stopped", 1: "running", 2: "paused", 3: "in trouble", 64: "going to its dock", 65: "charging",
+               66: "docked", 67: "emptying its dust bin", 68: "cleaning its mop", 69: "filling its water tank",
+               70: "updating its maps"}
+      TROUBLE = {0: None, 1: "cannot start", 2: "cannot finish", 3: "cannot do that now", 64: "cannot find its dock",
+                 65: "stuck", 66: "dust bin missing", 67: "dust bin full", 68: "water tank empty", 69: "water tank missing",
+                 70: "water tank open", 71: "mop pad missing", 72: "battery low", 73: "cannot get there",
+                 74: "dirty water tank full", 75: "dirty water tank missing", 76: "wheels jammed", 77: "brush jammed",
+                 78: "sensor covered"}
+      DETAILS = {
+          "SystemMode": ("Mode", SYSTEM),
+          "FanMode": ("Fan mode", SPEEDS),
+          "RunMode": ("Run mode", None), "CleanMode": ("Cleaning mode", None), "SelectMode": ("Mode", None),
+          "ApplianceMode": ("Mode", None),
+          "OccupiedHeatingSetpoint": ("Heats to", "°C"), "OccupiedCoolingSetpoint": ("Cools to", "°C"),
+          "TemperatureSetpoint": ("Set to", "°C"),
+          "RunningState": ("Doing", {0: "nothing", 1: "heating", 2: "cooling", 4: "blowing"}),
+          "OperationalState": ("Doing", DOING), "OperationalError": ("Trouble", TROUBLE),
+          "PlaybackState": ("Doing", {0: "playing", 1: "paused", 2: "nothing", 3: "loading"}),
+          "TiltPercent100ths": ("Slats open", "%"),
+          "AirflowDirection": ("Direction", {0: "forward", 1: "reverse"}),
+          "CurrentLevel": ("Volume", "%"),
+          "HepaFilter": ("Filter left", "%"), "HepaFilterChange": ("Filter due", YES),
+          "CarbonFilter": ("Carbon filter left", "%"), "CarbonFilterChange": ("Carbon filter due", YES),
+          "AirQuality": ("Air quality", dict(enumerate((
+              "unknown", "good", "fair", "moderate", "poor", "very poor", "extremely poor")))),
+          "SoilMoisture": ("Soil moisture", "%"), "Pressure": ("Air pressure", "hPa"), "Flow": ("Flow", "m³/h"),
+          "WaterFreezeDetector": ("Freezing", YES), "RainSensor": ("Raining", YES),
+          "LockState": ("Lock", {0: "not fully locked", 1: "locked", 2: "unlocked", 3: "unlatched"}),
+          "DoorState": ("Door", {0: "open", 1: "closed", 2: "jammed", 3: "forced open", 4: "in trouble", 5: "ajar"}),
+          "ClosureState": ("Position", {0: "closed", 1: "open", 2: "partly open", 3: "open for somebody on foot",
+                                      4: "open for air", 5: "open as it was saved"}),
+          "ValveState": ("Valve", {0: "closed", 1: "open", 2: "moving"}),
+          "Voltage": ("Voltage", "V"), "ActiveCurrent": ("Current", "A"), "CumulativeEnergyImported": ("Energy used", "kWh"),
+          "BatChargeLevel": ("Battery low", YES),
+          "HardwareFaultAlert": ("Has a fault", YES), "EndOfServiceAlert": ("Past its life", YES),
+      }
+      # What is in the air, each in the unit that comes with it.
+      AIR = {
+          "PM25": "Fine dust (PM2.5)", "PM10": "Coarse dust (PM10)", "PM1": "Finest dust (PM1)",
+          "CarbonDioxide": "Carbon dioxide", "CarbonMonoxide": "Carbon monoxide", "TVOC": "Volatile compounds",
+          "Formaldehyde": "Formaldehyde", "Ozone": "Ozone", "NitrogenDioxide": "Nitrogen dioxide", "Radon": "Radon",
+      }
+      UNITS = ("ppm", "ppb", "ppt", "mg/m³", "µg/m³", "ng/m³", "particles/m³", "Bq/m³")
+      # What Matter counts one of a detail's unit as.
+      COUNTS = {"OccupiedHeatingSetpoint": 100, "OccupiedCoolingSetpoint": 100, "TemperatureSetpoint": 100, "Flow": 10,
+                "Voltage": 1000, "ActiveCurrent": 1000, "CumulativeEnergyImported": 1000000}
+      # The details that may be set, and what a temperature may be set to: the attributes that say
+      # so, and what Matter has where they do not.
+      SET = ("SystemMode", "FanMode", "RunMode", "CleanMode", "SelectMode", "TiltPercent100ths", "AirflowDirection",
+             "CurrentLevel", "OccupiedHeatingSetpoint", "OccupiedCoolingSetpoint")
+      LIMITS = {"OccupiedHeatingSetpoint": (("MinHeatSetpointLimit", 7), ("MaxHeatSetpointLimit", 30)),
+                "OccupiedCoolingSetpoint": (("MinCoolSetpointLimit", 16), ("MaxCoolSetpointLimit", 32))}
+      # The speeds of a fan by its FanModeSequence, the one that switches it on first.
+      SEQUENCES = ((2, 1, 3), (3, 1), (5, 1, 2, 3), (5, 1, 3), (5, 3), (3,))
+      # Matter's tags for what a vacuum's mode is, and its number for each way to show a colour.
+      IDLE, CLEANING = 0x4000, 0x4001
+      BY_HUE, BY_POINT, WHITE = 0, 1, 2
+
+
+      # ---- the account ---------------------------------------------------------------------
+
+
+      def paired(account):
+          return bool(account["properties"].get("fabricKey"))
+
+
+      def passcode_of(typed):
+          """The number that proves a pairing code is known, which its digits hold in two
+          pieces."""
+          digits = "".join(c for c in typed if c in "0123456789")
+          if len(digits) not in (11, 21):
+              raise Refused("A pairing code has eleven digits, such as 3497-011-2332.", pairingCode=None)
+          return int(digits[1:6]) & 0x3FFF | int(digits[6:10]) << 14
+
+
+      def step(host, account, pair, unpair):
+          """The next step of an account's pairing: its owner types the code that an app the
+          device is in shows, and the device takes the account beside that app. Or they give it
+          up."""
+          p = account["properties"]
+          if p.get("unpair"):
+              if paired(account):
+                  unpair(account)
+                  out_of_reach(host, rows_held(host, account))
+              return dict.fromkeys(("unpair", "pairingCode", "fabricKey", "deviceKey")) | {
+                  "syncState": "throttled", "syncMessage":
+                  "Unpaired. The other apps still have the device. Type a new pairing code to have it here again."}
+          typed = str(p.get("pairingCode") or "")
+          if not typed:
+              return {"syncState": "throttled", "syncMessage":
+                      "Turn pairing mode on for the device in an app that has it, such as Apple Home, and type the digits it "
+                      "shows into Pairing code on this account."}
+          given = pair(account, passcode_of(typed))
+          if paired(account):
+              # The device has room for few accounts, and this one is there twice now.
+              with contextlib.suppress(Refused, Later):
+                  unpair(account)
+          return dict(given, pairingCode=None, syncMessage="Paired with the device, which is read next.")
+
+
+      # ---- reading devices ---------------------------------------------------------------------
+
+
+      def told(name, value):
+          """A value as a row keeps it: a list of modes or of states by what is asked of it, and of
+          any other set of fields the first."""
+          if isinstance(value, float):
+              return round(value, 2)
+          if isinstance(value, str):
+              return text(value)
+          if isinstance(value, list) and name.endswith("Modes"):
+              return [{"mode": one[1], "label": text(one[0]) or "Mode %d" % one[1],
+                       "tags": [tag.get(1) for tag in one.get(2) or []]} for one in value]
+          if isinstance(value, list):
+              # The words for the states that its maker added.
+              return {str(one[0]): text(one.get(1)) for one in value if text(one.get(1))}
+          if isinstance(value, dict):
+              return (text(value.get(1)) if name == "OperationalError" else None) or value.get(0)
+          return value
+
+
+      def text(value):
+          """A name as somebody gave it. Some devices fill the space for one up."""
+          return "".join(c for c in value if c.isprintable()).strip() or None if isinstance(value, str) else None
+
+
+      def rows_held(host, account):
+          return every(host, DEVICE, {"account": {"eq": path_of(account)}})
+
+
+      def groups(parts, bridged):
+          """The endpoints of each device: of the one that answers by 0, and of each behind a
+          bridge by the endpoint that stands for it. With each are those that hold it, the
+          nearest first. The root lists every endpoint, and most others the ones right below."""
+          holds, out = {}, {}
+          for one in parts:
+              holds[one], todo = set(), list(parts[one])
+              while todo:
+                  below = todo.pop()
+                  if below not in holds[one]:
+                      holds[one].add(below)
+                      todo += parts.get(below, ())
+          for one in sorted(parts):
+              above = sorted((n for n in parts if one in holds[n]), key=lambda n: len(holds[n]))
+              owner = next((n for n in [one] + above if n in bridged), 0)
+              out.setdefault(owner, {})[one] = above[:above.index(owner)] if owner in above else []
+          return out
+
+
+      def ask(link):
+          """All that the endpoints of a device say, by (endpoint, cluster, attribute). A question
+          that names no endpoint is for every one, so fifty devices behind a bridge take as many
+          as one."""
+          said = link.read([(None, DESCRIPTOR, n) for n in (IS, HAS, BELOW, TAGS)])
+          there = {cluster for (_, _, n), some in said.items() if n == HAS for cluster in some}
+          return said | link.read([(None, cluster, n) for cluster, some in KEPT.items() if cluster in there for n in some])
+
+
+      def read(host, account, connect):
+          """Mirror the device of an account, or each one behind it where it is a bridge. One
+          that gives no answer is out of reach, and its row keeps how it stood."""
+          p = account["properties"]
+          if not paired(account):
+              raise Refused("Type the device's pairing code into this account first.")
+          held = rows_held(host, account)
+          try:
+              with connect(account) as link:
+                  said = ask(link)
+              try:
+                  rooms, found = rows_of(said)
+                  answers = found["0"]
+              except (AttributeError, KeyError, TypeError):
+                  raise Later("The device said something of itself that cannot be read.") from None
+          except (Later, Refused):
+              out_of_reach(host, held)
+              raise
+          known = {props(row)["endpoint"] for row in held}
+          for one, row in found.items():
+              row["controllable"] = p.get("access") == "control"
+              row["room"] = row["room"] and "%s/%s" % (ROOM, row_id(host, account, ROOM, row["room"]))
+              if one in known and not row["reachable"]:
+                  # A bridge says nothing of one that it cannot reach, or that all of it is empty.
+                  del row["endpoints"]
+          if not answers["name"] and p.get("displayName") != "Matter":
+              # Few devices have a name, and what its owner calls the account says more of one than
+              # what its maker calls them all.
+              answers["name"] = p.get("displayName")
+          mirror(host, account, ROOM, rooms)
+          mirror(host, account, DEVICE, found, steps=MOVES)
+          if len(found) == 1:
+              return "Read %s." % (answers["name"] or answers["model"] or "the device")
+          return tally(("device", len(found)), *[("room", len(rooms))] * bool(rooms))
+
+
+      def rows_of(said):
+          """The rooms that a bridge has, by the number of each, and the devices, by the endpoint
+          each goes by."""
+          rooms, inside = {}, {}
+          for (_, cluster, _), lists in said.items():
+              for one in lists if cluster == ACTIONS else ():
+                  # A list of another sort is a zone, or lamps that are set together.
+                  if one[2] == 1 and text(one[1]):
+                      rooms[str(one[0])] = {"listId": str(one[0]), "name": text(one[1])}
+                      for n in one[3]:
+                          inside.setdefault(n, str(one[0]))
+          return rooms, {str(one): row_of(one, some, said, inside) for one, some in groups(
+              {one: said.get((one, DESCRIPTOR, BELOW)) or [] for one, cluster, n in said if (cluster, n) == (DESCRIPTOR, IS)},
+              {one for one, cluster, _ in said if cluster == BRIDGED}).items()}
+
+
+      def row_of(one, some, said, inside):
+          """What the row of a device says, `some` being its endpoints and `one` the one it goes
+          by."""
+          about = {field: said.get((one, BRIDGED if one else BASIC, n)) for n, field in ABOUT.items()}
+          row = {field: text(value) for field, value in about.items()}
+          row.update(endpoint=str(one), reachable=about["reachable"] is not False, endpoints=[],
+                     room=next((inside[n] for n in some if n in inside), None))
+          for n, above in some.items():
+              types = [NAMES.get(kind[0], "Type 0x%04X" % kind[0]) for kind in said[n, DESCRIPTOR, IS]]
+              closes = [tag[2] for tag in said.get((n, DESCRIPTOR, TAGS)) or [] if tag[1] == CLOSURE and tag[2] < len(CLOSES)]
+              types = [NAMES[CLOSES[closes[0]]] if name == "Closure" and closes else name for name in types]
+              says = {name: told(name, said[(n, *place)]) for name, place in PLACES if (n, *place) in said}
+              if "StateValue" in says:
+                  # A yes or no, of what the endpoint is for.
+                  says[next((name for name in types if SORTS.get(name) == "sensor"), "StateValue")] = says.pop("StateValue")
+              above = list(said.get((n, TOPOLOGY, 0)) or []) + above
+              row["endpoints"].append({k: v for k, v in dict(
+                  endpoint=n, types=types, says=says, **{"in": above}).items() if v or k == "endpoint"})
+          return row
+
+
+      # ---- what a device is in the smart home -----------------------------------------------------
+
+
+      def sort_of(endpoint):
+          """What an endpoint is, by the word the smart home has for it."""
+          sort = min((SORTS.get(name, "unknown") for name in endpoint.get("types") or []), key=list(TYPES).index, default="")
+          # Some wall switches say that all they do is set others, and are on or off themselves.
+          return "switch" if sort == "button" and "OnOff" in (endpoint.get("says") or {}) else sort
+
+
+      def devices(endpoints):
+          """The devices a row is, by the part each is: the endpoints of each, the one it is for
+          first. What only measures goes with the device it is in, or else the first, and a second
+          that measures the same is a device too. But the root, which is 0, speaks for all of what
+          answers. A remote's buttons say nothing that is kept."""
+          out = {one["endpoint"]: [one] for one in endpoints or [] if sort_of(one) in EACH}
+          for one in endpoints or []:
+              if one["endpoint"] in out or not one.get("says"):
+                  continue
+              home = next((n for n in one.get("in") or [] if n in out), next(iter(out), None))
+              senses = {name for name in one["types"] if SORTS.get(name) == "sensor"}
+              if home is None or one["endpoint"] and any(
+                      senses & set(other["types"]) for other in out[home] if other["endpoint"]):
+                  out[one["endpoint"]] = [one]
+              else:
+                  out[home].append(one)
+          return {str(n) if nth else "": some for nth, (n, some) in enumerate(out.items())} or {"": []}
+
+
+      def holders(endpoints):
+          """The endpoint of a device that says each thing: the first that knows it, or else the
+          first that has a word for it."""
+          out = {}
+          for one in endpoints:
+              for name, value in (one.get("says") or {}).items():
+                  if name == "OnOff" and sort_of(one) not in SWITCHED or (
+                          name == "CurrentLevel" and not set(DIMMED) & set(one["types"])):
+                      continue
+                  if name not in out or value is not None and out[name]["says"][name] is None:
+                      out[name] = one
+          return out
+
+
+      def takes(endpoints):
+          """Whether a device may be set from here."""
+          return bool(endpoints) and (sort_of(endpoints[0]) in TAKES or "ModeSelect" in endpoints[0]["types"])
+
+
+      def controls(says, sort):
+          """The smart home's settings that a device takes. The fan of a thermostat is not the
+          whole of it, so what switches that switches nothing on."""
+          return [name for name, ways in (
+              ("on", ("OnOff", "RunMode") + ("FanMode",) * (sort != "heating")),
+              ("brightness", ("CurrentLevel",) * (sort != "media")),
+              ("colortemperature", ("ColorTemperatureMireds",)), ("color", ("CurrentX", "CurrentHue")),
+              ("position", ("CoveringType",)), ("fanspeed", ("PercentSetting",))) if any(way in says for way in ways)]
+
+
+      def stands(host, says, sort):
+          """How a device stands, in the smart home's words."""
+          quantity = host.observed.quantity
+
+          def value(*names, by=1):
+              found = next((n for n in (number(says.get(name)) for name in names) if n is not None), None)
+              return None if found is None else round(found / by, 2)
+          alarms = [value("SmokeState"), value("COState")]
+          on, mode, how = says.get("OnOff"), value("FanMode"), value("ColorMode")
+          if on is None and "RunMode" in says:
+              on = next((IDLE not in one["tags"] for one in says.get("RunModes") or [] if one["mode"] == says["RunMode"]),
+                        None)
+          level, white = value("CurrentLevel"), value("ColorTemperatureMireds")
+          x, y, hue, share = (value(name) for name in ("CurrentX", "CurrentY", "CurrentHue", "CurrentSaturation"))
+          lift, light, color = value("LiftPercent100ths", "TiltPercent100ths", by=100), value("Illuminance"), None
+          if how == BY_POINT and None not in (x, y):
+              color = hex_of({"x": x / 65536, "y": y / 65536})
+          elif how == BY_HUE and None not in (hue, share):
+              color = "#%02x%02x%02x" % tuple(round(255 * part) for part in colorsys.hsv_to_rgb(hue / 254, share / 254, 1))
+          door, closed = value("DoorState"), value("ClosureState")
+          opened = [None if says.get("ContactSensor") is None else not says["ContactSensor"],
+                    None if door not in (0, 1, 3, 5) else door != 1,
+                    None if closed is None or sort == "blind" else closed != 0]
+          return {
+              "on": on if on is not None or mode is None or sort == "heating" else mode != 0,
+              # The least a lamp gives is not nothing.
+              "brightness": None if level is None or sort == "media" else max(
+                  percent(100 * level / (value("MaxLevel") or 254)), 1),
+              "colorTemperature": round(1e5 / white) * 10 if white and how in (None, WHITE) else None, "color": color,
+              "position": {0: 0, 1: 100}.get(closed if sort == "blind" else None) if lift is None else percent(100 - lift),
+              "fanSpeed": percent(value("PercentCurrent", "PercentSetting")),
+              "motion": None if value("Occupancy") is None else bool(int(value("Occupancy")) & 1),
+              "open": next((one for one in opened if one is not None), None), "leak": says.get("WaterLeakDetector"),
+              "smoke": None if alarms == [None, None] else any(alarms),
+              "temperature": quantity(value("Temperature", "LocalTemperature", by=100), "Cel"),
+              "humidity": percent(value("RelativeHumidity", by=100)),
+              "illuminance": quantity(None if light is None else round(10 ** ((light - 1) / 10000)) if light else 0, "lx"),
+              "pm25": quantity(value("PM25") if unit_of(says, "PM25") == 4 else None, "ug/m3"),
+              "co2": quantity(value("CarbonDioxide") if unit_of(says, "CarbonDioxide") == 0 else None, "ppm"),
+              "power": quantity(value("ActivePower", by=1000), "W"), "battery": percent(value("BatPercentRemaining", by=2)),
+          }
+
+
+      def words(says, name):
+          """What each number of an attribute means, and the ones it may be set to."""
+          how = DETAILS[name][1]
+          if how is None:
+              modes = {one["mode"]: one["label"] for one in says.get(name + "s") or []}
+              return modes, list(modes)
+          some = list(how)
+          if name == "SystemMode":
+              some = [0] + [mode for mode, has in ((4, "OccupiedHeatingSetpoint"), (3, "OccupiedCoolingSetpoint"),
+                                                   (1, "MinSetpointDeadBand")) if has in says]
+          elif name == "FanMode":
+              some = [0] + sorted(SEQUENCES[says.get("FanModeSequence") or 0])
+          elif name == "OperationalState":
+              # A maker may add states, and says the word for each.
+              how = how | {int(n): word for n, word in (says.get("OperationalStateList") or {}).items()}
+          return how, some
+
+
+      def entry(says, name, may):
+          """One of a device's `details`, `may` being whether it may be set."""
+          called, how = DETAILS[name]
+          value, key = says[name], keyed(name)
+          if name == "SelectMode":
+              called = says.get("ModeSelectDescription") or called
+          elif name == "FanMode" and "SystemMode" not in says:
+              called = "Mode"
+          elif name == "OccupiedHeatingSetpoint" and "OccupiedCoolingSetpoint" not in says:
+              called = "Set to"
+          if how is YES:
+              return None if value is None else detail(key, called, bool(value))
+          if how is None or isinstance(how, dict):
+              means, some = words(says, name)
+              if name == "RunningState" and value:
+                  value = next((bit for bit in how if value & bit), 0)
+              return detail(key, called, value if isinstance(value, str) else means.get(value),
+                            choices=[means[n] for n in some] if may else None, settable=may)
+          value, (least, most) = number(value), [
+              otherwise if says.get(limit) is None else says[limit] / 100 for limit, otherwise in LIMITS.get(name, ())
+          ] or ((0, 100) if how == "%" else (None, None))
+          if value is not None:
+              value = 100 - value / 100 if name == "TiltPercent100ths" else value / 2.54 if name == "CurrentLevel" else (
+                  100 - value if says.get(name + "Direction") == 0 else value / COUNTS.get(name, 1))
+              value = round(value) if how == "%" else round(value, 2)
+          return detail(key, called, value, how, least=least if may else None, most=most if may else None, settable=may)
+
+
+      def unit_of(says, name):
+          """The unit of what is in the air. Not every device says it of what all of them count
+          alike."""
+          return says.get(name + "Unit", 4 if name.startswith("PM") else 0 if name == "CarbonDioxide" else None)
+
+
+      def details(says, sort, may):
+          """All that a device says beside what the smart home has a name for."""
+          # What dims a lamp turns a speaker down. A blind with nothing but slats has its place by
+          # them, and one without any may have an empty word for them.
+          out = [entry(says, name, may and name in SET) for name in DETAILS if name in says and not (
+              name == "CurrentLevel" and sort != "media"
+              or name == "TiltPercent100ths" and ("LiftPercent100ths" not in says or says[name] is None))]
+          for name, called in AIR.items():
+              value, unit = number(says.get(name)), unit_of(says, name)
+              if value is not None and (name, unit) not in (("PM25", 4), ("CarbonDioxide", 0)):
+                  out.append(detail(keyed(name), called, value, UNITS[unit] if unit in range(8) else None))
+          return out
+
+
+      def tell(host, row):
+          """What a row is in the smart home. A bridge may list its rooms, which are in the one
+          home there is here. Any other device is put in the room its name says."""
+          p, out = props(row), []
+          room = row if row["kind"] == ROOM else at(host, p.get("room"))
+          home = path((props(room) if room else {}).get("account"))
+          said = {} if room is None else {"homes": [{"providerRecord": home, "only": True}], "rooms": [
+              {"providerRecord": path_of(room), "name": props(room).get("name"), "home": home}]}
+          if row["kind"] == ROOM:
+              return said
+          found = devices(p.get("endpoints"))
+          all_of = {sort_of(one) for one in p.get("endpoints") or []}
+          name = p.get("name") or p.get("model") or "Matter device"
+          for nth, (part, endpoints) in enumerate(found.items(), 1):
+              sort = sort_of(endpoints[0]) if endpoints else ""
+              if sort not in EACH:
+                  sort = next((one for one in ("camera", "sensor", "button", "hub") if one in all_of), "other")
+              says = {name: one["says"][name] for name, one in holders(endpoints).items()}
+              out.append(dict(
+                  stands(host, says, sort), providerRecord=path_of(row), part=part or None,
+                  category="other" if sort == "unknown" else sort,
+                  name="%s %d" % (name, nth) if len(found) > 1 else name, manufacturer=p.get("manufacturer"),
+                  model=p.get("model"), online=p.get("reachable"),
+                  controls=(controls(says, sort) if takes(endpoints) else None) or None,
+                  details=details(says, sort, takes(endpoints)), **({"room": path_of(room)} if room else {})))
+          return dict(said, devices=out)
+
+
+      # ---- setting a device ---------------------------------------------------------------------------
+
+
+      def changes(endpoints, asked):
+          """What has a device be what is asked: for each step the endpoint it is for, what a link
+          is asked to do with it, and what the endpoint says once it did."""
+          at, out = holders(endpoints), []
+          says = {name: one["says"][name] for name, one in at.items()}
+
+          def do(name, command, *fields, **after):
+              out.append((at[name], "do", (WHERE[name][0], command, dict(enumerate(fields))),
+                          after or {name: fields[0]} if fields else after))
+
+          def write(name, value, signed=False, **after):
+              out.append((at[name], "write", (*WHERE[name], value, signed), dict(after, **{name: value})))
+
+          def level(value):
+              most = says.get("MaxLevel") or 254
+              do("CurrentLevel", 0, min(max(round(value * most / 100), 1), most), 0, 1, 1)
+          for name, value in asked.items():
+              which = name[:1].upper() + name[1:]
+              if name == "on" and "OnOff" in says:
+                  do("OnOff", int(value), OnOff=value)
+              elif name == "on" and "RunMode" in says:
+                  for mode in [one["mode"] for one in says["RunModes"] if (CLEANING if value else IDLE) in one["tags"]][:1]:
+                      do("RunMode", 0, mode)
+              elif name == "on" and "FanMode" in says:
+                  write("FanMode", (says["FanMode"] or SEQUENCES[says.get("FanModeSequence") or 0][0]) if value else 0)
+              elif name == "brightness":
+                  level(value)
+              elif name == "colorTemperature":
+                  mireds = min(max(round(1e6 / value), says.get("MinMireds") or 1), says.get("MaxMireds") or 65279)
+                  do("ColorTemperatureMireds", 0x0A, mireds, 0, 1, 1, ColorTemperatureMireds=mireds, ColorMode=WHITE)
+              elif name == "color" and "CurrentX" in says:
+                  x, y = (min(round(part * 65536), 65279) for part in xy_of(value).values())
+                  do("CurrentX", 7, x, y, 0, 1, 1, CurrentX=x, CurrentY=y, ColorMode=BY_POINT)
+              elif name == "color":
+                  hue, share, _ = colorsys.rgb_to_hsv(*(int(value[n:n + 2], 16) / 255 for n in (1, 3, 5)))
+                  hue, share = round(hue * 254), round(share * 254)
+                  do("CurrentHue", 6, hue, share, 0, 1, 1, CurrentHue=hue, CurrentSaturation=share, ColorMode=BY_HUE)
+              elif name == "position" and not {"LiftPercent100ths", "TiltPercent100ths"} & set(says):
+                  # It opens and closes, and says nothing of where it is.
+                  do("CoveringType", 0 if value >= 50 else 1)
+              elif name in ("position", "tiltPercent100ths"):
+                  lifts = name == "position" and "LiftPercent100ths" in says
+                  do("LiftPercent100ths" if lifts else "TiltPercent100ths", 5 if lifts else 8,
+                     round(100 - float(value)) * 100)
+              elif name == "fanSpeed":
+                  write("PercentSetting", value, PercentCurrent=value)
+              elif which == "CurrentLevel":
+                  level(number(value))
+              elif which in LIMITS:
+                  write(which, round(number(value) * 100), signed=True)
+              else:
+                  means, some = words(says, which)
+                  code = next(n for n in some if means[n] == value)
+                  if DETAILS[which][1] is None:
+                      do(which, 0, code)
+                  else:
+                      write(which, code)
+          return out
+
+
+      def fill(link, endpoints):
+          """Read again what some endpoints say."""
+          wanted = {(one["endpoint"], *place): (one["says"], name) for one in endpoints for name, place in PLACES
+                    if name in one["says"]}
+          for place, value in link.read(list(wanted)).items():
+              if place in wanted:
+                  says, name = wanted[place]
+                  says[name] = told(name, value)
+
+
+      def set_row(link, row, asked):
+          """Set one device, as homesync's `carry_out` asks, and read back what it made of it."""
+          had, p = props(row), copy.deepcopy(props(row))
+          found, refused, done = devices(p.get("endpoints")), {}, []
+          for part, settings in asked.items():
+              try:
+                  if not takes(found.get(part)):
+                      raise Refused("It does not take that.")
+                  for one, how, what, after in changes(found[part], settings):
+                      answer = getattr(link, how)(one["endpoint"], *what)
+                      if answer and answer.get(0):
+                          # A robot that is stuck starts no cleaning, and says so in its own words.
+                          raise Refused(answer.get(1) or "It did not take that now.")
+                      done.append((one, after))
+              except Refused as e:
+                  refused[part] = str(e)
+          if not done:
+              return {}, refused
+          fill(link, {one["endpoint"]: one for one, _ in done}.values())
+          for one, after in done:
+              # A blind takes a while, and is read again by then.
+              one["says"].update(after)
+          return {"endpoints": steady(p["endpoints"], had["endpoints"], MOVES), "reachable": True}, refused
+---
+# ---- one device or bridge, as it is reached ---------------------------------------------
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: providers.substrate.reamde.dev/matter/account
+data:
+  authority: providers.substrate.reamde.dev
+  package: matter
+  description: >-
+    One Matter device, or a bridge with all that is behind it, and how it
+    is reached. It has the address, the keys the two were paired with, whether
+    Substrate may set it, how often it is read, and how the last read went.
+  purpose: internal
+  names:
+    singular: account
+  traits:
+    - substrate.reamde.dev/core/accountconfig
+    - substrate.reamde.dev/core/sync
+  displayTemplate: "{displayName}"
+  properties:
+    # ---- the accountconfig trait's own, which no sign-in here fills ---------
+    tokenRef:
+      type: secret
+      writer: system
+      displayName: Token reference
+      description: part of the accountconfig trait; a device is paired with
+        instead, by the properties below
+    tokenStatus:
+      type: string
+      writer: system
+      displayName: Connection status
+      description: part of the accountconfig trait; how the account is doing
+        is in syncState and syncMessage
+    grantedScopes:
+      type: string
+      repeated: true
+      writer: system
+      displayName: Granted scopes
+      description: part of the accountconfig trait; the device has no scopes
+    # ---- where it is and how it was paired ----------------------------------
+    address:
+      type: string
+      required: true
+      writer: person
+      displayName: Address
+      description: >-
+        the device's IP address, such as 192.168.1.30 for one on Wi-Fi or
+        fd12:3456:789a:1::42 for one in a Thread network; the package's README
+        says how to find it
+    port:
+      type: int
+      min: 1
+      max: 65535
+      writer: person
+      displayName: Port
+      description: the port it answers on; left empty, it is 5540, which nearly
+        every device has
+    # A code is good for one pairing, so the function takes it off again.
+    pairingCode:
+      type: secret
+      writer:
+        - person
+        - function
+      displayName: Pairing code
+      description: the eleven digits, such as 3497-011-2332, that an app which
+        has the device shows once you turn its pairing mode on there; they
+        are used to pair with it and then taken off this account
+    fabricKey:
+      type: secret
+      writer: function
+      displayName: Account's key
+      description: the key this account proves itself with; the device was
+        given the public half when they were paired
+    deviceKey:
+      type: string
+      writer: function
+      displayName: Device's key
+      description: the public key the device proves itself with
+    # ---- the owner's settings -----------------------------------------------
+    displayName:
+      type: string
+      default: Matter
+      writer: person
+      displayName: Name
+      description: what you call this device or bridge
+    # Off until the owner says otherwise (decision record 0255), and a choice
+    # of two rather than a switch: the console files a switch under what an
+    # account brings in.
+    access:
+      type: enum
+      values:
+        - value: read
+          label: Read only
+        - value: control
+          label: Read and control
+      required: true
+      default: read
+      writer: person
+      displayName: Access
+      description: >-
+        whether Substrate may set this account's devices or only read how
+        they stand; your assistant, scenes and automations set nothing on
+        an account that is only read
+    syncFrequency:
+      type: enum
+      values:
+        - value: "off"
+          label: Off
+        - value: every5m
+          label: Every 5 minutes
+        - value: every15m
+          label: Every 15 minutes
+        - value: hourly
+          label: Every hour
+        - value: daily
+          label: Once a day
+      required: true
+      default: every5m
+      writer: person
+      displayName: Sync frequency
+      description: how often the device is asked how the devices stand; what
+        Substrate sets itself shows at once
+    # A choice of one, not a switch: the console files a switch under what an
+    # account brings in, and makes no account while none of them is on.
+    unpair:
+      type: enum
+      values:
+        - value: now
+          label: Unpair now
+      writer:
+        - person
+        - function
+      displayName: Unpair
+      description: has the device forget this account, which leaves it in
+        your other apps; do it before you delete the account
+    # ---- the sync trait -----------------------------------------------------
+    syncRequestedAt:
+      type: datetime
+      writer: person
+      displayName: Sync requested
+      description: stamp this to read the account now
+    syncPaused:
+      type: bool
+      writer: person
+      displayName: Paused
+      description: while true, nothing reads this account; its devices can
+        still be set
+    syncState:
+      type: string
+      writer: [function, agent]
+      displayName: Sync state
+      description: "never | running | ok | erroring | throttled"
+    syncMessage:
+      type: string
+      writer: [function, agent]
+      displayName: Sync message
+      description: what the last read brought, or why it could not be done
+    lastSyncedAt:
+      type: datetime
+      writer: [function, agent]
+      displayName: Last synced
+      description: when the last read ended
+    lastSyncStartedAt:
+      type: datetime
+      writer: [function, agent]
+      displayName: Last sync started
+      description: when the last read began
+    lastSyncDurationMs:
+      type: int
+      writer: [function, agent]
+      displayName: Last sync duration (ms)
+      description: how long the last read took
+    syncRequestedAck:
+      type: datetime
+      writer: [function, agent]
+      displayName: Sync request acknowledged
+      description: the last syncRequestedAt that was acted on
+    syncProgress:
+      type: json
+      writer: [function, agent]
+      displayName: Sync progress
+      description: part of the sync trait; a read is one step, so nothing
+        is written here
+    syncError:
+      type: string
+      writer: [function, agent]
+      displayName: Sync error
+      description: why the last read failed; empty once one succeeds
+    syncErrorAt:
+      type: datetime
+      writer: [function, agent]
+      displayName: Sync error at
+      description: when syncError was written
+    syncStreams:
+      type: json
+      writer: [function, agent]
+      displayName: Sync streams
+      description: part of the sync trait; an account is read whole, so nothing
+        is written here
+---
+# ---- mirror: a room --------------------------------------------------------------------------
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: providers.substrate.reamde.dev/matter/room
+data:
+  authority: providers.substrate.reamde.dev
+  package: matter
+  description: >-
+    One room that a Matter bridge has a list of, such as those in the app
+    of a Hue Bridge.
+  purpose: supporting
+  names:
+    singular: room
+  label:
+    singular: Matter room
+    plural: Matter rooms
+  displayTemplate: "{name|listId}"
+  properties:
+    account:
+      type: reference
+      kind: providers.substrate.reamde.dev/matter/account
+      required: true
+      onDelete: cascade
+      displayName: Matter account
+      description: the account its bridge is reached through
+    listId:
+      type: string
+      required: true
+      displayName: List ID
+      description: the bridge's number for its list of what is in the room
+    name:
+      type: string
+      displayName: Name
+      description: what it is called in the bridge's app
+---
+# ---- mirror: a device ------------------------------------------------------------------------
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: providers.substrate.reamde.dev/matter/device
+data:
+  authority: providers.substrate.reamde.dev
+  package: matter
+  description: >-
+    One Matter device as it describes itself: what it is, and what each part
+    of it said last. A bridge is one, and each device behind it is another.
+  purpose: supporting
+  names:
+    singular: device
+  label:
+    singular: Matter device
+    plural: Matter devices
+  displayTemplate: "{name|model|endpoint}"
+  properties:
+    account:
+      type: reference
+      kind: providers.substrate.reamde.dev/matter/account
+      required: true
+      onDelete: cascade
+      displayName: Matter account
+      description: the account it is reached through
+    endpoint:
+      type: string
+      required: true
+      displayName: Endpoint
+      description: its number at the address it is reached at, 0 for the one
+        that answers there
+    name:
+      type: string
+      displayName: Name
+      description: what it calls itself; a name given in another app mostly
+        stays there
+    manufacturer:
+      type: string
+      displayName: Maker
+      description: who makes it, in its own words
+    model:
+      type: string
+      displayName: Model
+      description: its maker's name for it, such as Eve Energy
+    firmware:
+      type: string
+      displayName: Firmware
+      description: the version of the software on it
+    reachable:
+      type: bool
+      displayName: Reachable
+      description: whether it answered the last read, or its bridge reached
+        it
+    room:
+      type: reference
+      kind: providers.substrate.reamde.dev/matter/room
+      displayName: Room
+      description: the room its bridge has it in
+    endpoints:
+      type: json
+      displayName: What it says
+      description: each part of it, such as a lamp or a temperature sensor,
+        with what that said last, in Matter's own words
+    controllable:
+      type: bool
+      displayName: May be set
+      description: whether its account lets Substrate set it
+---
+# ---- function 1: pair with a device --------------------------------------------------------------
+# A function of its own: the device trades keys once for each code, so the keys are
+# stored before anything else can fail.
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: providers.substrate.reamde.dev/matter/matterpair
+data:
+  authority: providers.substrate.reamde.dev
+  package: matter
+  description: >-
+    Pair with a Matter device, with the code that an app which has it shows,
+    or have it forget the account again. It runs once a code is there.
+  runtime: python
+  timeout: PT60S
+  effect: external
+  arguments:
+    - name: account
+      type: string
+      required: true
+      description: the id of the account to pair
+  returns:
+    - name: accounts
+      type: json
+      required: true
+      description: how it went, by the account's id
+  permissions:
+    reads:
+      kinds:
+        - providers.substrate.reamde.dev/matter/device
+      budgets:
+        calls: 20
+        rows: 10000
+    writes:
+      - providers.substrate.reamde.dev/matter/account
+      - providers.substrate.reamde.dev/matter/device
+    network:
+      - "10.0.0.0/8"
+      - "172.16.0.0/12"
+      - "192.168.0.0/16"
+      - "fd00::/8"
+      - "127.0.0.1"
+      - "::1"
+      - "localhost"
+  source: |
+    # /// script
+    # requires-python = ">=3.11"
+    # dependencies = [
+    #   "cryptography==51.0.1",
+    # ]
+    # ///
+    """Pair with the device of an account, or have it forget the account."""
+
+    from homesync import sign_in
+    from matter import pair, unpair
+    from matter_api import step
+
+
+    def main(input, host):
+        return sign_in(input, host, lambda account: step(host, account, pair, unpair))
+---
+# ---- function 2: read the devices --------------------------------------------------------------------
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: providers.substrate.reamde.dev/matter/mattersync
+data:
+  authority: providers.substrate.reamde.dev
+  package: matter
+  description: >-
+    Read how a Matter device stands and what it measures, and each device
+    behind it where it is a bridge.
+  runtime: python
+  timeout: PT60S
+  effect: write
+  arguments:
+    - name: account
+      type: string
+      description: the id of the account to read now; every account whose
+        turn has come when left out
+  returns:
+    - name: accounts
+      type: json
+      required: true
+      description: what was read of each account, by its id
+  permissions:
+    reads:
+      kinds:
+        - providers.substrate.reamde.dev/matter/room
+        - providers.substrate.reamde.dev/matter/device
+      budgets:
+        calls: 500
+        rows: 10000
+    writes:
+      - providers.substrate.reamde.dev/matter/account
+      - providers.substrate.reamde.dev/matter/room
+      - providers.substrate.reamde.dev/matter/device
+    network:
+      - "10.0.0.0/8"
+      - "172.16.0.0/12"
+      - "192.168.0.0/16"
+      - "fd00::/8"
+      - "127.0.0.1"
+      - "::1"
+      - "localhost"
+  source: |
+    # /// script
+    # requires-python = ">=3.11"
+    # dependencies = [
+    #   "cryptography==51.0.1",
+    # ]
+    # ///
+    """Read the Matter accounts whose turn it is."""
+
+    from homesync import sync
+    from matter import session
+    from matter_api import paired, read
+
+
+    def main(input, host):
+        return sync(input, host, lambda account: (read(host, account, session), {}), paired)
+---
+# ---- function 3: carry out what the smart home asks ------------------------------------------------
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: providers.substrate.reamde.dev/matter/mattercontrol
+data:
+  authority: providers.substrate.reamde.dev
+  package: matter
+  description: >-
+    Carry out one command of the smart home on a Matter device or bridge.
+    It sets the devices the command names and says on the command how it went.
+  runtime: python
+  timeout: PT60S
+  effect: external
+  returns:
+    - name: status
+      type: string
+      description: done, failed or expired, as written on the command
+    - name: missed
+      type: string
+      repeated: true
+      description: each device that was not set, and why
+    - name: skipped
+      type: string
+      description: why nothing was done
+  permissions:
+    reads:
+      kinds:
+        - substrate.reamde.dev/smarthome/command
+        - substrate.reamde.dev/smarthome/device
+        - providers.substrate.reamde.dev/matter/device
+      budgets:
+        calls: 500
+        rows: 1000
+    writes:
+      - substrate.reamde.dev/smarthome/command
+      - providers.substrate.reamde.dev/matter/device
+    network:
+      - "10.0.0.0/8"
+      - "172.16.0.0/12"
+      - "192.168.0.0/16"
+      - "fd00::/8"
+      - "127.0.0.1"
+      - "::1"
+      - "localhost"
+  source: |
+    # /// script
+    # requires-python = ">=3.11"
+    # dependencies = [
+    #   "cryptography==51.0.1",
+    # ]
+    # ///
+    """Carry out one command of the smart home on a Matter device or bridge."""
+
+    import contextlib
+
+    from homesync import carry_out
+    from matter import session
+    from matter_api import set_row
+
+
+    def main(input, host):
+        with contextlib.ExitStack() as opened:
+            links = []
+
+            def one(account, row, asked):
+                # A command is one account's, and a device has room for few sessions.
+                if not links:
+                    links.append(opened.enter_context(session(account)))
+                return set_row(links[0], row, asked)
+            return carry_out(input, host, "The device", one, at_once=1)
+---
+# ---- function 4: the rows, as the smart home's records ------------------------------------------------
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: providers.substrate.reamde.dev/matter/adaptmatter
+data:
+  authority: providers.substrate.reamde.dev
+  package: matter
+  description: >-
+    Say what a Matter device is in the smart home, how it stands, and what
+    room it is in. It runs whenever a row changes.
+  runtime: python
+  timeout: PT30S
+  effect: write
+  returns:
+    - name: written
+      type: int
+      required: true
+      description: how many of the smart home's records were written
+    - name: deleted
+      type: int
+      required: true
+      description: how many of them were deleted
+  permissions:
+    reads:
+      kinds:
+        - providers.substrate.reamde.dev/matter/room
+        - providers.substrate.reamde.dev/matter/device
+    call:
+      - substrate.reamde.dev/smarthome/adopt
+  source: |
+    """Hand a Matter row to the smart home."""
+
+    from homesync import adapt
+    from matter_api import tell
+
+
+    def main(input, host):
+        return adapt(input, host, lambda row: tell(host, row))

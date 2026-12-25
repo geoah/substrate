@@ -1,0 +1,106 @@
+# A set of settings applied at once. Two sorts, and `providerRecord` tells them
+# apart: one a provider keeps (a Hue scene), which the provider applies itself,
+# and one of the owner's, whose `devices` may be of any provider.
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/smarthome/scene
+data:
+  authority: substrate.reamde.dev
+  package: smarthome
+  description: >-
+    A set of devices put the way you want them at once, such as Movie night
+    or Good morning.
+  purpose: primary
+  names:
+    singular: scene
+  label:
+    singular: Scene
+    plural: Scenes
+  displayTemplate: "{name}"
+  properties:
+    name:
+      type: string
+      required: true
+      displayName: Name
+      description: what you call it, such as Movie night
+    room:
+      type: reference
+      kind: substrate.reamde.dev/smarthome/room
+      displayName: Room
+      description: the room it is for, where it is for one
+    # The settings are the link's own, spelled as the device's properties
+    # are. Each says how the device ends up and none switches it over, so a
+    # scene run twice is a scene run once.
+    devices:
+      type: reference
+      kind: substrate.reamde.dev/smarthome/device
+      repeated: true
+      displayName: Devices
+      description: >-
+        the devices it sets and how; empty on a scene a provider keeps, which
+        the provider applies itself
+      properties:
+        "on":
+          type: bool
+          description: whether to switch it on or off
+        brightness:
+          type: int
+          min: 1
+          max: 100
+          description: how bright to make a light, as a percentage
+        colorTemperature:
+          type: int
+          min: 1000
+          max: 12000
+          description: the white a light shows, in kelvin
+        color:
+          type: string
+          pattern: "^#[0-9a-fA-F]{6}$"
+          description: "the colour a light shows, as #rrggbb"
+        position:
+          type: int
+          min: 0
+          max: 100
+          description: how far to open a blind, 0 closed and 100 fully open
+        fanSpeed:
+          type: int
+          min: 0
+          max: 100
+          description: how fast to run a fan or an air purifier, as a percentage
+    settings:
+      type: object
+      repeated: true
+      displayName: Other settings
+      description: >-
+        what to set that only some devices have, such as the mode of an air
+        purifier; the device lists each under Everything else
+      fields:
+        device:
+          type: reference
+          kind: substrate.reamde.dev/smarthome/device
+          required: true
+          displayName: Device
+          description: the device to set
+        name:
+          type: string
+          required: true
+          displayName: Setting
+          description: the setting, as the device calls it, such as Mode
+        value:
+          type: string
+          required: true
+          displayName: Set to
+          description: what to set it to, such as automatic, on or 40
+    account:
+      type: reference
+      trait: substrate.reamde.dev/core/accountconfig
+      writer: function
+      displayName: Account
+      description: the connected account that keeps it; empty on a scene of
+        yours
+    providerRecord:
+      type: reference
+      kind: any
+      writer: function
+      displayName: Taken from
+      description: the provider's own record of it; empty on a scene of yours

@@ -333,9 +333,16 @@ authority that are NOT seeded: `substrate.reamde.dev/health` (sleep, workout,
 medication, medicationschedule, `health/*` metrics; requires `routines`), `…/labs` (lab reports and results, `labs/*` metrics,
 `convertlab`; requires `health`), `…/environment` (`environment/*`
 metrics) and `…/clinical` (the medical record as FHIR-shaped kinds; requires
-`labs`, decision 0193). Three more catalogues carry no metrics: `…/banking` (`institution`,
+`labs`, decision 0193). Four more catalogues carry kinds of their own: `…/banking` (`institution`,
 `account`, `balance`, `transaction` and `counterparty`; kinds only, requires
-nothing, and `providers.substrate.reamde.dev/synci` requires it), `…/routines`
+nothing, and `providers.substrate.reamde.dev/synci` requires it), `…/smarthome`
+(`home`, `room`, `device`, `scene`, `automation` and `command`, the queue
+through which a provider is asked to set a device,
+[0375](docs/decisions/0375-the-smart-home-asks-a-provider-through-a-queued-command.md);
+it offers the assistant three tools, keeps what the devices read as
+observations, requires `environment`, and
+`providers.substrate.reamde.dev/hue`, `…/huecloud`, `…/unifi`, `…/matter`,
+`…/homekit`, `…/switchbot` and `…/aqara` require it), `…/routines`
 (the `series` and `occurrencelog` traits, `routine` and `routinelog`; traits and
 kinds only, and `health` requires it for its `medicationschedule`) and
 `…/today` (a day planner's own kinds, `fade`, `prepare` and `stampurgent`,

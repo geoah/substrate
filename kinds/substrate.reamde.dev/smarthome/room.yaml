@@ -1,0 +1,43 @@
+# One room of a home. Several providers may have a room of the same name; they
+# are one record here, and `providerRecords` names each provider's own.
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/smarthome/room
+data:
+  authority: substrate.reamde.dev
+  package: smarthome
+  description: >-
+    A room of a home, or any other part of it that devices are in, such as
+    the hall or the garden.
+  purpose: primary
+  names:
+    singular: room
+  label:
+    singular: Room
+    plural: Rooms
+  displayTemplate: "{name}"
+  properties:
+    name:
+      type: string
+      required: true
+      displayName: Name
+      description: what you call it, such as Living room
+    home:
+      type: reference
+      kind: substrate.reamde.dev/smarthome/home
+      displayName: Home
+      description: the home it is in
+    floor:
+      type: string
+      displayName: Floor
+      description: >-
+        the floor or part of the home it is on, such as Upstairs; naming it
+        switches every room on it
+    # `adopt` finds the room again by these, so it may be renamed here.
+    providerRecords:
+      type: reference
+      kind: any
+      repeated: true
+      writer: function
+      displayName: Taken from
+      description: the rooms your providers have for this one

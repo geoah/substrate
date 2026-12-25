@@ -162,3 +162,58 @@ data:
       - 1d
     displayPrecision: 1
     category: climate
+---
+kind: substrate.reamde.dev/observations/metric
+metadata:
+  id: environment/pm25
+data:
+  properties:
+    name: Fine dust (PM2.5)
+    description: >-
+      How much dust finer than 2.5 micrometres the air holds, by weight.
+    codes:
+      - system: homeassistant
+        code: pm25
+      - system: cf
+        code: mass_concentration_of_pm2p5_ambient_aerosol_particles_in_air
+    unit:
+      ref: substrate.reamde.dev/core/unit/ug/m3
+    form: gauge
+    reducers:
+      - avg
+      - min
+      - max
+      - last
+    rollups:
+      - 1h
+      - 1d
+    displayPrecision: 0
+    category: climate
+---
+kind: substrate.reamde.dev/observations/metric
+metadata:
+  id: environment/carbon_dioxide
+data:
+  properties:
+    name: Carbon dioxide
+    description: >-
+      How much carbon dioxide the air holds, in parts per million. Outdoor
+      air holds a little over 400, and a closed room with people in it more.
+    codes:
+      - system: homeassistant
+        code: carbon_dioxide
+      - system: cf
+        code: mole_fraction_of_carbon_dioxide_in_air
+    unit:
+      ref: substrate.reamde.dev/core/unit/ppm
+    form: gauge
+    reducers:
+      - avg
+      - min
+      - max
+      - last
+    rollups:
+      - 1h
+      - 1d
+    displayPrecision: 0
+    category: climate

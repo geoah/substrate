@@ -1,0 +1,105 @@
+# When the SwitchBot functions run.
+#
+#   switchbot-on-connect     the first read of an account that was never read
+#   switchbot-on-request     Sync now, and a change of the account's Access,
+#                            which every device shows as what may be set on it
+#   switchbot-scheduled      every 15 minutes, for the accounts whose
+#                            syncFrequency says it is their turn
+#   switchbot-on-command     what the smart home asks of an account, within
+#                            seconds
+#   switchbot-after-scene    a read once a scene has run, because the answer
+#                            does not say what the scene changed
+#   switchbot-to-smarthome   each changed row, handed to the smart home
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: switchbot-on-connect
+data:
+  properties:
+    enabled: true
+    label: SwitchBot is read once it is connected
+    source:
+      record:
+        kinds: [providers.substrate.reamde.dev/switchbot/account]
+        ops: [create, update]
+        when: >-
+          record != null && !("lastSyncedAt" in record.properties)
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/switchbot/switchbotsync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: switchbot-on-request
+data:
+  properties:
+    enabled: true
+    label: SwitchBot is read when asked
+    source:
+      record:
+        kinds: [providers.substrate.reamde.dev/switchbot/account]
+        ops: [update]
+        when: >-
+          record != null && "lastSyncedAt" in record.properties && (("syncRequestedAt"
+          in record.properties && (!("syncRequestedAck" in record.properties)
+          || string(record.properties.syncRequestedAck) != string(record.properties.syncRequestedAt)))
+          || ("changed" in change && "access" in change.changed))
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/switchbot/switchbotsync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: switchbot-scheduled
+data:
+  properties:
+    enabled: true
+    label: SwitchBot is read by the clock
+    source:
+      schedule:
+        recurrence: FREQ=MINUTELY;INTERVAL=15
+        timezone: Europe/London
+        startsAt: "2025-01-06T09:00:00Z"
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/switchbot/switchbotsync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: switchbot-on-command
+data:
+  properties:
+    enabled: true
+    label: SwitchBot does what the smart home asks
+    source:
+      record:
+        kinds: [substrate.reamde.dev/smarthome/command]
+        ops: [create]
+        when: >-
+          record != null && record.properties.status == "pending" && string(record.properties.account.ref).startsWith("providers.substrate.reamde.dev/switchbot/account/")
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/switchbot/switchbotcontrol
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: switchbot-after-scene
+data:
+  properties:
+    enabled: true
+    label: SwitchBot is read after a scene
+    source:
+      record:
+        kinds: [substrate.reamde.dev/smarthome/command]
+        ops: [update]
+        when: >-
+          record != null && record.properties.status == "done" && "scene"
+          in record.properties && string(record.properties.account.ref).startsWith("providers.substrate.reamde.dev/switchbot/account/")
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/switchbot/switchbotsync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: switchbot-to-smarthome
+data:
+  properties:
+    enabled: true
+    label: SwitchBot rows become the smart home's
+    source:
+      record:
+        kinds:
+          - providers.substrate.reamde.dev/switchbot/device
+          - providers.substrate.reamde.dev/switchbot/scene
+        ops: [create, update, delete]
+        fromStart: true
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/switchbot/adaptswitchbot
