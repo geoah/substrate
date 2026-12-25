@@ -450,17 +450,7 @@ func (ds *dataset) runApproval(bg context.Context, id string) {
 	case approvalApproved:
 		// The claim: approved -> running under the version read, so two
 		// settles of one approval run its call once.
-		claimed := false
-		version := row.Version
-		err := ds.runRecordTx(ctx, actor, exemptConversation, func(t *txn) error {
-			t.approvalRun = true
-			_, err := t.patch(ref, substrate.PatchInput{
-				Properties: map[string]any{propApprovalState: approvalRunning}, IfVersion: &version,
-			})
-			claimed = err == nil
-			return err
-		})
-		if err != nil || !claimed {
+		if !ds.claimApproval(bg, ctx, actor, ref, row.Version) {
 			return
 		}
 		if askAgain {
@@ -480,6 +470,64 @@ func (ds *dataset) runApproval(bg context.Context, id string) {
 			state = approvalFailed
 		}
 		report(state, &out, changes)
+	}
+}
+
+// The claim's tries and the pause before the next one, which grows with each.
+const (
+	approvalClaimAttempts = 3
+	approvalClaimPause    = 100 * time.Millisecond
+)
+
+// claimApproval moves an approved call to running under the version read and
+// reports whether this settle holds the claim and may run the call.
+//
+// A conflict is another settle's claim and ends it silently. A failure of the
+// server's kind (failureOf) is tried again, a bounded number of times and
+// until a context ends; any other failure is logged and given up. Every try
+// writes under the same version, so a try that follows a write which may have
+// committed (substrate.ErrWriteInDoubt) can only succeed if that write did
+// not land, and meets a conflict if it did. A call is never run on a claim
+// not known to be ours: the approval then stands approved or running, and the
+// next open ends it failed (settleInterruptedApprovals).
+func (ds *dataset) claimApproval(bg, ctx context.Context, actor substrate.Actor, ref eref, version int64) bool {
+	doubted := false
+	for attempt := 1; ; attempt++ {
+		err := ds.runRecordTx(ctx, actor, exemptConversation, func(t *txn) error {
+			t.approvalRun = true
+			_, err := t.patch(ref, substrate.PatchInput{
+				Properties: map[string]any{propApprovalState: approvalRunning}, IfVersion: &version,
+			})
+			return err
+		})
+		if err == nil {
+			return true
+		}
+		doubted = doubted || errors.Is(err, substrate.ErrWriteInDoubt)
+		if errors.Is(err, substrate.ErrConflict) {
+			if doubted {
+				ds.svc.log.Warn("substrate: an approval's claim answered failure and may have landed; its call is not run",
+					"approval", ref.ID, "attempts", attempt)
+			}
+			return false
+		}
+		if failureOf(err) != failureServer || attempt == approvalClaimAttempts {
+			ds.svc.log.Warn("substrate: an approval's claim failed; its call is not run, and the approval stays unsettled until the next open",
+				"approval", ref.ID, "attempts", attempt, "maybeLanded", doubted, "error", err)
+			return false
+		}
+		pause := time.NewTimer(time.Duration(attempt) * approvalClaimPause)
+		select {
+		case <-pause.C:
+		case <-ctx.Done():
+			pause.Stop()
+			ds.svc.log.Warn("substrate: an approval's claim was given up", "approval", ref.ID, "attempts", attempt, "maybeLanded", doubted, "error", err)
+			return false
+		case <-bg.Done():
+			pause.Stop()
+			ds.svc.log.Warn("substrate: an approval's claim was given up", "approval", ref.ID, "attempts", attempt, "maybeLanded", doubted, "error", err)
+			return false
+		}
 	}
 }
 
