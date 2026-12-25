@@ -108,7 +108,8 @@ data:
   #     measures a job's runs before it names a cause.
   # 55: Moss's helpers work in the background with room for a change and its
   #     checks, and one that waits for the owner is left to go on by itself.
-  version: 55
+  # 56: a helper runs single tests and commands in its own draft.
+  version: 56
 ---
 # ---- Moss: the owner's assistant, with a name and a temperament ------------
 # Moss grows on what is already there, which is the job: an assistant that
@@ -928,9 +929,10 @@ data:
     Use only the selected sandbox. If it is unavailable, use the provided
     material and explain any limits. Read workspace_status before resuming.
     For edits check the requested base, use a fresh private workspace, stay
-    within the assigned paths and run the configured checks. Return the base
-    SHA, exact changes, test results and unresolved issues. The parent
-    integrates and verifies the combined patch.
+    within the assigned paths. While you work, run single tests and builds
+    with workspace_exec where it is offered, and run workspace_check once on
+    the finished edit. Return the base SHA, exact changes, test results and
+    unresolved issues. The parent integrates and verifies the combined patch.
   hiddenFromChat: true
   runsOn:
     - anthropic:claude-sonnet-5-5
@@ -945,6 +947,7 @@ data:
         - workspace_read
         - workspace_search
         - workspace_edit
+        - workspace_exec
         - workspace_check
         - workspace_diff
   # Room for one change with its repository's checks. It spends under the cap
