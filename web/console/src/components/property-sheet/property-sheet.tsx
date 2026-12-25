@@ -116,7 +116,7 @@ function Label({
     >
       <Icon aria-hidden className="size-3.5 shrink-0 text-faint" />
       <span className="flex min-w-0 flex-col leading-tight">
-        <span id={id} className="truncate">
+        <span id={id} className="wrap-break-word">
           {row.spec.label}
         </span>
         {technical && row.spec.label !== row.name && (

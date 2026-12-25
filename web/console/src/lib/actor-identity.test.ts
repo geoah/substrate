@@ -64,6 +64,14 @@ describe("actorIdentity", () => {
     expect(identity.provider?.letter).toBe(name[0])
   })
 
+  it("names a provider's adapter by the provider", () => {
+    const name = (id: string) =>
+      functionIdentity(`providers.substrate.reamde.dev/${id}`).name
+    expect(name("whoop/adaptwhoop")).toBe("WHOOP")
+    expect(name("unifi/adaptunifi")).toBe("UniFi")
+    expect(name("hue/huecontrol")).toBe("Philips Hue control")
+  })
+
   it("names a repository's own function by its name", () => {
     expect(actorIdentity(ACTORS.notesSave.id)).toMatchObject({
       cls: "function",

@@ -1,16 +1,17 @@
 /** The Add account dialog: where a person creates a provider account, written
  * for someone who has never seen a substrate. It asks only what the OWNER
- * decides — which streams to sync and on what schedule — off the account
- * kind's declaration (`lib/account-form`), says in numbered steps what
- * happens next, and on an OAuth provider whose credentials are set the one
- * primary button CREATES the record and opens the provider's consent, the
- * tab opened synchronously from the press so the async create does not hand
- * it to the popup blocker. The switches the bundle marks `access: write`
- * stand apart from what to bring in, as what the owner's agents may do there
- * (decision record 0255). The same dialog EDITS an account's toggles,
- * cadence and depth, without the connect step. */
+ * decides — which streams to sync and on what schedule, or, for an account
+ * with nothing to turn on, its settings — off the account kind's declaration
+ * (`lib/account-form`), says in numbered steps what happens next, and on an
+ * OAuth provider whose credentials are set the one primary button CREATES the
+ * record and opens the provider's consent, the tab opened synchronously from
+ * the press so the async create does not hand it to the popup blocker. The
+ * switches the bundle marks `access: write` stand apart from what to bring in,
+ * as what the owner's agents may do there (decision record 0255). The same
+ * dialog EDITS an account's toggles, settings, cadence and depth, without the
+ * connect step. */
 
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { KeyRoundIcon, TriangleAlertIcon } from "lucide-react"
 
@@ -39,7 +40,9 @@ import { kindsQueryOptions } from "@/lib/api/kinds"
 import { createRecord, patchRecord } from "@/lib/api/records"
 import type { BundleFeature, KindInfo, SubstrateRecord } from "@/lib/api/types"
 import { accountFormGroups, writeToggles } from "@/lib/account-form"
+import { withArticle } from "@/lib/agent-chat"
 import { splitKind } from "@/lib/definition"
+import { showFirstError } from "@/lib/first-error"
 import { recordPath } from "@/lib/record-path"
 import { SYNC_TRAIT } from "@/lib/core-kinds"
 import { kindHasTrait, syncFieldsOf } from "@/lib/sync"
@@ -65,6 +68,9 @@ export interface AccountDialogProps {
   oauth: boolean
   /** The provider's credentials are set, so a create can go on to consent. */
   configured: boolean
+  /** The provider has credentials of its own, which its accounts sign in
+   * with. Without any, an account signs in with what is typed here. */
+  credentials?: boolean
   /** The bundle's feature toggles (its status's `features`): which switches
    * let the owner's agents change things at the provider. */
   features?: BundleFeature[]
@@ -87,6 +93,7 @@ export function AccountDialog({
   providerName,
   oauth,
   configured,
+  credentials = true,
   features,
   connect,
   onSetUpCredentials,
@@ -110,6 +117,7 @@ export function AccountDialog({
   const [values, setValues] = useState<FormValues>(seed)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | undefined>()
+  const form = useRef<HTMLFormElement>(null)
   // Reseed whenever the dialog opens or the record changes.
   const seedKey = `${record?.id ?? "new"}:${record?.version ?? ""}:${open}`
   const [seeded, setSeeded] = useState(seedKey)
@@ -121,6 +129,9 @@ export function AccountDialog({
   }
 
   const { authority, pkg } = splitKind(kind.identity)
+  // There is something to turn on: to bring in, or to let agents do.
+  const switches = [...groups.toggles, ...groups.permissions]
+  const choosing = switches.length > 0
   // Create AND connect in one press: an OAuth provider, its credentials set,
   // and a surface that handed in the connect to run.
   const connecting =
@@ -209,15 +220,15 @@ export function AccountDialog({
       setErrors(
         Object.fromEntries(failures.map((f: FieldErr) => [f.name, f.message]))
       )
+      showFirstError(form.current)
       return
     }
     // An account with nothing turned on requests no scope and syncs nothing:
     // a first-time creator is told, rather than left with a silent row. An
     // edit may switch everything off, which is how a sync is stopped for good.
-    const switches = [...groups.toggles, ...groups.permissions]
     if (
       mode === "create" &&
-      switches.length > 0 &&
+      choosing &&
       !switches.some((f) => values[f.name] === true)
     ) {
       setFormError(
@@ -235,26 +246,35 @@ export function AccountDialog({
 
   const title = record
     ? `Edit ${label ?? accountName}`
-    : `Add a ${providerName} account`
+    : `Add ${withArticle(accountName)}`
+  const asked = choosing ? "Choose what to bring in" : "Fill in the settings"
   const description = record
     ? groups.permissions.length
       ? "Change what this account brings in, what your agents may do with it, how often and how far back. Its sign-in stays as it is."
-      : "Change what this account brings in, how often, and how far back. Its sign-in stays as it is."
+      : choosing
+        ? "Change what this account brings in, how often, and how far back. Its sign-in stays as it is."
+        : "Change this account’s settings."
     : oauth
       ? configured
-        ? `Choose what to bring in. ${providerName} then opens in a new tab and asks you to approve access to each thing you turned on. It starts once you approve.`
-        : `Choose what to bring in. This account cannot connect until ${providerName}’s sign-in details are added.`
-      : configured
-        ? `Choose what to bring in. The account uses ${providerName}’s sign-in details, and its first sync starts on its own.`
-        : `Choose what to bring in. This account cannot sync until ${providerName}’s sign-in details are added.`
+        ? `${asked}. ${providerName} then opens in a new tab and asks you to approve access${choosing ? " to each thing you turned on" : ""}. It starts once you approve.`
+        : `${asked}. This account cannot connect until ${providerName}’s sign-in details are added.`
+      : !configured
+        ? `${asked}. This account cannot sync until ${providerName}’s sign-in details are added.`
+        : credentials
+          ? `${asked}. The account uses ${providerName}’s sign-in details, and its first sync starts on its own.`
+          : `${asked}. The first sync starts on its own.`
 
+  // A secret the account does not hold has no saved value to speak of keeping:
+  // a device's pairing code is taken off once it has paired.
+  const unheld = (f: (typeof groups.all)[number]) =>
+    f.control === "secret" && record?.properties?.[f.name] === undefined
   const field = (f: (typeof groups.all)[number]) => (
     <PropertyField
       key={f.name}
       field={f}
       value={values[f.name]}
       onChange={(next) => setValue(f.name, next)}
-      mode={mode}
+      mode={unheld(f) ? "create" : mode}
       error={errors[f.name]}
       kinds={registry.data ?? []}
       idPrefix="account"
@@ -274,7 +294,9 @@ export function AccountDialog({
 
         {!record && (
           <ol className="flex flex-col gap-1.5 text-xs text-muted-foreground">
-            <Step n={1}>Choose what to bring in and how often, below.</Step>
+            <Step n={1}>
+              {choosing ? `${asked} and how often` : asked}, below.
+            </Step>
             {oauth ? (
               <>
                 <Step n={2}>
@@ -320,6 +342,7 @@ export function AccountDialog({
         )}
 
         <form
+          ref={form}
           id="account-dialog-form"
           className="max-h-[55vh] overflow-y-auto px-px"
           onSubmit={(e) => {

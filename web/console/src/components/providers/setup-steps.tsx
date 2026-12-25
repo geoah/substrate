@@ -41,8 +41,9 @@ export function SetupSteps({
   entry: ProviderEntry
   chain: RequirementNode[]
 }) {
-  const { info, view, row, toggles } = entry
+  const { info, view, row, toggles, permissions } = entry
   const name = info.name
+  const switches = toggles.length + permissions.length > 0
   const [credentials, setCredentials] = useState(false)
   const [adding, setAdding] = useState(false)
   const [choosing, setChoosing] = useState<AccountView | null>(null)
@@ -127,10 +128,14 @@ export function SetupSteps({
         }
         if (done) {
           const labels = connected.map((a) => a.label)
+          // Where no approval says so, a sync that ended does: until one has,
+          // an account may wait for a code to be typed or a button pressed.
+          const reached =
+            view.oauth || connected.some((a) => a.sync.lastSyncedAt)
           return {
             text: `${labelAtStart(andList(labels.slice(0, 2)))}${
               labels.length > 2 ? ` and ${labels.length - 2} more` : ""
-            }, connected.`,
+            }, ${reached ? "connected" : "added. See under Accounts how it’s doing"}.`,
             action: (
               <Button
                 variant="outline"
@@ -157,8 +162,8 @@ export function SetupSteps({
         }
         return {
           text: view.oauth
-            ? `Sign in to ${name} and approve access. You choose what to bring in first.`
-            : `Add an account and choose what to bring in. It starts on its own.`,
+            ? `Sign in to ${name} and approve access.${switches ? " You choose what to bring in first." : ""}`
+            : `Add an account${switches ? " and choose what to bring in" : ""}. It starts on its own.`,
           action: (
             <Button size="sm" onClick={() => setAdding(true)}>
               Connect an account
@@ -288,6 +293,7 @@ export function SetupSteps({
             view.configured &&
             Boolean(view.status?.installed && view.status.enabled)
           }
+          credentials={Boolean(view.configKind)}
           features={view.status?.features}
           connect={view.oauth ? connect : undefined}
           onSetUpCredentials={
@@ -308,6 +314,7 @@ export function SetupSteps({
           providerName={name}
           oauth={view.oauth}
           configured={view.configured}
+          credentials={Boolean(view.configKind)}
           features={view.status?.features}
           record={choosing.record}
           label={choosing.label}

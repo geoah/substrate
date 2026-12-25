@@ -698,12 +698,14 @@ export function triggerCadence(trigger: SubstrateRecord): string {
   const record = source.record as Record<string, unknown> | undefined
   if (record) {
     const when = typeof record.when === "string" ? record.when : ""
+    // The name before the guard: a sign-in that Sync now tries again reads
+    // `syncRequestedAt` too.
+    if (/-on-connect$/.test(trigger.id)) return "When an account connects"
     if (
       /-on-(request|demand)$/.test(trigger.id) ||
       when.includes("syncRequestedAt")
     )
       return "When you press Sync now"
-    if (/-on-connect$/.test(trigger.id)) return "When an account connects"
     return "When records change"
   }
   return "When it is called"
@@ -770,26 +772,27 @@ export function latestParked(
   return latest
 }
 
-/** The last time any of a tool's triggers fired, how many deliveries are
- * parked across them, and the newest parked one's error. */
+/** When any of a tool's triggers last ran it, how many deliveries are parked
+ * across them, and the newest parked one's error. Only a schedule has a
+ * `lastFire`, so a run that a change started is read off `lastOkAt`. */
 export function toolActivity(
   triggerIds: readonly string[],
   statuses: readonly TriggerStatus[]
 ): {
-  lastFire?: string
+  lastRun?: string
   parked: number
   lastParked?: { error: string; at?: string }
 } {
-  let lastFire: string | undefined
+  let lastRun: string | undefined
   let parked = 0
   const mine = statuses.filter((s) => triggerIds.includes(s.id))
   for (const s of mine) {
     parked += s.parked
-    if (s.lastFire && (!lastFire || s.lastFire > lastFire))
-      lastFire = s.lastFire
+    for (const at of [s.lastFire, s.lastOkAt])
+      if (at && (!lastRun || at > lastRun)) lastRun = at
   }
   const lastParked = latestParked(mine)
-  return { lastFire, parked, ...(lastParked && { lastParked }) }
+  return { lastRun, parked, ...(lastParked && { lastParked }) }
 }
 
 // ── what a provider did ──────────────────────────────────────────────────────

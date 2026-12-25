@@ -21,7 +21,9 @@
  * - SECRET fields are write-only: their stored value never seeds the form (a
  *   read serves `<redacted>` anyway). A blank secret is OMITTED on patch (the
  *   sealed value stands) but REQUIRED on create, because a create with a blank
- *   secret can never work.
+ *   secret can never work. One a function may write as well is asked for only
+ *   where it is declared `required`: a Hue Bridge makes its key when its
+ *   button is pressed, and a device's pairing code may be typed later.
  * - A value is checked against its DATATYPE before it is submitted
  *   (`checkValue`), so a bad datetime or a string where an int is declared is
  *   named on the field instead of arriving as a 422.
@@ -581,6 +583,11 @@ export interface FieldError {
   message: string
 }
 
+/** Whether a create may leave a secret blank: a function may write it too. */
+function mayComeLater(field: FormField): boolean {
+  return !field.required && Boolean(field.spec.writer?.includes("function"))
+}
+
 /** Validate the form before a write: a secret is required on CREATE, a
  * `required` field must be non-empty in its submitted state (including when
  * the person tries to clear it), and every value must satisfy its datatype.
@@ -598,7 +605,7 @@ export function validate(
     if (field.spec.managed) continue
     if (field.control === "secret") {
       const filled = typeof value === "string" && value.length > 0
-      if (mode === "create" && !filled) {
+      if (mode === "create" && !filled && !mayComeLater(field)) {
         errors.push({
           name: field.name,
           message: `${field.label} is required.`,

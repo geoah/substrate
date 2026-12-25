@@ -343,6 +343,7 @@ interface Wire {
   statuses?: BundleStatus[]
   catalog?: CatalogItem[]
   accounts?: SubstrateRecord[]
+  kinds?: KindInfo[]
   settings?: SubstrateRecord[]
   triggerStatuses?: TriggerStatus[]
   syncStatuses?: SyncStatus[]
@@ -443,7 +444,7 @@ describe("ProviderPage", () => {
         })
       }
       if (filter.kinds?.includes("substrate.reamde.dev/core/kind"))
-        return jsonResponse(200, { kinds: KINDS })
+        return jsonResponse(200, { kinds: wire.kinds ?? KINDS })
       if (filter.implements === "substrate.reamde.dev/core/accountconfig")
         return jsonResponse(200, {
           records: wire.accounts ?? [WORK, PERSONAL],
@@ -723,6 +724,219 @@ describe("ProviderPage", () => {
     })
   })
 
+  // An account of a smart home turns nothing on, its provider has no sign-in
+  // details, and it is paired with one device.
+  describe("a provider of paired devices", () => {
+    const MATTER = "providers.substrate.reamde.dev/matter"
+    const PLUG: SubstrateRecord = {
+      ...account("plug", {
+        address: "192.168.1.30",
+        displayName: "Hallway plug",
+        syncState: "ok",
+        lastSyncedAt: HOUR_AGO,
+      }),
+      kind: `${MATTER}/account`,
+    }
+    const wire = (accounts: SubstrateRecord[]): Wire => ({
+      accounts,
+      syncStatuses: [],
+      triggerStatuses: [],
+      statuses: [
+        status({
+          id: MATTER,
+          name: "matter",
+          package: "matter",
+          inputs: [],
+          accounts: accounts.length,
+        }),
+      ],
+      catalog: [
+        {
+          ...CATALOG,
+          id: MATTER,
+          name: "matter",
+          package: "matter",
+          closure: { ...CATALOG.closure, kinds: [`${MATTER}/account`] },
+        },
+      ],
+      kinds: [
+        kind(
+          `${MATTER}/account`,
+          [
+            "substrate.reamde.dev/core/accountconfig",
+            "substrate.reamde.dev/core/sync",
+          ],
+          {
+            address: {
+              type: "string",
+              writer: "person",
+              required: true,
+              displayName: "Address",
+            },
+            displayName: { type: "string", writer: "person" },
+            pairingCode: {
+              type: "secret",
+              writer: ["person", "function"],
+              displayName: "Pairing code",
+            },
+            unpair: {
+              type: "enum",
+              values: [{ value: "now", label: "Unpair now" }],
+              writer: ["person", "function"],
+              displayName: "Unpair",
+            },
+            syncState: { type: "string", writer: ["function", "agent"] },
+            syncPaused: { type: "bool", writer: "person" },
+            syncRequestedAt: { type: "datetime", writer: "person" },
+          },
+          "internal"
+        ),
+      ],
+    })
+    beforeEach(() => {
+      params = { authority: "providers.substrate.reamde.dev", pkg: "matter" }
+    })
+
+    async function menu(item: string): Promise<HTMLElement> {
+      const plug = await row("Hallway plug")
+      fireEvent.click(
+        within(plug).getByRole("button", { name: "More for Hallway plug" })
+      )
+      return screen.findByText(item)
+    }
+
+    it("asks for the settings alone, and creates the account", async () => {
+      serve(wire([]))
+      renderPage(<ProviderPage />)
+      const connect = await step(/Connect your account/)
+      expect(
+        within(connect).getByText("Add an account. It starts on its own.")
+      ).toBeTruthy()
+      fireEvent.click(
+        within(connect).getByRole("button", { name: "Connect an account" })
+      )
+      const dialog = await screen.findByRole("dialog")
+      expect(
+        within(dialog).getByText(
+          "Fill in the settings. The first sync starts on its own."
+        )
+      ).toBeTruthy()
+      expect(
+        within(dialog).getByText("Fill in the settings, below.")
+      ).toBeTruthy()
+      expect(dialog.textContent).not.toMatch(/bring in|sign-in|unpair/i)
+      // A refused press goes to the field that is missing.
+      const create = within(dialog).getByRole("button", { name: "Create" })
+      const address = within(dialog).getByLabelText(/^Address/)
+      fireEvent.click(create)
+      expect(
+        await within(dialog).findByText("Address is required.")
+      ).toBeTruthy()
+      await waitFor(() => expect(document.activeElement).toBe(address))
+      expect(calls("POST")).toHaveLength(0)
+      // The code may be typed later, once the device shows one.
+      fireEvent.change(address, { target: { value: "192.168.1.30" } })
+      fireEvent.click(create)
+      await waitFor(() => expect(calls("POST")).toHaveLength(1))
+      expect(calls("POST")[0].body).toEqual({
+        kind: `${MATTER}/account`,
+        properties: { address: "192.168.1.30" },
+      })
+    })
+
+    it("calls an account connected once it has synced, not before", async () => {
+      const words = "Turn pairing mode on, and type the digits here."
+      serve(
+        wire([
+          {
+            ...PLUG,
+            properties: {
+              displayName: "Hallway plug",
+              syncState: "throttled",
+              syncMessage: words,
+            },
+          },
+        ])
+      )
+      renderPage(<ProviderPage />)
+      expect(
+        within(await step(/Connect your account/)).getByText(
+          "Hallway plug, added. See under Accounts how it’s doing."
+        )
+      ).toBeTruthy()
+      expect(
+        within(await row("Hallway plug")).getByText(
+          `Waiting for Matter: ${words}`
+        )
+      ).toBeTruthy()
+      cleanup()
+      serve(wire([PLUG]))
+      renderPage(<ProviderPage />)
+      expect(
+        within(await step(/Connect your account/)).getByText(
+          "Hallway plug, connected."
+        )
+      ).toBeTruthy()
+    })
+
+    it("changes an account's settings, and takes the code that pairs it", async () => {
+      serve(wire([PLUG]))
+      renderPage(<ProviderPage />)
+      fireEvent.click(await menu("Change its settings"))
+      const dialog = await screen.findByRole("dialog")
+      expect(
+        within(dialog).getByText("Change this account’s settings.")
+      ).toBeTruthy()
+      expect(within(dialog).queryByLabelText(/^Unpair/)).toBeNull()
+      // No code is saved once it has paired, so none is said to be kept.
+      const code = within(dialog).getByLabelText(/^Pairing code/)
+      expect(code.getAttribute("placeholder")).toBeNull()
+      expect(dialog.textContent).not.toContain("keep the saved one")
+      fireEvent.change(code, { target: { value: "3497-011-2332" } })
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Save changes" })
+      )
+      await waitFor(() => expect(calls("PATCH")).toHaveLength(1))
+      expect(calls("PATCH")[0]).toEqual({
+        url: `/api/v1/${MATTER}/account/plug`,
+        body: {
+          properties: {
+            address: "192.168.1.30",
+            displayName: "Hallway plug",
+            pairingCode: "3497-011-2332",
+          },
+        },
+      })
+    })
+
+    it("Unpair asks first, then asks the provider to do it", async () => {
+      serve(wire([PLUG]))
+      renderPage(<ProviderPage />)
+      fireEvent.click(await menu("Unpair…"))
+      const dialog = await screen.findByRole("dialog")
+      expect(within(dialog).getByText("Unpair Hallway plug?")).toBeTruthy()
+      expect(calls("PATCH")).toHaveLength(0)
+      fireEvent.click(within(dialog).getByRole("button", { name: "Unpair" }))
+      await waitFor(() => expect(calls("PATCH")).toHaveLength(1))
+      expect(calls("PATCH")[0]).toEqual({
+        url: `/api/v1/${MATTER}/account/plug`,
+        body: { properties: { unpair: "now" } },
+      })
+      expect(await screen.findByText("Unpairing Hallway plug.")).toBeTruthy()
+    })
+
+    it("Disconnect says to unpair first, and speaks of no approval", async () => {
+      serve(wire([PLUG]))
+      renderPage(<ProviderPage />)
+      fireEvent.click(await menu("Disconnect…"))
+      const dialog = await screen.findByRole("dialog")
+      expect(within(dialog).getByRole("note").textContent).toContain(
+        "If the device is still paired, unpair it first."
+      )
+      expect(dialog.textContent).not.toContain("approv")
+    })
+  })
+
   describe("accounts", () => {
     it("says how each account is doing in plain words", async () => {
       renderPage(<ProviderPage />)
@@ -815,6 +1029,10 @@ describe("ProviderPage", () => {
       expect(
         within(dialog).getByText(/stops bringing anything in/)
       ).toBeTruthy()
+      // Its rows go with it, and Google is told.
+      expect(dialog.textContent).toContain("What it brought in is deleted")
+      expect(dialog.textContent).toContain("Its approval is withdrawn")
+      expect(dialog.textContent).not.toMatch(/unpair/i)
       expect(calls("DELETE")).toHaveLength(0)
       fireEvent.click(
         within(dialog).getByRole("button", { name: "Disconnect" })
@@ -1106,6 +1324,26 @@ describe("ProviderPage", () => {
       ).toHaveLength(4)
       expect(screen.getAllByText("Internal")).toHaveLength(2)
       expect(screen.getByText("Supporting")).toBeTruthy()
+    })
+
+    // A smart home provider's rows are looked at in the smart home, so every
+    // kind of its own is supporting. The page still says what it brings.
+    it("lists the supporting kinds of a provider with no collection of its own", async () => {
+      const contact = KINDS.find((k) => k.identity === CONTACT)!
+      const before = contact.definition
+      contact.definition = { ...before, purpose: "supporting" }
+      try {
+        renderPage(<ProviderPage />)
+        expect(
+          await screen.findByText("2 collections of supporting details")
+        ).toBeTruthy()
+        const rows = document.querySelectorAll('[data-slot="brings-in-row"]')
+        expect(rows).toHaveLength(2)
+        expect(rows[0].textContent).toContain("Contacts")
+        expect(rows[1].textContent).toContain("Contact groups")
+      } finally {
+        contact.definition = before
+      }
     })
 
     it("cuts a long description to two lines behind more in technical mode", async () => {

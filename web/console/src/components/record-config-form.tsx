@@ -6,7 +6,7 @@
  * affordance, and a scope of one bundle config or account record rather than
  * any kind at all. */
 
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { ChevronRightIcon } from "lucide-react"
@@ -44,6 +44,7 @@ import {
   type FormValues,
 } from "@/lib/record-form"
 import { splitKind } from "@/lib/definition"
+import { showFirstError } from "@/lib/first-error"
 import { useSecretMutation } from "@/hooks/use-secret-mutation"
 import { useUnits } from "@/hooks/use-units"
 
@@ -123,6 +124,7 @@ export function RecordConfigForm({
   // seeds, so an edit always presents its secret inputs blank.
   const [values, setValues] = useState<FormValues>(seed)
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const form = useRef<HTMLFormElement>(null)
   const seedKey = `${record?.id ?? "new"}:${record?.version ?? ""}:${open}`
   const [seeded, setSeeded] = useState(seedKey)
   if (seeded !== seedKey) {
@@ -181,6 +183,7 @@ export function RecordConfigForm({
       setErrors(
         Object.fromEntries(failures.map((f: FieldErr) => [f.name, f.message]))
       )
+      showFirstError(form.current)
       return
     }
     mutation.mutate(toProperties(fields, values, mode))
@@ -232,6 +235,7 @@ export function RecordConfigForm({
         </DialogHeader>
         {lead}
         <form
+          ref={form}
           id="record-config-form"
           className="max-h-[65vh] overflow-y-auto px-px"
           onSubmit={(e) => {

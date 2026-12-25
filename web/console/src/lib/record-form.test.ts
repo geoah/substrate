@@ -356,6 +356,21 @@ describe("validate", () => {
     expect(errors.map((e) => e.name)).toContain("clientSecret")
   })
 
+  it("create: a secret a function may write too may be left blank", () => {
+    const blank = (code: Record<string, unknown>) => {
+      const fields = buildFormFields(SHIPPED_UNITS, {
+        ...configKind,
+        definition: { properties: { code: { type: "secret", ...code } } },
+      })
+      return validate(fields, initialValues(fields), "create")
+    }
+    expect(blank({ writer: ["person", "function"] })).toEqual([])
+    expect(
+      blank({ writer: ["person", "function"], required: true })
+    ).toHaveLength(1)
+    expect(blank({ writer: "person" })).toHaveLength(1)
+  })
+
   it("create: a blank required email account is rejected", () => {
     const fields = buildFormFields(SHIPPED_UNITS, typedAccountType)
     const values = initialValues(fields)

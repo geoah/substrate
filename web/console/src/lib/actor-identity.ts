@@ -33,6 +33,13 @@ const BRANDS: Record<string, { name?: string; color: string }> = {
   applehealth: { color: "var(--brand-applehealth)" },
   firecrawl: { color: "var(--brand-firecrawl)" },
   synci: { color: "var(--brand-synci)" },
+  hue: { name: "Philips Hue", color: "var(--brand-hue)" },
+  huecloud: { name: "Philips Hue cloud", color: "var(--brand-hue)" },
+  switchbot: { color: "var(--brand-switchbot)" },
+  aqara: { color: "var(--brand-aqara)" },
+  unifi: { color: "var(--brand-unifi)" },
+  homekit: { color: "var(--brand-homekit)" },
+  matter: { color: "var(--foreground)" },
 }
 
 function capitalise(text: string): string {
@@ -79,8 +86,10 @@ export interface ActorIdentity {
 }
 
 /** A provider function's name: `synccontacts` → "Google Contacts sync",
- * `linearsync` → "Linear sync". */
+ * `linearsync` → "Linear sync". An adapter (`adaptwhoop`) writes what the
+ * provider said into the shared kinds, so it goes by the provider's name. */
 function functionName(provider: ProviderInfo, name: string): string {
+  if (name === `adapt${provider.key}`) return provider.name
   const own = name.startsWith(provider.key)
     ? name.slice(provider.key.length)
     : name

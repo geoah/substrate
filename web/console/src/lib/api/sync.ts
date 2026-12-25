@@ -183,6 +183,17 @@ export function setSyncPaused(
   })
 }
 
+/** Unpair: ask an account's provider to have the device it is paired with
+ * forget it. The provider takes the property off again once it has. */
+export function requestUnpair(
+  record: Pick<SubstrateRecord, "kind" | "id">
+): Promise<SubstrateRecord> {
+  const { authority, pkg, name } = splitKind(record.kind)
+  return patchRecord(authority, pkg, name, record.id, {
+    properties: { unpair: "now" },
+  })
+}
+
 /** Wake several triggers, answering how many deliveries ran in total. A
  * wake that refuses (a trigger disabled since) fails the whole call, so the
  * caller can say so. */
