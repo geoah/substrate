@@ -1,5 +1,5 @@
 /** The two menus the editor opens at the cursor. `/` offers the Markdown
- * blocks and a link to a record of any collection; `@` (and ⌘K) searches the
+ * blocks, a picture or a file, and a link to a record of any collection; `@` (and ⌘K) searches the
  * records the way the ⌘K palette does and inserts the one picked as a record
  * link. Picking a collection under `/` opens the record search narrowed to
  * it. */
@@ -10,9 +10,11 @@ import type { Editor, Range } from "@tiptap/core"
 import {
   AtSignIcon,
   CodeIcon,
+  FileIcon,
   Heading1Icon,
   Heading2Icon,
   Heading3Icon,
+  ImageIcon,
   ListChecksIcon,
   ListIcon,
   ListOrderedIcon,
@@ -33,6 +35,7 @@ import { kindByIdentity } from "@/lib/definition"
 import { recordTitle } from "@/lib/format"
 import { displayName, displayPlural, untitled } from "@/lib/kind-names"
 import { QUICK_PURPOSES, searchPurposes } from "@/lib/search"
+import { chooseFiles } from "./file-upload"
 import { openRecordPicker } from "./record-link"
 import { SuggestionMenu, type MenuKeys, type MenuRow } from "./suggestion-menu"
 
@@ -131,6 +134,18 @@ const BLOCKS: Block[] = [
         .focus()
         .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
         .run(),
+  },
+  {
+    label: "Picture",
+    aliases: "image photo media upload",
+    icon: <ImageIcon />,
+    run: (e) => void chooseFiles(e, "picture"),
+  },
+  {
+    label: "File",
+    aliases: "attachment document pdf media upload",
+    icon: <FileIcon />,
+    run: (e) => void chooseFiles(e, "file"),
   },
   {
     label: "Divider",

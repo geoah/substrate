@@ -9,6 +9,7 @@
 
 import { queryOptions } from "@tanstack/react-query"
 
+import { BLOB_KIND } from "@/lib/core-kinds"
 import { envelopeError, rootPath } from "./http"
 import { sessionRequest, sessionExpired } from "./session"
 import { ApiError, type BlobInfo } from "./types"
@@ -17,6 +18,18 @@ import { ApiError, type BlobInfo } from "./types"
 export const MAX_BLOB_BYTES = 64 << 20
 
 const BLOB_DIGEST = /^blob-sha256-[0-9a-f]{64}$/
+
+/** Text names a stored file by its record's address (decision record 0369):
+ * `![alt](<address>)` is a picture, `[name](<address>)` a file. */
+export const BLOB_ADDRESS = `substrate://${BLOB_KIND}/`
+
+/** The digests of the stored files text names. */
+function blobsInText(text: string): string[] {
+  const after = text.split(BLOB_ADDRESS).slice(1)
+  return after
+    .map((rest) => rest.slice(0, "blob-sha256-".length + 64))
+    .filter(isBlobDigest)
+}
 
 export function isBlobDigest(value: unknown): value is string {
   return typeof value === "string" && BLOB_DIGEST.test(value)
@@ -60,6 +73,14 @@ async function refusal(
   return envelopeError(res.status, body)
 }
 
+function tooLarge(size: number): ApiError {
+  return new ApiError(
+    "bad_request",
+    `The file is ${Math.ceil(size / (1 << 20))} MiB, and a substrate stores files up to 64 MiB.`,
+    413
+  )
+}
+
 /** Store `bytes` and answer the manifest. The same bytes always land on the
  * same digest, and a second upload keeps the name and media type the first
  * one gave. A record must name the blob within the server's upload grace (a
@@ -70,6 +91,8 @@ export async function putBlob(
   meta: { name?: string; mediaType?: string } = {}
 ): Promise<BlobInfo> {
   const session = sessionRequest()
+  const size = bytes instanceof Blob ? bytes.size : undefined
+  if (size !== undefined && size > MAX_BLOB_BYTES) throw tooLarge(size)
   // The bytes go as a buffer, never as a Blob: the Apple shell forwards the
   // console's requests through a WKURLSchemeHandler, which received a Blob
   // body empty, and a note drawn on an iPad was stored as 0 bytes.
@@ -82,11 +105,7 @@ export async function putBlob(
           ? bytes
           : new Uint8Array(bytes)
   if (data.byteLength > MAX_BLOB_BYTES) {
-    throw new ApiError(
-      "bad_request",
-      `The file is ${Math.ceil(data.byteLength / (1 << 20))} MiB, and a substrate stores files up to 64 MiB.`,
-      413
-    )
+    throw tooLarge(data.byteLength)
   }
   const type =
     meta.mediaType ??
@@ -187,13 +206,27 @@ export function heldBlobInfo(value: unknown): BlobInfo | undefined {
   }
 }
 
-/** The held digests a write's properties name, a list's items included. */
+/** The held bytes behind a digest, for a page that shows them before any
+ * record names them. */
+export function heldBlobBytes(digest: string): Blob | undefined {
+  const bytes = held.get(digest)?.bytes
+  return typeof bytes === "string" ? new Blob([bytes]) : bytes
+}
+
+/** The held digests a write's properties name, at any depth: a `blobref`'s
+ * own, and those a text's pictures and files name. */
 function heldIn(properties: Record<string, unknown> | undefined): string[] {
   if (!properties || held.size === 0) return []
   const out = new Set<string>()
-  for (const value of Object.values(properties))
-    for (const item of Array.isArray(value) ? value : [value])
-      if (typeof item === "string" && held.has(item)) out.add(item)
+  const visit = (value: unknown) => {
+    if (typeof value === "string") {
+      if (held.has(value)) out.add(value)
+      for (const digest of blobsInText(value))
+        if (held.has(digest)) out.add(digest)
+    } else if (value && typeof value === "object")
+      Object.values(value).forEach(visit)
+  }
+  visit(properties)
   return [...out]
 }
 

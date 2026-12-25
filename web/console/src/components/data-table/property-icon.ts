@@ -8,6 +8,7 @@ import {
   BanknoteIcon,
   CalendarIcon,
   CircleDotIcon,
+  FileIcon,
   GlobeIcon,
   HashIcon,
   LinkIcon,
@@ -37,6 +38,7 @@ const ICONS: Record<string, LucideIcon> = {
   money: BanknoteIcon,
   quantity: RulerIcon,
   bool: SquareCheckIcon,
+  blobref: FileIcon,
   timezone: GlobeIcon,
   recurrence: RepeatIcon,
 }

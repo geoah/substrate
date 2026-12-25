@@ -4,6 +4,8 @@
  * that do the same), ⌘Enter or leaving the editor saves and says so, Esc
  * cancels. Reader and editor span the document column, as the property sheet
  * does, and sit on the same box so opening the editor does not move the text.
+ * A save waits for the files on their way into the text, and one that failed
+ * keeps the editor open.
  * A click on a link in the reader follows it instead of opening the editor.
  * The same single-property PATCH as every other in-place edit. */
 
@@ -20,6 +22,7 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import type { SubstrateRecord } from "@/lib/api/types"
 import type { PropSpec } from "@/lib/record-schema"
+import { pickerOpen, uploadsSettled, uploadsUnfinished } from "@/lib/uploads"
 import { cn } from "@/lib/utils"
 import { lowerFirst } from "@/lib/kind-names"
 
@@ -50,6 +53,8 @@ export function RecordBody({
   const [saved, setSaved] = useState(false)
   const patch = useRecordPatch(record, base)
   const busy = useRef(false)
+  // Counts the edits given up, so a save that waited for one writes nothing.
+  const given = useRef(0)
   const editor = useRef<HTMLDivElement>(null)
   const reader = useRef<HTMLDivElement>(null)
   useFocusReturn(editing, reader)
@@ -62,10 +67,21 @@ export function RecordBody({
 
   if (!text && readOnly) return null
 
-  async function save() {
+  async function save(leaving = false) {
     if (busy.current) return
     busy.current = true
     try {
+      if (uploadsUnfinished()) {
+        const edit = given.current
+        const unfinished = await uploadsSettled()
+        if (edit !== given.current) return
+        if (unfinished) {
+          setError(unfinished)
+          return
+        }
+        // The reader came back while the file was on its way.
+        if (leaving && editor.current?.contains(document.activeElement)) return
+      }
       const next = draft.current
       const changed = next !== text
       if (changed) {
@@ -83,6 +99,7 @@ export function RecordBody({
 
   function cancel() {
     busy.current = true
+    given.current++
     setBase(undefined)
     setError(undefined)
     setTimeout(() => (busy.current = false))
@@ -98,7 +115,8 @@ export function RecordBody({
           onBlur={(e) => {
             // Moving to the footer's buttons is not leaving the editor.
             if (editor.current?.contains(e.relatedTarget)) return
-            void save()
+            if (pickerOpen()) return
+            void save(true)
           }}
         >
           <div
@@ -162,7 +180,7 @@ export function RecordBody({
             readOnly
               ? undefined
               : (e) => {
-                  if ((e.target as Element).closest("a, input")) return
+                  if ((e.target as Element).closest("a, button, input")) return
                   draft.current = text
                   setBase(record.version)
                 }

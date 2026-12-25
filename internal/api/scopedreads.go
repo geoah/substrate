@@ -482,14 +482,35 @@ func blobRefProperties(k substrate.KindInfo) []blobSite {
 	return out
 }
 
-// declaresBlobRef reports whether a kind declares a blob-ref property.
-func declaresBlobRef(k substrate.KindInfo) bool { return len(blobRefProperties(k)) > 0 }
+// declaresMarkdown reports whether a kind declares a `markdown` property, or
+// an object with a `markdown` field: a value whose text may name a blob
+// (decision 0369).
+func declaresMarkdown(k substrate.KindInfo) bool {
+	return anyMarkdown(k.Definition["properties"])
+}
 
-// requireBlob is the blob read rule (decision 0219): a live record of a kind
-// the grant reads names the blob through a blob-ref property. A grant that
-// reads no such kind reaches no blob at all; one that does is answered, for
-// a blob no record it reads names, exactly what the engine answers for a
-// blob nobody stored, so the read says nothing about the blobs it cannot
+func anyMarkdown(decls any) bool {
+	props, _ := decls.(map[string]any)
+	for _, raw := range props {
+		p, _ := raw.(map[string]any)
+		if t, _ := p["type"].(string); t == string(vocabulary.DatatypeMarkdown) || anyMarkdown(p["fields"]) {
+			return true
+		}
+	}
+	return false
+}
+
+// namesBlobs reports whether a record of the kind can name a blob: through a
+// blob-ref property, or from `markdown` text.
+func namesBlobs(k substrate.KindInfo) bool {
+	return len(blobRefProperties(k)) > 0 || declaresMarkdown(k)
+}
+
+// requireBlob is the blob read rule (decisions 0219 and 0369): a live record
+// of a kind the grant reads names the blob, through a blob-ref property or
+// from its `markdown` text. A grant that reads no such kind reaches no blob at
+// all; one that does is answered, for a blob no record it reads names,
+// exactly what the engine answers for a blob nobody stored, so the read says nothing about the blobs it cannot
 // reach. The engine filters each kind before it reads, so a record of a kind
 // the grant cannot read is never looked at.
 func (s *scopedDataset) requireBlob(ctx context.Context, digest string) error {
@@ -498,13 +519,32 @@ func (s *scopedDataset) requireBlob(ctx context.Context, digest string) error {
 		return err
 	}
 	var sites []blobSite
+	var texts []string
 	for id, k := range reg {
 		if s.grant.Reads(scopeKindOf(id, k)) {
 			sites = append(sites, blobRefProperties(k)...)
+			if declaresMarkdown(k) {
+				texts = append(texts, k.Identity)
+			}
 		}
 	}
-	if len(sites) == 0 {
+	if len(sites) == 0 && len(texts) == 0 {
 		return errScope("blobs")
+	}
+	if len(texts) > 0 {
+		// The engine indexes what text names as pointers at the blob's record,
+		// so one reverse read answers for every such kind at once.
+		sort.Strings(texts)
+		page, err := s.inner.List(ctx, substrate.Query{
+			Filter: substrate.Filter{Kinds: texts, Referencing: &substrate.Referencing{Ref: vocabulary.RecordPath(kindBlob, digest)}},
+			First:  1,
+		})
+		if err != nil {
+			return err
+		}
+		if len(page.Records) > 0 {
+			return nil
+		}
 	}
 	sort.Slice(sites, func(i, j int) bool {
 		if sites[i].kind != sites[j].kind {

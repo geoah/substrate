@@ -368,8 +368,10 @@ The records are a grid that fills the page, with a pinned header row and a
 pinned title column. The columns come from the declaration: the title first,
 then the states, the time stamps the kind's temporal trait binds, the
 references (each read as the referent's title, fetched beside the page with
-`expand`), the enums and the other short values; paragraphs and blobs never
-earn a column, and the last change closes the row. A duration reads in
+`expand`), the enums and the other short values, and its files; paragraphs
+never earn a column, and the last change closes the row. A files cell shows up
+to three small pictures, or the first file's name where none is a picture, and
+how many more there are. A duration reads in
 words (`8m 12s`), as on the record page, the stored text on hover. A column that holds nothing
 on the rows loaded opens hidden, and the **Columns** button says how many
 are. So does a property the kind marks `deprecated`, and on a provider's
@@ -536,11 +538,29 @@ an item below it, duplicates it, moves it, sets a field it does not hold, or
 removes it after asking. A new or duplicated item is a small form, written
 once it holds every field an item must. On a narrow screen a table reads as
 labelled rows.
+Files (a `blobref`, one or a list) read as pictures that open when clicked,
+and as a name, a size and **Download** for anything else. Several are edited in
+the panel under the row: **Add files** picks them and a drop adds them, the
+arrows move one and the cross removes it. A file over 64 MiB is refused before
+it is sent. The console draws a PNG, JPEG, GIF, WebP or AVIF, going by the
+bytes; an SVG is a download, because it can carry script.
+
 A row that is not yours to edit says why: the engine stamps it, the host keeps
 it (a declared `writer:` that leaves out a person), the whole record is a
 provider's copy, or the kind never declared it. The record's prose, where the
 kind has a body property, reads under the sheet and edits in place the same
 way.
+
+**Pictures and files in prose** go in from the `/` menu (**Picture**,
+**File**), by paste or by drop, in every Markdown editor of the console. A
+mark in the text names each upload until it is stored; one that fails says why
+and offers **Try again** and **Remove**, and the text does not save while an
+upload is unfinished. Selecting a picture shows its **Description**, which
+starts as the file's name and is what a reader that cannot draw it shows. The
+text holds the picture by its
+[address](data-model.md#pictures-and-files-in-text). A picture at an address on
+the web (`![…](https://…)`) stays in the text as written and reads as a link:
+the console never loads it.
 
 Where the record's kind has [record views](#record-views), they sit above
 the properties under a **Properties** heading, and the properties a view

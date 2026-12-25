@@ -16,8 +16,9 @@ import { MoneyValue } from "@/components/identity/money-value"
 import { QuantityValue } from "@/components/identity/quantity-value"
 import { ReferenceValue } from "@/components/identity/reference-value"
 import { StateBadge } from "@/components/identity/state-badge"
-import { BlobChip } from "@/components/ink/blob-chip"
-import { heldBlobInfo, readBlobInfo } from "@/lib/api/blobs"
+import { BlobList, BlobTile } from "@/components/media/blob-list"
+import { StoredFile } from "@/components/media/picture"
+import { heldBlobInfo, isBlobDigest, readBlobInfo } from "@/lib/api/blobs"
 import { readReference } from "@/lib/api/types"
 import { scalarText } from "@/lib/format"
 import { coverageWords } from "@/lib/observations-time"
@@ -38,15 +39,18 @@ export function JsonBlock({ value }: { value: unknown }) {
   )
 }
 
+const blobInfoOf = (value: unknown) =>
+  readBlobInfo(value) ?? heldBlobInfo(value)
+
 function ScalarValue({ spec, value }: { spec: PropSpec; value: unknown }) {
   if (spec.kind === "reference") return <ReferenceValue value={value} />
   if (spec.kind === "money") return <MoneyValue value={value} />
   if (spec.kind === "quantity") return <QuantityValue value={value} />
-  const blob =
-    spec.kind === "blobref"
-      ? (readBlobInfo(value) ?? heldBlobInfo(value))
-      : undefined
-  if (blob) return <BlobChip blob={blob} />
+  if (spec.kind === "blobref") {
+    const blob = blobInfoOf(value)
+    if (blob) return <BlobTile blob={blob} />
+    if (isBlobDigest(value)) return <StoredFile digest={value} />
+  }
   if (typeof value === "object" && value !== null) {
     return <JsonBlock value={value} />
   }
@@ -114,6 +118,10 @@ export function LeafValue({ spec, value }: { spec: PropSpec; value: unknown }) {
   const item = elementSpec(spec)
   if (!Array.isArray(value)) return <ScalarValue spec={item} value={value} />
   if (!value.length) return <Empty />
+  if (item.kind === "blobref") {
+    const blobs = value.map(blobInfoOf).filter((b) => b !== undefined)
+    if (blobs.length === value.length) return <BlobList blobs={blobs} />
+  }
   // A shape nobody declared fields for reads one block per item.
   if (item.kind === "json" || item.kind === "object" || item.kind === "map") {
     return (

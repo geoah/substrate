@@ -12,6 +12,8 @@ import StarterKit from "@tiptap/starter-kit"
 import Suggestion from "@tiptap/suggestion"
 import type { ComponentType } from "react"
 
+import { FileUpload } from "./file-upload"
+import { MarkdownImage } from "./image"
 import { RecordMenu, SlashMenu, type MenuProps } from "./menus"
 import { openRecordPicker, RecordLink } from "./record-link"
 import type { MenuKeys } from "./suggestion-menu"
@@ -77,7 +79,7 @@ const RecordShortcut = Extension.create({
 })
 
 /** Everything the editor knows: the Markdown blocks and marks, record links,
- * the two menus and ⌘K. The parser and the serializer are built from the same
+ * pictures and files, the two menus and ⌘K. The parser and the serializer are built from the same
  * list, so a construct the editor offers is one it can store. */
 export function markdownExtensions(placeholder = "") {
   return [
@@ -91,6 +93,8 @@ export function markdownExtensions(placeholder = "") {
     TableKit.configure({ table: { resizable: false } }),
     Placeholder.configure({ placeholder }),
     RecordLink,
+    MarkdownImage,
+    FileUpload,
     SlashCommands,
     RecordMentions,
     RecordShortcut,

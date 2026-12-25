@@ -467,7 +467,7 @@ func TestAnAppsTokenThatWritesNoBlobRefStoresNoBlob(t *testing.T) {
 	t.Parallel()
 	e := newAppDeliveryEnv(t, false)
 	for name, scopes := range map[string][]string{
-		"a kind without a blob-ref":         {"write:" + taskKind},
+		"a kind that names no blob":         {"write:" + e.watch},
 		"a blob-ref kind it only reads":     {"read:" + e.photo},
 		"an internal kind through a glob":   {"write:" + e.repository + "/vault/*"},
 		"a webhook and nothing to write to": {"webhook:" + appHook},

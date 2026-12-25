@@ -64,6 +64,9 @@ func (r refRow) key() [3]string { return [3]string{r.Property, r.Path, strconv.I
 // handed, no database, no clock. The live write path and the rebuild both call
 // it, so the index a replay produces is the index the write produced.
 //
+// A `markdown` value yields a row for each blob its text names (textblobs.go),
+// which is the one row here no reference property declares.
+//
 // It reaches every SITE a reference is declared at, not only a kind's own
 // properties: inside an object, inside a repeated object's elements, inside a
 // keyed map's values, to the declared depth. A site it did not reach would be
@@ -80,7 +83,7 @@ func deriveRefs(ty *vocabulary.Kind, props map[string]any) []refRow {
 	var out []refRow
 	for _, name := range ty.PropOrder {
 		p := ty.Props[name]
-		if !holdsReference(p) {
+		if !derivesRefs(p) {
 			continue
 		}
 		out = appendRefRows(out, name, nil, p, props[name])
@@ -137,8 +140,8 @@ func appendRefRows(out []refRow, property string, path []string, p *vocabulary.P
 	return appendRefValue(out, property, path, p, v, 0)
 }
 
-// appendRefValue handles ONE value: the reference itself, or an object whose
-// declared fields are walked in turn.
+// appendRefValue handles ONE value: the reference itself, the text that may
+// name blobs, or an object whose declared fields are walked in turn.
 func appendRefValue(out []refRow, property string, path []string, p *vocabulary.Property, v any, ord int) []refRow {
 	if v == nil {
 		return out
@@ -153,13 +156,25 @@ func appendRefValue(out []refRow, property string, path []string, p *vocabulary.
 			Dst: dst, Props: props,
 		})
 	}
+	if p.Datatype == vocabulary.DatatypeMarkdown {
+		// The blobs the text names (textblobs.go), one row each at the
+		// value's own address.
+		text, _ := v.(string)
+		for i, digest := range textBlobs(text) {
+			out = append(out, refRow{
+				Property: property, Path: joinRefPath(path), Ord: i,
+				Dst: eref{Kind: kindBlob, ID: digest},
+			})
+		}
+		return out
+	}
 	m, ok := v.(map[string]any)
 	if !ok {
 		return out
 	}
 	for _, fname := range sortedKeys(m) {
 		f, declared := p.Fields[fname]
-		if !declared || !holdsReference(f) {
+		if !declared || !derivesRefs(f) {
 			continue
 		}
 		out = appendRefRows(out, property, append(path, fname), f, m[fname])

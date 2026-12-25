@@ -98,6 +98,7 @@ import {
 } from "@/lib/provenance"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
 import { useSecretMutation } from "@/hooks/use-secret-mutation"
+import { uploadsUnfinished } from "@/lib/uploads"
 import { cn } from "@/lib/utils"
 import { recordEditRoute, recordNewRoute } from "@/router"
 import { useUnits } from "@/hooks/use-units"
@@ -312,6 +313,8 @@ export function RecordEditorForm({
   const mutation = useSecretMutation({
     mutationKey: ["record-editor", kind.identity],
     mutationFn: async (doc: string) => {
+      const unfinished = uploadsUnfinished()
+      if (unfinished) throw new ApiError("validation", unfinished, 0)
       const parsed = parseApplyDoc(doc)
       if (parsed.error || !parsed.value) {
         throw new ApiError(

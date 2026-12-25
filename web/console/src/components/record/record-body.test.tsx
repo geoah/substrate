@@ -37,6 +37,7 @@ import { RecordBody } from "./record-body"
 import { kindsQueryOptions } from "@/lib/api/kinds"
 import type { SubstrateRecord } from "@/lib/api/types"
 import type { PropSpec } from "@/lib/record-schema"
+import { beginUpload } from "@/lib/uploads"
 
 const spec = {
   name: "details",
@@ -218,6 +219,37 @@ describe("RecordBody", () => {
     fireEvent.blur(editor, { relatedTarget: document.body })
     await waitFor(() => expect(wire.writes).toHaveLength(1))
     expect((await screen.findByRole("status")).textContent).toContain("Saved")
+  })
+
+  it("waits for a file on its way into the text, and keeps the editor open for one that failed", async () => {
+    renderBody(record("Text."))
+    fireEvent.click(screen.getByRole("button", { name: "Edit Details" }))
+    const box = await type("Text and more.")
+    const upload = beginUpload()
+    fireEvent.blur(box)
+    await Promise.resolve()
+    expect(wire.writes).toHaveLength(0)
+    upload.failed()
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /did not upload/
+    )
+    expect(wire.writes).toHaveLength(0)
+    upload.close()
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    await waitFor(() => expect(wire.writes).toHaveLength(1))
+  })
+
+  it("writes nothing when the edit is given up while a file is on its way", async () => {
+    renderBody(record("Text."))
+    fireEvent.click(screen.getByRole("button", { name: "Edit Details" }))
+    await type("Text and more.")
+    const upload = beginUpload()
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+    upload.close()
+    await screen.findByRole("button", { name: "Edit Details" })
+    await new Promise((done) => setTimeout(done))
+    expect(wire.writes).toHaveLength(0)
   })
 
   it("gives focus back to the body after Esc", async () => {

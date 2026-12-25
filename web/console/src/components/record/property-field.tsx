@@ -22,6 +22,8 @@
  * - an `object` is its declared fields, nested as deep as the declaration goes;
  *   and a `keyed:` map is an add-remove list of key/value rows whose keys are
  *   held to the declared `keyPattern`;
+ * - a `blobref` is uploaded, and a repeated one is a list of files to add to,
+ *   reorder and remove from;
  * - a `json` gets a monospaced editor validated as JSON, a repeated scalar a
  *   stack of items, a number a number input, and every datatype with a
  *   worked example carries it as the placeholder. */
@@ -34,6 +36,7 @@ import { KindGlyph } from "@/components/identity/kind-glyph"
 import { BlobField } from "@/components/ink/blob-field"
 import { EnumTag } from "@/components/identity/enum-tag"
 import { StateBadge } from "@/components/identity/state-badge"
+import { BlobListField } from "@/components/media/blob-list-field"
 import { LazyMarkdownEditor } from "@/components/markdown/lazy-markdown-editor"
 import { ReferenceListPicker } from "@/components/record/identity-picker"
 import { MoneyInput } from "@/components/record/money-input"
@@ -257,6 +260,23 @@ export function PropertyField({
           onChange={onChange}
           invalid={Boolean(error)}
           fileName={fileName}
+        />
+        {help()}
+        {error && <FieldError>{error}</FieldError>}
+      </Field>
+    )
+  }
+  if (field.spec.kind === "blobref" && field.control === "list") {
+    return (
+      <Field>
+        {label}
+        <BlobListField
+          id={id}
+          label={field.label}
+          spec={field.spec}
+          value={text}
+          onChange={onChange}
+          invalid={Boolean(error)}
         />
         {help()}
         {error && <FieldError>{error}</FieldError>}

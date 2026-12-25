@@ -178,7 +178,10 @@ var featureTable = []feature{
 	{name: "changefeed", stability: substrate.StabilityStable, revision: 5, surfaces: []string{surfaceREST}, routes: []string{
 		"GET /api/v1/changes",
 	}},
-	{name: "blobs", stability: substrate.StabilityStable, revision: 1, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 2: a blob `markdown` text names is in use, so it is kept and an
+	// app's token reads it, and a `referencing` filter on the blob's record
+	// lists the records that show it (decision 0369).
+	{name: "blobs", stability: substrate.StabilityStable, revision: 2, surfaces: []string{surfaceREST}, routes: []string{
 		"PUT /api/v1/blobs",
 		"PUT /api/v1/blobs/{digest}",
 		"GET /api/v1/blobs/{digest}",

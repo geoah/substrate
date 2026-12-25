@@ -19,6 +19,9 @@ export const CORE_PACKAGE_NAME = "core"
  * by name. Every other collection comes out of the registry. */
 export const CORE_PACKAGE = `${CORE_AUTHORITY}/${CORE_PACKAGE_NAME}`
 
+/** The manifest of one stored file, a record whose id is the digest. */
+export const BLOB_KIND = `${CORE_PACKAGE}/blob`
+
 /** The llm package's own word: the agent runtime's four data kinds
  * (`provider`, `thread`, `message`, `interaction`) are the SECOND package the
  * binary seeds, out of core so core is not everything (decision record 0077). */

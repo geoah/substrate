@@ -41,7 +41,7 @@
   {
     "name": "blobs",
     "stability": "stable",
-    "revision": 1,
+    "revision": 2,
     "routes": [
       "GET /api/v1/blobs/{digest}",
       "PUT /api/v1/blobs",

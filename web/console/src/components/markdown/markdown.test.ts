@@ -7,7 +7,9 @@ import { Editor, type JSONContent } from "@tiptap/core"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { markdownExtensions, storedMarkdown } from "./extensions"
+import { imageMarkdown } from "./image"
 import { recordLinkMarkdown } from "./record-link"
+import { BLOB_ADDRESS } from "@/lib/api/blobs"
 
 let editor: Editor | undefined
 
@@ -26,6 +28,8 @@ afterEach(() => {
 })
 
 const PERSON = "ada.example.com/people/person"
+const DIGEST = `blob-sha256-${"ab".repeat(32)}`
+const BLOB = `${BLOB_ADDRESS}${DIGEST}`
 
 describe("the Markdown round trip", () => {
   it.each([
@@ -44,6 +48,18 @@ describe("the Markdown round trip", () => {
       "| Name  | Role     |\n| ----- | -------- |\n| Ada   | Engineer |\n| Grace | Admiral  |",
     ],
     ["a record link", `Met [Ada Lovelace](substrate://${PERSON}/ada) today.`],
+    ["a stored picture", `Before.\n\n![A \\[red\\] fox](${BLOB})\n\nAfter.`],
+    ["a stored file", `Read [plan.pdf](${BLOB}) first.`],
+    [
+      "a picture at another address",
+      '![A fox](https://example.com/fox_(1).png "The fox")',
+    ],
+    ["a picture inside a sentence", `Turn at ![the sign](${BLOB}) and go on.`],
+    ["a picture in a list", `- ![one](${BLOB})\n- two`],
+    [
+      "a linked picture",
+      "[![A fox](https://example.com/fox.png)](https://example.com/fox)",
+    ],
   ])("keeps %s", (_, markdown) => {
     expect(storedMarkdown(load(markdown))).toBe(markdown)
   })
@@ -107,5 +123,46 @@ describe("record link text", () => {
     const pasted = load("")
     pasted.commands.setContent(html)
     expect(storedMarkdown(pasted)).toBe(`See [Ada](substrate://${PERSON}/ada).`)
+  })
+})
+
+describe("pictures", () => {
+  const image = (markdown: string) =>
+    load(markdown).getJSON().content?.[0]?.content?.[0]
+
+  it("reads a picture's address and its description", () => {
+    expect(image(`![A fox](${BLOB})`)).toEqual({
+      type: "image",
+      attrs: { src: BLOB, alt: "A fox", title: "", href: "", raw: "" },
+    })
+  })
+
+  it("keeps a reference-style picture alone on its line", () => {
+    const e = load("![A fox][fox]\n\n[fox]: https://example.com/fox.png")
+    expect(storedMarkdown(e)).toBe("![A fox](https://example.com/fox.png)")
+    expect(() => e.state.doc.check()).not.toThrow()
+  })
+
+  it("writes the description a reader changes", () => {
+    const e = load(`![fox](${BLOB})`)
+    e.commands.setNodeSelection(1)
+    e.commands.updateAttributes("image", { alt: "A [red] fox\nasleep" })
+    expect(storedMarkdown(e)).toBe(`![A \\[red\\] fox asleep](${BLOB})`)
+  })
+
+  it("writes an address with spaces in angle brackets", () => {
+    const none = { alt: "", title: "", href: "", raw: "" }
+    const at = "https://example.com/a b.png"
+    expect(imageMarkdown({ ...none, src: at })).toBe(
+      "![](<https://example.com/a b.png>)"
+    )
+  })
+
+  it("takes a pasted web picture and drops one carrying its own bytes", () => {
+    const e = load("")
+    e.commands.insertContent('<p><img src="data:image/png;base64,AAAA"></p>')
+    expect(storedMarkdown(e)).toBe("")
+    e.commands.insertContent('<img src="https://example.com/f.png" alt="F">')
+    expect(storedMarkdown(e)).toBe("![F](https://example.com/f.png)")
   })
 })

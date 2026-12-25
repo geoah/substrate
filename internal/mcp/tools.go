@@ -1203,10 +1203,11 @@ func filesTool() Tool {
 	return Tool{
 		Name:  "files",
 		Title: "Read or store a file",
-		Description: "Files are blobs, addressed by their sha256 digest: a record names one in a blobref property. read answers a " +
-			"blob's media type, its size and a chunk of its content from offset, as text when it is text and base64 otherwise, with " +
-			"next where more follows. store keeps content and answers its digest, to write into a blobref property; send base64 " +
-			"with encoding base64.",
+		Description: "Files are blobs, addressed by their sha256 digest: a record names one in a blobref property, or in " +
+			"markdown text by its address, substrate://substrate.reamde.dev/core/blob/<digest>. read answers a blob's " +
+			"media type, its size and a chunk of its content from offset, as text when it is text and base64 otherwise, " +
+			"with next where more follows. store keeps content and answers its digest, to write into a record within a " +
+			"minute; send base64 with encoding base64.",
 		Input: object(map[string]any{
 			"action":    enum("what to do", "read", "store"),
 			"digest":    str("read: the blob's digest"),

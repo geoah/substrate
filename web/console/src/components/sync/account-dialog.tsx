@@ -37,6 +37,7 @@ import { toast } from "@/components/ui/toast"
 import type { OAuthConnect } from "@/hooks/use-oauth-connect"
 import { kindsQueryOptions } from "@/lib/api/kinds"
 import { createRecord, patchRecord } from "@/lib/api/records"
+import { refuseUnfinishedUploads } from "@/lib/uploads"
 import type { BundleFeature, KindInfo, SubstrateRecord } from "@/lib/api/types"
 import { accountFormGroups, writeToggles } from "@/lib/account-form"
 import { splitKind } from "@/lib/definition"
@@ -140,6 +141,7 @@ export function AccountDialog({
       properties: Record<string, unknown>
     }) => {
       try {
+        refuseUnfinishedUploads()
         const saved = record
           ? await patchRecord(authority, pkg, kind.name, record.id, {
               properties,

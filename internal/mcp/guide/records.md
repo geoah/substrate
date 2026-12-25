@@ -38,6 +38,7 @@ How to write one record right: put, patch and delete, references, states, versio
 - `mustExist: true` refuses a target that does not exist (`422`, not `404`).
 - `decimal` is a string (`"19.99"`); `money` is `{"amount": 1999, "currency": "EUR"}`; `quantity` is `{"value": "72.5", "unit": "kg"}` (see guide `observations` for units); `duration` is ISO 8601 (`PT45M`); `datetime` is RFC 3339.
 - `blobref`: store the bytes with `files` (`action: store`), then write the digest it answers (`blob-sha256-<hex>`) into the property. Read a blob with `files` `action: read`.
+- A picture in a `markdown` value is `![what it shows](substrate://substrate.reamde.dev/core/blob/<digest>)`, and any other stored file is `[its name](<the same address>)`. Store the bytes first, and write the text within a minute: a blob no record names is deleted.
 
 ## Labels and annotations
 

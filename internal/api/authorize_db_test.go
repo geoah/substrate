@@ -260,7 +260,6 @@ func TestAnAppGetsATokenHeldToTheScopesTheOwnerApproved(t *testing.T) {
 		{http.MethodGet, "/api/v1/export"},
 		{http.MethodPost, "/api/v1/vocabulary/apply"},
 		{http.MethodGet, "/api/v1/catalog"},
-		{http.MethodPut, "/api/v1/blobs"},
 		{http.MethodPost, "/api/v1/merge"},
 		{http.MethodPost, "/api/v1/secrets/move"},
 		{http.MethodPost, "/api/v1/secrets/ssh-key"},

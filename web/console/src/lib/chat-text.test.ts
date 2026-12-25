@@ -438,3 +438,32 @@ describe("replyLinks", () => {
     expect(replyLinks("Just words, and `code`.")).toEqual([])
   })
 })
+
+describe("a picture in chat", () => {
+  const blob = `substrate.reamde.dev/core/blob/blob-sha256-${"ab".repeat(32)}`
+
+  it("draws a stored picture, and names a stored file", () => {
+    expect(
+      inlineRuns(`Here: ![A \\[red\\] fox](substrate://${blob}).`)
+    ).toEqual([
+      { type: "text", text: "Here: " },
+      {
+        type: "picture",
+        digest: blob.split("/").at(-1),
+        alt: "A [red] fox",
+      },
+      { type: "text", text: "." },
+    ])
+    expect(inlineRuns(`[plan.pdf](substrate://${blob})`)[0]).toMatchObject({
+      type: "record",
+      text: "plan.pdf",
+    })
+  })
+
+  it("never loads a picture from another address", () => {
+    expect(inlineRuns("![x](https://example.com/a.png)")).toEqual([
+      { type: "text", text: "!" },
+      { type: "link", href: "https://example.com/a.png", text: "x" },
+    ])
+  })
+})
