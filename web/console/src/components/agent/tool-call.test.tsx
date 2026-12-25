@@ -56,7 +56,7 @@ function call(over: Partial<ToolCallView> = {}): ToolCallView {
  * with the row — the card then renders its live state without a network. */
 function renderCard(
   view: ToolCallView,
-  request?: SubstrateRecord,
+  requests: SubstrateRecord | SubstrateRecord[] = [],
   technical = false,
   agent?: SubstrateRecord,
   asked?: SubstrateRecord[]
@@ -64,7 +64,7 @@ function renderCard(
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
-  if (request) {
+  for (const request of [requests].flat()) {
     client.setQueryData(
       [
         "record",
@@ -317,6 +317,39 @@ describe("the tool line", () => {
       request
     )
     expect(reviewLink(container)).toBeTruthy()
+  })
+
+  it("waits for every change a policy held of one call, the first three in full", () => {
+    const held = (n: number) =>
+      call({
+        name: "control_devices",
+        ok: false,
+        output: '{"error":"held for review"}',
+        changes: Array.from({ length: n }, (_, i) => ({
+          seq: i,
+          op: "put",
+          kind: "substrate.reamde.dev/core/recordpatchrequest",
+          id: `cr${i}`,
+        })),
+      })
+    const cards = (container: HTMLElement) =>
+      [...container.querySelectorAll('a[data-to="/change-requests/$id"]')].map(
+        (a) => JSON.parse(a.getAttribute("data-params") ?? "{}").id
+      )
+    const seed = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ ...request, id: `cr${i}` }))
+
+    const two = renderCard(held(2), seed(2))
+    expect(screen.getByText("Waiting for you")).toBeTruthy()
+    expect(cards(two.container)).toEqual(["cr0", "cr1"])
+    expect(screen.getAllByRole("button", { name: "Apply" })).toHaveLength(2)
+    expect(screen.queryByRole("button", { name: /more change/ })).toBeNull()
+    cleanup()
+
+    const five = renderCard(held(5), seed(5))
+    expect(cards(five.container)).toEqual(["cr0", "cr1", "cr2"])
+    fireEvent.click(screen.getByRole("button", { name: "Show 2 more changes" }))
+    expect(cards(five.container)).toEqual(["cr0", "cr1", "cr2", "cr3", "cr4"])
   })
 
   it("offers no suggestion while the call is still out, or when it failed", () => {

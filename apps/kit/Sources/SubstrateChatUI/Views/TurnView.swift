@@ -221,6 +221,8 @@ struct ReplyTailView: View, Equatable {
     var actions: ReplyActions?
     /// What Try Again and Continue do.
     var act: (FailureAction) -> Void = { _ in }
+    /// The calls whose every change is drawn, by their own rows.
+    @State private var whole: Set<String> = []
 
     nonisolated static func == (lhs: ReplyTailView, rhs: ReplyTailView) -> Bool {
         // The row under it shares the reply's whole text once it is whole.
@@ -251,22 +253,15 @@ struct ReplyTailView: View, Equatable {
                 .accessibilityLabel(turn.linkedLabel)
             }
             ForEach(turn.tools) { tool in
-                if let panel = tool.subagent {
-                    SubagentPanelView(panel: panel)
-                } else {
-                    ToolCallRow(tool: tool)
-                }
-                switch tool.attachment {
-                case let .suggestion(id)?:
-                    if let card = cards[id]?.suggestion { SuggestionCardView(id: id, card: card) }
-                case let .questions(id)?:
-                    if let card = cards[id]?.question { QuestionCardView(id: id, card: card) }
-                case let .approval(id)?:
-                    if let card = cards[id]?.approval { ApprovalCardView(id: id, card: card) }
-                case let .change(panel)?:
-                    ChangePanel(panel: panel)
-                case nil:
-                    EmptyView()
+                switch tool.place?.drawn(whole: whole) ?? .row {
+                case .row: row(tool)
+                case let .more(words, call):
+                    Button(words) { ChatMotion.animate(.fold) { _ = whole.insert(call) } }
+                        .font(ChatType.note)
+                        .buttonStyle(.borderless)
+                        .touchTarget()
+                        .accessibilityHint("Shows the rest")
+                case .nothing: EmptyView()
                 }
             }
             if let actions {
@@ -274,6 +269,26 @@ struct ReplyTailView: View, Equatable {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func row(_ tool: ToolRowPresentation) -> some View {
+        if let panel = tool.subagent {
+            SubagentPanelView(panel: panel)
+        } else {
+            ToolCallRow(tool: tool)
+        }
+        switch tool.attachment {
+        case let .suggestion(id)?:
+            if let card = cards[id]?.suggestion { SuggestionCardView(id: id, card: card) }
+        case let .questions(id)?:
+            if let card = cards[id]?.question { QuestionCardView(id: id, card: card) }
+        case let .approval(id)?:
+            if let card = cards[id]?.approval { ApprovalCardView(id: id, card: card) }
+        case let .change(panel)?:
+            ChangePanel(panel: panel)
+        case nil:
+            EmptyView()
+        }
     }
 }
 

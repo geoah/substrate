@@ -1613,11 +1613,18 @@ batch still apply, in order, since no caller is left to re-plan around the
 held one; an effect that needs the held one first fails the run the way it
 would with the target absent. A refused effect fails the run, so a delivery
 parks and a direct call answers `forbidden`. The reply of a direct call counts
-the applied effects alone. A function's own `confirmation: always` holds its
-effects the same way with no policy at all
-([functions](functions.md#held-for-review)). Neither route widens the grant: an
-effect outside `permissions.writes` is refused before the door is read, never
-queued. Installed code never decides a request carrying `policy` or
+the applied effects alone.
+
+An agent's tool call is all-or-nothing instead, since the agent is there to
+plan again. With one effect held, nothing of the batch applies: every held
+effect becomes a request of its own, the tool's answer names them all, and
+accepting one applies that effect alone. With one refused, nothing applies and
+nothing is requested.
+
+A function's own `confirmation: always` holds its effects the same way with no
+policy at all ([functions](functions.md#held-for-review)). Neither route widens
+the grant: an effect outside `permissions.writes` is refused before the door is
+read, never queued. Installed code never decides a request carrying `policy` or
 `function`; the owner does, or the governing policy's judge.
 
 **An allow outranks a gate only by naming it.** "This agent may do this

@@ -555,7 +555,7 @@ var obligationKinds = map[string]bool{
 	vocabulary.KindRecordPatchRequest: true,
 }
 
-// reHeldForReview finds the request path in a gated write's tool result
+// reHeldForReview finds each request path in a gated write's tool result
 // (policy.go heldForReview): a fallback for a result whose `changes` lost it.
 var reHeldForReview = regexp.MustCompile(`held for review as ([A-Za-z0-9][A-Za-z0-9._~:@/-]*)`)
 
@@ -585,7 +585,7 @@ func rowObligations(r threadRow, at int) (opens, closes []string) {
 				opens = append(opens, "rec:"+vocabulary.RecordPath(kind, id))
 			}
 		}
-		if m := reHeldForReview.FindStringSubmatch(r.content()); m != nil {
+		for _, m := range reHeldForReview.FindAllStringSubmatch(r.content(), -1) {
 			opens = append(opens, "rec:"+m[1])
 		}
 	case msgRoleSystem:

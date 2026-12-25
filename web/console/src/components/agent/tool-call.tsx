@@ -33,7 +33,7 @@ import { ApprovalCard } from "@/components/agent/approval-card"
 import { ChangesList } from "@/components/agent/changes"
 import { InteractionCard } from "@/components/agent/interaction-card"
 import { MessageText } from "@/components/agent/message-text"
-import { ProposalCard } from "@/components/agent/proposal-card"
+import { ProposalCards } from "@/components/agent/proposal-card"
 import { useSandboxCall } from "@/components/agent/sandbox-calls"
 import { ChangeChips, RecordChips } from "@/components/agent/tool-records"
 import { ToolResultView } from "@/components/agent/tool-views"
@@ -72,7 +72,7 @@ import { recordTitleQueryOptions } from "@/lib/reference-titles"
 import {
   approvalIdOf,
   interactionIdOf,
-  requestIdOf,
+  requestIdsOf,
   type ToolCallView,
 } from "@/lib/api/transcript"
 import type { SubstrateRecord } from "@/lib/api/types"
@@ -442,7 +442,7 @@ function ToolCall({
     : toolSummary(call, { ...resolved, title })
   // A propose lands a row somebody has to decide: the change is NOT applied
   // until then, so the call carries the suggestion itself.
-  const proposed = requestIdOf(call)
+  const proposed = requestIdsOf(call)
   // An ask's interaction renders as the form card, the same live-state rule.
   const asked = interactionIdOf(call)
   // A call held for the owner's approval did not run: its card says what
@@ -462,7 +462,7 @@ function ToolCall({
   const all = toolDetails(
     call,
     resolved,
-    [proposed, asked, approval, scheduled].filter((id): id is string =>
+    [...proposed, asked, approval, scheduled].filter((id): id is string =>
       Boolean(id)
     )
   ).filter((detail) => !(known && detail.type === "output"))
@@ -476,7 +476,7 @@ function ToolCall({
   const details = all.filter((detail) => !inline.includes(detail))
   // A failed call that LANDED a request was not a failure: the policy held
   // the write for review, and the line says so instead of crying red.
-  const held = failed && proposed !== undefined
+  const held = failed && proposed.length > 0
   const opens =
     technical || details.length > 0 || inline.some((d) => d.type === "changed")
   const callable = technical ? callableOf(call, resolved) : ""
@@ -637,7 +637,7 @@ function ToolCall({
           See what is scheduled
         </Link>
       )}
-      {proposed && <ProposalCard id={proposed} />}
+      {proposed.length > 0 && <ProposalCards ids={proposed} />}
       {asked && <InteractionCard id={asked} />}
       {approval && <ApprovalCard id={approval} />}
     </div>

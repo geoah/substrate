@@ -1338,7 +1338,10 @@ bubble is a tinted fill. The transcript softens under the composer with
   its job ends, and its end is a line of its own ("Librarian finished in the
   background") that settles the call with what it returned. A write the
   owner's policy held for review says "Waiting for you" above its
-  suggestion, not a failure.
+  suggestion, not a failure. A call that had several held has a row for
+  each: its own line, then "Another change it asked for", each with its card
+  and how that card ended. The first three show, and "Show 2 more changes"
+  shows the rest (`ChangePlace`).
 - **A call to another assistant is a card of its own**
   (`SubagentPanel`, `SubagentPanelView`), not a tool's line: the
   architect, the librarian, any agent behind a tool. Closed, it says who

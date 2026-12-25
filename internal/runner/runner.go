@@ -292,6 +292,10 @@ func (r *Runner) WheelsFrom(dir string) {
 // points a body at a real API fails at connect(2) instead of reaching it.
 // The live processes are closed, so none started before the call serves
 // again. A dependency resolve is not a body and keeps its own policy.
+//
+// With no prefixes it lifts the confinement again, for a test of a body that
+// needs a datagram socket, which a confined one does not get. Such a test runs
+// beside no other.
 func (r *Runner) ConfineBodyEgress(prefixes ...netip.Prefix) {
 	r.mu.Lock()
 	r.bodyEgress = slices.Clone(prefixes)

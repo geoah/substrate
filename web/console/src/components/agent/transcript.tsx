@@ -50,7 +50,7 @@ import {
   interactionNoticeOf,
   jobNoticeOf,
   nextRunNoticeOf,
-  requestIdOf,
+  requestIdsOf,
   scheduleNoticeOf,
   scheduleWords,
   type CompactionView,
@@ -415,7 +415,7 @@ function isRoutineToolCall(
   agent?: SubstrateRecord
 ): boolean {
   if (call.ok !== true || (call.job && call.job !== "completed")) return false
-  if (requestIdOf(call) || interactionIdOf(call) || approvalIdOf(call))
+  if (requestIdsOf(call).length || interactionIdOf(call) || approvalIdOf(call))
     return false
   // A stored call carries its change stamps even for a bundle function.
   // During streaming, a host write can arrive before the stamps do.

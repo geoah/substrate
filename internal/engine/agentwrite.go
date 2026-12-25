@@ -227,8 +227,8 @@ func (m *agentWriteDataset) door(ctx context.Context, ty *vocabulary.Kind, op, i
 		}
 		l.in.tally.addEffect("gate")
 		l.ds.maybeJudge(requestID, rule)
-		return heldForReview(requestID, fmt.Sprintf("policy %s gates %s %s for agent %s",
-			rule.id, op, ty.Identity, l.ag.Identity()))
+		return heldForReview(fmt.Sprintf("policy %s gates %s %s for agent %s",
+			rule.id, op, ty.Identity, l.ag.Identity()), requestID)
 	default:
 		return nil
 	}

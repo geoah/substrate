@@ -17,7 +17,7 @@ import {
   pushCompacted,
   pushDelta,
   pushToolStart,
-  requestIdOf,
+  requestIdsOf,
   scheduleNoticeOf,
   scheduleWords,
   settleTool,
@@ -461,7 +461,7 @@ describe("system turns and engine-stamped changes", () => {
   })
 })
 
-describe("requestIdOf", () => {
+describe("requestIdsOf", () => {
   const settled = (over: Partial<ToolCallView>): ToolCallView => ({
     id: "c1",
     name: "propose",
@@ -472,7 +472,7 @@ describe("requestIdOf", () => {
   })
 
   it("prefers the engine-stamped request entry over the payload sniff", () => {
-    const found = requestIdOf(
+    const found = requestIdsOf(
       settled({
         name: "file",
         output: "created it",
@@ -486,15 +486,34 @@ describe("requestIdOf", () => {
         ],
       })
     )
-    expect(found).toBe("r-stamped")
+    expect(found).toEqual(["r-stamped"])
+  })
+
+  it("names every request a held call landed, once", () => {
+    const put = (id: string, kind = "recordpatchrequest") => ({
+      seq: 4,
+      op: "put",
+      kind: `substrate.reamde.dev/core/${kind}`,
+      id,
+    })
+    expect(
+      requestIdsOf(
+        settled({
+          name: "annotate",
+          ok: false,
+          output: '{"error":"held"}',
+          changes: [put("r-1"), put("a-1", "contact"), put("r-2"), put("r-1")],
+        })
+      )
+    ).toEqual(["r-1", "r-2"])
   })
 
   it("falls back to the payload sniff on rows without a stamp", () => {
-    expect(requestIdOf(settled({}))).toBe("abcdefghijkl")
+    expect(requestIdsOf(settled({}))).toEqual(["abcdefghijkl"])
   })
 
   it("does not read another kind's stamp as a proposal", () => {
-    const found = requestIdOf(
+    const found = requestIdsOf(
       settled({
         name: "write",
         output: "{}",
@@ -503,7 +522,7 @@ describe("requestIdOf", () => {
         ],
       })
     )
-    expect(found).toBeUndefined()
+    expect(found).toEqual([])
   })
 })
 
@@ -760,7 +779,7 @@ describe("interactions", () => {
       ],
     }
     expect(interactionIdOf(call)).toBe("iabcdefghijk")
-    expect(requestIdOf(call)).toBeUndefined()
+    expect(requestIdsOf(call)).toEqual([])
   })
 
   it("decodes the answered envelope, answers and all", () => {
