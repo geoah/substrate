@@ -275,7 +275,9 @@ const HOST_NAMES: Record<string, string> = {
  * nouns only. */
 const VERBS = [
   "archive",
+  "check",
   "classify",
+  "control",
   "count",
   "create",
   "delete",
@@ -288,6 +290,8 @@ const VERBS = [
   "make",
   "mark",
   "merge",
+  "plan",
+  "run",
   "save",
   "search",
   "send",
@@ -295,6 +299,7 @@ const VERBS = [
   "sync",
   "summarize",
   "tag",
+  "tidy",
   "update",
 ]
 
@@ -578,10 +583,12 @@ function changeWords(
 
 /** A record trigger the owner fires by asking for a sync: its guard reads
  * the sync trait's request stamp, or its id says so the way the shipped
- * providers name them. */
+ * providers name them. One whose id says it connects an account reads the
+ * stamp too where Sync now tries its sign-in again. */
 function onRequest(t: ToolTrigger): boolean {
   return (
     t.source.arm === "record" &&
+    !onConnect(t) &&
     (t.source.when.includes("syncRequestedAt") ||
       /-on-(request|demand)$/.test(t.id))
   )

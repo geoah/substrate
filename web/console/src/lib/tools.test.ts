@@ -217,6 +217,9 @@ describe("names", () => {
     ["a.example.com/readinglist/fetchpage", "Fetch page"],
     ["a.example.com/readinglist/setclass", "Set class"],
     ["a.example.com/x/noteTitle", "Note title"],
+    ["substrate.reamde.dev/smarthome/controldevices", "Control devices"],
+    ["substrate.reamde.dev/smarthome/homestatus", "Home status"],
+    ["substrate.reamde.dev/smarthome/runscene", "Run scene"],
     [GCAL, "Google Calendar sync"],
   ])("%s reads %s", (ref, name) => {
     expect(toolName(ref)).toBe(name)
@@ -294,6 +297,26 @@ describe("when it runs", () => {
       ["On a schedule", "Every hour"],
     ])
     expect(cadenceSummary(byRef(fixture(), GCAL), label)).toBe("Every hour")
+  })
+
+  it("says a sign-in that Sync now tries again runs when an account connects", () => {
+    const pair = "providers.substrate.reamde.dev/matter/matterpair"
+    const [tool] = buildTools(
+      [fn(pair)],
+      [],
+      [
+        trigger("matter-pair-on-connect", pair, {
+          record: {
+            kinds: ["providers.substrate.reamde.dev/matter/account"],
+            ops: ["create", "update"],
+            when: '"pairingCode" in record.properties || "syncRequestedAt" in record.properties',
+          },
+        }),
+      ]
+    )
+    expect(toolStarts(tool, label).map((s) => [s.label, s.detail])).toEqual([
+      ["On a change", "When an account is first connected"],
+    ])
   })
 
   it("says a schedule that runs each run it missed, and not the default", () => {

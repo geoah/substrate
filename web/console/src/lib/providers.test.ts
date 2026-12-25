@@ -1016,6 +1016,19 @@ describe("tools", () => {
     )
   })
 
+  it("says a sign-in that Sync now tries again runs when an account connects", () => {
+    expect(
+      triggerCadence(
+        trigger("matter-pair-on-connect", {
+          record: {
+            kinds: ["x"],
+            when: '"pairingCode" in record.properties || "syncRequestedAt" in record.properties',
+          },
+        })
+      )
+    ).toBe("When an account connects")
+  })
+
   it("joins a provider's functions with the triggers that run them", () => {
     const [tool] = providerTools(
       ["providers.substrate.reamde.dev/google/synccalendar"],
@@ -1061,7 +1074,38 @@ describe("tools", () => {
           status("c", "2026-09-03T10:00:00Z", 5),
         ]
       )
-    ).toEqual({ lastFire: "2026-09-02T10:00:00Z", parked: 2 })
+    ).toEqual({ lastRun: "2026-09-02T10:00:00Z", parked: 2 })
+  })
+
+  it("reads the last run of a tool that a change starts, which has no fire", () => {
+    const status = (
+      id: string,
+      seen: Partial<TriggerStatus>
+    ): TriggerStatus => ({
+      id,
+      kind: "record",
+      callable: "",
+      enabled: true,
+      head: 0,
+      parked: 0,
+      pending: 0,
+      inFlight: 0,
+      health: "ok",
+      ...seen,
+    })
+    const ran = status("a", { lastOkAt: "2026-09-01T10:00:00Z" })
+    // Its guard said no, so the tool did not run.
+    const skipped = status("b", { lastDeliveredAt: "2026-09-02T10:00:00Z" })
+    const fired = status("c", {
+      kind: "schedule",
+      lastFire: "2026-08-31T10:00:00Z",
+      lastOkAt: "2026-08-31T10:00:04Z",
+    })
+    expect(toolActivity(["a", "b", "c"], [ran, skipped, fired]).lastRun).toBe(
+      "2026-09-01T10:00:00Z"
+    )
+    expect(toolActivity(["c"], [fired]).lastRun).toBe("2026-08-31T10:00:04Z")
+    expect(toolActivity(["b"], [skipped]).lastRun).toBeUndefined()
   })
 
   it("names the newest parked run's error across a tool's triggers", () => {

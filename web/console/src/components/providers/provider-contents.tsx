@@ -1,8 +1,10 @@
 /** What a provider adds, in two lists. WHAT IT BRINGS IN: its primary kinds,
  * each with what it is, how many records it holds, and which of your own
  * kinds its records fill in (off the record mappings); the supporting kinds
- * are counted, not listed, and technical mode lists every kind with its
- * purpose. A kind a provider's functions write says when it last synced. ITS TOOLS: the functions it ships, each with when it runs and how
+ * are counted, not listed, unless it has no others (a smart home provider,
+ * whose rows are looked at in the smart home), and technical mode lists every
+ * kind with its purpose. A kind a provider's functions write says when it last
+ * synced. ITS TOOLS: the functions it ships, each with when it runs and how
  * its last run went, linking to the tool's own page. */
 
 import { useState } from "react"
@@ -148,8 +150,9 @@ export function BringsIn({
   })
   const lines = kindLines(bundleId, kinds, catalog)
   const primary = lines.filter((l) => l.purpose === "primary")
+  const supporting = lines.filter((l) => l.purpose === "supporting")
   const rest = lines.length - primary.length
-  const shown = technical ? lines : primary
+  const shown = technical ? lines : primary.length ? primary : supporting
   const counts = useQueries({
     queries: shown.map((l) => {
       const { authority, pkg, name } = splitKind(l.reference)
@@ -165,11 +168,15 @@ export function BringsIn({
       <SectionHead
         id="brings-in"
         title={title}
-        hint={`${primary.length} ${primary.length === 1 ? "collection" : "collections"} you’ll see${
-          rest > 0
-            ? `; ${rest} more ${rest === 1 ? "holds" : "hold"} supporting details`
-            : ""
-        }`}
+        hint={
+          primary.length
+            ? `${primary.length} ${primary.length === 1 ? "collection" : "collections"} you’ll see${
+                rest > 0
+                  ? `; ${rest} more ${rest === 1 ? "holds" : "hold"} supporting details`
+                  : ""
+              }`
+            : `${supporting.length} ${supporting.length === 1 ? "collection" : "collections"} of supporting details`
+        }
       />
       <RowList>
         {shown.map((line, i) => {
@@ -309,9 +316,9 @@ export function ProviderTools({
                     {activity.parked} {activity.parked === 1 ? "run" : "runs"}{" "}
                     failed
                   </ToneText>
-                ) : activity.lastFire ? (
+                ) : activity.lastRun ? (
                   <ToneText tone="muted">
-                    Ran {relativeTime(activity.lastFire)}
+                    Ran {relativeTime(activity.lastRun)}
                   </ToneText>
                 ) : (
                   <ToneText tone="muted">It hasn’t run yet</ToneText>

@@ -103,7 +103,7 @@ same sections:
   your own packages, the samples you added, any other authority's that is
   neither a provider's nor the substrate's machinery, and the substrate's
   packages that hold your records, `observations` and the well-known
-  catalogues (`health`, `labs`, `clinical`,
+  catalogues (`health`, `labs`, `clinical`, `smarthome`,
   [0192](decisions/0192-observations-is-seeded-and-the-well-known-catalogues-are-first-party-packages.md)).
   Two packages that share a word under different authorities each carry the
   authority as well (**Training (geoah.me)**, **Training
@@ -327,13 +327,13 @@ another page can link straight to it:
   neither a provider nor an add-on and add collections or metrics
   ([0238](decisions/0238-the-catalog-tier-says-who-keeps-a-package-and-what-it-is-for-is-read-from-its-declarations.md)):
   the well-known catalogues (health, lab results, the medical record,
-  environment) and a package an app's approval installed. Each is listed by
-  the collections it adds, or by what it is where it adds metrics alone, with
-  **Add**, which adds it and first anything it requires, and stays in
-  the dialog. Its publisher keeps its declarations, so you add the records
-  and not the fields; the dialog says so, and points at a sample for a
-  collection you can change. One already here reads **Added**, a link to
-  its package page.
+  environment, the smart home) and a package an app's approval installed.
+  Each is listed by the collections it adds, or by what it is where it adds
+  metrics alone, with **Add**, which adds it and first anything it requires,
+  and stays in the dialog. Its publisher keeps its declarations, so you add
+  the records and not the fields; the dialog says so, and points at a sample
+  for a collection you can change. One already here reads **Added**, a link
+  to its package page.
 - **Start from a sample**: the shipped [samples](bundles-catalog.md) that
   declare at least one primary kind (tasks, people, notes and the rest), each
   by the collections it adds and with **Add**. A kind's
@@ -438,7 +438,8 @@ listed but cannot be opened, and its tab says why. The console package ships
 two for memories, **Active** (the default) and **Retired**, and six for
 contacts: **People** (the default: persons whose prominence is known),
 **Organizations**, **Groups**, **Bots**, **To sort** (contacts with no type
-yet) and **Hidden**.
+yet) and **Hidden**. The [smart home](smart-home.md) ships seven for its devices,
+opening on **By room**, and one for its automations.
 
 Opening a collection at its bare address restores the tab you picked there
 last, or the filters, sort, nesting and grouping you last set by hand, All
@@ -1439,20 +1440,25 @@ back to it:
   the owner decides, read off the account kind's declaration: what to bring
   in, one toggle per stream, what your agents may do (the toggles the
   bundle's `featureScopes` marks `access: write`, each off until you allow
-  it), and the sync's schedule and depth. On an OAuth
-  provider its one button is **Create and connect**: it creates the account
-  and opens the provider's [consent](bundles.md#the-oauth-facility) in a new
-  tab. After approval, review the repository, account and permissions in
-  that tab. **Confirm connection** activates the grant. In a native app,
-  first pair the system browser by signing in as the same person to the
-  same repository and choosing **Pair and continue**.
+  it), and the sync's schedule and depth. A smart home account has no toggles
+  and asks for its settings alone: where the device or bridge is, and what it
+  pairs or signs in with. On an OAuth provider its one button is **Create and
+  connect**: it creates the account and opens the provider's
+  [consent](bundles.md#the-oauth-facility) in a new tab. After approval, review
+  the repository, account and permissions in that tab. **Confirm connection**
+  activates the grant. In a native app, first pair the system browser by
+  signing in as the same person to the same repository and choosing **Pair and
+  continue**.
 - **Accounts**: one row per account, with how its sync is doing in plain
   words, when it last synced and how often it does, and the verbs an account
   takes: **Connect** or **Reconnect**, **Sync now**, **Pause**, change what it
-  brings in, and **Disconnect**. `?account=<id>` scrolls to one and highlights
-  it. When an approval returns, the notice says what it starts: the first
-  sync on a new account, a sync on an account that synced before, nothing on
-  a paused one.
+  brings in or its settings, **Unpair** on an account that is paired with a
+  device ([HomeKit](../kinds/providers.substrate.reamde.dev/homekit/README.md)
+  and [Matter](../kinds/providers.substrate.reamde.dev/matter/README.md)), and
+  **Disconnect**, which deletes the account and what it brought in.
+  `?account=<id>` scrolls to one and highlights it. When an approval returns,
+  the notice says what it starts: the first sync on a new account, a sync on an
+  account that synced before, nothing on a paused one.
 - **What your agents may do**, on a provider whose bundle marks a switch
   `access: write` (Google's **Gmail sending** and **Calendar editing**): one
   row per account and switch, reading **Off** until you allow it, **Needs your
@@ -1464,8 +1470,10 @@ back to it:
   page), each opening its own page, with **Add** or where it stands.
 - **What it adds**: what it brings in (its primary kinds, each with what it
   is, how many records it holds, when it last synced and which of your own
-  kinds its records fill in through a mapping, with the supporting kinds
-  counted) and its tools, each with when it runs and how its last run went.
+  kinds its records fill in through a mapping; its supporting kinds are
+  counted, and listed the same way where it has no primary one, as on a
+  smart home provider's page) and its tools, each with when it runs and how
+  its last run went.
 - **Recent activity**: the newest ten changes the provider and its tools
   made, in History's sentences, and **See all in History**.
 - **Settings**: its `setting` and `secret` records as one form

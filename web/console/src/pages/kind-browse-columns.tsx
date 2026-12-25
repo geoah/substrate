@@ -196,13 +196,19 @@ function FirstOf({
   count,
   children,
   title,
+  numeric,
 }: {
   count: number
   children: React.ReactNode
   title?: string
+  /** Set against the right edge, as its column's heading is. */
+  numeric?: boolean
 }) {
   return (
-    <span className="flex min-w-0 items-center" title={title}>
+    <span
+      className={cn("flex min-w-0 items-center", numeric && "justify-end")}
+      title={title}
+    >
       <span className="min-w-0 truncate">{children}</span>
       {count > 1 && (
         <span className="ml-1 shrink-0 text-xs text-faint">+{count - 1}</span>
@@ -340,14 +346,14 @@ function propertyCell(
   }
   if (prop.kind === "money" && !prop.keyed) {
     return (
-      <FirstOf count={values.length}>
+      <FirstOf count={values.length} numeric>
         <MoneyValue value={first} className="truncate" />
       </FirstOf>
     )
   }
   if (prop.kind === "quantity" && !prop.keyed) {
     return (
-      <FirstOf count={values.length}>
+      <FirstOf count={values.length} numeric>
         <QuantityValue value={first} className="truncate" />
       </FirstOf>
     )

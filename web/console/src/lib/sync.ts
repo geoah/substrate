@@ -18,7 +18,7 @@ import type {
 import { providerInfo } from "@/lib/actor-identity"
 import { serverNow, splitKind } from "@/lib/api/http"
 import { SYNC_TRAIT } from "@/lib/core-kinds"
-import { kindPackage } from "@/lib/definition"
+import { declaredProperties, kindPackage } from "@/lib/definition"
 import { kindHasTrait } from "@/lib/traits"
 
 /** The trait's five words, in the order a legend lists them. */
@@ -374,6 +374,20 @@ export const SYNC_OWNER_HANDS: readonly string[] = [
   "syncRequestedAt",
   "syncPaused",
 ]
+
+/** The property an account kind declares when its account is paired with a
+ * device, as HomeKit's and Matter's are: `now` on it has the device forget the
+ * account. Only the account's own key can ask for that, and the key goes with
+ * the account, so it is asked before the account is deleted. The account
+ * menu's Unpair is its control, and the account form leaves it out. */
+export const UNPAIR = "unpair"
+
+/** Whether an account of this kind is paired with a device. */
+export function canUnpair(kind: KindInfo | undefined): boolean {
+  return Boolean(
+    kind && declaredProperties(kind).some((p) => p.name === UNPAIR)
+  )
+}
 
 /** The `oauth2` trait's two contracted properties, in the order a person
  * copies them off the provider's client page: what a credentials form puts
