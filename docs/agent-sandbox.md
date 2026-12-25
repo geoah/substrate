@@ -1223,8 +1223,10 @@ Helpers work in the background, four at most in one conversation. A helper
 whose call waits for your approval goes on by itself once you decide, and Moss
 hears from it when it is done. What you say with a no goes to that helper.
 For sandbox work, grant that agent only the required status, preflight,
-open, read, search, edit, check and diff tools on the selected connection.
-No helper can publish.
+open, read, search, edit, check, command and diff tools on the selected
+connection. With `workspace_exec` a helper runs single tests while it works and
+the configured check once at the end. A grant that you made before assistant
+version 56 does not have that tool. No helper can publish.
 
 `workspace_take` brings what a helper did into the draft of the agent that
 called it. It takes the id of the helper's thread, which the helper's result
