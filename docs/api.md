@@ -89,7 +89,7 @@ On success the response is `{"discarded":true}` and the task phase is
 `closed`. The worker keeps a published draft that holds anything its pull
 request lacks, and that answers `409` too. The conversation and saved results
 remain. A draft that [ended with its merge](agent-sandbox.md#when-the-pull-request-is-merged)
-has the phase `merged`. Ending a sandbox
+has the phase `merged`, and a helper's draft that its caller took has `taken`. Ending a sandbox
 requires a worker advertising `idleOnly` on `workspace_close` and the
 agent's live access to `workspace_status`. The owner can also discard a
 helper's draft without giving that tool to the helper. An app cannot call

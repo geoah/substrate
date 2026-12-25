@@ -98,6 +98,9 @@ code.
 changes. Chat history and recorded results remain. Only the original owner
 can do this for a chat bound to an environment. The request checks the
 task version, scope, revision, active operations, approvals and watches.
+A draft whose check was cut off can be ended too. If the worker may hold
+changes that its record does not know of, the first request is refused and
+updates the record. A second one then discards them.
 Refresh tools after upgrading the worker to enable this action. If cleanup
 fails, the worker keeps the draft locked for cleanup. Retry **End sandbox**
 after resolving the worker error. Stopping

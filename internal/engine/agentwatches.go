@@ -53,6 +53,10 @@ const (
 	watchOutputTail        = 4 << 10
 
 	sandboxUnknown = "Read workspace_status for what became of it."
+
+	// watchNotStopped begins the summary of a run that goes on although it was
+	// to be canceled, until it is over.
+	watchNotStopped = "Could not be stopped, still running"
 )
 
 type pendingWatchCallback struct {
@@ -692,16 +696,28 @@ func (ds *dataset) cancelWatch(wctx, sysCtx context.Context, l *agentLoop, row *
 		ds.settleWatch(sysCtx, row, watchStateCanceled, "Canceled", "", nil)
 		return
 	}
-	serverID, remoteTask := propRefID(row.Props["server"]), propString(row, "remoteTask")
-	if srvRow, cancelTool, err := l.liveMCPTool(wctx, serverID, "workspace_cancel"); err == nil {
-		_, _, _ = l.invokeRawMCPTool(wctx, srvRow, cancelTool, map[string]any{"task": remoteTask, "revision": intFrom(row.Props["revision"])})
-	}
-	if srvRow, statusTool, err := l.liveMCPTool(wctx, serverID, "workspace_status"); err == nil {
-		if rawStatus, _, ok := l.invokeRawMCPTool(wctx, srvRow, statusTool, map[string]any{}); ok && statusTool.registered {
-			_ = l.recordWorkspace(wctx, srvRow, "workspace_status", nil, rawStatus)
+	srvRow, statusTool, err := l.liveMCPTool(wctx, propRefID(row.Props["server"]), "workspace_status")
+	if err == nil {
+		// The stop is the owner's, and a helper has no tool for it.
+		if cancelTool := ownersTool(srvRow, "workspace_cancel"); cancelTool != nil {
+			raw, _, ok := l.invokeRawMCPTool(wctx, srvRow, cancelTool, map[string]any{"task": propString(row, "remoteTask"), "revision": intFrom(row.Props["revision"])})
+			if answer, _, _ := decodeWorkspaceResult(raw); ok && answer["canceled"] == true && answer["running"] != true {
+				if rawStatus, _, ok := l.invokeRawMCPTool(wctx, srvRow, statusTool, map[string]any{}); ok && statusTool.registered {
+					_ = l.recordWorkspace(wctx, srvRow, "workspace_status", nil, rawStatus)
+				}
+				ds.settleWatch(sysCtx, row, watchStateCanceled, "Canceled", "", watchEvent(row, "workspaceWatchCanceled"))
+				return
+			}
 		}
 	}
-	ds.settleWatch(sysCtx, row, watchStateCanceled, "Canceled", "", watchEvent(row, "workspaceWatchCanceled"))
+	// Without the worker's word the run may go on. The watch follows it as
+	// before, and takes another request to cancel.
+	ds.writeWatch(sysCtx, row, map[string]any{"cancelRequested": false, "lastSummary": watchNotStopped}, nil)
+	row, err = ds.loadRowDB(sysCtx, row.ref())
+	if err != nil || row == nil || row.DeletedAt != nil || propString(row, "state") != watchStateActive || row.Props["cancelRequested"] == true {
+		return
+	}
+	ds.pollSandboxWatch(wctx, sysCtx, l, row)
 }
 
 func (ds *dataset) pollSandboxWatch(wctx, sysCtx context.Context, l *agentLoop, row *erow) {
@@ -728,10 +744,14 @@ func (ds *dataset) pollSandboxWatch(wctx, sysCtx context.Context, l *agentLoop, 
 	cp, _ := statusMap["checkpoint"].(map[string]any)
 	cpTask, _ := cp["task"].(string)
 	checkRunning, _ := statusMap["checkRunning"].(bool)
+	notStopped := strings.HasPrefix(propString(row, "lastSummary"), watchNotStopped)
 	if checkRunning && (cpTask == "" || cpTask == remoteTask) {
 		doing := "Running in background"
 		if waits, _ := statusMap["waiting"].(string); waits != "" {
 			doing = "Waiting in line"
+		}
+		if notStopped {
+			doing = watchNotStopped
 		}
 		ds.writeWatch(sysCtx, row, map[string]any{
 			"attempts": attempts, "failures": nil, "failingSince": nil, "error": nil,
@@ -779,6 +799,11 @@ func (ds *dataset) pollSandboxWatch(wctx, sysCtx context.Context, l *agentLoop, 
 	// that ended by itself first has an exit code, which is news.
 	if !hasExit && ds.stoppedByItsThread(wctx, row.ID) {
 		ds.settleWatch(sysCtx, row, watchStateCanceled, "Stopped by its conversation", "", nil)
+		return
+	}
+
+	if !hasExit && notStopped {
+		ds.settleWatch(sysCtx, row, watchStateCanceled, "Canceled", "", watchEvent(row, "workspaceWatchCanceled"))
 		return
 	}
 

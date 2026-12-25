@@ -809,7 +809,7 @@ func (s *workspaceStore) openLocked(ctx context.Context, a workspaceArgs, w *wor
 			return nil, err
 		}
 		if !freed || count > maxTasks {
-			return nil, errors.New("worker at task capacity. Close a draft that is no longer needed")
+			return nil, fmt.Errorf("this sandbox has %d drafts, which is its limit, so no other was opened. The owner can end one that is no longer needed with \"End sandbox\" in its chat. Then try again", maxTasks)
 		}
 	}
 	var id [16]byte

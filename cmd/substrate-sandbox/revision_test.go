@@ -167,3 +167,28 @@ func TestARecordWithoutTheRevisionOfItsFiles(t *testing.T) {
 	f.call("edit", edit)
 	f.refuse("read", second)
 }
+
+// The server asks this way whether a draft whose check a restart cut off still
+// has the files that it knows, and then discards it.
+func TestARunThatWasCutOffKeepsTheFiles(t *testing.T) {
+	t.Parallel()
+	f, _ := lineFixture(t)
+	scope := scopeOf(5)
+	f.restart()
+	raw, err := f.call(scope, "workspace_status", workspaceArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := plainAnswer(raw)["checkpoint"].(checkpoint)
+	seen := now
+	seen.Revision--
+	if _, err := f.at(scope, seen, "workspace_read", workspaceArgs{}); err != nil {
+		t.Fatalf("the files at revision %d of %d: %v", seen.Revision, now.Revision, err)
+	}
+	if _, err := f.at(scope, seen, "workspace_close", workspaceArgs{IdleOnly: true}); !errors.Is(err, errStale) {
+		t.Fatalf("closed at an earlier revision: %v", err)
+	}
+	if _, err := f.at(scope, now, "workspace_close", workspaceArgs{IdleOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+}

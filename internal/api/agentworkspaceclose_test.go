@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -13,6 +14,7 @@ type closeWorkspaceStub struct {
 	stubDataset
 	id      string
 	version int64
+	refusal error
 }
 
 func (s *closeWorkspaceStub) CloseAgentWorkspace(_ context.Context, actor substrate.Actor, taskID string, version int64) error {
@@ -20,7 +22,19 @@ func (s *closeWorkspaceStub) CloseAgentWorkspace(_ context.Context, actor substr
 		return substrate.ErrForbidden
 	}
 	s.id, s.version = taskID, version
-	return nil
+	return s.refusal
+}
+
+func TestWorkspaceCloseRefusesInPlainWords(t *testing.T) {
+	for want, refusal := range map[int]error{http.StatusConflict: substrate.ErrConflict, http.StatusForbidden: substrate.ErrForbidden, http.StatusServiceUnavailable: substrate.ErrUnavailable} {
+		env := newStubEnv(t, &closeWorkspaceStub{refusal: fmt.Errorf("%w: wait for the helper", refusal)})
+		res := env.do(t, http.MethodPost, "/api/v1/substrate.reamde.dev/llm/task/draft/close", stubToken, map[string]any{"ifVersion": 7})
+		wantStatus(t, res, want)
+		var out substrate.ErrorEnvelope
+		if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil || out.Error.Message != "wait for the helper" {
+			t.Errorf("%d says %q, %v", want, out.Error.Message, err)
+		}
+	}
 }
 
 func TestWorkspaceCloseRequiresExactVersionAndOnlyVersion(t *testing.T) {

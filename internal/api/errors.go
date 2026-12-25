@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -335,6 +336,20 @@ func inDoubtProblem(err error) (int, substrate.ErrorPayload) {
 		return http.StatusServiceUnavailable, substrate.ErrorPayload{Code: codeUnavailable, Reason: substrate.ReasonInDoubt, Message: err.Error()}
 	}
 	return http.StatusInternalServerError, substrate.ErrorPayload{Code: codeInternal, Reason: substrate.ReasonInDoubt, Message: inDoubtMessage}
+}
+
+// plainRefusal is a refusal in the words that a person reads, without the name
+// of its sentinel in front.
+type plainRefusal struct{ error }
+
+func (e plainRefusal) Unwrap() error { return e.error }
+
+func (e plainRefusal) Error() string {
+	msg := e.error.Error()
+	for _, kind := range []error{substrate.ErrConflict, substrate.ErrForbidden, substrate.ErrValidation, substrate.ErrNotFound, substrate.ErrUnavailable} {
+		msg = strings.TrimPrefix(msg, kind.Error()+": ")
+	}
+	return msg
 }
 
 // writeSubstrateError maps the engine's sentinel errors onto the wire
