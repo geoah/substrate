@@ -183,11 +183,22 @@ func TestCatalogSaysWhatEachPackageIsFor(t *testing.T) {
 		{id: "providers.substrate.reamde.dev/whoop", provider: true, brings: []string{substrate.BringsAccount, substrate.BringsCollections, substrate.BringsMetrics}},
 		{id: "providers.substrate.reamde.dev/firecrawl", provider: true, brings: []string{substrate.BringsTools}},
 		{id: "providers.substrate.reamde.dev/synci", provider: true, brings: []string{substrate.BringsAccount, substrate.BringsCollections}},
+		// A smart home provider's devices are looked at and set in the smart
+		// home, whoever makes them, so it brings an account alone: no
+		// collection and no tool of its own.
+		{id: "providers.substrate.reamde.dev/aqara", provider: true, brings: []string{substrate.BringsAccount}},
+		{id: "providers.substrate.reamde.dev/homekit", provider: true, brings: []string{substrate.BringsAccount}},
+		{id: "providers.substrate.reamde.dev/hue", provider: true, brings: []string{substrate.BringsAccount}},
+		{id: "providers.substrate.reamde.dev/huecloud", provider: true, brings: []string{substrate.BringsAccount}},
+		{id: "providers.substrate.reamde.dev/matter", provider: true, brings: []string{substrate.BringsAccount}},
+		{id: "providers.substrate.reamde.dev/switchbot", provider: true, brings: []string{substrate.BringsAccount}},
+		{id: "providers.substrate.reamde.dev/unifi", provider: true, brings: []string{substrate.BringsAccount}},
 		// Apple declares no account (its devices push) and is a provider
 		// because the binary ships it among its providers.
 		{id: "providers.substrate.reamde.dev/apple", provider: true, brings: []string{substrate.BringsCollections}},
 		{id: "providers.substrate.reamde.dev/slacklive", provider: true, addonFor: "providers.substrate.reamde.dev/slack"},
 		{id: "substrate.reamde.dev/banking", brings: []string{substrate.BringsCollections}},
+		{id: "substrate.reamde.dev/smarthome", brings: []string{substrate.BringsTools, substrate.BringsCollections, substrate.BringsMetrics}},
 		{id: "substrate.reamde.dev/clinical", brings: []string{substrate.BringsCollections}},
 		{id: "substrate.reamde.dev/health", brings: []string{substrate.BringsCollections, substrate.BringsMetrics}},
 		{id: "substrate.reamde.dev/environment", brings: []string{substrate.BringsMetrics}},

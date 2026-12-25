@@ -5,7 +5,7 @@
  * items are read in as few reads as `statsReads` makes; a tile never
  * fires a read of its own. */
 
-import { useEffect, useMemo, type ReactNode } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 
 import { StatTile } from "./stat-tile"
 import {
@@ -15,6 +15,7 @@ import {
   Quiet,
   TileGrid,
   UNBOUND,
+  isRefusal,
   useMetricReads,
   useMetricsReads,
   type BlockContext,
@@ -66,11 +67,14 @@ export function StatsBlockView({
   /** Said under `empty: hide`: whether the block drew nothing. */
   onEmpty?: (hidden: boolean) => void
 }) {
-  const paths = block.items.map((item) =>
+  const pathOf = (item: StatItem) =>
     item.property ? undefined : itemMetric(item, ctx.record)
-  )
+  const paths = block.items.map(pathOf)
+  const [alone, setAlone] = useState(false)
+  const shared = alone ? undefined : ctx.together.items.get(block)
+  const asked = shared ?? block.items
   const distinctPaths = [
-    ...new Set(paths.filter((p): p is string => Boolean(p))),
+    ...new Set(asked.map(pathOf).filter((p): p is string => Boolean(p))),
   ]
   const metrics = useMetricReads(distinctPaths)
   const metricsIn = distinctPaths.every((p) => !metrics.get(p)?.pending)
@@ -86,7 +90,7 @@ export function StatsBlockView({
   const reads = useMemo(
     () =>
       bound && windowed && metricsIn
-        ? statsReads(bound, block, ctx.timezone, infos, ctx.record)
+        ? statsReads(bound, block, ctx.timezone, infos, ctx.record, asked)
         : {
             value: [],
             baseline: [],
@@ -94,11 +98,14 @@ export function StatsBlockView({
             itemBaseline: block.items.map(() => -1),
             itemDays: block.items.map(() => undefined),
           },
-    [bound, windowed, metricsIn, block, ctx.timezone, infos, ctx.record]
+    [bound, windowed, metricsIn, block, ctx.timezone, infos, ctx.record, asked]
   )
   const observed = bound?.observed ?? []
   const values = useMetricsReads(reads.value, observed)
   const baselines = useMetricsReads(reads.baseline, observed)
+  if (shared && [...values.errors, ...baselines.errors].some(isRefusal)) {
+    setAlone(true)
+  }
   const metricItems =
     paths.some(Boolean) || block.items.some((i) => i.metricProperty)
   const pending =

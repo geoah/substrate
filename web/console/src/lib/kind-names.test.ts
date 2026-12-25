@@ -73,6 +73,9 @@ describe("kind display names", () => {
     expect(packageDisplayName("github")).toBe("GitHub")
     expect(packageDisplayName("whoop")).toBe("WHOOP")
     expect(packageDisplayName("applehealth")).toBe("Apple Health")
+    expect(packageDisplayName("smarthome")).toBe("Smart home")
+    expect(packageDisplayName("switchbot")).toBe("SwitchBot")
+    expect(packageDisplayName("unifi")).toBe("UniFi")
   })
 
   it("lowers a display name for a sentence, keeping acronyms and brands", () => {
@@ -83,6 +86,7 @@ describe("kind display names", () => {
     expect(lowerFirst("WHOOP cycles")).toBe("WHOOP cycles")
     expect(lowerFirst("OAuth client")).toBe("OAuth client")
     expect(lowerFirst("Apple Health accounts")).toBe("Apple Health accounts")
+    expect(lowerFirst("Hue rooms")).toBe("Hue rooms")
     expect(lowerFirst("Apple watches")).toBe("apple watches")
     expect(lowerFirst("Tasks")).toBe("tasks")
   })

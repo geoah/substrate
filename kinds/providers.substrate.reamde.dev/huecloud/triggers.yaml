@@ -1,0 +1,138 @@
+# When the Philips Hue cloud functions run.
+#
+#   huecloud-link-on-connect   the bridge makes a key: once the owner has
+#                              signed in, and when they connect again after it
+#                              was refused
+#   huecloud-on-connect        the first read of an account, and the one after
+#                              a new key
+#   huecloud-on-request        Sync now, and a change of the account's Access,
+#                              which every device shows as what may be set on
+#                              it
+#   huecloud-scheduled         every 15 minutes, for the accounts whose
+#                              syncFrequency says it is their turn
+#   huecloud-on-command        what the smart home asks of an account, within
+#                              seconds
+#   huecloud-after-scene       a read once a scene has run, because the answer
+#                              does not say what the scene changed
+#   huecloud-to-smarthome      each changed row, handed to the smart home, and
+#                              an account that is deleted, whose home it was
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: huecloud-link-on-connect
+data:
+  properties:
+    enabled: true
+    label: The Hue Bridge makes a key once you connect
+    source:
+      record:
+        kinds: [providers.substrate.reamde.dev/huecloud/account]
+        ops: [create, update]
+        when: >-
+          record != null && "tokenStatus" in record.properties && record.properties.tokenStatus
+          == "connected" && !("applicationKey" in record.properties) && (!("lastSyncedAt"
+          in record.properties) || ("syncRequestedAt" in record.properties
+          && (!("syncRequestedAck" in record.properties) || string(record.properties.syncRequestedAck)
+          != string(record.properties.syncRequestedAt))))
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/huecloud/huecloudlink
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: huecloud-on-connect
+data:
+  properties:
+    enabled: true
+    label: Philips Hue is read once it is connected
+    source:
+      record:
+        kinds: [providers.substrate.reamde.dev/huecloud/account]
+        ops: [create, update]
+        when: >-
+          record != null && "applicationKey" in record.properties && (!("lastSyncedAt"
+          in record.properties) || ("changed" in change && "applicationKey"
+          in change.changed))
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/huecloud/huecloudsync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: huecloud-on-request
+data:
+  properties:
+    enabled: true
+    label: Philips Hue is read when asked
+    source:
+      record:
+        kinds: [providers.substrate.reamde.dev/huecloud/account]
+        ops: [update]
+        when: >-
+          record != null && "applicationKey" in record.properties && "lastSyncedAt"
+          in record.properties && (("syncRequestedAt" in record.properties
+          && (!("syncRequestedAck" in record.properties) || string(record.properties.syncRequestedAck)
+          != string(record.properties.syncRequestedAt))) || ("changed" in
+          change && "access" in change.changed))
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/huecloud/huecloudsync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: huecloud-scheduled
+data:
+  properties:
+    enabled: true
+    label: Philips Hue is read by the clock
+    source:
+      schedule:
+        recurrence: FREQ=MINUTELY;INTERVAL=15
+        timezone: Europe/London
+        startsAt: "2025-01-06T09:00:00Z"
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/huecloud/huecloudsync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: huecloud-on-command
+data:
+  properties:
+    enabled: true
+    label: Philips Hue does what the smart home asks
+    source:
+      record:
+        kinds: [substrate.reamde.dev/smarthome/command]
+        ops: [create]
+        when: >-
+          record != null && record.properties.status == "pending" && string(record.properties.account.ref).startsWith("providers.substrate.reamde.dev/huecloud/account/")
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/huecloud/huecloudcontrol
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: huecloud-after-scene
+data:
+  properties:
+    enabled: true
+    label: Philips Hue is read after a scene
+    source:
+      record:
+        kinds: [substrate.reamde.dev/smarthome/command]
+        ops: [update]
+        when: >-
+          record != null && record.properties.status == "done" && "scene"
+          in record.properties && string(record.properties.account.ref).startsWith("providers.substrate.reamde.dev/huecloud/account/")
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/huecloud/huecloudsync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: huecloud-to-smarthome
+data:
+  properties:
+    enabled: true
+    label: Philips Hue cloud rows become the smart home's
+    source:
+      record:
+        kinds:
+          - providers.substrate.reamde.dev/hue/room
+          - providers.substrate.reamde.dev/hue/device
+          - providers.substrate.reamde.dev/hue/scene
+          - providers.substrate.reamde.dev/huecloud/account
+        ops: [create, update, delete]
+        when: >-
+          change.op == "delete" || (record != null && change.kind != "providers.substrate.reamde.dev/huecloud/account"
+          && string(record.properties.account.ref).startsWith("providers.substrate.reamde.dev/huecloud/account/"))
+        fromStart: true
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/huecloud/adapthuecloud

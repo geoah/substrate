@@ -1,0 +1,120 @@
+# When the Matter functions run.
+#
+#   matter-pair-on-connect   the device takes the account beside its other
+#                            apps once the account has a pairing code, and
+#                            forgets it once the account says Unpair; an
+#                            account made without a code is told to get it
+#   matter-on-connect        the first read of an account, and one after it is
+#                            paired anew or its address changed
+#   matter-on-request        Sync now, and a change of the account's Access,
+#                            which every device shows as what may be set on it
+#   matter-scheduled         every 5 minutes, for the accounts whose
+#                            syncFrequency says it is their turn
+#   matter-on-command        what the smart home asks of an account, within
+#                            seconds
+#   matter-to-smarthome      each changed row, handed to the smart home, and
+#                            an account that is deleted, whose home it was
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: matter-pair-on-connect
+data:
+  properties:
+    enabled: true
+    label: The device is paired with the code you type
+    source:
+      record:
+        kinds: [providers.substrate.reamde.dev/matter/account]
+        ops: [create, update]
+        when: >-
+          record != null && ("pairingCode" in record.properties || "unpair"
+          in record.properties || (!("fabricKey" in record.properties) &&
+          (!("syncState" in record.properties) || ("syncRequestedAt" in record.properties
+          && (!("syncRequestedAck" in record.properties) || string(record.properties.syncRequestedAck)
+          != string(record.properties.syncRequestedAt))))))
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/matter/matterpair
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: matter-on-connect
+data:
+  properties:
+    enabled: true
+    label: Matter is read once it is connected
+    source:
+      record:
+        kinds: [providers.substrate.reamde.dev/matter/account]
+        ops: [create, update]
+        when: >-
+          record != null && "fabricKey" in record.properties && (!("lastSyncedAt"
+          in record.properties) || ("changed" in change && "fabricKey" in
+          change.changed) || ("changed" in change && "address" in change.changed)
+          || ("changed" in change && "port" in change.changed))
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/matter/mattersync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: matter-on-request
+data:
+  properties:
+    enabled: true
+    label: Matter is read when asked
+    source:
+      record:
+        kinds: [providers.substrate.reamde.dev/matter/account]
+        ops: [update]
+        when: >-
+          record != null && "fabricKey" in record.properties && "lastSyncedAt"
+          in record.properties && (("syncRequestedAt" in record.properties
+          && (!("syncRequestedAck" in record.properties) || string(record.properties.syncRequestedAck)
+          != string(record.properties.syncRequestedAt))) || ("changed" in
+          change && "access" in change.changed))
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/matter/mattersync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: matter-scheduled
+data:
+  properties:
+    enabled: true
+    label: Matter is read by the clock
+    source:
+      schedule:
+        recurrence: FREQ=MINUTELY;INTERVAL=5
+        timezone: Europe/London
+        startsAt: "2025-01-06T09:00:00Z"
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/matter/mattersync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: matter-on-command
+data:
+  properties:
+    enabled: true
+    label: Matter does what the smart home asks
+    source:
+      record:
+        kinds: [substrate.reamde.dev/smarthome/command]
+        ops: [create]
+        when: >-
+          record != null && record.properties.status == "pending" && string(record.properties.account.ref).startsWith("providers.substrate.reamde.dev/matter/account/")
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/matter/mattercontrol
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: matter-to-smarthome
+data:
+  properties:
+    enabled: true
+    label: Matter rows become the smart home's
+    source:
+      record:
+        kinds:
+          - providers.substrate.reamde.dev/matter/room
+          - providers.substrate.reamde.dev/matter/device
+          - providers.substrate.reamde.dev/matter/account
+        ops: [create, update, delete]
+        when: >-
+          change.kind != "providers.substrate.reamde.dev/matter/account" ||
+          change.op == "delete"
+        fromStart: true
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/matter/adaptmatter

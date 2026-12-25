@@ -1,0 +1,263 @@
+# Something the home does by itself: when, and what it sets.
+#
+# WHEN. An automation that runs by the clock or the sun is one schedule
+# trigger, which `planautomations` keeps beside it: written when the
+# automation changes, and moved to the next sunrise or sunset after each run.
+# One that follows a device has no trigger of its own: `checkautomations`
+# looks at it whenever that device's record changes, so it is as quick as the
+# device's provider is read.
+#
+# WHAT. The scene in `scene`, the settings in `devices` and `settings`, or both.
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/smarthome/automation
+data:
+  authority: substrate.reamde.dev
+  package: smarthome
+  description: >-
+    Something your home does by itself, such as closing the blinds at sunset
+    or cleaning the air once it is dusty.
+  purpose: primary
+  names:
+    singular: automation
+  label:
+    singular: Automation
+    plural: Automations
+  displayTemplate: "{name}"
+  properties:
+    name:
+      type: string
+      required: true
+      displayName: Name
+      description: what you call it, such as Blinds down at sunset
+    enabled:
+      type: bool
+      default: true
+      displayName: Turned on
+      description: whether it runs
+    home:
+      type: reference
+      kind: substrate.reamde.dev/smarthome/home
+      displayName: Home
+      description: >-
+        the home whose time zone and position it runs by; left empty where
+        there is only one
+    # ---- when ---------------------------------------------------------------
+    starts:
+      type: enum
+      required: true
+      default: time
+      displayName: Starts
+      description: what starts it
+      values:
+        - value: time
+          label: At a time
+        - value: sunrise
+          label: At sunrise
+        - value: sunset
+          label: At sunset
+        - value: device
+          label: By a device
+    time:
+      type: string
+      pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+      displayName: Time
+      description: the time of day it runs, as HH:MM in the home's time zone
+    offset:
+      type: int
+      min: -720
+      max: 720
+      displayName: Minutes after
+      description: how many minutes after sunrise or sunset it runs; a number
+        below zero is before it
+    days:
+      type: enum
+      repeated: true
+      displayName: Days
+      description: the days of the week it runs on; empty is every day
+      values:
+        - value: mon
+          label: Monday
+        - value: tue
+          label: Tuesday
+        - value: wed
+          label: Wednesday
+        - value: thu
+          label: Thursday
+        - value: fri
+          label: Friday
+        - value: sat
+          label: Saturday
+        - value: sun
+          label: Sunday
+    once:
+      type: bool
+      displayName: Once only
+      description: whether it turns itself off after it has run
+    device:
+      type: reference
+      kind: substrate.reamde.dev/smarthome/device
+      displayName: Watched device
+      description: the device that starts it
+    # A value is the device property it reads, and `other` one of its `details`.
+    reading:
+      type: enum
+      displayName: Watched reading
+      description: which of the device's readings starts it
+      values:
+        - value: "on"
+          label: On
+        - value: motion
+          label: Motion
+        - value: open
+          label: Door or window open
+        - value: leak
+          label: Water leak
+        - value: smoke
+          label: Smoke or gas alarm
+        - value: online
+          label: Reachable
+        - value: temperature
+          label: Temperature (°C)
+        - value: humidity
+          label: Humidity (%)
+        - value: illuminance
+          label: Light level (lx)
+        - value: pm25
+          label: Fine dust (µg/m³)
+        - value: co2
+          label: Carbon dioxide (ppm)
+        - value: power
+          label: Power (W)
+        - value: brightness
+          label: Brightness (%)
+        - value: position
+          label: Blind open (%)
+        - value: battery
+          label: Battery (%)
+        - value: other
+          label: Another reading
+    detail:
+      type: string
+      displayName: Which other reading
+      description: >-
+        for another reading, the one it is, as the device calls it under Everything
+        else, such as Filter left
+    equals:
+      type: string
+      displayName: Becomes the word
+      description: >-
+        for a reading that is a word, the one that starts it, such as poor
+    becomes:
+      type: bool
+      displayName: Becomes
+      description: >-
+        for a reading that is yes or no, the answer that starts it; yes where
+        it is empty
+    above:
+      type: float
+      displayName: Rises above
+      description: for a reading that is a number, it starts once the number
+        is above this
+    below:
+      type: float
+      displayName: Falls below
+      description: for a reading that is a number, it starts once the number
+        is below this
+    # ---- what ---------------------------------------------------------------
+    scene:
+      type: reference
+      kind: substrate.reamde.dev/smarthome/scene
+      displayName: Scene
+      description: the scene it runs
+    devices:
+      type: reference
+      kind: substrate.reamde.dev/smarthome/device
+      repeated: true
+      displayName: Devices
+      description: the devices it sets and how
+      properties:
+        "on":
+          type: bool
+          description: whether to switch it on or off
+        brightness:
+          type: int
+          min: 1
+          max: 100
+          description: how bright to make a light, as a percentage
+        colorTemperature:
+          type: int
+          min: 1000
+          max: 12000
+          description: the white a light shows, in kelvin
+        color:
+          type: string
+          pattern: "^#[0-9a-fA-F]{6}$"
+          description: "the colour a light shows, as #rrggbb"
+        position:
+          type: int
+          min: 0
+          max: 100
+          description: how far to open a blind, 0 closed and 100 fully open
+        fanSpeed:
+          type: int
+          min: 0
+          max: 100
+          description: how fast to run a fan or an air purifier, as a percentage
+    settings:
+      type: object
+      repeated: true
+      displayName: Other settings
+      description: >-
+        what to set that only some devices have, such as the mode of an air
+        purifier; the device lists each under Everything else
+      fields:
+        device:
+          type: reference
+          kind: substrate.reamde.dev/smarthome/device
+          required: true
+          displayName: Device
+          description: the device to set
+        name:
+          type: string
+          required: true
+          displayName: Setting
+          description: the setting, as the device calls it, such as Mode
+        value:
+          type: string
+          required: true
+          displayName: Set to
+          description: what to set it to, such as automatic, on or 40
+    # ---- how it is doing ----------------------------------------------------
+    nextRunAt:
+      type: datetime
+      writer:
+        - function
+        - agent
+      displayName: Next run
+      description: when it runs next, for one that runs by the clock or the
+        sun
+    lastRunAt:
+      type: datetime
+      writer:
+        - function
+        - agent
+      displayName: Last run
+      description: when it last ran
+    problem:
+      type: string
+      writer:
+        - function
+        - agent
+      displayName: Problem
+      description: why it cannot run as it stands and what to change; empty
+        while it can
+    # The edge: it starts when this turns true, and a reading that stays past
+    # its bound starts it once.
+    met:
+      type: bool
+      writer:
+        - function
+        - agent
+      displayName: Condition met
+      description: whether the watched reading is past its bound now

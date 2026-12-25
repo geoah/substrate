@@ -239,6 +239,7 @@ func TestAPackageThatDeclaresNoKindsInstallsItsRecords(t *testing.T) {
 	for _, id := range []string{
 		"environment/air_temperature", "environment/relative_humidity", "environment/illuminance",
 		"environment/atmospheric_pressure", "environment/energy", "environment/power",
+		"environment/pm25", "environment/carbon_dioxide",
 	} {
 		if _, err := ds.Get(ctx, metricKind, id); err != nil {
 			t.Errorf("the %s metric did not land: %v", id, err)

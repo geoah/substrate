@@ -1,0 +1,54 @@
+# A place with smart devices in it. Its rooms point at it, and an automation
+# reads its times in the home's time zone and its sunrise and sunset at the
+# home's position, so a repository with two homes runs each on its own clock.
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/smarthome/home
+data:
+  authority: substrate.reamde.dev
+  package: smarthome
+  description: >-
+    A place you have smart devices in, such as your flat or a cottage. Its
+    time zone and position say when its automations run.
+  purpose: primary
+  names:
+    singular: home
+  label:
+    singular: Home
+    plural: Homes
+  displayTemplate: "{name}"
+  properties:
+    name:
+      type: string
+      required: true
+      displayName: Name
+      description: what you call it, such as Home or The cottage
+    address:
+      type: string
+      displayName: Address
+      description: where it is, on one line
+    timezone:
+      type: timezone
+      displayName: Time zone
+      description: the zone its automations read their times in; none of them
+        runs by the clock until it is set
+    latitude:
+      type: float
+      min: -90
+      max: 90
+      displayName: Latitude
+      description: how far north it is, in degrees, for sunrise and sunset
+    longitude:
+      type: float
+      min: -180
+      max: 180
+      displayName: Longitude
+      description: how far east it is, in degrees, for sunrise and sunset
+    # `adopt` finds the home again by these, so it may be renamed here.
+    providerRecords:
+      type: reference
+      kind: any
+      repeated: true
+      writer: function
+      displayName: Taken from
+      description: the homes your providers have for this one

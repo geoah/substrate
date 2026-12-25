@@ -43,6 +43,7 @@ import { splitRecordPath } from "@/lib/record-path"
 import {
   boundOf,
   drawnSectionsOf,
+  readTogether,
   viewTimelineSearch,
   type Block,
   type HeadingBlock,
@@ -106,6 +107,19 @@ function RecordViewSection({
   // A zoom reads part of the window, and every line and spans block
   // follows it on one time axis; the totals stay whole.
   const [zoom, setZoom] = useState<TimeRange>()
+  const { sections, allHide } = useMemo(
+    () => drawnSectionsOf(view, bound),
+    [view, bound]
+  )
+  const together = useMemo(
+    () =>
+      readTogether(
+        sections.flatMap(({ section }) =>
+          "block" in section ? [section.block] : []
+        )
+      ),
+    [sections]
+  )
   const ctx: BlockContext = {
     record,
     kind,
@@ -117,10 +131,10 @@ function RecordViewSection({
     onZoom: setZoom,
     onReset: () => setZoom(undefined),
     timezone,
+    together,
   }
   const search = bound ? viewTimelineSearch(bound, view, record) : undefined
   const title = view.name ?? `${displayName(kind ?? record.kind)} view`
-  const { sections, allHide } = drawnSectionsOf(view, bound)
   const [filled, setFilled] = useState<ReadonlySet<number>>(() => new Set())
   const onEmpty = useCallback((i: number, hidden: boolean) => {
     setFilled((held) => {

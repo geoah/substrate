@@ -1,0 +1,119 @@
+# When the HomeKit functions run.
+#
+#   homekit-pair-on-connect   the accessory takes the account for its
+#                             controller once the account has a setup code,
+#                             and is given up once the account says Unpair; an
+#                             account made without a code is told to get it
+#   homekit-on-connect        the first read of an account, and one after it
+#                             is paired anew, its address changed, or its code
+#                             was typed again
+#   homekit-on-request        Sync now, and a change of the account's Access,
+#                             which every device shows as what may be set on
+#                             it
+#   homekit-scheduled         every 5 minutes, for the accounts whose
+#                             syncFrequency says it is their turn
+#   homekit-on-command        what the smart home asks of an account, within
+#                             seconds
+#   homekit-to-smarthome      each changed row, handed to the smart home
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: homekit-pair-on-connect
+data:
+  properties:
+    enabled: true
+    label: The accessory is paired with the code you type
+    source:
+      record:
+        kinds: [providers.substrate.reamde.dev/homekit/account]
+        ops: [create, update]
+        when: >-
+          record != null && ("setupCode" in record.properties || "unpair"
+          in record.properties || (!("controllerKey" in record.properties)
+          && (!("syncState" in record.properties) || ("syncRequestedAt" in
+          record.properties && (!("syncRequestedAck" in record.properties)
+          || string(record.properties.syncRequestedAck) != string(record.properties.syncRequestedAt))))))
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/homekit/homekitpair
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: homekit-on-connect
+data:
+  properties:
+    enabled: true
+    label: HomeKit is read once it is connected
+    source:
+      record:
+        kinds: [providers.substrate.reamde.dev/homekit/account]
+        ops: [create, update]
+        when: >-
+          record != null && "controllerKey" in record.properties && (!("lastSyncedAt"
+          in record.properties) || ("changed" in change && "controllerKey"
+          in change.changed) || ("changed" in change && "address" in change.changed)
+          || ("changed" in change && "port" in change.changed) || (("changed"
+          in change && "setupCode" in change.changed) && !("setupCode" in
+          record.properties) && "syncState" in record.properties && record.properties.syncState
+          == "ok"))
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/homekit/homekitsync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: homekit-on-request
+data:
+  properties:
+    enabled: true
+    label: HomeKit is read when asked
+    source:
+      record:
+        kinds: [providers.substrate.reamde.dev/homekit/account]
+        ops: [update]
+        when: >-
+          record != null && "controllerKey" in record.properties && "lastSyncedAt"
+          in record.properties && (("syncRequestedAt" in record.properties
+          && (!("syncRequestedAck" in record.properties) || string(record.properties.syncRequestedAck)
+          != string(record.properties.syncRequestedAt))) || ("changed" in
+          change && "access" in change.changed))
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/homekit/homekitsync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: homekit-scheduled
+data:
+  properties:
+    enabled: true
+    label: HomeKit is read by the clock
+    source:
+      schedule:
+        recurrence: FREQ=MINUTELY;INTERVAL=5
+        timezone: Europe/London
+        startsAt: "2025-01-06T09:00:00Z"
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/homekit/homekitsync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: homekit-on-command
+data:
+  properties:
+    enabled: true
+    label: HomeKit does what the smart home asks
+    source:
+      record:
+        kinds: [substrate.reamde.dev/smarthome/command]
+        ops: [create]
+        when: >-
+          record != null && record.properties.status == "pending" && string(record.properties.account.ref).startsWith("providers.substrate.reamde.dev/homekit/account/")
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/homekit/homekitcontrol
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: homekit-to-smarthome
+data:
+  properties:
+    enabled: true
+    label: HomeKit rows become the smart home's
+    source:
+      record:
+        kinds:
+          - providers.substrate.reamde.dev/homekit/accessory
+        ops: [create, update, delete]
+        fromStart: true
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/homekit/adapthomekit

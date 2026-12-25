@@ -1,0 +1,261 @@
+# ---- a provider's rows, as the smart home's own records -----------------------
+# Every provider's adapter calls this and writes no record of this package
+# itself, so what a room is and what the owner keeps is decided here alone:
+#
+#   - A provider's home or room is the record that names it in
+#     `providerRecords`, else the one of the same name, else a new one. So two
+#     providers' `Living room` are one room, and once they are, either name may
+#     change. Two of one provider stay two: it has both, and a second Hue
+#     Bridge is another place.
+#   - A room and a home keep the name they have here.
+#   - A device's name, category and room follow its provider until somebody
+#     else writes one, and that one is then theirs, also on a device that was
+#     deleted and is back.
+#   - How a device stands is the provider's word whole: a value it no longer
+#     gives is cleared.
+#   - What it reads is kept as observations, about its room or about the
+#     device (the `readings` module of this package).
+#
+# With how a device stands an adapter may say when: `readAt`, when its row was
+# read, and `at`, when each yes or no last turned by the provider's own clock,
+# such as {open: 2026-10-07T06:00:00Z}.
+#
+# A provider with no rooms leaves `room` out of a device. The device is then in
+# the room its name holds, such as Bedroom sensor, until the owner puts it in
+# another or the provider names one.
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: substrate.reamde.dev/smarthome/adopt
+data:
+  authority: substrate.reamde.dev
+  package: smarthome
+  description: >-
+    Write what a provider says of its homes, rooms, devices and scenes as
+    this package's own records, and keep what the devices read. A provider's
+    adapter calls it; nothing else needs to.
+  runtime: python
+  timeout: PT30S
+  effect: write
+  arguments:
+    - name: account
+      type: string
+      description: the path of the connected account the devices and scenes
+        are of; not needed for `gone`
+    - name: homes
+      type: json
+      repeated: true
+      description: "the provider's homes the rooms name: providerRecord (the
+        path of its own row), name, timezone, latitude, longitude, and only,
+        true where it has one home"
+    - name: rooms
+      type: json
+      repeated: true
+      description: "the provider's rooms the devices and scenes name: providerRecord,
+        name, floor, and home, the providerRecord of its home"
+    - name: devices
+      type: json
+      repeated: true
+      description: "every device each row of the provider's is: providerRecord,
+        part, name, category, room (the providerRecord of its room), and how
+        it stands, spelled as the device kind spells it"
+    - name: scenes
+      type: json
+      repeated: true
+      description: "the provider's scenes: providerRecord, name and room"
+    - name: gone
+      type: string
+      repeated: true
+      description: the paths of the provider's rows that are deleted
+  returns:
+    - name: written
+      type: int
+      required: true
+      description: how many records were written
+    - name: deleted
+      type: int
+      required: true
+      description: how many records were deleted
+  permissions:
+    reads:
+      kinds:
+        - substrate.reamde.dev/smarthome/home
+        - substrate.reamde.dev/smarthome/room
+        - substrate.reamde.dev/smarthome/device
+        - substrate.reamde.dev/smarthome/scene
+        - substrate.reamde.dev/observations/metric
+        - substrate.reamde.dev/observations/source
+        - substrate.reamde.dev/observations/trace
+        # Who put a device in its room.
+        - substrate.reamde.dev/core/actor
+      budgets:
+        calls: 400
+        rows: 4000
+    writes:
+      - substrate.reamde.dev/smarthome/home
+      - substrate.reamde.dev/smarthome/room
+      - substrate.reamde.dev/smarthome/device
+      - substrate.reamde.dev/smarthome/scene
+      - substrate.reamde.dev/observations/source
+      - substrate.reamde.dev/observations/trace
+  source: |
+    """What a provider's rows say, written as the smart home's own records."""
+
+    from readings import History
+    from smarthome import (DEVICE, HOME, ROOM, SCENE, at, called, changes, every, path, path_of, plain,
+                           props, said_room, stored)
+
+    # What a device's provider says it is and how it stands.
+    SAYS = ("manufacturer", "model", "part", "controls", "online", "on", "brightness", "colorTemperature",
+            "color", "position", "fanSpeed", "motion", "open", "leak", "smoke", "temperature", "humidity",
+            "illuminance", "pm25", "co2", "power", "battery", "event", "eventAt", "details")
+
+
+    def hand(rec, name):
+        """Who last wrote a property, off a record `get` answered."""
+        return path(((rec.get("marks") or {}).get(name) or {}).get("setBy"))
+
+
+    def ours(held, name):
+        """Whether the provider may still change a value: nobody has written it, or
+        the hand that wrote `providerRecord`, which only an adapter writes, did."""
+        return hand(held, name) in ("", hand(held, "providerRecord"))
+
+
+    def rows_of(rec):
+        """The paths of the providers' own rows a home or a room is."""
+        return stored(props(rec).get("providerRecords") or [])
+
+
+    def sort_of(ref):
+        """The kind of the record a path names, which one provider alone has."""
+        return ref.split("/")[:3]
+
+
+    class Adoption:
+        def __init__(self, host, account):
+            self.host, self.account, self.history = host, account, History(host)
+            self.written = self.deleted = 0
+            rows = every(host, [HOME, ROOM])
+            # A read shows no write this call has staged, so what it makes is added
+            # here.
+            self.known = {kind: [r for r in rows if r["kind"] == kind] for kind in (HOME, ROOM)}
+
+        def place(self, kind, given, alike, more):
+            """The home or room here that one of the provider's is: the one that names
+            it, the one its own record was merged into, the one `alike` says that is
+            not another of the same provider's, else a new one. It is given what it
+            lacks and never renamed."""
+            known, row = self.known[kind], given["providerRecord"]
+            rid = self.host.ids.external("smarthome", kind, row)
+
+            def first(fits):
+                return next((r for r in known if fits(r)), None)
+            rec = first(lambda r: row in rows_of(r))
+            if rec is None:
+                own = at(self.host, "%s/%s" % (kind, rid)) or {}
+                rec = first(lambda r: r["id"] == own.get("id")) or first(
+                    lambda r: alike(r) and sort_of(row) not in map(sort_of, rows_of(r)))
+            if rec is None:
+                rec = {"kind": kind, "id": rid, "properties": {}}
+                known.append(rec)
+                more = dict(more, name=given.get("name") or kind.rsplit("/", 1)[1].capitalize())
+            have = props(rec)
+            more = {k: v for k, v in more.items() if v is not None and have.get(k) is None}
+            if row not in rows_of(rec):
+                more["providerRecords"] = rows_of(rec) + [row]
+            if more:
+                self.host.effects.put(kind, rec["id"], properties=more)
+                self.written += 1
+                rec["properties"] = dict(have, **more)
+            return path_of(rec)
+
+        def home(self, given, only):
+            """The home one of the provider's homes is. Where both sides have one home
+            alone, they are the same home whatever each is called."""
+            homes, name = self.known[HOME], plain(given.get("name"))
+            alone = only and len(homes) == 1
+            return self.place(HOME, given, lambda r: alone or (name and plain(called(r)) == name),
+                              {k: given.get(k) for k in ("timezone", "latitude", "longitude")})
+
+        def room(self, given, home):
+            name = plain(given.get("name"))
+            return self.place(
+                ROOM, given,
+                lambda r: plain(called(r)) == name and path(props(r).get("home")) in ("", home or ""),
+                {"home": home, "floor": given.get("floor")})
+
+        def there(self, room):
+            """Whether what a record names is a room still, or was merged into one."""
+            return room in map(path_of, self.known[ROOM]) or at(self.host, room) is not None
+
+        def guessed(self, held):
+            """Whether `placedevices` put a device where it is, by its name, and nobody has
+            moved it since."""
+            whose = at(self.host, hand(held, "room"))
+            return path(props(whose).get("function")).endswith("/smarthome/placedevices")
+
+        def drop(self, kind, row, keep=()):
+            for rec in every(self.host, [kind], {"providerRecord": {"eq": row}}):
+                if rec["id"] not in keep:
+                    self.host.effects.delete(kind, rec["id"])
+                    self.deleted += 1
+                    if kind == DEVICE:
+                        self.history.end(rec["id"], props(rec))
+
+        def thing(self, kind, given, rooms, says=()):
+            """Write one device or scene and return its id."""
+            row = given["providerRecord"]
+            rid = self.host.ids.external("smarthome", kind, "%s#%s" % (row, given.get("part") or ""))
+            held = self.host.records.get(kind, rid)
+            live = held is not None and not held.get("deletedAt")
+            rid, have = held["id"] if live else rid, props(held)
+            wanted = dict({name: given.get(name) for name in says}, account=self.account, providerRecord=row)
+            for name in ("name", "category"):
+                if name in given and (held is None or ours(held, name)):
+                    wanted[name] = given[name]
+            if "room" in given:
+                room = rooms.get(given["room"])
+                # A guess gives way to a room the provider names, and to nothing less.
+                if held is None or ours(held, "room") or (room and self.guessed(held)):
+                    wanted["room"] = room
+            elif kind == DEVICE and not have.get("room"):
+                wanted["room"] = said_room(have.get("name") or given.get("name"), self.known[ROOM])
+            if kind == DEVICE:
+                if any(d.get("settable") for d in given.get("details") or []):
+                    wanted["controls"] = list(given.get("controls") or []) + ["other"]
+                stands = dict(have, **wanted)
+                if not self.there(path(stands.get("room"))):
+                    # What it reads is of no room then, whatever its record still names.
+                    stands["room"] = None
+                wanted.update(self.history.follow(rid, have if live else {}, stands, given))
+            wanted = changes(held, wanted)
+            if wanted:
+                self.host.effects.put(kind, rid, properties=wanted)
+                self.written += 1
+            return rid
+
+
+    def main(input, host):
+        args = input.get("args") or {}
+        do = Adoption(host, args.get("account"))
+        homes = {given["providerRecord"]: do.home(given, bool(given.get("only"))) for given in args.get("homes") or []}
+        rooms = {given["providerRecord"]: do.room(given, homes.get(given.get("home")))
+                 for given in args.get("rooms") or []}
+        kept = {}
+        for given in args.get("devices") or []:
+            kept.setdefault(given["providerRecord"], []).append(do.thing(DEVICE, given, rooms, SAYS))
+        for row, ids in kept.items():
+            do.drop(DEVICE, row, ids)
+        for given in args.get("scenes") or []:
+            do.thing(SCENE, given, rooms)
+        for row in args.get("gone") or []:
+            do.drop(DEVICE, row)
+            do.drop(SCENE, row)
+            for kind, known in do.known.items():
+                for rec in known:
+                    left = [ref for ref in rows_of(rec) if ref != row]
+                    if left != rows_of(rec):
+                        host.effects.patch(kind, rec["id"], properties={"providerRecords": left or None})
+                        do.written += 1
+        do.history.write()
+        return {"output": {"written": do.written, "deleted": do.deleted}}

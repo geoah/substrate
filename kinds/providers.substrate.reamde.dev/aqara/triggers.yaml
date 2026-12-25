@@ -1,0 +1,149 @@
+# When the Aqara functions run.
+#
+#   aqara-sign-in-on-connect   Aqara sends a code once an account is made or
+#                              Sync now is pressed on one that is not signed
+#                              in, and the code its owner types is used
+#   aqara-renew                every hour, for the accounts whose sign-in ends
+#                              within a week
+#   aqara-on-connect           the first read of an account, and one after
+#                              each new token
+#   aqara-on-request           Sync now, and a change of the account's Access,
+#                              which every device shows as what may be set on
+#                              it
+#   aqara-scheduled            every 15 minutes, for the accounts whose
+#                              syncFrequency says it is their turn
+#   aqara-on-command           what the smart home asks of an account, within
+#                              seconds
+#   aqara-after-scene          a read once a scene has run, because the answer
+#                              does not say what the scene changed
+#   aqara-to-smarthome         each changed row, handed to the smart home
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: aqara-sign-in-on-connect
+data:
+  properties:
+    enabled: true
+    label: Aqara sends a code and takes the one you type
+    source:
+      record:
+        kinds: [providers.substrate.reamde.dev/aqara/account]
+        ops: [create, update]
+        when: >-
+          record != null && !("accessToken" in record.properties) && ("authCode"
+          in record.properties || (!("codeSentAt" in record.properties) &&
+          !("lastSyncedAt" in record.properties)) || ("syncRequestedAt" in
+          record.properties && (!("syncRequestedAck" in record.properties)
+          || string(record.properties.syncRequestedAck) != string(record.properties.syncRequestedAt))))
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/aqara/aqarasignin
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: aqara-renew
+data:
+  properties:
+    enabled: true
+    label: The Aqara sign-in is renewed
+    source:
+      schedule:
+        recurrence: FREQ=HOURLY
+        timezone: Europe/London
+        startsAt: "2025-01-06T09:05:00Z"
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/aqara/aqarasignin
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: aqara-on-connect
+data:
+  properties:
+    enabled: true
+    label: Aqara is read once it is connected
+    source:
+      record:
+        kinds: [providers.substrate.reamde.dev/aqara/account]
+        ops: [create, update]
+        when: >-
+          record != null && "accessToken" in record.properties && (!("lastSyncedAt"
+          in record.properties) || ("changed" in change && "accessToken" in
+          change.changed))
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/aqara/aqarasync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: aqara-on-request
+data:
+  properties:
+    enabled: true
+    label: Aqara is read when asked
+    source:
+      record:
+        kinds: [providers.substrate.reamde.dev/aqara/account]
+        ops: [update]
+        when: >-
+          record != null && "accessToken" in record.properties && "lastSyncedAt"
+          in record.properties && (("syncRequestedAt" in record.properties
+          && (!("syncRequestedAck" in record.properties) || string(record.properties.syncRequestedAck)
+          != string(record.properties.syncRequestedAt))) || ("changed" in
+          change && "access" in change.changed))
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/aqara/aqarasync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: aqara-scheduled
+data:
+  properties:
+    enabled: true
+    label: Aqara is read by the clock
+    source:
+      schedule:
+        recurrence: FREQ=MINUTELY;INTERVAL=15
+        timezone: Europe/London
+        startsAt: "2025-01-06T09:00:00Z"
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/aqara/aqarasync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: aqara-on-command
+data:
+  properties:
+    enabled: true
+    label: Aqara does what the smart home asks
+    source:
+      record:
+        kinds: [substrate.reamde.dev/smarthome/command]
+        ops: [create]
+        when: >-
+          record != null && record.properties.status == "pending" && string(record.properties.account.ref).startsWith("providers.substrate.reamde.dev/aqara/account/")
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/aqara/aqaracontrol
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: aqara-after-scene
+data:
+  properties:
+    enabled: true
+    label: Aqara is read after a scene
+    source:
+      record:
+        kinds: [substrate.reamde.dev/smarthome/command]
+        ops: [update]
+        when: >-
+          record != null && record.properties.status == "done" && "scene"
+          in record.properties && string(record.properties.account.ref).startsWith("providers.substrate.reamde.dev/aqara/account/")
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/aqara/aqarasync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: aqara-to-smarthome
+data:
+  properties:
+    enabled: true
+    label: Aqara rows become the smart home's
+    source:
+      record:
+        kinds:
+          - providers.substrate.reamde.dev/aqara/position
+          - providers.substrate.reamde.dev/aqara/device
+          - providers.substrate.reamde.dev/aqara/scene
+        ops: [create, update, delete]
+        fromStart: true
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/aqara/adaptaqara

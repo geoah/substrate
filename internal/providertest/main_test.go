@@ -10,6 +10,9 @@ import (
 	"github.com/geoah/substrate/internal/testdb"
 )
 
+// loopback is where every body the suite starts may go.
+var loopback = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
+
 // Two gates refuse loopback by default, and every suite here leans on both
 // through its httptest fake. The sandbox connect gate refuses a
 // network-granted body's dial
@@ -27,7 +30,7 @@ import (
 // cannot filter a body's connects refuses to start the body, so such a case
 // fails there instead of reaching the provider.
 func TestMain(m *testing.M) {
-	runner.Shared.ConfineBodyEgress(netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128"))
+	runner.Shared.ConfineBodyEgress(loopback...)
 	if os.Getenv("SUBSTRATE_SANDBOX_EGRESS_ALLOW") == "" {
 		_ = os.Setenv("SUBSTRATE_SANDBOX_EGRESS_ALLOW", "127.0.0.0/8,::1/128")
 	}

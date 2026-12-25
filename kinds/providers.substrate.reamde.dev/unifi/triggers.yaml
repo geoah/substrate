@@ -1,0 +1,89 @@
+# When the UniFi functions run.
+#
+#   unifi-on-connect     the first read of an account, and one after another
+#                        API key or address
+#   unifi-on-request     Sync now, and a change of the account's Access, which
+#                        every device shows as what may be set on it
+#   unifi-scheduled      every 5 minutes, for the accounts whose syncFrequency
+#                        says it is their turn
+#   unifi-on-command     what the smart home asks of an account, within
+#                        seconds
+#   unifi-to-smarthome   each changed row, handed to the smart home
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: unifi-on-connect
+data:
+  properties:
+    enabled: true
+    label: The UniFi console is read once it is connected
+    source:
+      record:
+        kinds: [providers.substrate.reamde.dev/unifi/account]
+        ops: [create, update]
+        when: >-
+          record != null && (!("lastSyncedAt" in record.properties) || ("changed"
+          in change && "apiKey" in change.changed) || ("changed" in change
+          && "address" in change.changed))
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/unifi/unifisync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: unifi-on-request
+data:
+  properties:
+    enabled: true
+    label: The UniFi console is read when asked
+    source:
+      record:
+        kinds: [providers.substrate.reamde.dev/unifi/account]
+        ops: [update]
+        when: >-
+          record != null && "lastSyncedAt" in record.properties && (("syncRequestedAt"
+          in record.properties && (!("syncRequestedAck" in record.properties)
+          || string(record.properties.syncRequestedAck) != string(record.properties.syncRequestedAt)))
+          || ("changed" in change && "access" in change.changed))
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/unifi/unifisync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: unifi-scheduled
+data:
+  properties:
+    enabled: true
+    label: The UniFi console is read by the clock
+    source:
+      schedule:
+        recurrence: FREQ=MINUTELY;INTERVAL=5
+        timezone: Europe/London
+        startsAt: "2025-01-06T09:00:00Z"
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/unifi/unifisync
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: unifi-on-command
+data:
+  properties:
+    enabled: true
+    label: The UniFi console does what the smart home asks
+    source:
+      record:
+        kinds: [substrate.reamde.dev/smarthome/command]
+        ops: [create]
+        when: >-
+          record != null && record.properties.status == "pending" && string(record.properties.account.ref).startsWith("providers.substrate.reamde.dev/unifi/account/")
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/unifi/unificontrol
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: unifi-to-smarthome
+data:
+  properties:
+    enabled: true
+    label: UniFi rows become the smart home's
+    source:
+      record:
+        kinds:
+          - providers.substrate.reamde.dev/unifi/protectdevice
+        ops: [create, update, delete]
+        fromStart: true
+    callable: substrate.reamde.dev/core/function/providers.substrate.reamde.dev/unifi/adaptunifi

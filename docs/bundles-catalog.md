@@ -1,26 +1,29 @@
 # Bundles catalog
 
-The catalog in the binary serves twenty-nine bundles, in the two sorts
+The catalog in the binary serves thirty-eight bundles, in the two sorts
 [decision record 0048](decisions/0048-providers-are-published-samples-are-copied.md)
-draws: nineteen published packages (twelve providers and seven well-known
-catalogues) and ten samples. `keptBy` says only who keeps a package; each
+draws: twenty-eight published packages (nineteen providers, eight well-known
+catalogues, and `labconversion`, which adds one function to the `health`
+catalogue) and ten samples. `keptBy` says only who keeps a package; each
 entry also says whether it is a provider, what it brings and which provider
 an add-on extends
 ([0238](decisions/0238-the-catalog-tier-says-who-keeps-a-package-and-what-it-is-for-is-read-from-its-declarations.md),
 [0258](decisions/0258-one-catalog-route-adds-a-package-and-keptby-says-who-keeps-it.md)),
 so the console lists the providers on Providers and offers the catalogues as
-standard collections under Add a collection. This page covers the twelve
+standard collections under Add a collection. This page covers the nineteen
 providers and four of the samples; the catalogues (`health`, `labs`, `environment`,
-`clinical`, `routines`, `today` and `banking`, under `substrate.reamde.dev`,
+`clinical`, `routines`, `today`, `banking` and `smarthome`, under
+`substrate.reamde.dev`,
 [0192](decisions/0192-observations-is-seeded-and-the-well-known-catalogues-are-first-party-packages.md),
 [0193](decisions/0193-the-clinical-record-is-a-first-party-catalogue-shaped-on-fhir.md))
 and the vocabulary samples (`people`, `tasks`, `calendar`, `messaging` and
 `scheduling`) are in [built-in kinds](builtin-kinds.md).
 
-**Twelve providers**: Google, GitHub, Linear, WHOOP, Synci, Notion, Beeper,
-Slack, Slack live events, Apple, Apple Health and Firecrawl. Each is a package its
+**Nineteen providers**: Google, GitHub, Linear, WHOOP, Synci, Notion, Beeper,
+Slack, Slack live events, Apple, Apple Health, Firecrawl, Philips Hue, Philips
+Hue cloud, UniFi, Matter, HomeKit, SwitchBot and Aqara. Each is a package its
 publisher owns, installed under `providers.substrate.reamde.dev` and upgraded
-there. Eight sync from the provider into the repository. Firecrawl syncs
+there. Fifteen sync from the provider into the repository. Firecrawl syncs
 nothing: its two functions are tools an agent calls. Slack live events applies
 Slack's pushed events to the Slack bundle's rows and needs that bundle
 ([0168](decisions/0168-a-provider-s-live-events-ship-as-an-opt-in-bundle-that-requires-it.md)).
@@ -30,14 +33,17 @@ what the Health Auto Export app on the phone sends to a webhook. WHOOP and
 Apple Health each also ship an adapter that turns their mirror rows into
 [observations](observations.md#the-adapters), and require the `health`
 catalogue it writes, which adding either adds first. Synci does the same with
-the `banking` catalogue. Three also ship writes, functions nothing fires on its
+the `banking` catalogue, and [the smart home providers](#the-smart-home-providers)
+with `smarthome`. Three also ship writes, functions nothing fires on its
 own: Slack's `postmessage`, GitHub's `submitreview`, and Beeper's seven, which
 send, edit, delete, react and mark read. A write sends one request with the
 credential the sync spends and writes no record; what it changed reaches the
 mirror only when the sync's own discovery reads it back, which it does not
 always do (see each write below and
 [0125](decisions/0125-a-provider-write-is-a-callable-that-writes-no-record.md)).
-Do not treat the mirror as confirmation that a write happened.
+Do not treat the mirror as confirmation that a write happened. The smart home
+providers write the other way round: a record asks one to set a device, and it
+says on that record how it went.
 
 **Four samples**: LLM, notes, the reading list and Pebble.
 Garmin and Google Fit providers, with their health adapters, are planned and
@@ -98,6 +104,13 @@ thing, and the Records column counts them.
 | Apple         | Published | Owner token    | 10    | 0         | 0       | 0      |
 | Apple Health  | Published | Webhook key    | 10    | 2         | 2       | 0      |
 | Firecrawl     | Published | API key        | 1     | 2         | 2       | 0      |
+| Philips Hue   | Published | Bridge button  | 4     | 4         | 7       | 0      |
+| Philips Hue cloud | Published | OAuth      | 2     | 4         | 7       | 0      |
+| UniFi         | Published | API key        | 2     | 3         | 5       | 0      |
+| Matter        | Published | Pairing code   | 3     | 4         | 6       | 0      |
+| HomeKit       | Published | Setup code     | 2     | 4         | 6       | 0      |
+| SwitchBot     | Published | Token and key  | 4     | 3         | 6       | 0      |
+| Aqara         | Published | Emailed code   | 5     | 4         | 8       | 0      |
 | LLM           | Sample   | Key, per row   | 1     | 0         | 3       | 3      |
 | Notes         | Sample   | none           | 1     | 2         | 0       | 2      |
 | Reading list  | Sample   | none           | 2     | 4         | 6       | 3      |
@@ -114,7 +127,7 @@ and how often, and *Create and connect* opens a new tab. After approving at
 the provider, check the destination repository, account and access and
 confirm in that tab to start the first sync.
 
-Over the API and the CLI, Google, GitHub and WHOOP take
+Over the API and the CLI, Google, GitHub, WHOOP and Philips Hue cloud take
 the same four steps, because the host runs the flow and the bundle only declares it
 ([bundles](bundles.md#the-oauth-facility)):
 
@@ -137,10 +150,14 @@ the same four steps, because the host runs the flow and the bundle only declares
    Confirmation sets `tokenStatus: connected` and fires each enabled
    stream's on-connect trigger.
 
-Linear, Notion, Beeper and Slack take a pasted key or token instead: their
-`config` record holds it and there is no consent step, so step 4 is the
-account's own create. Apple Health takes neither: the phone sends, and the
-key is the one set on its webhook trigger ([Apple Health](#apple-health)).
+Linear, Notion, Beeper, Slack and SwitchBot take a pasted key or token instead:
+their `config` record holds it and there is no consent step, so step 4 is the
+account's own create. [Aqara](#aqara) takes the keys of a project the same way,
+and then sends you a code to type into the account. Philips Hue, UniFi, Matter
+and HomeKit have no `config`: a key or a code goes into the account itself, and
+a Hue Bridge gives its own key once its button is pressed. Apple Health takes
+none of these: the phone sends, and the key is the one set on its webhook
+trigger ([Apple Health](#apple-health)).
 
 **`backfillDepth` bounds the FIRST window only.** Every run after it reads
 from that stream's own stored watermark instead, so the value decides how far
@@ -2489,6 +2506,171 @@ keeps it in its local namespace, `~`, with `scrapepage` and its own key, and the
 operator's key never reaches it. Its tools derive other names
 (`websearch` when an agent names it, `firecrawl_websearch` when its owner
 offers it), so the provider's two tools sit beside it rather than collide.
+
+## The smart home providers
+
+Seven providers mirror the devices of a home, and require the
+[`smarthome` catalogue](builtin-kinds.md#substratereamdedevsmarthome-a-well-known-catalogue),
+which adding one adds first. Look at your devices and set them there:
+[the smart home](smart-home.md) says how, and which provider to choose for a
+device. The seven work alike:
+
+- **Reading.** An account is read whole by the clock, every five minutes in
+  your own network and every 15 in a cloud, or as often as its `syncFrequency`
+  says, and when `syncRequestedAt` is stamped. A row keeps how a device stands
+  now. What it read before is in the catalogue's observations, so there is no
+  `backfillDepth`.
+- **Access.** `access` on the account is `read` until the owner sets it to
+  `control`. Until then its devices take no setting, and a request for them is
+  refused.
+- **Writing.** A `command` record of the catalogue names an account and what
+  its devices are to be. The provider's control function carries it out, tries
+  again while the service cannot be reached, and ends the command as `done`,
+  `failed` or `expired`. What it set is on the mirror row at once
+  ([decision 0375](decisions/0375-the-smart-home-asks-a-provider-through-a-queued-command.md)).
+- **Triggers.** Five are the same in each: one fires the sync when an account
+  is connected, one when a sync is asked for and one by the clock, one fires
+  the control function on a new command, and one the adapter on every changed
+  row. Those with scenes have a sixth, which reads the account again after a
+  scene has run.
+- **Tools and mappings.** None. The catalogue offers the tools, for every maker
+  at once.
+- **Your own network.** Hue, UniFi, Matter and HomeKit reach a private address,
+  so the operator lists it in
+  [`SUBSTRATE_SANDBOX_EGRESS_ALLOW`](operations.md#configuration).
+
+### Philips Hue
+
+Package `providers.substrate.reamde.dev/hue`. The lamps, plugs, sensors,
+switches, rooms and scenes of a Hue Bridge, asked for at the bridge itself. No
+Hue account is needed.
+
+- **Kinds (4)**: `account` (one bridge, the key it gave and the certificate it
+  showed first), and the mirrors `room` (a room or a zone), `device` and
+  `scene`.
+- **Functions (4)**: `huelink` finds the bridge and has it make a key once its
+  button is pressed, `huesync` reads the bridge in one request, `huecontrol`
+  sets a lamp or runs a scene, and `adapthue` hands each row to the catalogue.
+- **Triggers (7)**: the shared five, the one after a scene, and
+  `hue-link-on-connect`, which fires `huelink`.
+
+The [bundle's README](../kinds/providers.substrate.reamde.dev/hue/README.md)
+says how to press the button in time, what a lamp with several lights becomes,
+and how to take the key back.
+
+### Philips Hue cloud
+
+Package `providers.substrate.reamde.dev/huecloud`, which requires `hue` and
+fills that package's kinds. The same bridge through Hue's cloud, for a server
+that is not in the home's network. The client is a free app you register at
+[developers.meethue.com](https://developers.meethue.com). Hue has no scopes, so
+what the token may do is always the whole account.
+
+- **Kinds (2)**: `config` (the client id and secret) and `account`.
+- **Functions (4)**: `huecloudlink` has the bridge make a key for a new
+  connection, and `huecloudsync`, `huecloudcontrol` and `adapthuecloud` do what
+  the local ones do.
+- **Triggers (7)**: as the local package's.
+
+The
+[bundle's README](../kinds/providers.substrate.reamde.dev/huecloud/README.md)
+says how to register the app and how to take the access back at Hue.
+
+### UniFi
+
+Package `providers.substrate.reamde.dev/unifi`. The sensors, cameras,
+doorbells, floodlights, chimes and relays of UniFi Protect, asked for at the
+UniFi console with an API key made on it.
+
+- **Kinds (2)**: `account` (one console, its key and its certificate) and the
+  mirror `protectdevice`.
+- **Functions (3)**: `unifisync` reads the console, `unificontrol` sets a
+  device, and `adaptunifi` hands each row to the catalogue.
+- **Triggers (5)**: the shared five.
+
+No picture is read, and neither is what a camera saw. The
+[bundle's README](../kinds/providers.substrate.reamde.dev/unifi/README.md) says
+where the console makes a key, what can be set, and where another app of the
+console would go.
+
+### Matter
+
+Package `providers.substrate.reamde.dev/matter`. Whatever speaks Matter,
+whoever makes it: a lamp or a plug on Wi-Fi, a sensor in a Thread network, or a
+bridge with everything behind it. The functions speak Matter to it themselves.
+
+- **Kinds (3)**: `account` (one device or one bridge, its address and the
+  pairing with it), and the mirrors `room` (one that a bridge lists) and
+  `device`.
+- **Functions (4)**: `matterpair` pairs with the code that an app which has the
+  device shows, `mattersync` reads it, `mattercontrol` sets it, and
+  `adaptmatter` hands each row to the catalogue.
+- **Triggers (6)**: the shared five, and `matter-pair-on-connect`.
+
+A device takes several apps at once, so it stays in Apple Home, Google Home or
+wherever it is. The
+[bundle's README](../kinds/providers.substrate.reamde.dev/matter/README.md) has
+the operator's part, where each app has its pairing mode, and what is read and
+never set.
+
+### HomeKit
+
+Package `providers.substrate.reamde.dev/homekit`. Whatever works with Apple
+Home and has no Matter, such as an Airversa air purifier. The functions speak
+HomeKit to it, over Wi-Fi or into a Thread network.
+
+- **Kinds (2)**: `account` (one accessory or one bridge, its address and the
+  pairing with it) and the mirror `accessory`.
+- **Functions (4)**: `homekitpair` pairs with the setup code printed on it,
+  `homekitsync` reads it, `homekitcontrol` sets it, and `adapthomekit` hands
+  each row to the catalogue.
+- **Triggers (6)**: the shared five, and `homekit-pair-on-connect`.
+
+An accessory takes one app at a time, so it leaves Apple Home first. The
+[bundle's README](../kinds/providers.substrate.reamde.dev/homekit/README.md)
+has the operator's part and the steps in order.
+
+### SwitchBot
+
+Package `providers.substrate.reamde.dev/switchbot`. Blinds, curtains, switches,
+plugs, lamps, fans and sensors, the appliances a SwitchBot hub plays the remote
+of, and scenes, through SwitchBot's cloud. Every request carries a token and is
+signed with a secret key, both from the SwitchBot app. SwitchBot answers 10,000
+requests a day.
+
+- **Kinds (4)**: `config` (the token and the secret key), `account`, and the
+  mirrors `device` and `scene`.
+- **Functions (3)**: `switchbotsync` lists the devices and asks each how it
+  stands, `switchbotcontrol` sets one or runs a scene, and `adaptswitchbot`
+  hands each row to the catalogue.
+- **Triggers (6)**: the shared five and the one after a scene.
+
+Locks and garage doors are read and never set. The
+[bundle's README](../kinds/providers.substrate.reamde.dev/switchbot/README.md)
+says where the app shows the two keys and which devices need a hub.
+
+### Aqara
+
+Package `providers.substrate.reamde.dev/aqara`. Wall switches, plugs, lamps,
+sensors, rooms and scenes, through Aqara's Open API. Two things sign in: the
+keys of a project you make at
+[developer.aqara.com](https://developer.aqara.com), and a code Aqara sends to
+the address or number of your Aqara account.
+
+- **Kinds (5)**: `config` (the project's keys and the region), `account`, and
+  the mirrors `position` (a home or a room), `device` and `scene`.
+- **Functions (4)**: `aqarasignin` has the code sent, trades it for a token and
+  renews that, `aqarasync` reads the account, `aqaracontrol` sets a device or
+  runs a scene, and `adaptaqara` hands each row to the catalogue.
+- **Triggers (8)**: the shared five, the one after a scene,
+  `aqara-sign-in-on-connect`, and `aqara-renew`, which looks every hour whether
+  a token has to be renewed.
+
+Each rocker of a wall switch is a device of its own. Curtains are read and not
+set, because Aqara does not document which end is 0. The
+[bundle's README](../kinds/providers.substrate.reamde.dev/aqara/README.md) says
+how to make the project and what else is read and never set. An Aqara device
+that speaks Matter needs none of this: [Matter](#matter) reaches it at home.
 
 ## Reading list (sample)
 

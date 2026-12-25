@@ -1,0 +1,74 @@
+# ---- the tool: run a scene ----------------------------------------------------
+# A scene its provider keeps is asked for whole, so the lamps change together;
+# one of the owner's is set device by device, each through its own provider.
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: substrate.reamde.dev/smarthome/runscene
+data:
+  authority: substrate.reamde.dev
+  package: smarthome
+  description: >-
+    Run a scene at home, such as Movie night. A lighting scene kept by its
+    maker's app often has the same name in several rooms, so give the room
+    with it. The providers carry it out within seconds.
+  runtime: python
+  timeout: PT15S
+  effect: external
+  offer:
+    agents: true
+    name: run_scene
+  arguments:
+    - name: scene
+      type: string
+      required: true
+      description: the scene's name, such as Movie night, or its id
+    - name: room
+      type: string
+      description: the room the scene is for, by its name or id, where several
+        scenes have the name
+  returns:
+    - name: scene
+      type: string
+      required: true
+      description: the scene that was run, with its room
+    - name: notSent
+      type: string
+      repeated: true
+      description: what it sets that was left out, and why
+    - name: commands
+      type: string
+      repeated: true
+      description: the ids of the commands, one for each provider account
+  permissions:
+    reads:
+      kinds:
+        - substrate.reamde.dev/smarthome/home
+        - substrate.reamde.dev/smarthome/room
+        - substrate.reamde.dev/smarthome/device
+        - substrate.reamde.dev/smarthome/scene
+      budgets:
+        calls: 200
+        rows: 5000
+    writes:
+      - substrate.reamde.dev/smarthome/command
+  source: |
+    """Run one scene, by asking the providers of what it sets."""
+
+    from smarthome import (SCENE, ask, at, in_rooms, one, path, place, props, rooms_named, rooms_of,
+                           scene_targets)
+
+
+    def main(input, host):
+        args = input.get("args") or {}
+        rooms = rooms_of(host)
+        scenes = in_rooms(host, SCENE, rooms)
+        if args.get("room"):
+            inside = rooms_named([args["room"]], rooms)
+            scenes = [s for s in scenes if path(props(s).get("room")) in inside]
+        scene = one(args.get("scene"), scenes, "scene", lambda s: place(s, rooms), rooms.values())
+        missed = []
+        commands = ask(host, scene_targets(lambda ref: at(host, ref), scene, missed))
+        if not commands:
+            raise RuntimeError("%s sets nothing. %s" % (
+                place(scene, rooms), " ".join(m + "." for m in missed) or "Add devices to it first."))
+        return {"output": {"scene": place(scene, rooms), "notSent": missed, "commands": commands}}

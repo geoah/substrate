@@ -27,6 +27,10 @@ describe("kindGlyph", () => {
     ["providers.substrate.reamde.dev/google/gmaillabel", "tag", "gray"],
     ["providers.substrate.reamde.dev/google/calendarsync", "settings", "gray"],
     ["samples.substrate.reamde.dev/tasks/tasklog", "history", "gray"],
+    ["substrate.reamde.dev/smarthome/home", "house", "orange"],
+    ["substrate.reamde.dev/smarthome/room", "door-open", "brown"],
+    ["substrate.reamde.dev/smarthome/scene", "palette", "pink"],
+    ["substrate.reamde.dev/smarthome/automation", "zap", "yellow"],
   ])("%s → %s / %s", (reference, icon, hue) => {
     const glyph = kindGlyph(reference)
     expect(glyph.iconName).toBe(icon)

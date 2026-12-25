@@ -1466,12 +1466,16 @@ export function chartBucketSize(
  * metrics, and the server holds a read's series times buckets to its
  * budget together, so where the metrics' buckets pass the default the read
  * asks for the cap (the estimate is a guess), and holds no more metrics
- * than fit under it. `readOf[i]` is the index of the read metric i is in. */
+ * than fit under it. `readOf[i]` is the index of the read metric i is in.
+ * With `together`, the metrics of every chart read alike (`readTogether`),
+ * the reads are cut from those, and only the ones this chart needs come
+ * back: the same reads its neighbours ask for. */
 export function chartReads(
   b: Bound,
   chart: ChartBlock,
   window: TimeRange,
-  timezone: string
+  timezone: string,
+  together: readonly string[] = chart.metrics
 ): { reads: AggregateRead[]; readOf: number[] } {
   const reducers = chart.reducers.map((r) => r.reducer)
   const size =
@@ -1484,10 +1488,11 @@ export function chartReads(
     Math.min(MAX_METRICS, Math.floor(MAX_BUCKETS_CAP / perMetric))
   )
   const reads: AggregateRead[] = []
-  const readOf: number[] = []
-  for (let at = 0; at < chart.metrics.length; at += most) {
-    const metrics = chart.metrics.slice(at, at + most)
-    metrics.forEach(() => readOf.push(reads.length))
+  const heldBy = new Map<string, number>()
+  for (let at = 0; at < together.length; at += most) {
+    const metrics = together.slice(at, at + most)
+    if (!metrics.some((m) => chart.metrics.includes(m))) continue
+    metrics.forEach((m) => heldBy.set(m, reads.length))
     reads.push(
       metricsReadOf(
         b,
@@ -1506,7 +1511,49 @@ export function chartReads(
       )
     )
   }
-  return { reads, readOf }
+  return { reads, readOf: chart.metrics.map((m) => heldBy.get(m)!) }
+}
+
+/** The charts of `blocks` whose reads differ in their metrics alone, and the
+ * stats blocks whose reads differ in their items alone, each with what all of
+ * its like name together. One read then answers them all, since the query
+ * cache makes a read asked for twice once: a page of one chart to a metric,
+ * so that a metric with nothing to show leaves nothing behind, costs what one
+ * chart of them all does. A block alone of its like is left out. */
+export function readTogether(blocks: readonly Block[]): {
+  metrics: ReadonlyMap<Block, readonly string[]>
+  items: ReadonlyMap<Block, readonly StatItem[]>
+} {
+  const charts = new Map<string, ChartBlock[]>()
+  const stats = new Map<string, StatsBlock[]>()
+  const join = <B>(groups: Map<string, B[]>, key: unknown[], block: B) => {
+    const at = JSON.stringify(key)
+    groups.set(at, [...(groups.get(at) ?? []), block])
+  }
+  for (const b of blocks) {
+    if (b.type === "chart") {
+      const reducers = b.reducers.map((r) => r.reducer)
+      const { bucket, unit, sources, from, statistic, channel } = b
+      join(
+        charts,
+        [reducers, bucket, unit, sources, from, statistic, channel],
+        b
+      )
+    } else if (b.type === "stats") {
+      join(stats, [b.sources, b.channel, b.baseline], b)
+    }
+  }
+  const metrics = new Map<Block, readonly string[]>()
+  for (const alike of charts.values()) {
+    const all = [...new Set(alike.flatMap((b) => b.metrics))]
+    if (alike.length > 1) alike.forEach((b) => metrics.set(b, all))
+  }
+  const items = new Map<Block, readonly StatItem[]>()
+  for (const alike of stats.values()) {
+    const all = alike.flatMap((b) => b.items)
+    if (alike.length > 1) alike.forEach((b) => items.set(b, all))
+  }
+  return { metrics, items }
 }
 
 /** The reducer a chart's line draws: the first in the metric's own unit,
@@ -1967,6 +2014,9 @@ function entrySpec(item: {
  * `baseline` of item i's read, -1 where it has none, as over a record's own
  * window still running for a value that grows over it (`partialItem`), and
  * `itemDays[i]` the days of that read item i compares with.
+ * With `together`, the items of every block read alike (`readTogether`), the
+ * reads are made for those, and only the ones this block's own items are in
+ * come back.
  * Nothing is read without a window. */
 export function statsReads(
   b: Bound,
@@ -1974,14 +2024,53 @@ export function statsReads(
   timezone: string,
   // The metric records: a coded metric's codes size its baseline's budget.
   infos: ReadonlyMap<string, MetricInfo> = new Map(),
-  record?: SubstrateRecord
-): {
+  record?: SubstrateRecord,
+  together: readonly StatItem[] = block.items
+): StatsReads {
+  const all = itemsReads(
+    b,
+    { ...block, items: [...together] },
+    timezone,
+    infos,
+    record
+  )
+  const own = block.items.map((item) => together.indexOf(item))
+  const kept = <T>(reads: T[], readOf: number[]) => {
+    const used = [...new Set(own.map((i) => readOf[i]))]
+      .filter((r) => r >= 0)
+      .sort((x, y) => x - y)
+    return {
+      reads: used.map((r) => reads[r]),
+      readOf: own.map((i) => used.indexOf(readOf[i])),
+    }
+  }
+  const value = kept(all.value, all.itemRead)
+  const baseline = kept(all.baseline, all.itemBaseline)
+  return {
+    value: value.reads,
+    baseline: baseline.reads,
+    itemRead: value.readOf,
+    itemBaseline: baseline.readOf,
+    itemDays: own.map((i) => all.itemDays[i]),
+  }
+}
+
+interface StatsReads {
   value: AggregateRead[]
   baseline: AggregateRead[]
   itemRead: number[]
   itemBaseline: number[]
   itemDays: (TimeRange | undefined)[]
-} {
+}
+
+/** Every read of a stats block's items, as `statsReads` says. */
+function itemsReads(
+  b: Bound,
+  block: StatsBlock,
+  timezone: string,
+  infos: ReadonlyMap<string, MetricInfo>,
+  record?: SubstrateRecord
+): StatsReads {
   const itemRead = block.items.map(() => -1)
   if (!b.window) {
     return {

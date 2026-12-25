@@ -1,0 +1,441 @@
+# The tabs the console shows on the smart home's collections, as DATA: records
+# of the seeded console package's `collectionview` kind (decision record 0229),
+# listed in id order, so a number in the id sets the tabs' order. Below them are
+# the pages of a room and a device, records of its `recordview` kind.
+#
+# WHAT "ALL" LEAVES OUT IS A COLUMN HERE. A provider writes how a device stands,
+# and the console opens a published package's collection without the columns a
+# person may not write. When an automation runs next, and what is wrong with it,
+# are left out the same way.
+#
+# An install or upgrade replaces a view its owner never wrote, and leaves one
+# the owner edited or deleted as the owner left it (docs/bundles.md, "The two
+# doors").
+kind: substrate.reamde.dev/console/collectionview
+metadata:
+  id: substrate.reamde.dev/smarthome/device-1-rooms
+data:
+  properties:
+    appliesTo:
+      ref: substrate.reamde.dev/core/kind/substrate.reamde.dev/smarthome/device
+    name: By room
+    default: true
+    group: room
+    sort: title:asc
+    columns:
+      - category
+      - "on"
+      - brightness
+      - position
+      - temperature
+---
+kind: substrate.reamde.dev/console/collectionview
+metadata:
+  id: substrate.reamde.dev/smarthome/device-2-lights
+data:
+  properties:
+    appliesTo:
+      ref: substrate.reamde.dev/core/kind/substrate.reamde.dev/smarthome/device
+    name: Lights
+    where:
+      category:
+        eq: light
+    sort: title:asc
+    columns:
+      - room
+      - "on"
+      - brightness
+      - color
+---
+kind: substrate.reamde.dev/console/collectionview
+metadata:
+  id: substrate.reamde.dev/smarthome/device-3-blinds
+data:
+  properties:
+    appliesTo:
+      ref: substrate.reamde.dev/core/kind/substrate.reamde.dev/smarthome/device
+    name: Blinds
+    where:
+      category:
+        eq: blind
+    sort: title:asc
+    columns:
+      - room
+      - position
+      - battery
+---
+kind: substrate.reamde.dev/console/collectionview
+metadata:
+  id: substrate.reamde.dev/smarthome/device-4-switches
+data:
+  properties:
+    appliesTo:
+      ref: substrate.reamde.dev/core/kind/substrate.reamde.dev/smarthome/device
+    name: Switches and outlets
+    where:
+      category:
+        in:
+          - switch
+          - outlet
+    sort: title:asc
+    columns:
+      - category
+      - room
+      - "on"
+      - power
+---
+kind: substrate.reamde.dev/console/collectionview
+metadata:
+  id: substrate.reamde.dev/smarthome/device-5-air
+data:
+  properties:
+    appliesTo:
+      ref: substrate.reamde.dev/core/kind/substrate.reamde.dev/smarthome/device
+    name: Air and heating
+    where:
+      category:
+        in:
+          - fan
+          - purifier
+          - humidifier
+          - heating
+    sort: title:asc
+    columns:
+      - room
+      - "on"
+      - temperature
+      - humidity
+      - pm25
+---
+kind: substrate.reamde.dev/console/collectionview
+metadata:
+  id: substrate.reamde.dev/smarthome/device-6-sensors
+data:
+  properties:
+    appliesTo:
+      ref: substrate.reamde.dev/core/kind/substrate.reamde.dev/smarthome/device
+    name: Sensors
+    where:
+      category:
+        eq: sensor
+    sort: title:asc
+    columns:
+      - room
+      - motion
+      - open
+      - temperature
+      - humidity
+      - battery
+---
+kind: substrate.reamde.dev/console/collectionview
+metadata:
+  id: substrate.reamde.dev/smarthome/device-7-unreachable
+data:
+  properties:
+    appliesTo:
+      ref: substrate.reamde.dev/core/kind/substrate.reamde.dev/smarthome/device
+    name: Not reachable
+    where:
+      online:
+        eq: false
+    sort: title:asc
+    columns:
+      - category
+      - room
+      - battery
+---
+kind: substrate.reamde.dev/console/collectionview
+metadata:
+  id: substrate.reamde.dev/smarthome/automation-1-next
+data:
+  properties:
+    appliesTo:
+      ref: substrate.reamde.dev/core/kind/substrate.reamde.dev/smarthome/automation
+    name: What runs next
+    default: true
+    sort: nextRunAt:asc
+    columns:
+      - enabled
+      - starts
+      - time
+      - nextRunAt
+      - lastRunAt
+      - problem
+---
+# ---- the page of a room, and of a device ---------------------------------------
+# One block for each metric, since a block that is empty is left out and a metric
+# with no value inside a block says so.
+kind: substrate.reamde.dev/console/recordview
+metadata:
+  id: substrate.reamde.dev/smarthome/room
+data:
+  properties:
+    appliesTo:
+      ref: substrate.reamde.dev/core/kind/substrate.reamde.dev/smarthome/room
+    name: Devices and readings
+    window:
+      last: P1D
+      aboutSelf: true
+    sections:
+      - table:
+          label: Devices
+          kind:
+            ref: substrate.reamde.dev/core/kind/substrate.reamde.dev/smarthome/device
+          via: room
+          columns:
+            - name
+            - category
+            - "on"
+            - brightness
+            - position
+            - temperature
+            - motion
+            - open
+          orderBy: title:asc
+          limit: 50
+          empty: hide
+      - chart:
+          metrics:
+            - ref: substrate.reamde.dev/observations/metric/environment/air_temperature
+          reducers:
+            - reducer: avg
+            - reducer: min
+            - reducer: max
+          sources: priority
+          empty: hide
+      - chart:
+          metrics:
+            - ref: substrate.reamde.dev/observations/metric/environment/relative_humidity
+          reducers:
+            - reducer: avg
+            - reducer: min
+            - reducer: max
+          sources: priority
+          empty: hide
+      - chart:
+          metrics:
+            - ref: substrate.reamde.dev/observations/metric/environment/carbon_dioxide
+          reducers:
+            - reducer: avg
+            - reducer: min
+            - reducer: max
+          sources: priority
+          empty: hide
+      - chart:
+          metrics:
+            - ref: substrate.reamde.dev/observations/metric/environment/pm25
+          reducers:
+            - reducer: avg
+            - reducer: min
+            - reducer: max
+          sources: priority
+          empty: hide
+      - chart:
+          metrics:
+            - ref: substrate.reamde.dev/observations/metric/environment/illuminance
+          reducers:
+            - reducer: avg
+            - reducer: min
+            - reducer: max
+          sources: priority
+          empty: hide
+      - stats:
+          sources: priority
+          empty: hide
+          items:
+            - metric:
+                ref: substrate.reamde.dev/observations/metric/smarthome/motion
+              reducer: timeInState
+              code: detected
+              label: Time with motion
+---
+# What a device reads of the room it is in is kept about the room, so its own page
+# reads the room's and keeps this device's alone.
+kind: substrate.reamde.dev/console/recordview
+metadata:
+  id: substrate.reamde.dev/smarthome/device-1-room
+data:
+  properties:
+    appliesTo:
+      ref: substrate.reamde.dev/core/kind/substrate.reamde.dev/smarthome/device
+    name: What it reads of its room
+    window:
+      last: P1D
+      about: room
+      source: source
+    sections:
+      - chart:
+          metrics:
+            - ref: substrate.reamde.dev/observations/metric/environment/air_temperature
+          reducers:
+            - reducer: avg
+            - reducer: min
+            - reducer: max
+          sources: only
+          empty: hide
+      - chart:
+          metrics:
+            - ref: substrate.reamde.dev/observations/metric/environment/relative_humidity
+          reducers:
+            - reducer: avg
+            - reducer: min
+            - reducer: max
+          sources: only
+          empty: hide
+      - chart:
+          metrics:
+            - ref: substrate.reamde.dev/observations/metric/environment/carbon_dioxide
+          reducers:
+            - reducer: avg
+            - reducer: min
+            - reducer: max
+          sources: only
+          empty: hide
+      - chart:
+          metrics:
+            - ref: substrate.reamde.dev/observations/metric/environment/pm25
+          reducers:
+            - reducer: avg
+            - reducer: min
+            - reducer: max
+          sources: only
+          empty: hide
+      - chart:
+          metrics:
+            - ref: substrate.reamde.dev/observations/metric/environment/illuminance
+          reducers:
+            - reducer: avg
+            - reducer: min
+            - reducer: max
+          sources: only
+          empty: hide
+      - stats:
+          sources: only
+          empty: hide
+          items:
+            - metric:
+                ref: substrate.reamde.dev/observations/metric/smarthome/motion
+              reducer: timeInState
+              code: detected
+              label: Time with motion
+---
+kind: substrate.reamde.dev/console/recordview
+metadata:
+  id: substrate.reamde.dev/smarthome/device-2-self
+data:
+  properties:
+    appliesTo:
+      ref: substrate.reamde.dev/core/kind/substrate.reamde.dev/smarthome/device
+    name: What it reads
+    window:
+      last: P1D
+      aboutSelf: true
+    sections:
+      - stats:
+          sources: priority
+          empty: hide
+          items:
+            - metric:
+                ref: substrate.reamde.dev/observations/metric/smarthome/switched
+              reducer: timeInState
+              code: "on"
+              label: Time on
+      - stats:
+          sources: priority
+          empty: hide
+          items:
+            - metric:
+                ref: substrate.reamde.dev/observations/metric/smarthome/opening
+              reducer: timeInState
+              code: open
+              label: Time open
+      - chart:
+          metrics:
+            - ref: substrate.reamde.dev/observations/metric/environment/power
+          reducers:
+            - reducer: avg
+            - reducer: min
+            - reducer: max
+          sources: priority
+          empty: hide
+      - chart:
+          metrics:
+            - ref: substrate.reamde.dev/observations/metric/smarthome/brightness
+          reducers:
+            - reducer: avg
+            - reducer: min
+            - reducer: max
+          sources: priority
+          empty: hide
+      - chart:
+          metrics:
+            - ref: substrate.reamde.dev/observations/metric/smarthome/position
+          reducers:
+            - reducer: avg
+            - reducer: min
+            - reducer: max
+          sources: priority
+          empty: hide
+      - chart:
+          metrics:
+            - ref: substrate.reamde.dev/observations/metric/smarthome/fan_speed
+          reducers:
+            - reducer: avg
+            - reducer: min
+            - reducer: max
+          sources: priority
+          empty: hide
+      - chart:
+          metrics:
+            - ref: substrate.reamde.dev/observations/metric/environment/air_temperature
+          reducers:
+            - reducer: avg
+            - reducer: min
+            - reducer: max
+          sources: priority
+          empty: hide
+      - chart:
+          metrics:
+            - ref: substrate.reamde.dev/observations/metric/environment/relative_humidity
+          reducers:
+            - reducer: avg
+            - reducer: min
+            - reducer: max
+          sources: priority
+          empty: hide
+      - chart:
+          metrics:
+            - ref: substrate.reamde.dev/observations/metric/environment/carbon_dioxide
+          reducers:
+            - reducer: avg
+            - reducer: min
+            - reducer: max
+          sources: priority
+          empty: hide
+      - chart:
+          metrics:
+            - ref: substrate.reamde.dev/observations/metric/environment/pm25
+          reducers:
+            - reducer: avg
+            - reducer: min
+            - reducer: max
+          sources: priority
+          empty: hide
+      - chart:
+          metrics:
+            - ref: substrate.reamde.dev/observations/metric/environment/illuminance
+          reducers:
+            - reducer: avg
+            - reducer: min
+            - reducer: max
+          sources: priority
+          empty: hide
+      - stats:
+          sources: priority
+          empty: hide
+          items:
+            - metric:
+                ref: substrate.reamde.dev/observations/metric/smarthome/motion
+              reducer: timeInState
+              code: detected
+              label: Time with motion

@@ -32,6 +32,7 @@ const (
 	routinesPackage    = kinds.SeedAuthority + "/routines"
 	todayPackage       = kinds.SeedAuthority + "/today"
 	bankingPackage     = kinds.SeedAuthority + "/banking"
+	smarthomePackage   = kinds.SeedAuthority + "/smarthome"
 	metricKind         = kinds.SeedObservationsPackage + "/metric"
 	analyteKind        = labsPackage + "/analyte"
 )
@@ -178,6 +179,26 @@ func TestFirstPartyCataloguesArePublished(t *testing.T) {
 		{
 			id:    bankingPackage,
 			kinds: []string{bankingPackage + "/institution", bankingPackage + "/account", bankingPackage + "/balance", bankingPackage + "/transaction", bankingPackage + "/counterparty"},
+		},
+		{
+			id: smarthomePackage,
+			kinds: []string{
+				smarthomePackage + "/home", smarthomePackage + "/room", smarthomePackage + "/device",
+				smarthomePackage + "/scene", smarthomePackage + "/automation", smarthomePackage + "/command",
+			},
+			functions: []string{
+				smarthomePackage + "/adopt", smarthomePackage + "/controldevices", smarthomePackage + "/runscene", smarthomePackage + "/homestatus",
+				smarthomePackage + "/planautomations", smarthomePackage + "/runautomation", smarthomePackage + "/checkautomations", smarthomePackage + "/tidycommands",
+				smarthomePackage + "/placedevices",
+			},
+			triggers: map[string]string{
+				"smarthome-plan-on-automation": vocabulary.CoreKind(vocabulary.DocFunction) + "/" + smarthomePackage + "/planautomations",
+				"smarthome-plan-on-home":       vocabulary.CoreKind(vocabulary.DocFunction) + "/" + smarthomePackage + "/planautomations",
+				"smarthome-plan-on-target":     vocabulary.CoreKind(vocabulary.DocFunction) + "/" + smarthomePackage + "/planautomations",
+				"smarthome-check-on-device":    vocabulary.CoreKind(vocabulary.DocFunction) + "/" + smarthomePackage + "/checkautomations",
+				"smarthome-place-on-room":      vocabulary.CoreKind(vocabulary.DocFunction) + "/" + smarthomePackage + "/placedevices",
+				"smarthome-tidy-daily":         vocabulary.CoreKind(vocabulary.DocFunction) + "/" + smarthomePackage + "/tidycommands",
+			},
 		},
 	} {
 		b := shippedBundle(t, cat, c.id)

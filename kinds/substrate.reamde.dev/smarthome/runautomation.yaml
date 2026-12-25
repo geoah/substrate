@@ -1,0 +1,77 @@
+# ---- an automation's turn has come --------------------------------------------
+# The fires are the triggers `planautomations` keeps. Called by hand it runs
+# at once, whatever the clock says.
+#
+# IT IS NOT RUN LATE. A server that was off at sunset fires the missed
+# sunset when it is back, and blinds that close at midnight for it are worse
+# than blinds that did not close.
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: substrate.reamde.dev/smarthome/runautomation
+data:
+  authority: substrate.reamde.dev
+  package: smarthome
+  description: >-
+    Run one automation now, whatever starts it. Its trigger calls this when
+    its time comes.
+  runtime: python
+  timeout: PT15S
+  effect: external
+  arguments:
+    - name: automation
+      type: string
+      required: true
+      description: the automation's id
+  returns:
+    - name: commands
+      type: string
+      repeated: true
+      description: the ids of the commands, one for each provider account
+    - name: notSent
+      type: string
+      repeated: true
+      description: what it sets that was left out, and why
+    - name: skipped
+      type: string
+      description: why it was not run
+  permissions:
+    reads:
+      kinds:
+        - substrate.reamde.dev/smarthome/automation
+        - substrate.reamde.dev/smarthome/scene
+        - substrate.reamde.dev/smarthome/device
+      budgets:
+        calls: 400
+        rows: 400
+    writes:
+      - substrate.reamde.dev/smarthome/automation
+      - substrate.reamde.dev/smarthome/command
+  source: |
+    """Run one automation, unless its turn is long past."""
+
+    import datetime
+
+    from smarthome import AUTOMATION, GOOD_FOR, at, now, props, run
+
+    # How far a fire may be from the run that was planned: an hour that does not
+    # exist on the day the clocks change is read an hour apart by two calendars.
+    APART = datetime.timedelta(minutes=90)
+
+
+    def main(input, host):
+        asked = str((input.get("args") or {}).get("automation") or "")
+        rec = at(host, "%s/%s" % (AUTOMATION, asked))
+        if rec is None:
+            raise RuntimeError("There is no automation %s." % asked)
+        fire = (input.get("envelope") or {}).get("fire")
+        if fire:
+            p, due = props(rec), host.observed.parse_instant(fire.get("at"))
+            planned = host.observed.parse_instant(p.get("nextRunAt"))
+            if p.get("enabled") is False or planned is None or due < planned - APART:
+                return {"output": {"skipped": "it is not planned to run now"}}
+            if now() - due > GOOD_FOR:
+                # The planner follows every change of an automation, so taking the
+                # past run off it plans the next.
+                host.effects.patch(AUTOMATION, rec["id"], properties={"nextRunAt": None})
+                return {"output": {"skipped": "its time was %s, which is too long ago" % fire.get("at")}}
+        return {"output": run(host, rec)}

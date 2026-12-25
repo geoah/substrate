@@ -54,6 +54,10 @@ API call that completes a task.
 - [Clinical records](clinical.md): the `clinical` catalogue, the medical
   record a care provider keeps as FHIR-shaped kinds, and how an importer
   writes it
+- [The smart home](smart-home.md): your rooms and devices whoever makes them,
+  what they read over time, scenes, automations and the tools an assistant sets
+  them with, and how to connect Philips Hue, UniFi, SwitchBot, Aqara and
+  whatever speaks Matter or HomeKit
 - [Vocabulary as records](vocabulary.md) — the declarable kinds, admission,
   and how the vocabulary evolves
 - [Projection](projection.md) — record mappings, managed properties, and merges

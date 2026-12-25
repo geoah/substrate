@@ -1,0 +1,116 @@
+# The smart home's own deliveries. A trigger for each automation that runs by
+# the clock or the sun is kept beside these by `planautomations`
+# (planautomations.yaml).
+#
+# `coalesce` keeps the latest change to one record in a batch: a home that
+# syncs writes many devices at once, and only how each stands now matters. Where
+# a trigger is about what changed, none may be left out, so it has none.
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: smarthome-plan-on-automation
+data:
+  properties:
+    enabled: true
+    label: An automation is planned when it changes or has run
+    source:
+      record:
+        kinds:
+          - substrate.reamde.dev/smarthome/automation
+        ops:
+          - create
+          - update
+          - delete
+    callable: substrate.reamde.dev/core/function/substrate.reamde.dev/smarthome/planautomations
+---
+# A room that is made after the devices in it, by hand or by another provider.
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: smarthome-place-on-room
+data:
+  properties:
+    enabled: true
+    label: Devices that are in no room go in the one their name says
+    source:
+      record:
+        kinds:
+          - substrate.reamde.dev/smarthome/room
+        ops:
+          - create
+          - update
+        when: >-
+          change.op == "create" || "restored" in change || ("changed" in change
+          && "name" in change.changed)
+    callable: substrate.reamde.dev/core/function/substrate.reamde.dev/smarthome/placedevices
+---
+# A home's time zone and position say when its automations run.
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: smarthome-plan-on-home
+data:
+  properties:
+    enabled: true
+    label: Automations are planned again when a home changes
+    source:
+      record:
+        kinds:
+          - substrate.reamde.dev/smarthome/home
+        ops:
+          - create
+          - update
+          - delete
+        coalesce: true
+    callable: substrate.reamde.dev/core/function/substrate.reamde.dev/smarthome/planautomations
+---
+# An automation says why it can set nothing, such as a device that is gone or
+# an account that is only read, and stops saying so once it can.
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: smarthome-plan-on-target
+data:
+  properties:
+    enabled: true
+    label: Automations are planned again when what they set or watch is gone,
+      is back or takes other settings
+    source:
+      record:
+        kinds:
+          - substrate.reamde.dev/smarthome/device
+          - substrate.reamde.dev/smarthome/scene
+        ops:
+          - update
+          - delete
+        when: >-
+          change.op == "delete" || "restored" in change || ("changed" in change
+          && ["controls", "devices", "settings"].exists(name, name in change.changed))
+    callable: substrate.reamde.dev/core/function/substrate.reamde.dev/smarthome/planautomations
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: smarthome-check-on-device
+data:
+  properties:
+    enabled: true
+    label: Automations that watch a device run when it changes
+    source:
+      record:
+        kinds:
+          - substrate.reamde.dev/smarthome/device
+        ops:
+          - create
+          - update
+        coalesce: true
+    callable: substrate.reamde.dev/core/function/substrate.reamde.dev/smarthome/checkautomations
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: smarthome-tidy-daily
+data:
+  properties:
+    enabled: true
+    label: Old requests to providers are tidied away
+    source:
+      schedule:
+        recurrence: "FREQ=DAILY"
+        timezone: UTC
+        startsAt: "2026-01-01T03:20:00Z"
+    callable: substrate.reamde.dev/core/function/substrate.reamde.dev/smarthome/tidycommands

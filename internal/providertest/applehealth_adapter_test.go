@@ -788,9 +788,13 @@ func TestAppleHealthAdapterKeepsIdsApart(t *testing.T) {
 	}
 }
 
-// haRead is one aggregate read over the adapter's observations.
-func haRead(t *testing.T, ds substrate.Dataset, read map[string]any) *substrate.AggregateResult {
+// haRead is one aggregate read over the adapter's observations, or over the
+// kinds named.
+func haRead(t *testing.T, ds substrate.Dataset, read map[string]any, kinds ...string) *substrate.AggregateResult {
 	t.Helper()
+	if len(kinds) == 0 {
+		kinds = []string{obsObservation}
+	}
 	raw, err := json.Marshal(read)
 	if err != nil {
 		t.Fatal(err)
@@ -800,7 +804,7 @@ func haRead(t *testing.T, ds substrate.Dataset, read map[string]any) *substrate.
 		t.Fatal(err)
 	}
 	res, err := ds.Aggregate(context.Background(), substrate.AggregateQuery{
-		Filter: substrate.Filter{Kinds: []string{obsObservation}}, Aggregate: &a,
+		Filter: substrate.Filter{Kinds: kinds}, Aggregate: &a,
 	})
 	if err != nil {
 		t.Fatalf("aggregate %s: %v", raw, err)

@@ -108,6 +108,14 @@ WHOOP_MIRROR = _load_module("whoop_mirror")
 FIRECRAWL_API = _load_module("firecrawl_api")
 SYNCI_API = _load_module("synci_api")
 BEEPER_API = _load_module("beeper_api")
+HOMESYNC = _load_module("homesync")
+_load_module("hue_api")
+# Where each smart home provider goes when its connection names no address.
+SMART_HOME = {
+    "hue_cloud": "https://api.meethue.com",
+    "switchbot_api": "https://api.switch-bot.com",
+    "aqara_api": "https://open-ger.aqara.com",
+}
 
 BODIES = {
     name: _load_body(name)
@@ -225,10 +233,48 @@ class ProviderOriginPinningTest(unittest.TestCase):
                     self.assertFalse(body["_pinned"](bad, bad), bad)
             self.assert_opener_refuses_non_http(body["_OPENER"])
 
+    def test_smart_home_connections(self):
+        account = {"token": "t", "properties": {"applicationKey": "k"}}
+        for name, prod_url in SMART_HOME.items():
+            # Hue's cloud passes a request on to the bridge under this.
+            module, below = _load_module(name), "/route" if name == "hue_cloud" else ""
+
+            def base(api_base, name=name, module=module):
+                conf = {"properties": {
+                    "token": "t", "secret": "s", "appId": "a", "keyId": "k", "appKey": "s", "apiBase": api_base}}
+                given = {"config": {"inputs": {"client": conf, "connector": conf}}}
+                return module.connect(*((given,) if name == "switchbot_api" else (given, account)))["base"]
+
+            self.assertEqual(base(None), prod_url + below)
+            self.assertEqual(base(prod_url), prod_url + below)
+            self.assertEqual(base("http://127.0.0.1:8080"), "http://127.0.0.1:8080" + below)
+            for bad in self.bad_urls() + (prod_url + "/x", prod_url.replace("https", "http"), prod_url + ":8443"):
+                with self.subTest(provider=name, bad=bad), self.assertRaises(HOMESYNC.Refused):
+                    base(bad)
+
+    def test_what_is_in_the_home(self):
+        """The address an owner types is the only thing that says where a bridge or a console
+        in their home is, and its key goes to no address outside a private network."""
+        for typed, want in (
+            ("192.168.1.20", "https://192.168.1.20"), (" https://10.0.0.5/setup ", "https://10.0.0.5"),
+            ("http://172.16.4.4:8443", "https://172.16.4.4:8443"), ("fd00::7", "https://[fd00::7]"),
+            ("[fd00::7]:8443", "https://[fd00::7]:8443"), ("http://127.0.0.1:8080", "http://127.0.0.1:8080"),
+        ):
+            with self.subTest(typed=typed):
+                self.assertEqual(HOMESYNC.local_base(typed, "The Hue Bridge"), want)
+        for bad in (
+            None, "", "bridge.local", "8.8.8.8", "169.254.169.254", "0.0.0.0", "::ffff:8.8.8.8", "::ffff:192.168.1.20", "fe80::1",
+            "2001:db8::1", "https://evil.example.com", "192.168.1.20@evil.example.com", "user:pass@192.168.1.20",
+            "192.168.1.20:99999", "192.168.1.20:0", "3232235796", "ftp://192.168.1.20", "file://" + self.LOCAL_FILE,
+        ):
+            with self.subTest(bad=bad), self.assertRaisesRegex(HOMESYNC.Refused, "Type the IP address of the Hue Bridge"):
+                HOMESYNC.local_base(bad, "The Hue Bridge")
+
     def test_all_urllib_openers_refuse_non_http_schemes(self):
         self.assert_opener_refuses_non_http(FIRECRAWL_API._OPENER)
         self.assert_opener_refuses_non_http(SYNCI_API._OPENER)
         self.assert_opener_refuses_non_http(BEEPER_API._OPENER)
+        self.assert_opener_refuses_non_http(HOMESYNC._OPENER)
         for name in (
             "submitreview",
             "githubfetchurl",

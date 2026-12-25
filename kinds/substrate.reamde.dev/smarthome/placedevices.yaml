@@ -1,0 +1,47 @@
+# ---- a room is found by a device's name ----------------------------------------
+# Most providers know nothing of rooms: a sensor called Office window is just that.
+# `adopt` puts such a device in the room its name says, and this does the same for
+# the devices that were there before the room was.
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: substrate.reamde.dev/smarthome/placedevices
+data:
+  authority: substrate.reamde.dev
+  package: smarthome
+  description: >-
+    Put each device that is in no room in the one its name says, such as Office
+    window in the Office. A device that is in a room stays in it.
+  runtime: python
+  timeout: PT30S
+  effect: write
+  returns:
+    - name: placed
+      type: int
+      required: true
+      description: how many devices were put in a room
+  permissions:
+    reads:
+      kinds:
+        - substrate.reamde.dev/smarthome/room
+        - substrate.reamde.dev/smarthome/device
+      budgets:
+        calls: 200
+        rows: 10000
+    writes:
+      - substrate.reamde.dev/smarthome/device
+  source: |
+    """Put the devices that are in no room in the one their name says, once a room is made
+    or renamed. Most providers know nothing of rooms."""
+
+    from smarthome import DEVICE, ROOM, called, every, in_rooms, path_of, props, said_room
+
+
+    def main(input, host):
+        rooms, placed = every(host, [ROOM]), 0
+        # What was in a room that is deleted is in none.
+        for device in in_rooms(host, DEVICE, list(map(path_of, rooms))):
+            room = None if props(device).get("room") else said_room(called(device), rooms)
+            if room:
+                host.effects.patch(DEVICE, device["id"], properties={"room": room})
+                placed += 1
+        return {"output": {"placed": placed}}

@@ -485,7 +485,7 @@ a rewrite that changes no point writes nothing.
 
 ## The well-known catalogues
 
-Three first-party packages under `substrate.reamde.dev` each ship one
+Four first-party packages under `substrate.reamde.dev` each ship one
 domain's shared metrics, kinds, units and functions
 ([decision 0192](decisions/0192-observations-is-seeded-and-the-well-known-catalogues-are-first-party-packages.md)).
 They are not seeded: the catalog serves them, and a repository adds one
@@ -502,9 +502,10 @@ adding `labs`, or the Apple Health or WHOOP provider, adds `health`.
 | --- | --- |
 | `substrate.reamde.dev/health` | the `sleep` and `workout` kinds; 46 metrics, `health/<name>`: the heart, sleep, activity, body, blood pressure, glucose and fitness metrics wearables, scales and meters report, and what a phone logs: mindful minutes, water, eleven nutrients and basal body temperature; two glucose units; the sleep and workout record views |
 | `substrate.reamde.dev/labs` | requires `health`; the `analyte`, `labreport` and `labresult` kinds; 22 lab metrics, `labs/<name>`, and 17 `analyte` records; the function `convertlab` and its trigger `labs-on-labresult`; three record views |
-| `substrate.reamde.dev/environment` | no kinds; six climate and energy metrics, `environment/air_temperature`, `environment/relative_humidity`, `environment/illuminance`, `environment/atmospheric_pressure`, `environment/energy` and `environment/power` |
+| `substrate.reamde.dev/environment` | no kinds; eight climate and energy metrics, `environment/air_temperature`, `environment/relative_humidity`, `environment/illuminance`, `environment/atmospheric_pressure`, `environment/pm25`, `environment/carbon_dioxide`, `environment/energy` and `environment/power` |
+| `substrate.reamde.dev/smarthome` | requires `environment`; the kinds of [the smart home](smart-home.md); eleven metrics, `smarthome/<name>`: motion, an open door, a leak, smoke, what is on, what is reachable, battery, brightness, how far open a blind is, fan speed and what happened at a button; the room and device record views |
 
-A fourth, `substrate.reamde.dev/clinical`, ships no metrics: it is the
+A fifth, `substrate.reamde.dev/clinical`, ships no metrics: it is the
 medical record a care provider keeps, requires `labs` for its test results,
 and has a page of its own ([clinical records](clinical.md)).
 
@@ -669,6 +670,11 @@ Every adapter that writes traces composes their ids as
 `<provider>/<account record id>/<source>/<metric>[/<channel>]/<period start>`,
 the period being the UTC hour, because one account delivers several
 devices' data.
+
+The [smart home](smart-home.md#what-they-read-over-time) has one writer for
+all of its providers. Each says how a device stands now, and the catalogue's
+own `adopt` adds a point where a reading changed, to one trace for each
+reading of a device and UTC day. The rules below are the two adapters'.
 
 The two hold to one set of rules:
 

@@ -1,0 +1,77 @@
+# ---- a device changed: which automations does it start? -----------------------
+# Fired by every change of a device. An automation starts when its reading
+# crosses into where it starts it, never while it stays there, so air that is
+# dusty for an hour switches the purifier on once, and the owner may switch it
+# off again. One that crosses on a day it is not to run on does not start it,
+# then or later.
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: substrate.reamde.dev/smarthome/checkautomations
+data:
+  authority: substrate.reamde.dev
+  package: smarthome
+  description: >-
+    Run the automations that a changed device starts. One may run the air
+    purifier once the air is dusty.
+  runtime: python
+  timeout: PT15S
+  effect: external
+  returns:
+    - name: ran
+      type: string
+      repeated: true
+      description: the ids of the automations it ran
+  permissions:
+    reads:
+      kinds:
+        - substrate.reamde.dev/smarthome/home
+        - substrate.reamde.dev/smarthome/automation
+        - substrate.reamde.dev/smarthome/scene
+        - substrate.reamde.dev/smarthome/device
+      budgets:
+        calls: 400
+        rows: 2000
+    writes:
+      - substrate.reamde.dev/smarthome/automation
+      - substrate.reamde.dev/smarthome/command
+  source: |
+    """Run the automations that a device's change starts."""
+
+    import zoneinfo
+
+    from smarthome import AUTOMATION, DAYS, DEVICE, HOME, Cannot, at, every, home_of, met, now, path_of, props, run
+
+
+    def its_day(host, p):
+        """Whether today, where its home is, is one of the days it runs on. Where the
+        home has no time zone nobody can tell, and the automation says so in
+        `problem`."""
+        if not p.get("days"):
+            return True
+        try:
+            home = home_of(lambda ref: at(host, ref), p, every(host, [HOME]))
+        except Cannot:
+            return False
+        return DAYS[now().astimezone(zoneinfo.ZoneInfo(props(home)["timezone"])).weekday()] in p["days"]
+
+
+    def main(input, host):
+        change = (input.get("envelope") or {}).get("change") or {}
+        device = at(host, "%s/%s" % (DEVICE, change.get("id")))
+        if device is None:
+            return {"output": {"ran": []}}
+        ran = []
+        for rec in every(host, [AUTOMATION], {"device": {"eq": path_of(device)}}):
+            p, crossed = props(rec), met(rec, device)
+            if p.get("starts") != "device" or p.get("enabled") is False:
+                continue
+            if crossed is None or crossed == p.get("met"):
+                continue
+            # One that is new has crossed nothing yet: where the reading stood when it was
+            # made, `planautomations` has yet to say.
+            if crossed and "met" in p and its_day(host, p):
+                run(host, rec, {"met": True})
+                ran.append(rec["id"])
+            else:
+                host.effects.patch(AUTOMATION, rec["id"], properties={"met": crossed})
+        return {"output": {"ran": ran}}

@@ -1,0 +1,244 @@
+# ---- when each automation runs next -------------------------------------------
+# An automation that runs by the clock or the sun is one schedule trigger, and
+# this function is the only hand on it: `smarthome-run-<automation>`, whose
+# fires run `runautomation`. It is planned again after every run, because a
+# run stamps the automation and that change is delivered here. So a sunset
+# trigger is moved to the next sunset, and one that could not be moved fires
+# at the last one's hour instead of never.
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: substrate.reamde.dev/smarthome/planautomations
+data:
+  authority: substrate.reamde.dev
+  package: smarthome
+  description: >-
+    Work out when each automation runs next. It keeps the trigger that starts
+    one, and says on the automation what stops it from running.
+  runtime: python
+  timeout: PT30S
+  effect: write
+  returns:
+    - name: planned
+      type: int
+      required: true
+      description: how many automations were looked at
+  permissions:
+    reads:
+      kinds:
+        - substrate.reamde.dev/smarthome/home
+        - substrate.reamde.dev/smarthome/device
+        - substrate.reamde.dev/smarthome/scene
+        - substrate.reamde.dev/smarthome/automation
+        - substrate.reamde.dev/core/trigger
+      budgets:
+        calls: 1000
+        rows: 5000
+    writes:
+      - substrate.reamde.dev/smarthome/automation
+      - substrate.reamde.dev/core/trigger
+  source: |
+    """Keep each automation's trigger, and say when it runs next."""
+
+    import datetime
+    import math
+    import zoneinfo
+
+    from smarthome import (AUTOMATION, DAYS, DEVICE, HOME, SCENE, Cannot, all_targets, at, called, changes,
+                           detail_of, every, home_of, met, name_of, now, path, path_of, props, sets)
+
+    TRIGGER = "substrate.reamde.dev/core/trigger"
+    RUNS = "substrate.reamde.dev/core/function/substrate.reamde.dev/smarthome/runautomation"
+    # The day a time of day counts from: a Monday, so any rule of weekdays starts
+    # in its week, and always the same, so replanning writes nothing.
+    ANCHOR = datetime.date(2026, 1, 5)
+    # What starts an automation that watches a device. `met` is worked out again
+    # only when one of these changed, or a change of the device that
+    # `checkautomations` has yet to see would be taken for one it has.
+    WATCHES = {"enabled", "starts", "device", "reading", "detail", "equals", "becomes", "above", "below"}
+    YES_OR_NO = ("on", "motion", "open", "leak", "smoke", "online")
+
+
+    def sun(day, latitude, longitude, rising):
+        """When the sun rises or sets on a day at a place, None on a day it does
+        neither. The sunrise equation: right to a minute or two outside the far
+        north and south."""
+        def sine(degrees):
+            return math.sin(math.radians(degrees))
+        noon = (day - datetime.date(2000, 1, 1)).days - longitude / 360
+        anomaly = (357.5291 + 0.98560028 * noon) % 360
+        center = 1.9148 * sine(anomaly) + 0.02 * sine(2 * anomaly) + 0.0003 * sine(3 * anomaly)
+        ecliptic = (anomaly + center + 180 + 102.9372) % 360
+        transit = noon + 0.0053 * sine(anomaly) - 0.0069 * sine(2 * ecliptic)
+        declination = math.asin(sine(ecliptic) * sine(23.4397))
+        across = math.cos(math.radians(latitude)) * math.cos(declination)
+        # -0.833 degrees: the sun's upper edge, bent over the horizon by the air.
+        cosine = (sine(-0.833) - sine(latitude) * math.sin(declination)) / across if across > 1e-9 else 2
+        if not -1 <= cosine <= 1:
+            return None
+        half = math.degrees(math.acos(cosine)) / 360
+        minutes = round((transit - half if rising else transit + half) * 24 * 60)
+        return datetime.datetime(2000, 1, 1, 12, tzinfo=datetime.timezone.utc) + datetime.timedelta(minutes=minutes)
+
+
+    def runs_on(p, home, zone):
+        """The instant an automation runs on a day of its home's calendar, as a
+        function of the day."""
+        starts = p.get("starts")
+        if starts == "time":
+            if not p.get("time"):
+                raise Cannot("Say at what time it runs.")
+            hour, minute = map(int, p["time"].split(":"))
+            return lambda day: datetime.datetime.combine(day, datetime.time(hour, minute), zone)
+        latitude, longitude = props(home).get("latitude"), props(home).get("longitude")
+        if latitude is None or longitude is None:
+            raise Cannot("Set the latitude and longitude of %s, so %s there can be worked out." % (
+                called(home), starts))
+        later = datetime.timedelta(minutes=p.get("offset") or 0)
+
+        def on(day):
+            found = sun(day, latitude, longitude, starts == "sunrise")
+            return found and found + later
+        return on
+
+
+    def upcoming(on, days, zone, moment):
+        """The first run after `moment`. It looks from yesterday, whose sunset plus an
+        offset may still be to come, and a year on, past a polar summer."""
+        today = moment.astimezone(zone).date()
+        for n in range(-1, 370):
+            when = on(today + datetime.timedelta(days=n))
+            if when and when > moment and (not days or DAYS[when.astimezone(zone).weekday()] in days):
+                return when
+        return None
+
+
+    def schedule(host, look, p, homes, moment):
+        """The schedule its trigger fires on, and the first run of it to come."""
+        home = home_of(look, p, homes)
+        zone = zoneinfo.ZoneInfo(props(home)["timezone"])
+        on = runs_on(p, home, zone)
+        days = [day for day in DAYS if day in (p.get("days") or [])]
+        coming = upcoming(on, days, zone, moment)
+        if coming is None:
+            raise Cannot("There is no %s at %s in the next year." % (p.get("starts"), called(home)))
+        return {
+            "recurrence": "FREQ=WEEKLY;BYDAY=" + ",".join(d[:2].upper() for d in days) if days else "FREQ=DAILY",
+            "timezone": props(home)["timezone"],
+            "startsAt": host.observed.instant(on(ANCHOR) if p.get("starts") == "time" else coming),
+        }, coming
+
+
+    def watched(look, p, homes):
+        """The device an automation follows."""
+        device = look(p.get("device"))
+        if device is None:
+            raise Cannot("Its watched device is gone. Pick another." if p.get("device") else
+                         "Pick the device that starts it.")
+        reading, bounds = p.get("reading"), "Rises above or Falls below"
+        if not reading:
+            raise Cannot("Pick which of %s's readings starts it." % called(device))
+        said = reading in YES_OR_NO or p.get("above") is not None or p.get("below") is not None
+        if reading == "other":
+            detail = detail_of(device, p.get("detail"))
+            if detail is None:
+                listed = ", ".join(name_of(d) for d in props(device).get("details") or [])
+                raise Cannot("Name which other reading of %s starts it. It has %s." % (called(device), listed or "none"))
+            reading, bounds = name_of(detail), "Becomes the word, Rises above or Falls below"
+            said = said or p.get("equals") or detail.get("value") in ("on", "off")
+        if not said:
+            raise Cannot("Say which %s starts it: fill in %s." % (reading, bounds))
+        if p.get("days"):
+            # Which day it is there, `checkautomations` asks once the device changes.
+            home_of(look, p, homes)
+        return device
+
+
+    def trigger_of(automation):
+        """The id of the trigger that runs an automation. No trigger the package
+        ships starts like it."""
+        return "smarthome-run-" + automation
+
+
+    def check(look, rec):
+        """Hold an automation to having something it can set."""
+        p, missed = props(rec), []
+        if not (sets(rec) or p.get("scene")):
+            raise Cannot("It sets nothing. Give it a scene or some devices.")
+        if p.get("scene") and look(p["scene"]) is None:
+            raise Cannot("Its scene is gone. Pick another.")
+        if not all_targets(look, rec, missed):
+            more = ["and %d more" % (len(missed) - 3)] if len(missed) > 3 else []
+            raise Cannot("Nothing it sets can be set. %s." % "; ".join(missed[:3] + more) if missed else
+                         "Its scene sets nothing. Add devices to the scene first.")
+
+
+    def plan(host, look, rec, homes, changed, moment):
+        p, wanted, fires = props(rec), {"problem": None, "nextRunAt": None}, None
+        try:
+            check(look, rec)
+            if p.get("starts") == "device":
+                device = watched(look, p, homes)
+                if "met" not in p or changed & WATCHES:
+                    wanted["met"] = bool(met(rec, device))
+            else:
+                fires, coming = schedule(host, look, p, homes, moment)
+                wanted["nextRunAt"] = host.observed.instant(coming)
+        except Cannot as e:
+            wanted["problem"], fires = str(e), None
+        if p.get("enabled") is False:
+            wanted["nextRunAt"], fires = None, None
+        wanted = changes(rec, wanted)
+        if wanted:
+            host.effects.patch(AUTOMATION, rec["id"], properties=wanted)
+        name = trigger_of(rec["id"])
+        trigger = host.records.get(TRIGGER, name)
+        if fires is None:
+            if trigger is not None and not trigger.get("deletedAt"):
+                host.effects.delete(TRIGGER, name)
+            return
+        wanted = changes(trigger, {
+            "enabled": True, "label": called(rec), "source": {"schedule": fires}, "callable": RUNS,
+            "arguments": {"automation": rec["id"]},
+        })
+        if wanted:
+            host.effects.put(TRIGGER, name, properties=wanted)
+
+
+    def touched(host, change):
+        """The automations that watch, set or run a device or a scene that is gone, is
+        back or takes something else now."""
+        ref = "%s/%s" % (change["kind"], change["id"])
+        # No filter reaches into `settings`, so all are read and looked at here.
+        scenes = {ref} | {path_of(scene) for scene in every(host, [SCENE]) if ref in sets(scene)}
+        return [rec for rec in every(host, [AUTOMATION])
+                if path(props(rec).get("scene")) in scenes or ref in sets(rec) | {path(props(rec).get("device"))}]
+
+
+    def main(input, host):
+        change = (input.get("envelope") or {}).get("change") or {}
+        known = {}
+
+        def look(value):
+            """The live record a reference names. Automations share devices, so each is
+            read once, which keeps a home full of them inside the budget."""
+            ref = path(value)
+            if ref not in known:
+                known[ref] = at(host, ref)
+            return known[ref]
+        if change.get("kind") == AUTOMATION:
+            rec = at(host, "%s/%s" % (AUTOMATION, change["id"]))
+            if rec is None:
+                name = trigger_of(change["id"])
+                if at(host, "%s/%s" % (TRIGGER, name)):
+                    host.effects.delete(TRIGGER, name)
+                return {"output": {"planned": 0}}
+            plans = [rec]
+        elif change.get("kind") in (DEVICE, SCENE):
+            plans = touched(host, change)
+        else:
+            # A home's time zone or position changed, or somebody called it.
+            plans = every(host, [AUTOMATION])
+        homes, moment = every(host, [HOME]), now()
+        for rec in plans:
+            plan(host, look, rec, homes, set(change.get("changed") or []), moment)
+        return {"output": {"planned": len(plans)}}

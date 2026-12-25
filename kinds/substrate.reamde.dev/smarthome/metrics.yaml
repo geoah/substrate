@@ -1,0 +1,265 @@
+# What a home's devices read, as metrics: DATA records the install puts after
+# the bundle lands (decision record 0192). `adopt` keeps every reading under one
+# of these or under one of the environment package's, and leaves out a reading
+# whose metric its owner deleted.
+#
+# A room's climate and what a plug draws are the environment package's, which a
+# weather station and a meter write too. These are the readings only a home's
+# devices have.
+#
+# Code system: `homeassistant` is a Home Assistant device class.
+kind: substrate.reamde.dev/observations/metric
+metadata:
+  id: smarthome/motion
+data:
+  properties:
+    name: Motion
+    description: >-
+      Whether a sensor sees somebody moving.
+    codes:
+      - system: homeassistant
+        code: motion
+    codeSet:
+      - clear
+      - detected
+    form: gauge
+    reducers:
+      - last
+      - timeInState
+      - count
+    rollups:
+      - 1h
+      - 1d
+    category: home
+---
+kind: substrate.reamde.dev/observations/metric
+metadata:
+  id: smarthome/opening
+data:
+  properties:
+    name: Door or window
+    description: >-
+      Whether the door or window a sensor watches is open.
+    codes:
+      - system: homeassistant
+        code: opening
+    codeSet:
+      - closed
+      - open
+    form: gauge
+    reducers:
+      - last
+      - timeInState
+      - count
+    rollups:
+      - 1h
+      - 1d
+    category: home
+---
+kind: substrate.reamde.dev/observations/metric
+metadata:
+  id: smarthome/leak
+data:
+  properties:
+    name: Water leak
+    description: >-
+      Whether a sensor finds water where it should be dry.
+    codes:
+      - system: homeassistant
+        code: moisture
+    codeSet:
+      - dry
+      - wet
+    form: gauge
+    reducers:
+      - last
+      - timeInState
+      - count
+    rollups:
+      - 1h
+      - 1d
+    category: home
+---
+kind: substrate.reamde.dev/observations/metric
+metadata:
+  id: smarthome/smoke
+data:
+  properties:
+    name: Smoke or gas alarm
+    description: >-
+      Whether a detector finds smoke or carbon monoxide, or hears an alarm
+      that does.
+    codes:
+      - system: homeassistant
+        code: smoke
+    codeSet:
+      - clear
+      - detected
+    form: gauge
+    reducers:
+      - last
+      - timeInState
+      - count
+    rollups:
+      - 1h
+      - 1d
+    category: home
+---
+kind: substrate.reamde.dev/observations/metric
+metadata:
+  id: smarthome/switched
+data:
+  properties:
+    name: On or off
+    description: >-
+      Whether a device is switched on.
+    codes:
+      - system: homeassistant
+        code: power
+    codeSet:
+      - "off"
+      - "on"
+    form: gauge
+    reducers:
+      - last
+      - timeInState
+      - count
+    rollups:
+      - 1h
+      - 1d
+    category: home
+---
+kind: substrate.reamde.dev/observations/metric
+metadata:
+  id: smarthome/connection
+data:
+  properties:
+    name: Reachable
+    description: >-
+      Whether a device's provider can reach it.
+    codes:
+      - system: homeassistant
+        code: connectivity
+    codeSet:
+      - disconnected
+      - connected
+    form: gauge
+    reducers:
+      - last
+      - timeInState
+      - count
+    rollups:
+      - 1h
+      - 1d
+    category: home
+---
+kind: substrate.reamde.dev/observations/metric
+metadata:
+  id: smarthome/battery
+data:
+  properties:
+    name: Battery
+    description: >-
+      How much charge a device's battery has left.
+    codes:
+      - system: homeassistant
+        code: battery
+    unit:
+      ref: substrate.reamde.dev/core/unit/percent
+    form: gauge
+    reducers:
+      - avg
+      - min
+      - max
+      - last
+    rollups:
+      - 1h
+      - 1d
+    displayPrecision: 0
+    category: home
+---
+kind: substrate.reamde.dev/observations/metric
+metadata:
+  id: smarthome/brightness
+data:
+  properties:
+    name: Brightness
+    description: >-
+      How bright a light is set.
+    unit:
+      ref: substrate.reamde.dev/core/unit/percent
+    form: gauge
+    reducers:
+      - avg
+      - min
+      - max
+      - last
+    rollups:
+      - 1h
+      - 1d
+    displayPrecision: 0
+    category: home
+---
+kind: substrate.reamde.dev/observations/metric
+metadata:
+  id: smarthome/position
+data:
+  properties:
+    name: How far open
+    description: >-
+      How far open a blind, shade or curtain is: 0 is closed and 100 is fully
+      open.
+    unit:
+      ref: substrate.reamde.dev/core/unit/percent
+    form: gauge
+    reducers:
+      - avg
+      - min
+      - max
+      - last
+    rollups:
+      - 1h
+      - 1d
+    displayPrecision: 0
+    category: home
+---
+kind: substrate.reamde.dev/observations/metric
+metadata:
+  id: smarthome/fan_speed
+data:
+  properties:
+    name: Fan speed
+    description: >-
+      How fast a fan or an air purifier runs.
+    unit:
+      ref: substrate.reamde.dev/core/unit/percent
+    form: gauge
+    reducers:
+      - avg
+      - min
+      - max
+      - last
+    rollups:
+      - 1h
+      - 1d
+    displayPrecision: 0
+    category: home
+---
+kind: substrate.reamde.dev/observations/metric
+metadata:
+  id: smarthome/event
+data:
+  properties:
+    name: Event
+    description: >-
+      Something that happened at a device and was over, such as a press or
+      a ring. Each is a point in time and holds none.
+    form: gauge
+    hold: PT0S
+    reducers:
+      - count
+      - last
+    rollups:
+      - 1h
+      - 1d
+    category: home
