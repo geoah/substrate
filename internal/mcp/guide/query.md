@@ -79,7 +79,7 @@ A list whose `filter.properties.at` has both a lower (`gte`/`gt`) and an upper (
 
 - Every series of a kind binding `substrate.reamde.dev/core/recurring` is expanded into the window. An occurrence is computed, not stored: id `<seriesId>_<slot>` (slot `YYYYMMDDTHHMMSSZ`), `computed: true`, `version` 0. The series row itself is not on the page.
 - To change one occurrence of a kind binding `override`, put at that id with the occurrence's properties: it becomes a stored override. To cancel one, add its slot to the series' `exdates`.
-- A window orders by `at` alone and refuses `count`; `problems` names a series it could not expand. One bound alone is an ordinary list.
+- A window orders by `at` alone and refuses `count` if any selected kind binds `core/recurring`; `problems` names a series it could not expand. One bound alone is an ordinary list.
 
 ## Aggregates
 

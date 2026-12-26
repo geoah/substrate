@@ -139,7 +139,8 @@ var featureTable = []feature{
 	// Revision 9: the `referencedBy` filter arm, a list narrowed by the
 	// records of another kind that point at each row (decision 0322).
 	// Revision 10: adds property selection with `select`.
-	{name: "records", stability: substrate.StabilityStable, revision: 10, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 11: count windows when no selected kind can repeat.
+	{name: "records", stability: substrate.StabilityStable, revision: 11, surfaces: []string{surfaceREST}, routes: []string{
 		recordsRead,
 		"POST /api/v1/records",
 		"GET /api/v1/{a1}/{a2}/{a3}/{a4}",

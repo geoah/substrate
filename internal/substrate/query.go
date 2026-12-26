@@ -244,9 +244,8 @@ type Query struct {
 	// Count asks for the size of the whole filtered set beside the page, in
 	// Page.Count. It counts what the filter admits, not what is left after
 	// After or Offset, so every page of one walk answers the same number
-	// unless a write lands between them. A window read refuses it: its page
-	// merges computed occurrences, which are not rows and cannot be counted
-	// by one.
+	// unless a write lands between them. A window refuses it when any kind in play
+	// can contribute computed occurrences.
 	Count bool `json:"count,omitempty"`
 }
 

@@ -22,6 +22,8 @@ type WindowKey struct {
 
 // WindowQuery is the engine's half of a window read.
 type WindowQuery struct {
+	// Count requests a total before the cursor when no kind can repeat.
+	Count bool
 	// Filter is the caller's, `at` bound included: the rows honor every arm,
 	// the series candidates every arm but the `at` bound.
 	Filter Filter
@@ -42,6 +44,7 @@ type WindowQuery struct {
 // WindowPage is what the engine answers, all three halves read on one
 // snapshot so a master and its overrides are never seen in different states.
 type WindowPage struct {
+	Count *int64
 	// Rows are the plain events and overrides after the key, in order; no
 	// series is among them (a series is on the timeline only through its
 	// occurrences). Len is at most First.

@@ -121,7 +121,7 @@ type windowPage struct {
 }
 
 // A window read refuses, at the door, what its merged page cannot answer:
-// another order than at, a numbered page, a count and a cursor that does
+// another order than at, a numbered page and a cursor that does
 // not decode. The stub has no Window, so a read that reached the dataset
 // would be a 500.
 func TestWindowRefusals(t *testing.T) {
@@ -141,14 +141,6 @@ func TestWindowRefusals(t *testing.T) {
 	wantStatus(t, rec, http.StatusBadRequest)
 	if !strings.Contains(rec.Body.String(), "offset is not supported on a window read") {
 		t.Fatalf("refusal does not name offset: %s", rec.Body.String())
-	}
-
-	// Nor a count: occurrences are computed per slot and are not rows, so a
-	// count of the stored rows would disagree with the page beside it.
-	rec = env.do(t, http.MethodGet, windowPath("2026-07-01T00:00:00Z", "2026-07-06T00:00:00Z", "count=1"), stubToken, nil)
-	wantStatus(t, rec, http.StatusBadRequest)
-	if !strings.Contains(rec.Body.String(), "count is not supported on a window read") {
-		t.Fatalf("refusal does not name count: %s", rec.Body.String())
 	}
 
 	// A cursor that does not decode is a bad request.

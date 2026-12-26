@@ -160,7 +160,11 @@ func (s *scopedDataset) Window(ctx context.Context, q substrate.WindowQuery) (*s
 		return nil, err
 	}
 	if !any {
-		return &substrate.WindowPage{Rows: []*substrate.Record{}}, nil
+		page := &substrate.WindowPage{Rows: []*substrate.Record{}}
+		if q.Count {
+			page.Count = new(int64)
+		}
+		return page, nil
 	}
 	q.Filter = held.Filter
 	wp, err := s.inner.Window(ctx, q)
