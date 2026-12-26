@@ -1748,11 +1748,11 @@ bubble is a tinted fill. The transcript softens under the composer with
   them larger. It sat in the composer, beside the field, until November
   2026: a message of several lines left an empty column under it, so the
   field now has its whole width. Default from Settings, else the last
-  chatted with, else the first offered. An agent's pill (the chat list,
-  Settings) is the record pill's capsule (the kit's `RecordPillStyle`: its
-  word from its ends and from its top and bottom, a mark from its word,
-  its type's size), so every pill in the app is one shape; its fill is the
-  agent's colour and it has no kind's tile.
+  chatted with, else Moss, else the first offered. An agent's pill (the
+  chat list, Settings) is the record pill's capsule (the kit's
+  `RecordPillStyle`: its word from its ends and from its top and bottom, a
+  mark from its word, its type's size), so every pill in the app is one
+  shape; its fill is the agent's colour and it has no kind's tile.
 - Up to three openers by what the agent can do, as plain chips.
 
 ### Composer

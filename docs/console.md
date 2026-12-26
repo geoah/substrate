@@ -1233,9 +1233,10 @@ new chat's message box, which is how other pages hand over a question;
 `?send=1` beside it sends that question as soon as the agent can take it,
 once. `?environment=<id>` begins a new chat with that environment chosen.
 `?review=<approval id>` beside a thread opens the change that approval
-proposes. A bare `/agents` opens a new chat with the primary agent, never the last
-conversation. A conversation loads its newest 80 messages; **Load earlier
-messages** at the top reads the next hundred.
+proposes. A bare `/agents` opens a new chat with the primary agent you last
+chatted with, or with Moss when there is none, never the last conversation.
+A conversation loads its newest 80 messages; **Load earlier messages** at the
+top reads the next hundred.
 
 **An agent's page** (`/agents/{id}`; a `?thread=` there still opens the
 chat) is what the agent is and may do: **Can see** and **Can change**,

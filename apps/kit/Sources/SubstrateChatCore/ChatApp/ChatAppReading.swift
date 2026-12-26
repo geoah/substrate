@@ -20,10 +20,10 @@ extension ChatAppState {
     }
 
     /// The agent a new chat goes to: Settings' default, else the last one
-    /// chatted with, else the first offered.
+    /// chatted with, else Moss, else the first offered.
     var defaultAgent: Agent? {
         let offered = offered
-        for id in [preferences.defaultAgent, lastAgent] {
+        for id in [preferences.defaultAgent, lastAgent, Agent.assistant] {
             if let id, let agent = offered.first(where: { $0.id == id }) { return agent }
         }
         return offered.first
