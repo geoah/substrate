@@ -62,6 +62,7 @@ vi.mock("@/lib/api/discovery", async (importOriginal) => {
 })
 
 import type { AgentEvent } from "@/lib/api/agents"
+import { createDraft } from "@/lib/draft"
 import { ApiError, type SubstrateRecord } from "@/lib/api/types"
 import { resetUnsent } from "@/lib/unsent-messages"
 import { Conversation } from "./conversation"
@@ -144,7 +145,7 @@ function serveAskedThread() {
 }
 
 function Harness() {
-  const [draft, setDraft] = useState("")
+  const [draft] = useState(() => createDraft())
   return (
     <NuqsTestingAdapter>
       <Conversation
@@ -153,7 +154,6 @@ function Harness() {
         title="Plan my week"
         onThread={() => {}}
         draft={draft}
-        onDraft={setDraft}
       />
     </NuqsTestingAdapter>
   )

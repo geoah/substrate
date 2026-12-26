@@ -52,6 +52,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from "react"
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query"
@@ -169,6 +170,7 @@ import {
   dropQueued,
   EMPTY_OVERLAY,
   hasWaiting,
+  heldBy,
   liveBeyond,
   liveCalls,
   pushCompacted,
@@ -185,6 +187,7 @@ import {
   type Placement,
   type TurnView,
 } from "@/lib/api/transcript"
+import { useDraft, type Draft } from "@/lib/draft"
 import { environmentMoved, sandboxCall } from "@/lib/sandbox"
 import { sandboxChoice } from "@/lib/sandbox-catalog"
 import { ApiError, type SubstrateRecord } from "@/lib/api/types"
@@ -717,6 +720,17 @@ function withProvisionalVoiceTurns(
   return { turns: out, voiceLiveKey }
 }
 
+/** The composer over the draft: the one part of the conversation that a
+ * keystroke draws. */
+function DraftComposer({
+  draft,
+  ...rest
+}: Omit<ComponentProps<typeof Composer>, "value" | "onChange"> & {
+  draft: Draft
+}) {
+  return <Composer value={useDraft(draft)} onChange={draft.set} {...rest} />
+}
+
 export function Conversation({
   agentId,
   agent,
@@ -726,7 +740,6 @@ export function Conversation({
   leading,
   onThread,
   draft,
-  onDraft,
   pickable,
   secondaryPickable,
   allAgents,
@@ -755,8 +768,9 @@ export function Conversation({
   leading?: ReactNode
   /** A new chat's run named its thread. */
   onThread: (thread: string) => void
-  draft: string
-  onDraft: (draft: string) => void
+  /** What is typed in the composer. Only the composer follows it: this
+   * component reads it when a message is sent, and draws nothing from it. */
+  draft: Draft
   /** Primary agents a NEW chat may go to; an existing thread keeps its own. */
   pickable?: string[]
   /** Supporting agents offered under "Other agents" on a new chat. */
@@ -792,6 +806,11 @@ export function Conversation({
 }) {
   const client = useQueryClient()
   const [live, setLive] = useState<LiveOverlay>(EMPTY_OVERLAY)
+  // The calls the stream has settled, kept the same object while they are the
+  // same calls, so that a piece of text folds none of the stored rows again.
+  const [settledCalls, setSettledCalls] = useState(() =>
+    liveCalls(EMPTY_OVERLAY)
+  )
   const [streaming, setStreaming] = useState(false)
   const [error, setError] = useState<TurnFailure | null>(null)
   // The unanswered send this page is sending again, as its entry in the
@@ -1172,7 +1191,9 @@ export function Conversation({
   }, [])
   // Messages sent while a turn ran, each waiting to go again.
   const queueTimersRef = useRef(new Set<ReturnType<typeof setTimeout>>())
+  // The overlay as the stream has it, which `live` follows (`update`).
   const liveRef = useRef<LiveOverlay>(EMPTY_OVERLAY)
+  const frameRef = useRef(0)
   const seqRef = useRef(0)
   const scrollRef = useRef<HTMLDivElement>(null)
   // Every run gets a number, and a callback carrying a stale one is ignored:
@@ -1184,13 +1205,6 @@ export function Conversation({
   // The thread the in-flight run is writing to, once one is known: a new
   // chat's run that fails before its thread event has no rows to hand over to.
   const runThreadRef = useRef("")
-  // The draft as of the last render, read by a failure that restores what
-  // was sent only when nothing new has been typed since.
-  const draftRef = useRef(draft)
-  useEffect(() => {
-    draftRef.current = draft
-  }, [draft])
-
   // The stored transcript. Held still while the run streams: a mid-run read
   // returns rows the overlay is already showing, and the two would double.
   const messages = useQuery({
@@ -1220,6 +1234,8 @@ export function Conversation({
   useEffect(
     () => () => {
       handleRef.current?.stop()
+      cancelAnimationFrame(frameRef.current)
+      frameRef.current = 0
       clearTimeout(retryRef.current)
       // A send waiting to go again must not go from a chat that was left.
       clearTimeout(resendRef.current)
@@ -1385,9 +1401,12 @@ export function Conversation({
   // A message sent while the turn runs is shown by the overlay, where the
   // run read it: its stored row, read early by an attach, would show it
   // above the reply that was streaming when it was sent.
-  const steered = handedOver ? undefined : queuedIds(live)
-  const rows = steered?.size ? stored.filter((r) => !steered.has(r.id)) : stored
-  const persisted = transcriptOrder(rows)
+  const steered = handedOver ? "" : [...queuedIds(live)].join(" ")
+  const rows = useMemo(() => {
+    if (!steered) return stored
+    const ids = new Set(steered.split(" "))
+    return stored.filter((r) => !ids.has(r.id))
+  }, [stored, steered])
   // The read after a run failed for good: no handover will come on its own.
   // The overlay stays (it is the only view of the run), the composer is
   // released, and a retry that lands completes the handover.
@@ -1413,15 +1432,22 @@ export function Conversation({
   // The rows are the truth for whatever they hold, and the overlay is drawn
   // past them: both read the same rows here, so a row that lands and the
   // live turn it replaces change in one render.
-  const shownLive = positions ? liveBeyond(live, rows) : live.turns
+  const held = useMemo(() => heldBy(rows), [rows])
+  const shownLive = useMemo(
+    () => (positions ? liveBeyond(live, rows, held) : live.turns),
+    [positions, live, rows, held]
+  )
   // A call the rows declare has its one card there; the stream's result for
   // it, where its result row is not read yet, is shown on that card.
-  const baseTurns = handedOver
-    ? transcriptOf(persisted)
-    : [
-        ...transcriptOf(persisted, positions ? liveCalls(live) : undefined),
-        ...shownLive,
-      ]
+  const streamed = !handedOver && positions ? settledCalls : undefined
+  const storedTurns = useMemo(
+    () => transcriptOf(transcriptOrder(rows), streamed),
+    [rows, streamed]
+  )
+  const baseTurns = useMemo(
+    () => (handedOver ? storedTurns : [...storedTurns, ...shownLive]),
+    [handedOver, storedTurns, shownLive]
+  )
   const voiceMerged = withProvisionalVoiceTurns(
     baseTurns,
     voiceActive,
@@ -1434,7 +1460,10 @@ export function Conversation({
   const busy = streaming || (settledAt > 0 && !handedOver && !reloadFailed)
   const approvalCards = useApprovalsBelow({
     open: openApprovals.map((r) => r.id),
-    named: turns.flatMap((t) => t.tools.flatMap((c) => approvalIdOf(c) ?? [])),
+    named: useMemo(
+      () => turns.flatMap((t) => t.tools.flatMap((c) => approvalIdOf(c) ?? [])),
+      [turns]
+    ),
     busy,
   })
   const moved = outcomes.some(
@@ -1520,8 +1549,8 @@ export function Conversation({
           const message = unsaid
           // Sending changes the state again.
           unsaid = undefined
-          if (vc.sendText(message) && draftRef.current.trim() === message)
-            onDraft("")
+          if (vc.sendText(message) && draft.get().trim() === message)
+            draft.set("")
         }
       },
     })
@@ -1570,9 +1599,32 @@ export function Conversation({
     }
   }, [content])
 
+  function show() {
+    cancelAnimationFrame(frameRef.current)
+    frameRef.current = 0
+    const next = liveRef.current
+    setLive(next)
+    setSettledCalls((had) => {
+      const now = liveCalls(next)
+      const same =
+        now.size === had.size &&
+        [...now].every(([id, call]) => had.get(id) === call)
+      return same ? had : now
+    })
+  }
+
   function update(next: LiveOverlay) {
     liveRef.current = next
-    setLive(next)
+    show()
+  }
+
+  // A piece of text or of thinking: a fast reply brings several between two
+  // frames, and they are drawn once, in the next one. A hidden page has no
+  // frames, so there it is drawn at once.
+  function updateText(next: LiveOverlay) {
+    liveRef.current = next
+    if (document.hidden) return show()
+    frameRef.current ||= requestAnimationFrame(show)
   }
 
   // Where a streamed piece belongs, from a server that says.
@@ -1598,7 +1650,7 @@ export function Conversation({
         break
       case "reasoning":
         if (ev.text)
-          update(
+          updateText(
             pushReasoning(
               liveRef.current,
               ev.text,
@@ -1610,7 +1662,7 @@ export function Conversation({
         break
       case "delta":
         if (ev.text)
-          update(
+          updateText(
             pushDelta(liveRef.current, ev.text, seqRef.current++, whereOf(ev))
           )
         break
@@ -1902,8 +1954,8 @@ export function Conversation({
     message: string,
     sentEffort?: ChatRequest["effort"]
   ): boolean {
-    if (draftRef.current.trim()) return false
-    onDraft(message)
+    if (draft.get().trim()) return false
+    draft.set(message)
     setEffort(sentEffort)
     return true
   }
@@ -1953,14 +2005,14 @@ export function Conversation({
   // Sends `text`, or sends an unanswered message once more as the request it
   // went out as (`again`), which cannot send it twice. Where the server
   // takes no message id, a send goes without one and is never sent again.
-  function send(text = draft, again?: SentRequest) {
+  function send(text = draft.get(), again?: SentRequest) {
     const message = text.trim()
     const to = again?.agent ?? agentId
     if (!message) return
     if (voiceActive && !again) {
       if (voiceClientRef.current?.sendText(message)) {
         onSpoke?.()
-        if (text === draft) onDraft("")
+        if (text === draft.get()) draft.set("")
       }
       return
     }
@@ -1992,7 +2044,7 @@ export function Conversation({
     if (turnBlocked) return
     if (!again) onSpoke?.()
     // A message sent again leaves what is being typed alone.
-    if (!again && text === draft) onDraft("")
+    if (!again && text === draft.get()) draft.set("")
     const messageId = again?.messageId ?? (ownIds ? newMessageId() : undefined)
     // Spend the choice on one message. Every retry, even after leaving the
     // thread, uses that message's choice and leaves a new draft alone.
@@ -2268,7 +2320,7 @@ export function Conversation({
     const message = text.trim()
     const thread = runThreadRef.current || current
     if (!agentId || !thread) return
-    if (text === draft) onDraft("")
+    if (text === draft.get()) draft.set("")
     const to = agentId
     const messageId = newMessageId()
     const sentContext = context?.length ? context : undefined
@@ -2453,7 +2505,7 @@ export function Conversation({
       ? waitLeft({ status: "error", ...error, finishedAt: error.at }, now)
       : undefined)
   // Every stored row, the ones the overlay stands in for included.
-  const everyRow = transcriptOrder(stored)
+  const everyRow = useMemo(() => transcriptOrder(stored), [stored])
   // Work that goes on by itself in a run that has not started: nobody has to
   // continue it, and it can still be stopped.
   const nextRun =
@@ -2618,10 +2670,9 @@ export function Conversation({
       chat that called it.
     </p>
   ) : (
-    <Composer
+    <DraftComposer
       variant={isLanding ? "landing" : "docked"}
-      value={draft}
-      onChange={onDraft}
+      draft={draft}
       focusOn={composerFocus}
       onSend={() => send()}
       autonomy={review}
@@ -2838,7 +2889,7 @@ export function Conversation({
                             type="button"
                             disabled={openingCall}
                             onClick={() => {
-                              onDraft(prompt)
+                              draft.set(prompt)
                               setComposerFocus((n) => n + 1)
                             }}
                             className="cursor-pointer rounded-xl border border-border bg-panel/60 px-3.5 py-2 text-left text-[13px] text-foreground/85 transition-colors hover:border-border-strong hover:bg-hover hover:text-foreground"

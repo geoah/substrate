@@ -16,7 +16,7 @@
  * reader has to act on renders under the line too, open or not: a suggested
  * change and a batch of questions. */
 
-import { useState } from "react"
+import { memo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import {
@@ -232,7 +232,8 @@ function Detail({ detail }: { detail: ToolDetail }) {
   }
 }
 
-export function ToolCallCard({
+/** Memoized: the reply under a call grows many times a second. */
+export const ToolCallCard = memo(function ToolCallCard({
   call,
   agent,
 }: {
@@ -289,7 +290,7 @@ export function ToolCallCard({
   return (
     <ToolCall call={call} resolved={resolved} open={open} onOpen={setOpen} />
   )
-}
+})
 
 /** A check or a command that its sandbox goes on with after it answered the
  * call. The line says so until the watch hears its end. */
