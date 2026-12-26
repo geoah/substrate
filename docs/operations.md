@@ -3372,7 +3372,9 @@ are missing during restore, the grants fail and the server cannot use
 the tables. Boot skips migrations the dump already records as complete.
 
 As a cluster administrator, create any missing roles before running
-`pg_restore` or loading a plain SQL dump.
+`pg_restore` or loading a plain SQL dump. Include the source table owner
+if it differs from the two roles below. PostgreSQL must be able to
+assign each table to the role named in the dump.
 
 ```sql
 CREATE ROLE substrate_app NOLOGIN;
