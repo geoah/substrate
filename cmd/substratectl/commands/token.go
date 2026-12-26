@@ -11,13 +11,6 @@ import (
 	"github.com/geoah/substrate/internal/substrate"
 )
 
-// A token is a RECORD in the repository, and the ones these commands mint
-// have FULL ACCESS to it: no scopes, no actor set, no roles (an app's token,
-// which carries scopes, comes from the authorization flow, never from here).
-// So the whole of a token is a label,
-// an optional expiry, and the secret shown once at mint — and these three
-// commands are the whole of managing one.
-
 func (a *app) tokenCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "token",
@@ -32,22 +25,27 @@ func (a *app) tokenCreateCommand() *cobra.Command {
 	var (
 		label   string
 		expires string
+		scopes  []string
 	)
 	cmd := &cobra.Command{
 		Use:   "create --label LABEL",
 		Short: "Mint a token for a script or a device",
-		Long: `Mint a token with the token already in the context.
+		Long: `Without --scope, mint a full-access token using the current context.
+--expires takes a duration (720h) or an RFC3339 instant.
 
-The secret is printed exactly once — the substrate stores only its SHA-256 and
-cannot show it again. A token minted here has full access to the repository;
-the only thing that limits one is deleting it.
-
---expires takes a duration (720h) or an RFC3339 instant; without it the token
-lives until it is revoked.`,
+Repeat --scope to request access to specific kinds through browser approval.
+For example, --scope 'write:~/notes/note'. Choose the lifetime during approval.
+The secret is printed once.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if label == "" {
 				return errors.New("a token label is required: pass --label")
+			}
+			if cmd.Flags().Changed("scope") {
+				if cmd.Flags().Changed("expires") {
+					return errors.New("choose the lifetime on the approval page when using --scope")
+				}
+				return a.scopedToken(cmd.Context(), label, scopes, openApproval)
 			}
 			expiresAt, err := parseExpiry(expires, a.now())
 			if err != nil {
@@ -79,6 +77,7 @@ lives until it is revoked.`,
 	}
 	f := cmd.Flags()
 	f.StringVar(&label, "label", "", "what this token is for")
+	f.StringArrayVar(&scopes, "scope", nil, "request read:<kind> or write:<kind> through browser approval (repeatable)")
 	f.StringVar(&expires, "expires", "", "expiry as a duration (720h) or an RFC3339 instant")
 	return cmd
 }

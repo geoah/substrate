@@ -152,6 +152,21 @@ token at all**: the
 [password-factor rule](auth.md#the-credential-and-the-password-factor-rule)
 refuses one as evidence.
 
+To limit a script to named kinds, request each scope separately.
+
+```bash
+substratectl token create --label importer --scope 'write:~/notes/note' --scope 'read:~/people/person'
+```
+
+Run this on the computer with your browser. The CLI opens the
+[app approval page](apps.md) and prints its URL in case you need to open
+it yourself. Check the repository, scopes and lifetime there. The CLI
+listens on a temporary loopback port for five minutes and prints the
+approved scopes and secret once. It leaves the current context unchanged.
+The label identifies the script in the local client URL. The server
+labels local tokens by host, so keep the printed token id for `token revoke <id>`.
+Omit `--expires` for this flow.
+
 Every prompt has a flag or a `--*-stdin` twin so the same command scripts
 headlessly, and a password is never an argument.
 
