@@ -119,7 +119,9 @@ func (a *app) scopedToken(ctx context.Context, label string, scopes []string, op
 		answer := approval{code: q.Get("code")}
 		if issuer := q.Get("iss"); issuer != cl.server {
 			answer.err = fmt.Errorf("approval issuer %q differs from %q, use the server's public URL with --server", issuer, cl.server)
-		} else if q.Has("error") || answer.code == "" {
+		} else if q.Has("error") {
+			answer.err = fmt.Errorf("access was not approved (%q)", q.Get("error"))
+		} else if answer.code == "" {
 			answer.err = errors.New("access was not approved")
 		}
 		select {
@@ -131,7 +133,14 @@ func (a *app) scopedToken(ctx context.Context, label string, scopes []string, op
 	})}
 	stopped := make(chan error, 1)
 	go func() { stopped <- srv.Serve(ln) }()
-	defer func() { _ = srv.Close() }()
+	defer func() {
+		// Let the browser receive the callback response even on a denial.
+		stop, finish := context.WithTimeout(context.Background(), time.Second)
+		defer finish()
+		if srv.Shutdown(stop) != nil {
+			_ = srv.Close()
+		}
+	}()
 	link := cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier))
 	fmt.Fprintf(a.errOut, "Check the signed-in person, repository, scopes and expiry in your browser within five minutes:\n%s\n", link)
 	open(link)
@@ -179,7 +188,7 @@ func (a *app) scopedToken(ctx context.Context, label string, scopes []string, op
 		}
 		fmt.Fprintf(a.out, "  secret (shown once, stored hashed): %s\n", t.AccessToken)
 		if !sameGrant(repository, scopes, strings.Fields(granted)) {
-			return fmt.Errorf("token %s was created in %s with different scopes than requested, check the grant or revoke it", id, repository)
+			return fmt.Errorf("token %s was created in %s with different scopes than requested (%s), check the grant or revoke it", id, repository, strings.Join(scopes, " "))
 		}
 		return nil
 	}

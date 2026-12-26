@@ -166,6 +166,8 @@ The CLI listens on a temporary loopback port for five minutes. It prints
 the repository, token id, granted scopes, expiry and secret once. It leaves
 the current context unchanged. If the scopes differ it still shows the
 issued token and exits with an error. Check the grant before using it.
+Use `~` for local kinds. The CLI recognizes the current repository name
+but cannot verify a former name against the grant.
 
 `token list` and the console show the script label from its local client URL.
 Anyone on the device can claim a label. Use the token id to distinguish

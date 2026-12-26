@@ -20,10 +20,13 @@ func TestScopedTokenApproval(t *testing.T) {
 		name      string
 		requested []string
 		partial   bool
+		lifetime  string
 	}{
-		{"exact", []string{"read:~/notes/note"}, false},
-		{"local name", []string{"read:ada.example.com/notes/note"}, false},
-		{"partial", []string{"read:~/notes/note", "write:~/notes/note"}, true},
+		{"exact", []string{"read:~/notes/note"}, false, ""},
+		{"expiring", []string{"read:~/notes/note"}, false, `,"expires_in":3600`},
+		{"expired", []string{"read:~/notes/note"}, false, `,"expires_in":0`},
+		{"local name", []string{"read:ada.example.com/notes/note"}, false, ""},
+		{"partial", []string{"read:~/notes/note", "write:~/notes/note"}, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var challenge, redirect, id string
@@ -34,7 +37,7 @@ func TestScopedTokenApproval(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprint(w, `{"access_token":"only-once","token_type":"Bearer","scope":"read:~/notes/note","repository":"ada.example.com","token_id":"tok1"}`)
+				fmt.Fprint(w, `{"access_token":"only-once","token_type":"Bearer","scope":"read:~/notes/note","repository":"ada.example.com","token_id":"tok1"`+tc.lifetime+"}")
 			}))
 			defer srv.Close()
 			var out, stderr bytes.Buffer
@@ -66,10 +69,26 @@ func TestScopedTokenApproval(t *testing.T) {
 					}
 				}
 			})
+			if tc.name == "expired" {
+				if err == nil || !strings.Contains(err.Error(), "no usable lifetime") || strings.Contains(out.String(), "only-once") {
+					t.Fatal("issued a token with zero lifetime")
+				}
+				return
+			}
 			if (err != nil) != tc.partial || (err != nil && !strings.Contains(err.Error(), "different scopes")) {
 				t.Fatalf("approval: %v", err)
 			}
-			for _, want := range []string{"ada.example.com", "when revoked", "read:~/notes/note", "tok1"} {
+			if tc.name == "expiring" {
+				_, expiry, _ := strings.Cut(out.String(), "expires: ")
+				stamp, _, _ := strings.Cut(expiry, "\n")
+				when, parseErr := time.Parse(time.RFC3339, stamp)
+				if parseErr != nil || time.Until(when) < 59*time.Minute || time.Until(when) > 61*time.Minute {
+					t.Fatalf("expiry %q", stamp)
+				}
+			} else if !strings.Contains(out.String(), "when revoked") {
+				t.Fatal("missing lifetime")
+			}
+			for _, want := range []string{"ada.example.com", "read:~/notes/note", "tok1"} {
 				if !strings.Contains(out.String(), want) {
 					t.Fatalf("missing %q in grant", want)
 				}
@@ -95,7 +114,8 @@ func TestScopedApprovalRefusals(t *testing.T) {
 	const server = "https://example.com"
 	for _, tc := range []struct{ query, want string }{
 		{"iss=https://wrong.example.com&code=x", "approval issuer"},
-		{"iss=https://example.com&error=access_denied", "not approved"},
+		{"iss=https://example.com&error=access_denied", "access_denied"},
+		{"iss=https://example.com&error=server_error", "server_error"},
 	} {
 		a := &app{cl: newClient(server, "", nil), errOut: &bytes.Buffer{}}
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
@@ -132,8 +152,28 @@ func TestScopedGrantComparison(t *testing.T) {
 
 func TestListLocalScriptLabels(t *testing.T) {
 	var out bytes.Buffer
-	err := printTokenTable(&out, []substrate.TokenInfo{{ID: "t1", Label: "127.0.0.1", AppLocal: true, ClientID: localScriptPrefix + "notes%20import"}, {ID: "t2", Label: "127.0.0.1", AppLocal: true, ClientID: localScriptPrefix + "bad%0Alabel"}}, time.Now())
+	err := printTokenTable(&out, []substrate.TokenInfo{
+		{ID: "t1", Label: "127.0.0.1", AppLocal: true, ClientID: localScriptPrefix + "notes%20import"},
+		{ID: "t2", Label: "127.0.0.1", AppLocal: true, ClientID: localScriptPrefix + "bad%0Alabel"},
+		{ID: "t3", Label: "127.0.0.1", ClientID: localScriptPrefix + "badremote"},
+	}, time.Now())
 	if err != nil || !strings.Contains(out.String(), "notes import") || strings.Contains(out.String(), "bad") {
 		t.Fatal(out.String())
+	}
+}
+
+func TestScopedTokenRejectsInvalidLabelsAndOrigins(t *testing.T) {
+	for _, tc := range []struct{ server, label string }{
+		{"https://example.com", " "},
+		{"https://example.com", ".."},
+		{"https://example.com", strings.Repeat("x", 101)},
+		{"https://example.com", "bad\nlabel"},
+		{"http://example.com", "import"},
+		{"https://example.com/path", "import"},
+	} {
+		a := &app{cl: newClient(tc.server, "", nil), errOut: &bytes.Buffer{}}
+		if err := a.scopedToken(t.Context(), tc.label, []string{"read:~/notes/note"}, func(string) { t.Fatal("opened approval") }); err == nil {
+			t.Fatalf("accepted %+v", tc)
+		}
 	}
 }
