@@ -35,7 +35,15 @@ func (ds *dataset) buildChangeFilter(b *builder, f substrate.ChangeFilter) error
 		if err != nil {
 			return err
 		}
-		b.add(`kind = ANY(` + b.textArray(idents) + `)`)
+		if len(idents) == 1 {
+			// ONE kind binds as a scalar, so changelog_kind_seq_idx answers in
+			// seq order from the page's bound. An array on the index's second
+			// column cannot (functions.go triggerRead), and the page then walks
+			// the primary key past every entry of another kind.
+			b.add(`kind = ` + b.arg(idents[0]))
+		} else {
+			b.add(`kind = ANY(` + b.textArray(idents) + `)`)
+		}
 	}
 	if len(f.ExcludeKinds) > 0 {
 		idents, err := ds.resolveChangeKinds(f.ExcludeKinds)
