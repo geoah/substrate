@@ -37,7 +37,9 @@ backup and recovery procedures. A substrate on your own machine is
   they are written. Both send `X-Accel-Buffering: no`, which nginx and its
   ingress honor, and `Cache-Control: no-store, no-transform`, which stops an
   intermediary from compressing them. A proxy that ignores both turns a
-  streamed chat reply into one block at the end.
+  streamed chat reply into one block at the end. The server gzips the
+  console's assets and the record, units and trait reads for a client that
+  asks, so the proxy needs no `encode` for them.
 - **A TLS terminator** in front of it for anyone beyond loopback. The server
   speaks plain HTTP only, listens on `127.0.0.1` unless told otherwise, and
   exposing it remotely without TLS is unsupported: see
