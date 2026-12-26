@@ -1322,6 +1322,7 @@
     "lastParkedError": false,
     "lastPassAt": false,
     "limitKind": false,
+    "nextFire": false,
     "parked": true,
     "pending": true,
     "retryAt": false,

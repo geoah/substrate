@@ -275,7 +275,13 @@ function ScheduledActions({
   )
 }
 
-function Fact({ label, children }: { label: ReactNode; children: ReactNode }) {
+export function Fact({
+  label,
+  children,
+}: {
+  label: ReactNode
+  children: ReactNode
+}) {
   return (
     <div>
       <dt className="text-[12px] text-faint">{label}</dt>
