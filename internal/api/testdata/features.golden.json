@@ -11,7 +11,7 @@
   {
     "name": "records",
     "stability": "stable",
-    "revision": 9,
+    "revision": 10,
     "routes": [
       "DELETE /api/v1/{a1}/{a2}/{a3}/{a4}",
       "GET /api/v1/records",
@@ -203,7 +203,7 @@
   {
     "name": "search",
     "stability": "beta",
-    "revision": 1,
+    "revision": 2,
     "routes": []
   },
   {
@@ -261,7 +261,7 @@
   {
     "name": "mcp",
     "stability": "experimental",
-    "revision": 7,
+    "revision": 8,
     "routes": [
       "* /mcp",
       "GET /.well-known/oauth-protected-resource/mcp"

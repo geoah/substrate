@@ -244,6 +244,7 @@ const problemDetail: Shape<ProblemDetail> = {
 }
 
 const substrateRecord: Shape<SubstrateRecord> = {
+  partial: false,
   id: true,
   kind: true,
   canonicalId: false,
@@ -640,6 +641,7 @@ const changeRunPage: Shape<ChangeRunPage> = {
 
 /** The list envelope; the element type does not change its keys. */
 const page: Shape<Page<unknown>> = {
+  select: false,
   records: true,
   cursor: false,
   head: true,
@@ -652,6 +654,7 @@ const page: Shape<Page<unknown>> = {
 
 /** The ranked read's envelope, and one hit's per-arm scores. */
 const rankedPage: Shape<RankedPage> = {
+  select: false,
   records: true,
   scores: true,
   pending: true,

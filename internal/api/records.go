@@ -8,6 +8,7 @@ import (
 
 	"github.com/geoah/substrate/internal/strictjson"
 	"github.com/geoah/substrate/internal/substrate"
+	"github.com/geoah/substrate/internal/vocabulary"
 	"github.com/geoah/substrate/internal/window"
 )
 
@@ -37,10 +38,10 @@ const recordsRoute = "/records"
 
 var (
 	// recordsListParams is the list grammar.
-	recordsListParams = []string{"filter", "orderBy", "first", "after", "offset", "expand", "withAnnotations", "count"}
+	recordsListParams = []string{"filter", "orderBy", "first", "after", "offset", "expand", "withAnnotations", "count", "select"}
 	// recordsRankedParams is the ranked read's grammar: the query, its mode,
 	// the kind narrowing and the hit count.
-	recordsRankedParams = []string{"q", "mode", "filter", "first"}
+	recordsRankedParams = []string{"q", "mode", "filter", "first", "select"}
 	// recordsWatchParams is the tail: the mode switch, the kind narrowing and
 	// the resume cursor.
 	recordsWatchParams = []string{"watch", "filter", "from", "generation"}
@@ -59,6 +60,16 @@ func (h *handler) getRecords(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := r.URL.Query()
+	var selection []string
+	if v.Has("select") {
+		selection = strings.Split(v.Get("select"), ",")
+		for _, name := range selection {
+			if !vocabulary.ValidCamel(name) || len(v["select"]) != 1 {
+				writeError(w, http.StatusBadRequest, codeBadRequest, "select must be one comma-separated list of property names")
+				return
+			}
+		}
+	}
 	_, scoped := substrate.ScopesFrom(ctx)
 	switch {
 	case scoped && v.Get("watch") == "1":
@@ -124,7 +135,10 @@ func (h *handler) getRecords(w http.ResponseWriter, r *http.Request) {
 			writeSubstrateError(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, substrate.Ranked(res))
+		page := substrate.Ranked(res)
+		page.Select = selection
+		page.Records = selectProperties(page.Records, selection)
+		writeJSON(w, http.StatusOK, page)
 	default:
 		if bad := unsupportedParam(r, recordsListParams...); bad != "" {
 			writeError(w, http.StatusBadRequest, codeBadRequest, bad)
@@ -192,8 +206,31 @@ func (h *handler) getRecords(w http.ResponseWriter, r *http.Request) {
 			writeSubstrateError(w, r, err)
 			return
 		}
+		page.Select = selection
+		page.Records = selectProperties(page.Records, selection)
 		writeJSON(w, http.StatusOK, page)
 	}
+}
+
+// Select only after authorization, expansion and paging have seen the
+// complete records. A computed occurrence can share values with its series.
+func selectProperties(records []*substrate.Record, selection []string) []*substrate.Record {
+	if len(selection) == 0 {
+		return records
+	}
+	out := make([]*substrate.Record, len(records))
+	for i, rec := range records {
+		row := *rec
+		row.Partial = true
+		row.Properties = make(map[string]any)
+		for _, field := range selection {
+			if value, ok := rec.Properties[field]; ok {
+				row.Properties[field] = value
+			}
+		}
+		out[i] = &row
+	}
+	return out
 }
 
 // aggregateRecords is the aggregate read: `aggregate` and `downsample` decoded

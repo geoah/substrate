@@ -154,7 +154,20 @@ A kind named in `filter.kinds` that this repository never declared is
 **The list** is the general read: distinct records across any set of kinds,
 filtered, ordered, keyset-paged ([pagination](#pagination)), with two optional
 sidecars and an optional [count](#counting-the-filtered-set). `withAnnotations=1` adds each row's `annotations`, off by default
-so a list of a heavily annotated record stays small. `expand` follows
+so a list of a heavily annotated record stays small.
+
+Use `select=name,dueAt` on a list, window or ranked search to return only
+those keys in each record's `properties`. The page echoes the selection
+as `"select":["name","dueAt"]`. Each selected record carries `"partial":true`,
+even if every requested key is absent. Include the selection in cache keys
+and never replace a full record with a partial one at the same version.
+Selection reduces transfer size. Access rules still apply to the whole
+read, and `expand` can return full records. A key outside the selection may still
+have a value. Unknown names contribute no keys, so a selection can span
+kinds. Omit `select` to receive every property. Filtering, order, counts
+and the records under `included` are unchanged.
+
+`expand` follows
 references one hop:
 
 ```http
@@ -1273,7 +1286,7 @@ them:
 | Feature | Stability | What it covers |
 | ------- | --------- | -------------- |
 | `discovery` | `stable` | This document and `GET /healthz`. Revision 5 distinguishes closed registration, optional enrollment and mandatory TOTP. |
-| `records` | `stable` | [The records route](#the-records-route), `GET` and `POST /api/v1/records`, the record path with its four verbs, and its `pin` and `release` (revision 4 adds them, and `marks` in place of `propertyMeta`) and `forget` (revision 7 adds it, and the record's `erasure`, `kept` among its fields, on a permanent delete's reply; revision 8 adds `me` in a filter on a reference to an actor; revision 9 adds the `referencedBy` filter arm). |
+| `records` | `stable` | [The records route](#the-records-route), `GET` and `POST /api/v1/records`, the record path with its four verbs, and its `pin` and `release` (revision 4 adds them, and `marks` in place of `propertyMeta`) and `forget` (revision 7 adds it, and the record's `erasure`, `kept` among its fields, on a permanent delete's reply; revision 8 adds `me` in a filter on a reference to an actor; revision 9 adds the `referencedBy` filter arm). Revision 10 adds property selection with `select`. |
 | `errors` | `stable` | The [error](#errors) shape and its closed code set. It holds no route: every route answers with it. |
 | `changefeed` | `stable` | `GET /api/v1/changes`, and the `watch=1` tail of the records route ([the changelog and watch](changelog.md)). |
 | `blobs` | `stable` | [Blob](#blobs) upload and read. Revision 2 counts a blob that `markdown` text names as in use: it is kept, an app's token reads it, and [`referencing`](#who-points-at-a-record-referencing) lists the records that name it. |
@@ -1290,14 +1303,14 @@ them:
 | `sync` | `beta` | `GET /api/v1/sync/status`. |
 | `domain` | `beta` | [Verify domain](auth.md#verify-domain): `POST /api/v1/repository/domain` and its `/verify`. |
 | `export` | `beta` | `GET /api/v1/export`, the repository's recovery export: its archive as one tar, the manifest last ([backups](operations.md#backups), [the stored format](stored-format.md#the-archive)). Revision 2 is the archive's layout. |
-| `search` | `beta` | The ranked read, `q=` on the records route ([search](#search)). It has no route of its own. |
+| `search` | `beta` | The ranked read, `q=` on the records route ([search](#search)). It has no route of its own. Revision 2 adds property selection with `select`. |
 | `metrics` | `beta` | `GET /metrics`. |
 | `site` | `beta` | The deployment's site under `/site/`, and its tab icon. |
 | `aggregate` | `experimental` | [The aggregate read](#the-aggregate-read), `aggregate=` on the records route. |
 | `embeddings` | `experimental` | The semantic arm of `q=`, its one door. |
 | `units` | `experimental` | `GET /api/v1/units` and `GET /api/v1/units/convert` ([units](#units-and-conversions)). |
 | `agents` | `experimental` | The agent chat and call routes, and a thread's `events`, `stop` and `continue` ([agents](agents.md)). Since revision 6 a message sent while a chat turn runs joins it ([a message while a turn runs](agents.md#a-message-while-a-turn-runs)). Since revision 7 a chat message may name the question it answers, `repliesTo` ([a message that answers a question](agents.md#a-message-that-answers-a-question)), and a resolved question, approval and change request link whose hand resolved it ([who resolved it](agents.md#who-resolved-it)). Since revision 8 the tool events and a tool row say when the call ran, `startedAt` and `finishedAt` ([when a call ran](agents.md#when-a-call-ran)). Revision 9 adds optional [chat effort](agents.md#chat-effort). Revision 10 adds [desktop expiry and owner stop requests](agent-sandbox.md#use-an-offline-desktop) on approval records. Revision 11 adds [tool review](agents.md#tool-review) through `autonomy` on chat and the thread, plus [task history and grants](agents.md#work-across-turns). Revision 15 adds [`cutBy` on the result](agents.md#a-reply-that-was-cut-short) and the causes `output_limit` and `output_filtered` for empty cuts. Revision 17 adds owner-initiated disposal of an idle draft at `llm/task/{id}/close`. Revision 18 lets an agent [open the sandbox a request needs](agent-sandbox.md) and starts its new chats with the review its owner chose. Revision 19 lets [work longer than one run](agents.md#work-longer-than-one-run) go on by itself, with `continues` on the result and on the `error` event. Revision 21 says which [spend limit a chat waits at](agents.md#a-chat-that-waits-at-a-spend-limit), `paused`, and keeps a thread's cost by the hour, `hourlyCost`. Revision 22 lets a message name [another model for an open chat](agents.md#session-options). Revision 23 lets the owner [decline a call with a reason](agents.md#approvals). |
-| `mcp` | `experimental` | The MCP door at `/mcp` and its protected-resource metadata ([connecting an assistant](mcp.md)). Revision 5 adds optional [effort](agents.md#chat-effort) to the chat tool. Revision 6 adds `cutBy` to the chat answer and reports empty cuts as `failed`. Revision 7 adds JSON chunks for oversized structured properties. |
+| `mcp` | `experimental` | The MCP door at `/mcp` and its protected-resource metadata ([connecting an assistant](mcp.md)). Revision 5 adds optional [effort](agents.md#chat-effort) to the chat tool. Revision 6 adds `cutBy` to the chat answer and reports empty cuts as `failed`. Revision 7 adds JSON chunks for oversized structured properties. Revision 8 adds `select` to query. |
 | `images` | `experimental` | The outbound image proxy `GET /api/v1/images` ([image proxy](#image-proxy)). |
 | `operatorDefaults` | `experimental` | `GET /api/v1/operator/defaults` ([operator defaults](#operator-defaults)). |
 | `speech` | `experimental` | `GET /api/v1/speech`, `POST /api/v1/speech/transcriptions` and `POST /api/v1/speech/sessions`: speech to text on the operator's keys ([speech to text](speech.md)). |

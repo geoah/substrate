@@ -1,15 +1,18 @@
 # Reading records
 
-How to read with query and history: one record, lists and the filter grammar, ranked search, time windows, aggregates, the changelog and common recipes.
+Read a record, filter a list, search, expand a series, aggregate values or follow changes.
 
-`query` has five modes, told apart by its arguments: one record (`kind` + `id`), ranked search (`q`), aggregate (`aggregate`), else a list, which is a window read when its filter bounds `at` on both ends. Each mode refuses, by name, an argument it does not honor.
+Use `kind` + `id` for one record, `q` for ranked search, `aggregate` for buckets, otherwise a list. Bounding `at` on both ends selects a window.
 
 ## One record
 
-- `{"kind": "~/tasks/task", "id": "<id>"}` answers the record: `id`, `kind`, `properties`, `labels`, `annotations`, `version`, `createdAt`, `updatedAt`. A reference reads as `{"ref": "<kind>/<id>"}`. Read by a merged-away id, it answers the winner with `canonicalId`.
-- Add `property` to read one value. Pass `next` as `offset` until absent. For `encoding: "json"`, join chunks and parse once. Restart if `version` or `representation` changes. Each chunk rereads the record.
+- `{"kind":"~/tasks/task","id":"<id>"}` reads one record. References use `{"ref":"<kind>/<id>"}`. A merged id returns the winner with `canonicalId`.
+- Add `property` to read one value. For chunks (up to 8,192 characters), pass `next` as `offset` until absent. With `encoding: "json"`, join the values and parse once. Restart if `version` or `representation` changes. Each chunk rereads the record.
 
 ## Lists
+
+Use `select: ["name", "dueAt"]` on a list or ranked search to keep long
+properties out of the reply. The page echoes `select`. Keep `partial:true` rows separate from full records.
 
 ```json
 {"kind": "~/tasks/task",
@@ -18,7 +21,7 @@ How to read with query and history: one record, lists and the filter grammar, ra
  "orderBy": [{"property": "dueAt"}], "first": 20}
 ```
 
-The answer is `{records, cursor?, head, generation, included?, matches?, count?}`. Pass `cursor` back as `after` for the next page; no `cursor` means the last page. A cursor is bound to the filter and order it came from; on `410 compacted`, list again from the first page. `first` defaults to 20 here, at most 500.
+Pass `cursor` as `after` with the same filter and order until absent. On `410 compacted`, restart. `first` defaults to 20, maximum 500.
 
 ### The filter
 
@@ -58,8 +61,8 @@ The answer is `{records, cursor?, head, generation, included?, matches?, count?}
 {"q": "dentist", "kinds": ["~/calendar/calendarevent"], "first": 10}
 ```
 
-- Name the kinds that would hold the answer. A ranked read narrows by `kinds` and `purposes` alone: any other filter arm, `orderBy`, `expand`, `after` and `count` are refused.
-- `q` is one or two distinctive words (a name, a code, a number, a place), never a sentence.
+- Only `kinds` and `purposes` narrow a ranking. Omit `orderBy`, `expand`, `after` and `count`.
+- Use one or two distinctive words for `q`.
 - `mode`: `hybrid` (default), `lexical` or `semantic`. Semantic needs an embeddings provider; hybrid works without one.
 - The answer is `{records, scores, pending, capped?, note?}` in rank order, no cursor. `capped` with a `note` says the ranking is partial: use rarer words or fewer kinds.
 - To narrow by property too, list with `filter.search` instead.

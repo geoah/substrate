@@ -138,7 +138,8 @@ var featureTable = []feature{
 	// the person the request acts for (decision 0313).
 	// Revision 9: the `referencedBy` filter arm, a list narrowed by the
 	// records of another kind that point at each row (decision 0322).
-	{name: "records", stability: substrate.StabilityStable, revision: 9, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 10: adds property selection with `select`.
+	{name: "records", stability: substrate.StabilityStable, revision: 10, surfaces: []string{surfaceREST}, routes: []string{
 		recordsRead,
 		"POST /api/v1/records",
 		"GET /api/v1/{a1}/{a2}/{a3}/{a4}",
@@ -322,7 +323,8 @@ var featureTable = []feature{
 	}},
 	// Search is the list route's `q=`: beta while the hit shape (the per-arm
 	// scores beside the page) is young.
-	{name: "search", stability: substrate.StabilityBeta, revision: 1, surfaces: []string{surfaceREST}, modeOf: recordsRead},
+	// Revision 2: adds property selection with `select`.
+	{name: "search", stability: substrate.StabilityBeta, revision: 2, surfaces: []string{surfaceREST}, modeOf: recordsRead},
 	// The two a deployment turns on (SUBSTRATE_METRICS, SUBSTRATE_SITE_DIR).
 	// Their entries are listed everywhere: the list says what this binary
 	// serves and what it promises about it, and whether a deployment has a
@@ -415,7 +417,8 @@ var featureTable = []feature{
 	// and every own kind it lists is under it (decision 0259).
 	// Revision 5 lets the chat tool select effort. Revision 6 reports cutBy.
 	// Revision 7: adds JSON chunks for oversized structured properties.
-	{name: "mcp", stability: substrate.StabilityExperimental, revision: 7, surfaces: []string{surfaceMCP}, routes: []string{
+	// Revision 8: adds `select` to query.
+	{name: "mcp", stability: substrate.StabilityExperimental, revision: 8, surfaces: []string{surfaceMCP}, routes: []string{
 		"* /mcp",
 		"GET /.well-known/oauth-protected-resource/mcp",
 	}},
