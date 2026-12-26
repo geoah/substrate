@@ -336,7 +336,7 @@ func fit(text string, readOnly bool) (string, bool) {
 	size := (len(text) + 1023) >> 10
 	for _, limit := range []int{1000, 200} {
 		var cut []string
-		short := shorten(v, limit, "", &cut)
+		short := shorten(v, limit, "", &cut, readOnly)
 		if len(cut) == 0 {
 			continue
 		}
@@ -358,7 +358,7 @@ func fit(text string, readOnly bool) (string, bool) {
 
 // shorten cuts each string value longer than limit characters, naming its
 // JSON path in cut.
-func shorten(v any, limit int, path string, cut *[]string) any {
+func shorten(v any, limit int, path string, cut *[]string, keepCursor bool) any {
 	switch x := v.(type) {
 	case string:
 		if utf8.RuneCountInString(x) <= limit {
@@ -371,17 +371,17 @@ func shorten(v any, limit int, path string, cut *[]string) any {
 		for k, e := range x {
 			// A shortened page cursor cannot be passed back as after.
 			// A record property named cursor is still ordinary content.
-			if path == "" && k == "cursor" {
+			if keepCursor && k == "cursor" {
 				out[k] = e
 				continue
 			}
-			out[k] = shorten(e, limit, path+"."+k, cut)
+			out[k] = shorten(e, limit, path+"."+k, cut, false)
 		}
 		return out
 	case []any:
 		out := make([]any, len(x))
 		for i, e := range x {
-			out[i] = shorten(e, limit, fmt.Sprintf("%s[%d]", path, i), cut)
+			out[i] = shorten(e, limit, fmt.Sprintf("%s[%d]", path, i), cut, false)
 		}
 		return out
 	}

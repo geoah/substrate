@@ -503,3 +503,11 @@ func TestFitPreservesThePageCursorOnTheSecondPass(t *testing.T) {
 		t.Fatalf("shortened page = %.500s", text)
 	}
 }
+
+func TestFitStillShortensCursorInACallResult(t *testing.T) {
+	raw := `{"cursor":"` + strings.Repeat("c", MaxResult) + `"}`
+	result, ok := fit(raw, false)
+	if !ok || !strings.Contains(result, `"cut":["cursor"]`) {
+		t.Fatalf("call result = %.120s", result)
+	}
+}
