@@ -160,11 +160,17 @@ substratectl token create --label importer --scope 'write:~/notes/note' --scope 
 
 Run this on the computer with your browser. The CLI opens the
 [app approval page](apps.md) and prints its URL in case you need to open
-it yourself. Check the repository, scopes and lifetime there. The CLI
-listens on a temporary loopback port for five minutes and prints the
-approved scopes and secret once. It leaves the current context unchanged.
-The label identifies the script in the local client URL. The server
-labels local tokens by host, so keep the printed token id for `token revoke <id>`.
+it yourself. The person signed in to the browser chooses the repository,
+scopes and lifetime. Check all three even if you have a CLI context.
+The CLI listens on a temporary loopback port for five minutes. It prints
+the repository, token id, granted scopes, expiry and secret once. It leaves
+the current context unchanged. If the scopes differ it still shows the
+issued token and exits with an error. Check the grant before using it.
+
+`token list` and the console show the script label from its local client URL.
+Anyone on the device can claim a label. Use the token id to distinguish
+two copies and run `token revoke <id>` in the approving repository.
+A named kind scope cannot authorize MCP. See [assistant access](mcp.md).
 Omit `--expires` for this flow.
 
 Every prompt has a flag or a `--*-stdin` twin so the same command scripts

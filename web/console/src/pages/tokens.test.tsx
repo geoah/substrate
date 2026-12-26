@@ -588,6 +588,18 @@ describe("appName, appPublisher and appActor", () => {
     createdAt: "2026-08-12T00:00:00Z",
     clientId: "https://notes.example.com/client.json",
   }
+  it("distinguishes local scripts without treating a label as a verified app", () => {
+    const local = {
+      ...base,
+      appLocal: true,
+      clientId: "http://127.0.0.1/substratectl/notes%20import",
+    }
+    expect(appName(local)).toBe("Local script “notes import”")
+    expect(appName({ ...local, appLocal: false })).toBe("127.0.0.1")
+    expect(appName({ ...local, clientId: local.clientId + "%0A" })).toBe(
+      "127.0.0.1"
+    )
+  })
   it("heads an app by its name, else by its host", () => {
     expect(appName({ ...base, clientName: "Notes for Ada" })).toBe(
       "Notes for Ada"

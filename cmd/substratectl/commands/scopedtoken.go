@@ -5,14 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os/exec"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"golang.org/x/oauth2"
 
@@ -20,6 +21,38 @@ import (
 	"github.com/geoah/substrate/internal/scope"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
+
+const localScriptPrefix = "http://127.0.0.1/substratectl/"
+
+// A local script supplies its own display label. The client ID and token
+// ID remain the identifiers for approval and revocation.
+func scriptLabel(clientID string) string {
+	raw, ok := strings.CutPrefix(clientID, localScriptPrefix)
+	if !ok {
+		return ""
+	}
+	label, err := url.PathUnescape(raw)
+	if err != nil || url.PathEscape(label) != raw || len(label) > 100 || strings.TrimSpace(label) == "" || strings.IndexFunc(label, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return ""
+	}
+	return label
+}
+
+func sameGrant(repository string, requested, approved []string) bool {
+	names := func(scopes []string) map[string]bool {
+		out := make(map[string]bool, len(scopes))
+		for _, raw := range scopes {
+			s, err := scope.Parse(raw)
+			if err != nil {
+				return nil
+			}
+			out[s.Localize(repository).String()] = true
+		}
+		return out
+	}
+	want := names(requested)
+	return len(want) > 0 && maps.Equal(want, names(approved))
+}
 
 func openApproval(link string) {
 	name, args := "xdg-open", []string{link}
@@ -54,7 +87,10 @@ func (a *app) scopedToken(ctx context.Context, label string, scopes []string, op
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" || (u.Scheme != "https" && !authorize.LocalRedirect(cl.server)) {
 		return errors.New("use the server's HTTPS origin or an HTTP loopback origin for approval")
 	}
-	clientID := "http://127.0.0.1/substratectl/" + url.PathEscape(label)
+	clientID := localScriptPrefix + url.PathEscape(label)
+	if scriptLabel(clientID) == "" {
+		return errors.New("use a printable script label of 1 to 100 bytes")
+	}
 	if _, err := authorize.ParseClientID(clientID); err != nil {
 		return fmt.Errorf("invalid script label: %w", err)
 	}
@@ -97,7 +133,7 @@ func (a *app) scopedToken(ctx context.Context, label string, scopes []string, op
 	go func() { stopped <- srv.Serve(ln) }()
 	defer func() { _ = srv.Close() }()
 	link := cfg.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier))
-	fmt.Fprintf(a.errOut, "Approve access in your browser within five minutes:\n%s\n", link)
+	fmt.Fprintf(a.errOut, "Check the signed-in person, repository, scopes and expiry in your browser within five minutes:\n%s\n", link)
 	open(link)
 	select {
 	case <-ctx.Done():
@@ -127,16 +163,24 @@ func (a *app) scopedToken(ctx context.Context, label string, scopes []string, op
 		if strings.TrimSpace(granted) == "" {
 			return errors.New("the server returned no approved scopes")
 		}
-		for _, requested := range scopes {
-			if !slices.Contains(strings.Fields(granted), requested) {
-				fmt.Fprintf(a.errOut, "Check the approved scopes. The server did not return %q verbatim.\n", requested)
-			}
+		repository, _ := t.Extra("repository").(string)
+		id, _ := t.Extra("token_id").(string)
+		if repository == "" || id == "" {
+			return errors.New("the server omitted the approved repository or token id")
 		}
-		fmt.Fprintf(a.out, "token created for local client %s (server label 127.0.0.1)\n  repository: %v\n  id: %v\n  scopes: %s\n", label, t.Extra("repository"), t.Extra("token_id"), granted)
-		if !t.Expiry.IsZero() {
+		fmt.Fprintf(a.out, "token created for local script %q\n  repository: %s\n  id: %s\n  scopes: %s\n", label, repository, id, granted)
+		if t.Expiry.IsZero() {
+			if t.Extra("expires_in") != nil {
+				return fmt.Errorf("token %s has no usable lifetime, check it in %s", id, repository)
+			}
+			fmt.Fprintln(a.out, "  expires: when revoked")
+		} else {
 			fmt.Fprintf(a.out, "  expires: %s\n", t.Expiry.UTC().Format(time.RFC3339))
 		}
 		fmt.Fprintf(a.out, "  secret (shown once, stored hashed): %s\n", t.AccessToken)
+		if !sameGrant(repository, scopes, strings.Fields(granted)) {
+			return fmt.Errorf("token %s was created in %s with different scopes than requested, check the grant or revoke it", id, repository)
+		}
 		return nil
 	}
 }

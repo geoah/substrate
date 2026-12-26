@@ -96,6 +96,20 @@ function appHost(t: TokenInfo): string {
  * The host and the client id stay on the row as labelled facts. */
 // eslint-disable-next-line react-refresh/only-export-components -- pure words, exported for their test
 export function appName(t: TokenInfo): string {
+  const prefix = "http://127.0.0.1/substratectl/"
+  if (t.appLocal && t.clientId?.startsWith(prefix)) {
+    try {
+      const label = decodeURIComponent(t.clientId.slice(prefix.length))
+      if (
+        label.trim() &&
+        !/\p{C}/u.test(label) &&
+        new TextEncoder().encode(label).length <= 100
+      )
+        return `Local script “${label}”`
+    } catch {
+      // A malformed client id still has a host and a revocable token id.
+    }
+  }
   return t.clientName || appHost(t)
 }
 

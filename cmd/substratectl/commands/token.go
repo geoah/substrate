@@ -156,8 +156,14 @@ func printTokenTable(w io.Writer, tokens []substrate.TokenInfo, now time.Time) e
 	tw := newTable(w)
 	fmt.Fprintln(tw, "ID\tLABEL\tCREATED\tEXPIRES")
 	for _, t := range tokens {
+		label := t.Label
+		if t.AppLocal {
+			if name := scriptLabel(t.ClientID); name != "" {
+				label = fmt.Sprintf("Local script %q (%s)", name, t.Label)
+			}
+		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n",
-			dash(t.ID), dash(t.Label), humanAge(now, t.Created),
+			dash(t.ID), dash(label), humanAge(now, t.Created),
 			instant(t.ExpiresAt))
 	}
 	return tw.Flush()
