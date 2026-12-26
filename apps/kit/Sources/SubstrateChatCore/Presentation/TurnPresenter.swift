@@ -222,12 +222,12 @@ enum TurnPresenter {
                 : SourceList(
                     heading: "Sources", label: "Sources",
                     pills: cited.enumerated().map { index, link in pill(link.url, title: link.text, index: index + 1) }, empty: nil),
-            tools: turn.tools.enumerated().map { index, call in
+            tools: turn.tools.enumerated().flatMap { index, call in
                 let id = "\(turn.id)#\(index)"
-                guard let kept else { return tool(call, id: id, agent: agent, decided: decided, titles: titles) }
+                guard let kept else { return tools(call, id: id, agent: agent, decided: decided, titles: titles) }
                 return kept.part(
                     "\(scope)/tool/\(id)", reading: ToolReads(call: call, agent: agent?.record, decided: decided, titles: titles)
-                ) { tool(call, id: id, agent: agent, decided: decided, titles: titles) }
+                ) { tools(call, id: id, agent: agent, decided: decided, titles: titles) }
             })
     }
 
@@ -298,6 +298,24 @@ enum TurnPresenter {
         return seconds < 60 ? "Thought for \(seconds) s" : "Thought for \(seconds / 60) min \(seconds % 60) s"
     }
 
+    /// A call's rows: its own, and one more for each further change that
+    /// waits on the person. A policy may hold every write of one call, each
+    /// is decided on its own, and a row says how one card ended.
+    static func tools(_ call: ToolCall, id: String, agent: Agent?, decided: Set<String>, titles: [String: String]) -> [ToolRowPresentation] {
+        var own = tool(call, id: id, agent: agent, decided: decided, titles: titles)
+        let requests = requestIDs(of: call)
+        guard requests.count > 1 else { return [own] }
+        own.place = ChangePlace(call: id, index: 0, count: requests.count)
+        return [own]
+            + requests.enumerated().dropFirst().map { index, request in
+                ToolRowPresentation(
+                    id: "\(id)/\(request)", toolCallId: own.toolCallId, status: own.status, statusLabel: own.statusLabel,
+                    summary: "Another change it asked for", unnamed: nil, details: [], raw: own.raw, sources: nil, chips: [], thread: nil,
+                    asked: .suggestion(request), attachment: decided.contains(request) ? nil : .suggestion(request), resolution: nil,
+                    subagent: nil, place: ChangePlace(call: id, index: index, count: requests.count))
+            }
+    }
+
     static func tool(_ call: ToolCall, id: String, agent: Agent?, decided: Set<String>, titles: [String: String]) -> ToolRowPresentation {
         let resolved = resolveTool(agent: agent, name: call.name, callable: call.callable)
         // A function whose result has a shape the app knows draws it under
@@ -306,7 +324,7 @@ enum TurnPresenter {
         let known = resolved.function.flatMap { HostFunction.all.contains($0) ? nil : toolResult(call) }
         // A background call answers with its handle, which is not its result.
         let working = call.job == "working"
-        let request = requestID(of: call)
+        let request = requestIDs(of: call).first
         // A failed call that landed a request was not a failure: the owner's
         // policy held the write for review, and the suggestion under it is
         // where it waits.

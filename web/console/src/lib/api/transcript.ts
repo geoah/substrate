@@ -368,18 +368,20 @@ const MINTED_ID = /^(?:[0-7][0-9a-hjkmnp-tv-z]{25}|[a-z2-7]{12})$/
  * `{"id": <minted id>}` and nothing else, which is precisely what
  * `dispatchPropose` answers on success. A payload with a second key, or an id
  * no mint could have produced, is some other tool. */
-/** The change request a settled call landed, settled from PROVENANCE where the
+/** The change requests a settled call landed, settled from PROVENANCE where the
  * row carries it: an engine-stamped `changes` entry putting the request kind is
  * the fact the payload sniff below could only approximate — an aliased propose
  * gets its link, and an impostor payload gets none. Rows written before the
  * stamp existed (and the live overlay, which never carries `changes`) fall back
- * to the payload sniff. */
-export function requestIdOf(call: ToolCallView): string | undefined {
-  const stamped = (call.changes ?? []).find(
-    (c) => c.kind === REQUEST_KIND && c.op === "put"
-  )
-  if (stamped) return stamped.id
-  return proposedRequestId(call)
+ * to the payload sniff. A call whose function returned several writes a policy
+ * held landed one for each. */
+export function requestIdsOf(call: ToolCallView): string[] {
+  const stamped = (call.changes ?? [])
+    .filter((c) => c.kind === REQUEST_KIND && c.op === "put")
+    .map((c) => c.id)
+  if (stamped.length) return [...new Set(stamped)]
+  const proposed = proposedRequestId(call)
+  return proposed ? [proposed] : []
 }
 
 export function proposedRequestId(call: ToolCallView): string | undefined {

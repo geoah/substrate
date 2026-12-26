@@ -1183,9 +1183,10 @@ opens the agent's panel as a sheet.
   take this back in the agent's panel."), then saves an `allow` naming that
   gate in `overrides` for this agent, kind and verb, one per door verb
   ([0108](decisions/0108-an-allow-outranks-a-gate-only-by-naming-it.md)),
-  and applies the suggestion. Deciding writes a message into the thread and
-  resumes the agent. Questions the agent asks are cards too, answered in
-  place.
+  and applies the suggestion. A tool call with several changes held has a card
+  for each, the first three in view and the rest behind a button. Deciding
+  writes a message into the thread and resumes the agent. Questions the agent
+  asks are cards too, answered in place.
 - **Approvals** are cards for a call that waits for the owner (a send, a
   calendar change): which agent asks, the tool, and each argument it would
   run with, with **Approve** and **Decline**. **Decline** opens a field for

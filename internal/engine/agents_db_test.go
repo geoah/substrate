@@ -387,16 +387,22 @@ func provisionAgents(t *testing.T, ds *dataset) *fakeLLM {
 				"token":  map[string]any{"type": "secret"},
 			}}),
 		vocabulary.FunctionManifest(crewPackage, "annotate", map[string]any{
-			"description": "writes one annotated task under the id you pass",
+			"description": "writes one annotated task under the id you pass, and one under each of `more`, and deletes `drop`",
 			"runtime":     vocabulary.RuntimePython,
-			"arguments":   []any{map[string]any{"name": "id", "type": "string", "required": true}},
+			"arguments": []any{
+				map[string]any{"name": "id", "type": "string", "required": true},
+				map[string]any{"name": "more", "type": "string", "repeated": true},
+				map[string]any{"name": "drop", "type": "string"},
+			},
 			"permissions": map[string]any{"writes": []any{"samples.substrate.reamde.dev/tasks/task"}},
 			"source": `
 def main(input, host):
-    tid = input["args"]["id"]
-    return {"effects": [{"action": "put", "kind": "samples.substrate.reamde.dev/tasks/task",
-                         "id": tid, "properties": {"name": "annotated"}}],
-            "output": {"ok": True}}
+    args, task = input["args"], "samples.substrate.reamde.dev/tasks/task"
+    effects = [{"action": "put", "kind": task, "id": tid, "properties": {"name": "annotated"}}
+               for tid in [args["id"]] + (args.get("more") or [])]
+    if args.get("drop"):
+        effects.append({"action": "delete", "kind": task, "id": args["drop"]})
+    return {"effects": effects, "output": {"ok": True}}
 `,
 		}),
 		// A PURE FUNCTION: it declares no emit at all, returns an output and

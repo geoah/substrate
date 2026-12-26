@@ -75,21 +75,21 @@ private func message(_ id: String, _ props: [String: JSONValue]) -> Record {
 
     @Test func aStampedRequestIsFoundWhateverTheAlias() {
         var call = ToolCall(id: "c", name: "file", callable: nil, arguments: "", output: "{\"id\":\"abcdefghijkl\"}", ok: true)
-        #expect(requestID(of: call) == nil)
+        #expect(requestIDs(of: call) == [])
         call.changes = [ChangeStamp(seq: 4, op: "put", kind: Kinds.request, id: "mnopqrstuvwx")]
-        #expect(requestID(of: call) == "mnopqrstuvwx")
+        #expect(requestIDs(of: call) == ["mnopqrstuvwx"])
         let live = ToolCall(
             id: "c", name: "propose", callable: "substrate.reamde.dev/core/function/substrate.reamde.dev/core/propose",
             arguments: "", output: "{\"id\":\"abcdefghijkl\"}", ok: true)
-        #expect(requestID(of: live) == "abcdefghijkl")
+        #expect(requestIDs(of: live) == ["abcdefghijkl"])
         let impostor = ToolCall(
             id: "c", name: "propose", callable: "substrate.reamde.dev/core/function/x.example.com/pkg/propose",
             arguments: "", output: "{\"id\":\"abcdefghijkl\"}", ok: true)
-        #expect(requestID(of: impostor) == nil)
+        #expect(requestIDs(of: impostor) == [])
         let minted = ToolCall(
             id: "c", name: "propose", callable: "substrate.reamde.dev/core/function/substrate.reamde.dev/core/propose",
             arguments: "", output: "{\"id\":\"01h2xcejqtf2nbrexx3vqjhp41\"}", ok: true)
-        #expect(requestID(of: minted) == "01h2xcejqtf2nbrexx3vqjhp41")
+        #expect(requestIDs(of: minted) == ["01h2xcejqtf2nbrexx3vqjhp41"])
     }
 
     @Test func aTriggeredOpeningReadsAsWhatFired() {

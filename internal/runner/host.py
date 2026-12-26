@@ -143,6 +143,10 @@ def _bootstrap():
 # its main thread writes a host call must not interleave the two.
 SEND_LOCK = threading.Lock()
 
+# One host call at a time: the parent answers on the one stream, so of two
+# threads that ask at once each would read whichever answer came first.
+CALL_LOCK = threading.Lock()
+
 
 def send(req_id, obj, kind="response"):
     obj["kind"] = kind
@@ -1504,8 +1508,9 @@ class Host:
         self._logs.add(msg)
 
     def _call(self, method, params):
-        send(self._req_id, {"host": method, "params": params}, kind="call")
-        line = PROTO_IN.readline()
+        with CALL_LOCK:
+            send(self._req_id, {"host": method, "params": params}, kind="call")
+            line = PROTO_IN.readline()
         if not line:
             raise HostError("host went away during " + method)
         reply = json.loads(line)

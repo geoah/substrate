@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -341,6 +342,42 @@ def main(input, host):
 	}
 	if first, _, _ := strings.Cut(err.Error(), "\n"); !strings.HasSuffix(first, "Notion no longer accepts the token.") {
 		t.Fatalf("a raised sentence leads with %q, want the sentence", first)
+	}
+}
+
+// TestPythonThreadsAskTheHostInTurn: a body's threads that ask the host at once
+// each get the answer to what they asked.
+func TestPythonThreadsAskTheHostInTurn(t *testing.T) {
+	r := New()
+	backend := widgetBackend()
+	for n := range 8 {
+		id := fmt.Sprintf("t%d", n)
+		backend.records[id] = &substrate.Record{ID: id, Kind: "g.test/widgets/widget"}
+	}
+	res, err := r.Invoke(context.Background(), Spec{
+		Repository: "t1", Function: "threads.g.test",
+		Runtime: "python",
+		Source: `
+import concurrent.futures
+def main(input, host):
+    def one(n):
+        got = [host.records.get("g.test/widgets/widget", "t%d" % n)["id"] for _ in range(20)]
+        host.log("done")
+        return set(got) == {"t%d" % n}
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        return {"output": {"own": list(pool.map(one, range(8)))}}
+`,
+		TimeoutMs: 10000,
+		ReadCalls: 200,
+		ReadRows:  200,
+		ReadTypes: []string{"g.test/widgets/widget"},
+	}, testInput(), backend)
+	if err != nil {
+		t.Fatalf("a body that asks from eight threads: %v", err)
+	}
+	own := res.Output.(map[string]any)["own"].([]any)
+	if len(own) != 8 || slices.Contains(own, any(false)) || backend.getCalls != 160 {
+		t.Fatalf("the threads got their own answers: %v, over %d calls", own, backend.getCalls)
 	}
 }
 

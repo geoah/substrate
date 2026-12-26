@@ -4082,14 +4082,16 @@ func (l *agentLoop) dispatchFunction(ctx context.Context, c *toolRun, fn *vocabu
 	// whose body returned the effect, plus the declaration's own floor
 	// (`confirmation: always` gates whatever any policy says). Effects are
 	// all-or-nothing, so ONE gated or refused effect holds the whole batch:
-	// half-applying around a gate would lie about what the function did. The
-	// gated effect's request is materialized before the refusal, and the
-	// message names it.
+	// half-applying around a gate would lie about what the function did. A
+	// refused one leaves nothing behind. Otherwise EVERY gated effect becomes a
+	// request, since accepting one applies that one alone, and the message
+	// names them all.
 	rules, err := l.ds.loadPolicies(ctx)
 	if err != nil {
 		return toolError(err.Error()), false
 	}
-	noop := map[int]bool{}
+	var held []*gatedWrite
+	kept := make([]effect, 0, len(effects))
 	for i, ef := range effects {
 		verdict, rule, err := effectVerdict(rules, fn, ef, l.ag.Identity())
 		if err != nil {
@@ -4097,6 +4099,7 @@ func (l *agentLoop) dispatchFunction(ctx context.Context, c *toolRun, fn *vocabu
 		}
 		op := doorOp(ef.Action)
 		if op == "" {
+			kept = append(kept, ef)
 			continue
 		}
 		ty, err := l.ds.resolveType(ef.Type)
@@ -4113,39 +4116,46 @@ func (l *agentLoop) dispatchFunction(ctx context.Context, c *toolRun, fn *vocabu
 				policyID, op, ty.Identity, l.ag.Identity())), false
 		case policyGate:
 			l.gateOrdinal++
-			gw := &gatedWrite{
+			held = append(held, &gatedWrite{
 				op: op, kind: ty, id: ef.ID, props: ef.Properties,
 				ifVersion: ef.IfVersion, ifAbsent: ef.IfAbsent,
 				key:      fmt.Sprintf("%s/effect/%d/gate/%d", key, i, l.gateOrdinal),
 				policyID: policyID, policyVersion: policyVersion,
 				thread:   l.threadID,
 				function: callableIdentity(ef.by),
-			}
-			requestID, gerr := l.ds.convertToRequest(ctx, l.actor, l.in.causedBy, &c.changes, gw)
-			if gerr != nil {
-				return toolError(gerr.Error()), false
-			}
-			if requestID == "" {
+				rule:     rule,
+			})
+		default:
+			kept = append(kept, ef)
+		}
+	}
+	if len(held) > 0 {
+		if err := l.ds.convertToRequests(ctx, l.actor, l.in.causedBy, &c.changes, held); err != nil {
+			return toolError(err.Error()), false
+		}
+		var requests, what []string
+		for _, gw := range held {
+			if gw.requestID == "" {
 				// A create-only put of a live target: the no-op it would
 				// have been, so it neither applies nor holds the batch.
-				noop[i] = true
 				continue
 			}
 			l.in.tally.addEffect("gate")
-			l.ds.maybeJudge(requestID, rule)
-			return toolError(heldForReview(requestID, fmt.Sprintf(
-				"effect %s %s is held and the batch did not apply — effects are all-or-nothing", op, ty.Identity)).Error()), false
-		}
-	}
-	if len(noop) > 0 {
-		kept := make([]effect, 0, len(effects)-len(noop))
-		for i, ef := range effects {
-			if !noop[i] {
-				kept = append(kept, ef)
+			l.ds.maybeJudge(gw.requestID, gw.rule)
+			requests = append(requests, gw.requestID)
+			if one := gw.op + " " + gw.kind.Identity; !slices.Contains(what, one) {
+				what = append(what, one)
 			}
 		}
-		effects = kept
+		if len(requests) > 0 {
+			subject := "effect " + what[0] + " is held"
+			if len(requests) > 1 {
+				subject = fmt.Sprintf("%d effects (%s) are held, each as a request of its own,", len(requests), strings.Join(what, ", "))
+			}
+			return toolError(heldForReview(subject+" and the batch did not apply — effects are all-or-nothing", requests...).Error()), false
+		}
 	}
+	effects = kept
 	if len(effects) > 0 {
 		err = l.ds.inTx(ctx, l.actor, false, func(t *txn) error {
 			t.causedBy = l.in.causedBy

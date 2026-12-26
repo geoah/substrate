@@ -316,9 +316,13 @@ repository:
 
 `change` says what moved (`op` is `create`, `update` or `delete`, and
 `changed` names the properties when the payload carries them) and who moved
-it. `actor` is the id of the [actor record](api.md#actors) that wrote the
-change, and `onBehalfOf`, present only where it acted for someone, the id of
-the one it acted for. `actorType` is that actor's type (`person`, `app`,
+it. A deleted record that is written again is an `update` with
+`restored: true`, and its `changed` names only what differs from the record
+that was deleted, so a guard that waits for a record to come back reads
+`"restored" in change`. `actor` is the id of the
+[actor record](api.md#actors) that wrote the change, and `onBehalfOf`, present
+only where it acted for someone, the id of the one it acted for. `actorType`
+is that actor's type (`person`, `app`,
 `function`, `agent`, `package` or `system`), and `actorPackage`, present for
 a function's, an agent's or a package's actor, is the package whose code or
 installs it is, as `<authority>/<package>`. The two let a `when:` guard tell
@@ -833,6 +837,11 @@ direct call's `effects` counts only the effects that applied. A replay or a
 manual run of the same change holds the same effect as the same request, and
 writes no second one.
 
+An agent's tool call differs, since the agent is there to plan again: with one
+effect held, nothing of the batch applies. The agent writes a request for every
+held effect, and the tool's answer names them all. A refused effect leaves no
+request.
+
 The grant is never widened: an effect on a kind outside `permissions.writes`
 is refused before the door is read, so the delivery parks and no request is
 queued.
@@ -940,6 +949,9 @@ writes as the function and composes its ids as it likes.
 A `patch` onto a tombstone is refused `not found` and fails the delivery
 ([api](api.md#the-five-mutations)), so a function that patches a mirror it may
 have lost puts it first; `if_absent=True` is enough.
+
+A body may ask from several threads of its own, such as one for each page it
+fetches: the calls that need an answer take turns.
 
 `if_version` is unset unless a caller passes one, and the sentinel for that is
 private, so `if_version=0` is a real precondition meaning "no such record". A

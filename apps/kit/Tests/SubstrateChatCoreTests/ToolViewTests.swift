@@ -353,6 +353,64 @@ struct HeldWrites {
         let other = row(write(#"{"error":"held for review as x.example.com/pkg/thing/01h2xcejqtf2nbrexx3vqjhp41"}"#))
         #expect(other.status == .failed)
     }
+
+    /// A function's call whose every write was held: the refusal names a
+    /// request for each.
+    private func lightsOff(_ requests: [String]) -> ToolCall {
+        let named = requests.map { "held for review as substrate.reamde.dev/core/recordpatchrequest/\($0)" }.joined(separator: ", ")
+        return ToolCall(
+            id: "c1", name: "control_devices",
+            callable: "substrate.reamde.dev/core/function/substrate.reamde.dev/smarthome/controldevices",
+            arguments: #"{"room":"Kitchen","on":false}"#,
+            output: #"{"error":"substrate: held for review: \#(named) — \#(requests.count) effects are held and the batch did not apply"}"#, ok: false)
+    }
+
+    private func drawn(_ call: ToolCall, decided: Set<String> = []) -> [ToolRowPresentation] {
+        let turn = Turn(id: "a", role: .assistant, content: "", tools: [call])
+        return rows([TurnPresenter.present(turn, agent: nil, live: false, decided: decided, titles: [:])])
+    }
+
+    @Test func everyChangeACallAskedForHasItsRowAndItsCard() throws {
+        let second = "01h2xcejqtf2nbrexx3vqjhp43"
+        let call = lightsOff([Self.request, second])
+        let both = drawn(call)
+        #expect(both.map(\.id) == ["a#0", "a#0/\(second)"])
+        #expect(both.map(\.summary) == ["Used controldevices", "Another change it asked for"])
+        #expect(both.map(\.attachment) == [.suggestion(Self.request), .suggestion(second)])
+        #expect(both.allSatisfy { $0.status == .held && $0.statusLabel == "Waiting for you" })
+        // Each request finds its call, and with it its card.
+        let turn = Turn(id: "a", role: .assistant, content: "", tools: [call])
+        #expect(Set(CardPresenter.proposals([turn]).keys) == [Self.request, second])
+        // One applied says so on its own row, and the other still waits.
+        let outcome = decisionNotice(
+            Turn(
+                id: "d", role: .system,
+                content: #"{"event":"proposalDecision","decision":"accepted","request":"\#(Kinds.request)/\#(second)","op":"create"}"#))
+        let made = CardPresenter.suggestion(second, card: nil, pending: nil, call: call, outcome: outcome, session: nil, titles: [:])
+        let resolution = try #require(CardPresenter.resolved(suggestion: second, made: made, card: nil, outcome: outcome, by: .you))
+        let turns = [TurnPresenter.present(turn, agent: nil, live: false, decided: [second], titles: [:])]
+        let folded = CardPresenter.fold(turns, cards: [second: CardPresentation(suggestion: made, resolution: resolution)])
+        #expect(rows(folded).map(\.status) == [.held, .done])
+        #expect(rows(folded).map(\.statusLabel) == ["Waiting for you", "You applied it"])
+        #expect(rows(folded).map(\.attachment) == [.suggestion(Self.request), nil])
+        #expect(CardPresenter.ended(folded) == [second])
+    }
+
+    @Test func theRowSaysTheSameFromItsStamps() {
+        let second = "01h2xcejqtf2nbrexx3vqjhp43"
+        var stored = lightsOff([])
+        // The engine's own record of the call: one named twice is one card.
+        stored.changes = [Self.request, second, second].enumerated().map { ChangeStamp(seq: $0 + 4, op: "put", kind: Kinds.request, id: $1) }
+        #expect(drawn(stored).map(\.attachment) == [.suggestion(Self.request), .suggestion(second)])
+    }
+
+    @Test func manyChangesAreDrawnWhenAskedFor() {
+        let many = drawn(lightsOff((1 ... 5).map { "01h2xcejqtf2nbrexx3vqjhp4\($0)" }))
+        func shown(_ whole: Set<String>) -> [ChangePlace.Drawn] { many.map { $0.place?.drawn(whole: whole) ?? .row } }
+        #expect(shown([]) == [.row, .row, .row, .more("Show 2 more changes", call: "a#0"), .nothing])
+        #expect(shown(["a#0"]) == Array(repeating: .row, count: 5))
+        #expect(drawn(lightsOff([Self.request])).map(\.place) == [nil])
+    }
 }
 
 @Suite("A streamed turn's calls", .timeLimit(.minutes(10)))

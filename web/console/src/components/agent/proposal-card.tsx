@@ -10,6 +10,7 @@
  * into this very thread and resumes the agent, so a decision made here shows
  * up as new turns. */
 
+import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
@@ -61,6 +62,33 @@ import type { PropSpec } from "@/lib/record-schema"
 
 const CARD =
   "flex flex-col gap-2 rounded-surface border border-border-strong bg-background px-3.5 py-3 text-sm"
+
+/** How many cards show before "Show N more changes". */
+const FIRST_CARDS = 3
+
+/** Every change one call suggested. A function may return many writes and each
+ * card reads its own records, so the later ones wait to be asked for. */
+export function ProposalCards({ ids }: { ids: string[] }) {
+  const [all, setAll] = useState(false)
+  const shown = all ? ids : ids.slice(0, FIRST_CARDS)
+  const more = ids.length - shown.length
+  return (
+    <>
+      {shown.map((id) => (
+        <ProposalCard key={id} id={id} />
+      ))}
+      {more > 0 && (
+        <button
+          type="button"
+          onClick={() => setAll(true)}
+          className="cursor-pointer self-start pl-1 text-[12.5px] text-faint underline-offset-2 hover:text-muted-foreground hover:underline"
+        >
+          Show {more} more {more === 1 ? "change" : "changes"}
+        </button>
+      )}
+    </>
+  )
+}
 
 export function ProposalCard({ id }: { id: string }) {
   const [technical] = useTechnicalDetails()

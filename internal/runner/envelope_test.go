@@ -33,6 +33,25 @@ func TestEnvelopesCarryTheAuthority(t *testing.T) {
 	}
 }
 
+// A record that is back after it was deleted says so: `changed` does not, being
+// only how it differs from the record that was deleted.
+func TestEnvelopeSaysARecordIsBack(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		payload map[string]any
+		want    any
+	}{
+		"back":    {map[string]any{"restored": true}, true},
+		"changed": {map[string]any{"properties": []any{"name"}}, nil},
+		"new":     {map[string]any{"created": true}, nil},
+	} {
+		change, _ := Envelope(substrate.Change{Seq: 1, Op: substrate.OpPut, Payload: c.payload}, nil, "geoah.example.com")["change"].(map[string]any)
+		if got := change["restored"]; got != c.want {
+			t.Errorf("%s: change.restored = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 // A fire's `at` keeps the fraction of a second it was taken at: a stored
 // webhook request's millisecond signature timestamp is measured against it.
 func TestFireEnvelopeKeepsFractionalSeconds(t *testing.T) {
