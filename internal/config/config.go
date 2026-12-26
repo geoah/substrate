@@ -70,11 +70,12 @@ type Config struct {
 	DatabaseURL string `envconfig:"DATABASE_URL" required:"true"`
 	// RepositoryConnections caps the Postgres connections every repository
 	// of the process shares; one repository takes at most half of them, and
-	// never more than eight. A process holds at most this plus twelve: four
+	// never more than eight. A process holds at most this plus sixteen: four
 	// for the admin pool, five for the maintenance pool, two for repository
-	// migrations and one for a commit-time catch-up (engine
-	// MigrationConnections, CatchUpConnections), so the default of 16 holds
-	// it to 28 however many repositories it has opened. Below
+	// migrations, one for a commit-time catch-up and four for the archive
+	// passes' snapshots (engine MigrationConnections, CatchUpConnections,
+	// ArchiveConnections), so the default of 16 holds it to 32 however many
+	// repositories it has opened. Below
 	// MinRepositoryConnections is refused.
 	RepositoryConnections int `envconfig:"SUBSTRATE_REPOSITORY_CONNECTIONS" default:"16"`
 	// Data is the data root every repository directory lives under. Its own

@@ -22,14 +22,16 @@ package engine
 //     nothing, and the server goes on serving (ErrArchiveDiverged);
 //  2. puts the manifest the record says is about to be published again,
 //     the same bytes, and records it published (rule 3);
-//  3. reads one snapshot of the repository and puts what the manifest it
-//     started from does not select: blobs, a bounded amount (the rest are
+//  3. waits for a connection of the archive's own, one of a few the process
+//     has (scope.go ArchiveConnections), holding nothing meanwhile;
+//  4. reads one snapshot of the repository on it and puts what the manifest
+//     it started from does not select: blobs, a bounded amount (the rest are
 //     named pending), the spool, sealed values, the pieces past the mark,
 //     each under a name that carries the pass, after its row (rule 1);
-//  4. records the manifest's exact bytes as about to be published, puts
-//     them, and records the publication with every object it drops in one
-//     transaction (rules 2 and 3);
-//  5. deletes what the record says it dropped, each after its row says the
+//  5. gives the connection back, records the manifest's exact bytes as about
+//     to be published, puts them, and records the publication with every
+//     object it drops in one transaction (rules 2 and 3);
+//  6. deletes what the record says it dropped, each after its row says the
 //     delete is about to be sent, and the manifests of a lower epoch (rule
 //     5).
 //
@@ -97,11 +99,15 @@ var archivePageRows = 2000
 // write nothing and delete nothing until then.
 var ErrArchiveDiverged = errors.New("substrate/engine: the archive is not as this database left it; resolve it with `substratectl archive report` and `archive resolve`")
 
+// errArchiveReset ends a pass whose state a retake of the writer lease reset
+// while it waited for its connection: the next one reads the record again.
+var errArchiveReset = errors.New("substrate/engine: the writer lease was taken again while the archive pass waited for its connection")
+
 // The pass's durable steps, as the test seam names them (testArchiveFault).
 const (
-	archiveAfterSpool     = "after the spool was copied, before the snapshot"
-	archiveAfterSnapshot  = "after the snapshot, before the record is read"
 	archiveAfterListing   = "after the listing was held to the record"
+	archiveAfterSpool     = "after the spool was copied, before the snapshot"
+	archiveAfterSnapshot  = "after the snapshot"
 	archiveAfterObjectRow = "after an object's row, before its put"
 	archiveAfterObjectPut = "after an object's put, before its row said put"
 	archiveAfterBlobs     = "after the blobs"
@@ -141,10 +147,13 @@ type archiveObject struct {
 	published, pending          bool
 }
 
-// archiveState is one repository's archive as this process knows it. mu
-// holds one pass at a time.
+// archiveState is one repository's archive as this process knows it.
+// passing holds one pass at a time, and mu is what a pass and a reader of the
+// fields below hold: a pass lets go of mu while it waits for its connection,
+// so nothing waits behind a pass that has not begun to copy.
 type archiveState struct {
-	mu sync.Mutex
+	passing sync.Mutex
+	mu      sync.Mutex
 	// known is set once the record has been read this process: rec, start
 	// and objects are then the database's.
 	known   bool
@@ -310,9 +319,24 @@ func (ds *dataset) runArchivePass(ctx context.Context) {
 	ds.refreshArchiveStats(ctx, err)
 }
 
-// refreshArchiveStats sets the delay from the table: how many entries are
-// past the mark, and when the oldest of them was written.
+// refreshArchiveStats records how a pass went, and the delay after it.
 func (ds *dataset) refreshArchiveStats(ctx context.Context, passErr error) {
+	a := ds.archive
+	a.statMu.Lock()
+	a.err = passErr
+	if passErr == nil {
+		a.stat.Failures = 0
+		a.stat.LastPass = nowUTC()
+	} else {
+		a.stat.Failures++
+	}
+	a.statMu.Unlock()
+	ds.measureArchiveDelay(ctx)
+}
+
+// measureArchiveDelay sets the delay from the table: how many entries are
+// past the mark, and when the oldest of them was written.
+func (ds *dataset) measureArchiveDelay(ctx context.Context) {
 	a := ds.archive
 	a.mu.Lock()
 	mark, missing, pending, stopped := a.mark, a.missing, a.pendingBlobs, a.stopped != ""
@@ -323,14 +347,7 @@ func (ds *dataset) refreshArchiveStats(ctx context.Context, passErr error) {
 		SELECT `+changelogHeadSQL+`, (SELECT ts FROM changelog WHERE seq > $1 ORDER BY seq LIMIT 1)`, mark).Scan(&head, &oldest)
 	a.statMu.Lock()
 	defer a.statMu.Unlock()
-	a.err = passErr
 	a.stat.Stopped = stopped
-	if passErr == nil {
-		a.stat.Failures = 0
-		a.stat.LastPass = nowUTC()
-	} else {
-		a.stat.Failures++
-	}
 	if err != nil {
 		return
 	}
@@ -341,6 +358,33 @@ func (ds *dataset) refreshArchiveStats(ctx context.Context, passErr error) {
 	}
 }
 
+// waitArchiveConn waits for the connection a pass reads its snapshot on, and
+// measures the delay every interval meanwhile: other repositories' long
+// copies may hold every one for an hour, and the delay an operator alerts on
+// would otherwise stand where the pass before left it.
+func (ds *dataset) waitArchiveConn(ctx context.Context) (*sql.Conn, func(), error) {
+	measuring, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(ds.svc.archiveInterval)
+		defer tick.Stop()
+		for {
+			select {
+			case <-measuring.Done():
+				return
+			case <-tick.C:
+				ds.measureArchiveDelay(measuring)
+			}
+		}
+	}()
+	defer func() {
+		stop()
+		<-done
+	}()
+	return ds.svc.archiveConn(ctx, ds.scope)
+}
+
 // ArchivePass runs one pass now (the header). A pass that fails leaves the
 // process to read the record again at its next pass.
 func (ds *dataset) ArchivePass(ctx context.Context) (err error) {
@@ -348,6 +392,8 @@ func (ds *dataset) ArchivePass(ctx context.Context) (err error) {
 	if a == nil {
 		return nil
 	}
+	a.passing.Lock()
+	defer a.passing.Unlock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	defer func() {
@@ -370,6 +416,53 @@ func (ds *dataset) ArchivePass(ctx context.Context) (err error) {
 		return err
 	}
 	store := ds.svc.archive
+	if !a.known {
+		if err := ds.loadArchiveRecord(ctx); err != nil {
+			return err
+		}
+	}
+
+	// 1. The store against the record (rule 4), at every pass, an idle one
+	// included: a manifest that lands late beside the one the record holds
+	// stops the passes at the next tick, whether or not anything changed.
+	listed, err := listArchives(ctx, store, ds.info.ID)
+	if err != nil {
+		return err
+	}
+	landed, err := ds.holdArchiveToRecord(ctx, listed)
+	if err != nil {
+		return err
+	}
+	if err := ds.svc.archiveFault(archiveAfterListing); err != nil {
+		return err
+	}
+	ds.reportUnrecordedManifests(listed)
+
+	// 2. The publication the record says was about to be made, finished
+	// exactly (rule 3).
+	if a.rec.pending != nil {
+		if err := ds.finishPending(ctx, landed); err != nil {
+			return err
+		}
+	}
+
+	// 3. The connection its snapshot is read on (scope.go
+	// ArchiveConnections). Everything the wait could hold up comes after it:
+	// the pass holds no shared connection, no blob, no copy of the spool a
+	// compaction would wait for, and not the state either, which a retake of
+	// the writer lease resets with every write refused until it has
+	// (leasefirst.go resetForRetake). The requests of an idle pass are above
+	// it, so a store that is slow to list delays no other repository.
+	a.mu.Unlock()
+	conn, giveBack, err := ds.waitArchiveConn(ctx)
+	a.mu.Lock()
+	if err != nil {
+		return err
+	}
+	defer giveBack()
+	if !a.known {
+		return errArchiveReset
+	}
 
 	// The spool is read before the snapshot: a request the drain records
 	// after the snapshot's head, and then deletes from the spool, is in this
@@ -394,7 +487,7 @@ func (ds *dataset) ArchivePass(ctx context.Context) (err error) {
 	ds.holdArchiveBlobs(nil, true)
 	defer ds.holdArchiveBlobs(nil, false)
 
-	tx, err := ds.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return err
 	}
@@ -453,42 +546,13 @@ func (ds *dataset) ArchivePass(ctx context.Context) (err error) {
 	}
 	manifestPrint := fmt.Sprintf("%s|%s|%s|%x|%d|%d|%s|%s|%s", m.ID, m.Authority, m.DEKKeyID, m.DEK, m.ChangelogDialect, m.VocabularyDialect,
 		m.CreatedAt.Format(time.RFC3339Nano), people, ran.String())
-	if !a.known {
-		if err := ds.loadArchiveRecord(ctx); err != nil {
-			return err
-		}
-	}
-
-	// 1. The store against the record (rule 4), at every pass, an idle one
-	// included: a manifest that lands late beside the one the record holds
-	// stops the passes at the next tick, whether or not anything changed.
-	listed, err := listArchives(ctx, store, ds.info.ID)
-	if err != nil {
-		return err
-	}
-	landed, err := ds.holdArchiveToRecord(ctx, listed)
-	if err != nil {
-		return err
-	}
-	if err := ds.svc.archiveFault(archiveAfterListing); err != nil {
-		return err
-	}
-	ds.reportUnrecordedManifests(listed)
-	if a.rec.pending == nil && head == a.mark && dialect == a.dialect && print == a.sealedPrint &&
+	if head == a.mark && dialect == a.dialect && print == a.sealedPrint &&
 		spoolPrint == a.spoolPrint && manifestPrint == a.manifestPrint && a.missing == 0 && a.pendingBlobs == 0 && !a.anyDropped() &&
 		len(rewritten) == 0 {
 		return nil
 	}
 
-	// 2. The publication the record says was about to be made, finished
-	// exactly (rule 3).
-	if a.rec.pending != nil {
-		if err := ds.finishPending(ctx, landed); err != nil {
-			return err
-		}
-	}
-
-	// 3. What the manifest it started from does not select, from one
+	// 4. What the manifest it started from does not select, from one
 	// snapshot (rules 1 and 2).
 	pass, err := changelogfile.NewPassID()
 	if err != nil {
@@ -587,7 +651,12 @@ func (ds *dataset) ArchivePass(ctx context.Context) (err error) {
 		}
 	}
 
-	// 4. The manifest: recorded as about to be published, put, and the
+	// Nothing below reads the snapshot, and a store may be slow to publish:
+	// another repository's pass goes on meanwhile.
+	_ = tx.Rollback()
+	giveBack()
+
+	// 5. The manifest: recorded as about to be published, put, and the
 	// publication recorded with what it drops (rules 2 and 3).
 	m.Archive, m.Pass, m.Head, m.HeadSum, m.Pieces = a.rec.archive, pass, head, headSum, pieces
 	m.Sealed, m.Spool, m.MissingBlobs, m.PendingBlobs = b.sealed, b.spool, b.missing, b.pending
@@ -625,7 +694,7 @@ func (ds *dataset) ArchivePass(ctx context.Context) (err error) {
 			"repository", ds.info.ID, "missing", len(b.missing), "first", b.missing[0])
 	}
 
-	// 5. What the publication dropped: objects, and the manifest before.
+	// 6. What the publication dropped: objects, and the manifest before.
 	return ds.deleteDropped(ctx)
 }
 
