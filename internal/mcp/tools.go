@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -574,27 +575,41 @@ func propertyChunk(raw json.RawMessage, property string, offset int) (map[string
 	out := map[string]any{"id": rec.ID, "kind": rec.Kind, "version": rec.Version, "property": property}
 	var text string
 	if value[0] != '"' {
-		out["value"] = value
-		whole, err := encode(out)
-		if err != nil || len(whole) <= MaxResult {
-			return out, err
+		if len(value) <= MaxResult {
+			out["value"] = value
+			whole, err := encode(out)
+			if err != nil || len(whole) <= MaxResult {
+				return out, err
+			}
 		}
+		// The same record version can have different JSON spellings.
+		// Character offsets are valid only within this exact representation.
 		out["encoding"] = "json"
+		out["representation"] = fmt.Sprintf("%x", sha256.Sum256(value))
 		text = string(value)
 	} else if err := json.Unmarshal(value, &text); err != nil {
 		return nil, err
 	}
-	runes := []rune(text)
-	if offset < 0 || offset > len(runes) {
-		return nil, refuse("offset %d is outside the value's %d characters", offset, len(runes))
+	length := utf8.RuneCountInString(text)
+	if offset < 0 || offset > length {
+		return nil, refuse("offset %d is outside the value's %d characters", offset, length)
 	}
-	end := min(offset+chunkChars, len(runes))
-	out["length"], out["offset"] = len(runes), offset
+	for range offset {
+		_, size := utf8.DecodeRuneInString(text)
+		text = text[size:]
+	}
+	end := min(offset+chunkChars, length)
+	out["length"], out["offset"] = length, offset
 	// Escaped characters can cost six bytes each. Measure the envelope
 	// too, or fit could cut the chunk while next skips the missing text.
 	for {
-		out["value"] = string(runes[offset:end])
-		if end < len(runes) {
+		chunkText := text
+		for range end - offset {
+			_, size := utf8.DecodeRuneInString(chunkText)
+			chunkText = chunkText[size:]
+		}
+		out["value"] = text[:len(text)-len(chunkText)]
+		if end < length {
 			out["next"] = end
 		}
 		chunk, err := encode(out)

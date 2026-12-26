@@ -39,3 +39,19 @@ func TestQueryPagesOversizedProperties(t *testing.T) {
 		}
 	}
 }
+
+func TestJSONChunksIdentifyTheSerializedValue(t *testing.T) {
+	part := func(body string, offset int) any {
+		raw := json.RawMessage(`{"version":1,"properties":{"body":` + body + `}}`)
+		chunk, err := propertyChunk(raw, "body", offset)
+		if err != nil || chunk["representation"] == nil {
+			t.Fatalf("chunk: %v", err)
+		}
+		return chunk["representation"]
+	}
+	a := `"a":"` + strings.Repeat("猫", 20000) + `"`
+	x, y := "{"+a+`,"b":1}`, `{"b":1,`+a+"}"
+	if part(x, 0) != part(x, 8192) || part(x, 0) == part(y, 8192) {
+		t.Fatal("the representation must identify the bytes across pages")
+	}
+}
