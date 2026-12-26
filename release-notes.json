@@ -1,5 +1,479 @@
 [
   {
+    "version": "0.146.0",
+    "date": "2026-12-25",
+    "inputs": {
+      "ce415c9cdc37": "3ce1cc2ae9d0420b",
+      "ae290352f9bd": "5cc3348f1cb03ef1",
+      "fa23bbfc0a9e": "2073c12905d243f3",
+      "6c66c92c62bc": "415de5f2306a93ad",
+      "f4e2d2e811ac": "8bc707839965c225",
+      "d2c9e4ad6d46": "5ecee33eb770e54c",
+      "2434f6fd1191": "f4a5380cf8a78b7b",
+      "0de523d3bfeb": "b93e5ba53106bb33",
+      "6a57cbee6c58": "6630f34640ef45c9",
+      "b453ef23e3b8": "6c438e1cd4f758e9",
+      "099461c7da4f": "7a32e3f6f4fc0116",
+      "7bd7f2590a49": "ef87e46288584dfb",
+      "f0d9c2aceb22": "17731cb979111402",
+      "ffb8b9383f49": "4147d84244f0688e",
+      "2d359eba303c": "1a41e913fbb81e61",
+      "3e39ae4dffb0": "b73de6c367e859c9",
+      "#1827@c7f71174d6e2": "dbac0d57804023c0",
+      "7dad3cfe28d8": "1991badc08de8ed5",
+      "dcbecf1899b0": "c1a0341bdec9dac1",
+      "a226c17653ad": "f6c9cb394c9c5361",
+      "24be49afe3fd": "64d754016cc5b28b",
+      "5e8058937264": "92a5bc029c75043b",
+      "74c5fdd19354": "fa509d603af193bb",
+      "d84324decd90": "ee973c1b8d39f3d1",
+      "e329bd05d873": "f7c6612df655c338",
+      "90cf4450c7cd": "6c337d59611f1a59",
+      "3ebb83f9317a": "9d84c8ec7f6ce4b8",
+      "0fef7dbd9f38": "5803bac683969218",
+      "1d42cd7000a5": "4931dbfe1bd0ba1e",
+      "2f469351e4b4": "1aa3438fac582019",
+      "6ab44ec14822": "856bb67da4c64161",
+      "8943b45ef261": "a4e3cf8f473c0966",
+      "ec284249516c": "df23656611fe0947",
+      "84439a3392a0": "4d98eb6705aa3626",
+      "#1829@fe7656eb63e3": "d9724c3d8eaae226",
+      "c40483a7bf13": "0b9929b7f13c9891",
+      "cb2024282335": "584dbf83554ca53b",
+      "67497a67fb46": "5bc5273969406b22",
+      "#1823@aaf6b363ab71": "0d29b392ad3944c4",
+      "d212b16770d5": "c9c24b21b2d39977",
+      "38e53b40131d": "15a1798cda9bd494",
+      "1d19020bad23": "7262548a9494cf57",
+      "df75662065c0": "8a77938ed4d6ebb9",
+      "0b7eb743fa0f": "03bbca9d5548de27",
+      "d6ea7b544f26": "10b47775824cc1a5",
+      "54720a26340d": "2bd1c29642767bdf",
+      "00fed23b6682": "b95e84e71b7d89ba"
+    },
+    "omitted": [
+      "#1848@4eaa678aa667",
+      "#1853@00edcc8c69a6",
+      "#1828@a8f2b901bfe1",
+      "#1822@ccb485fb9de7",
+      "#1808@dfca566d1534",
+      "#1906@7e3f27316fd4",
+      "#1850@43042e4ff596",
+      "#1812@d233d8b8589d",
+      "#1817@bc5607269642",
+      "#1880@e2480aaa69d0",
+      "c40483a7bf13",
+      "38e53b40131d",
+      "1d19020bad23",
+      "df75662065c0",
+      "0b7eb743fa0f",
+      "d6ea7b544f26",
+      "54720a26340d"
+    ],
+    "added": [
+      {
+        "scope": "Agents",
+        "text": "In Auto, long checks in a sandbox start without asking, where you allowed that for the agent.",
+        "sources": [
+          "#1844@38940423bc75"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "A reviewer reads the whole draft of a change by itself. Before, it saw only what the agent that asked for the review had quoted.",
+        "sources": [
+          "#1842@8e4294be966a"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Claude Opus 5.6 and Claude Sonnet 5.6 can be chosen for agents and chats",
+        "sources": [
+          "#1847@03456b8b9160"
+        ]
+      },
+      {
+        "scope": "Chat",
+        "text": "Choose a voice model, start a call when you are ready, and type while you talk.",
+        "sources": [
+          "#1820@6bed6c636567"
+        ]
+      },
+      {
+        "scope": "Chat",
+        "text": "In an open chat you can choose another model and how long it thinks. Your next message uses them.",
+        "sources": [
+          "#1832@0617ced922ad"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "A Scheduled page lists what your agents have scheduled. Filter, sort and group it by chat, and pause, reschedule or cancel an entry.",
+        "sources": [
+          "#1811@9107981042fc"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Once its pull request is merged, an assistant's draft ends by itself, and the chat can go on with the next change.",
+        "sources": [
+          "#1835@0481869c01e9"
+        ]
+      },
+      {
+        "scope": "Providers",
+        "text": "An alert tells you when a connected service stops working, and your assistants know of it too.",
+        "sources": [
+          "#1805@29faa8b68abc"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "When a check of its pull request fails on GitHub, an assistant reads why.",
+        "sources": [
+          "#1833@9dfb65d9587f"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Agents run on OpenAI's current models, GPT-6.2 Sol and GPT-6.1 Terra among them, with tools and reasoning together.",
+        "sources": [
+          "#1838@93940f9a899b"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "You can approve publishing a draft whose check has not passed. The request says how the check went.",
+        "sources": [
+          "#1830@f90ef6d3a790"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "A scheduled follow-up can wake the chat that scheduled it, with its plan and draft.",
+        "sources": [
+          "#1843@414fc73c8d81"
+        ]
+      },
+      {
+        "scope": "Collections",
+        "text": "Add pictures and files inside your text and to a record's file properties, and see them in the table.",
+        "sources": [
+          "#1896@4546e2cd0993"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "substratectl patch can print the changed record with -o yaml or -o json.",
+        "sources": [
+          "#1881@b632737a73b4"
+        ]
+      },
+      {
+        "scope": "Voice",
+        "text": "Talk with Moss live on OpenAI GPT-Live 1.2, and pick the live voice model and voice in the console and in Chat.",
+        "sources": [
+          "#1815@cec3f5920436"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Agents now connect machines and servers automatically, run environment commands with variables, install with one command, manage secrets centrally, and handle approvals with reasons when calls are declined.",
+        "sources": [
+          "ce415c9cdc37",
+          "ae290352f9bd",
+          "fa23bbfc0a9e",
+          "6c66c92c62bc",
+          "f4e2d2e811ac",
+          "d2c9e4ad6d46",
+          "2434f6fd1191",
+          "0de523d3bfeb",
+          "6a57cbee6c58",
+          "b453ef23e3b8",
+          "099461c7da4f",
+          "7bd7f2590a49"
+        ]
+      },
+      {
+        "scope": "Console",
+        "text": "You can now save secrets once and reuse them everywhere, including saving values you already use as secrets.",
+        "sources": [
+          "f0d9c2aceb22",
+          "ffb8b9383f49"
+        ]
+      },
+      {
+        "scope": "Console",
+        "text": "Set up machines, repositories, and environments directly in the console.",
+        "sources": [
+          "2d359eba303c"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Machines can now read private repositories using an SSH key.",
+        "sources": [
+          "3e39ae4dffb0"
+        ]
+      },
+      {
+        "scope": "Providers",
+        "text": "Firecrawl scrapes can now keep the whole page up to 300,000 characters and report the page's HTTP status.",
+        "sources": [
+          "#1827@c7f71174d6e2"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Commands and drafts in the sandbox can now run in the background, handle multiple drafts simultaneously, accept calls with earlier file revisions, and merge helper changes into the caller's draft.",
+        "sources": [
+          "7dad3cfe28d8",
+          "dcbecf1899b0",
+          "a226c17653ad",
+          "24be49afe3fd",
+          "5e8058937264"
+        ]
+      }
+    ],
+    "fixed": [
+      {
+        "scope": "Agents",
+        "text": "An agent keeps one plan for a request, also after a review or a failed check, and is told which older plans it left open",
+        "sources": [
+          "#1845@b3006c1c7cdc"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Moss’s helpers can run single tests while they build a change, where you allow it.",
+        "sources": [
+          "#1913@15de3f496ace"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Moss also looks at problems that have already gone away when you ask what went wrong, and checks a job's runs before it names a cause",
+        "sources": [
+          "#1846@98cdf1fcbd96"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "A chat goes on when a command you approved runs into its time limit. Before, it waited until the server restarted.",
+        "sources": [
+          "#1836@a8ab7ff64a7d"
+        ]
+      },
+      {
+        "scope": "Chat",
+        "text": "A chat held back by the hourly limit now says it is waiting. An approved call whose start cannot be saved is retried and logged instead of being silently left.",
+        "sources": [
+          "#1908@9815b915943b"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Claude is now told which fields a built-in tool requires, and a scheduled follow-up accepts an agent given by its record path.",
+        "sources": [
+          "#1895@696941bfdf7c"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "A chat goes on for as long as you approve its steps. Before, it stood still after about 20 of them within an hour.",
+        "sources": [
+          "#1839@2fcdc5f7319b"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Stop and Cancel now end a helper's background check, and a draft whose check was cut off by a restart can be ended.",
+        "sources": [
+          "#1909@2fe8bce6edf5"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "substratectl repository verify ends with an error when it could not check the archive, so a script can trust the exit code.",
+        "sources": [
+          "#1882@ff4d0f6f212c"
+        ]
+      },
+      {
+        "scope": "Chat",
+        "text": "A chat stays at its end when a long answer arrives quickly.",
+        "sources": [
+          "#1837@5551ea0d9a1b"
+        ]
+      },
+      {
+        "scope": "Chat",
+        "text": "On a phone, what waits for your approval stays in view with its buttons.",
+        "sources": [
+          "#1807@3b00054ef9d6"
+        ]
+      },
+      {
+        "scope": "Console",
+        "text": "You can stop a chat while its helpers still work, each helper's request shows what it works on, and a draft Moss took reads Taken over.",
+        "sources": [
+          "#1907@a7c567acb75a"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "A repeating schedule with a set number of runs ends after them.",
+        "sources": [
+          "#1818@ba08a555e0af"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "A merged pull request is reported without made-up check counts.",
+        "sources": [
+          "#1858@8e2fb2b89584"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "A scheduled run of an assistant can take longer than two minutes.",
+        "sources": [
+          "#1819@f2b0c29d1f3f"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "An assistant can change the title and description of its open pull request.",
+        "sources": [
+          "#1813@f2d1b2cc1194"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "An automation that meets another change to the same record is tried again instead of being set aside.",
+        "sources": [
+          "#1824@cc97af378b8a"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "A message you approve goes out once, even when the connection drops while it is being sent and the app tries again.",
+        "sources": [
+          "#1834@a9c1dfb24970"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Automations no longer wait for each other while an assistant works.",
+        "sources": [
+          "#1825@90d8b3ffb9a9"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Deleting something for good no longer holds up everything else.",
+        "sources": [
+          "#1816@af308e19401b"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "An assistant can finish a publication that was cut off, also with another title.",
+        "sources": [
+          "#1826@010d6d1bb09a"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "An assistant reads all of a repository's guidance before it works there.",
+        "sources": [
+          "#1821@1510feeed36b"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "An agent can publish a change to large files. Before, even a small change to them was refused for its size.",
+        "sources": [
+          "#1840@b64c3c1ac224"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "When a background check fails, the agent is told why. Before, it saw only the beginning of the output.",
+        "sources": [
+          "#1841@834f10f00349"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "An environment with an image of your own prepares itself again when the repository's mise files change.",
+        "sources": [
+          "#1886@9b7bf0bb046f"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Agents now handle plans, secrets, installs, environments, approvals, sub-agent jobs, alerts, sandbox status, draft fit, pull request checks, and conversation limits more reliably and informatively.",
+        "sources": [
+          "74c5fdd19354",
+          "d84324decd90",
+          "e329bd05d873",
+          "90cf4450c7cd",
+          "3ebb83f9317a",
+          "0fef7dbd9f38",
+          "1d42cd7000a5",
+          "2f469351e4b4",
+          "6ab44ec14822",
+          "8943b45ef261",
+          "ec284249516c"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "The system now counts IPv6 networks correctly and keeps callbacks and revokes open under heavy load.",
+        "sources": [
+          "84439a3392a0"
+        ]
+      },
+      {
+        "scope": "Console",
+        "text": "You can now collapse sidebar groups even if they contain only one collection with the same name, keeping the package heading visible.",
+        "sources": [
+          "#1829@fe7656eb63e3"
+        ]
+      },
+      {
+        "scope": "Console",
+        "text": "Console pages now clearly show what a machine or environment needs, the status of waiting commands, applied changes, and machine versions.",
+        "sources": [
+          "cb2024282335",
+          "67497a67fb46"
+        ]
+      },
+      {
+        "scope": "Voice",
+        "text": "In Voice mode, you can send typed messages before a call starts or while muted, and calls stay open while the agent works or answers are heard.",
+        "sources": [
+          "#1823@aaf6b363ab71"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "Connections remain stable when large answers arrive over slow lines, preventing disconnections during calls.",
+        "sources": [
+          "d212b16770d5"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "The system now rejects invalid keys under data that do not belong to any record, improving data integrity.",
+        "sources": [
+          "00fed23b6682"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.145.0",
     "date": "2026-12-23",
     "inputs": {
