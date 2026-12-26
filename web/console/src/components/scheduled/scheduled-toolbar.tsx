@@ -28,6 +28,7 @@ import { Segmented } from "@/components/ui/segmented"
 import { ToolbarToggle } from "@/components/ui/toolbar-toggle"
 import { agentName } from "@/lib/agent-chat"
 import { lowerFirst } from "@/lib/kind-names"
+import { packageName } from "@/lib/package-jobs"
 import {
   filtersOn,
   NO_FILTERS,
@@ -36,6 +37,7 @@ import {
   type ScheduledView,
   type Show,
   type Sort,
+  type Source,
 } from "@/lib/scheduled"
 
 type Options<T extends string> = { value: T; label: string }[]
@@ -45,14 +47,19 @@ const SHOW_OPTIONS: Options<Show> = [
   { value: "ended", label: "Ended" },
   { value: "all", label: "All" },
 ]
+const SOURCE_OPTIONS: Options<Source> = [
+  { value: "any", label: "Agents and packages" },
+  { value: "agents", label: "Agents" },
+  { value: "packages", label: "Packages" },
+]
 const REPEAT_OPTIONS: Options<Repeats> = [
   { value: "any", label: "Any" },
   { value: "repeating", label: "Repeating" },
   { value: "once", label: "Once" },
 ]
-const GROUP_OPTIONS: Options<Group> = [
+const groupOptions = (withPackages: boolean): Options<Group> => [
   { value: "chat", label: "Chat" },
-  { value: "agent", label: "Agent" },
+  { value: "agent", label: withPackages ? "Agent or package" : "Agent" },
   { value: "none", label: "No grouping" },
 ]
 const sortOptions = (show: Show): Options<Sort> => [
@@ -68,11 +75,14 @@ const ITEM = "[@media(pointer:coarse)]:min-h-10"
 export function ScheduledToolbar({
   view,
   agents,
+  packages,
   onChange,
 }: {
   view: ScheduledView
   /** The agents whose schedules the list holds. */
   agents: string[]
+  /** The packages whose jobs the list holds, none where it holds no job. */
+  packages: string[]
   onChange: (next: Partial<ScheduledView>) => void
 }) {
   const on = filtersOn(view)
@@ -109,21 +119,48 @@ export function ScheduledToolbar({
             )
           }
         >
+          {(packages.length > 0 || view.from !== "any") && (
+            <>
+              <Choices
+                label="From"
+                value={view.from}
+                options={SOURCE_OPTIONS}
+                // Whose it is belongs to the one side it was chosen from.
+                onChange={(from) => onChange({ from, agent: "", package: "" })}
+              />
+              <DropdownMenuSeparator />
+            </>
+          )}
+          {view.from === "packages" ? (
+            <Choices
+              label="Package"
+              value={view.package}
+              options={[
+                { value: "", label: "Any package" },
+                ...packages.map((id) => ({
+                  value: id,
+                  label: packageName(id),
+                })),
+              ]}
+              onChange={(id) => onChange({ package: id })}
+            />
+          ) : (
+            <Choices
+              label="Scheduled by"
+              value={view.agent}
+              options={[
+                { value: "", label: "Any agent" },
+                ...agents.map((id) => ({ value: id, label: agentName(id) })),
+              ]}
+              onChange={(agent) => onChange({ agent })}
+            />
+          )}
+          <DropdownMenuSeparator />
           <Choices
             label="How often"
             value={view.repeats}
             options={REPEAT_OPTIONS}
             onChange={(repeats) => onChange({ repeats })}
-          />
-          <DropdownMenuSeparator />
-          <Choices
-            label="Scheduled by"
-            value={view.agent}
-            options={[
-              { value: "", label: "Any agent" },
-              ...agents.map((id) => ({ value: id, label: agentName(id) })),
-            ]}
-            onChange={(agent) => onChange({ agent })}
           />
           <DropdownMenuSeparator />
           <DropdownMenuCheckboxItem
@@ -154,7 +191,7 @@ export function ScheduledToolbar({
             label="Group by"
             closes
             value={view.group}
-            options={GROUP_OPTIONS}
+            options={groupOptions(packages.length > 0)}
             onChange={(group) => onChange({ group })}
           />
         </ToolbarMenu>

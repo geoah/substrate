@@ -358,6 +358,20 @@ function clockWords(
   )
 }
 
+/** The minutes of every hour a rule names: "Every hour" for one, "Every 15
+ * minutes" for some that are evenly apart. */
+function minutesWords(minutes: string[]): string | undefined {
+  if (minutes.length === 1) return "Every hour"
+  const at = minutes.map(Number).sort((a, b) => a - b)
+  const apart = 60 / at.length
+  return at.every((minute, i) => minute === at[0] + i * apart)
+    ? `Every ${apart} minutes`
+    : undefined
+}
+
+/** The most times of a day that are named one by one. */
+const NAMED_TIMES = 6
+
 /** How often a schedule runs, in words: "Every weekday at 09:00", "Every 2
  * weeks on Monday at 18:30", "Every month on the first Monday at 08:00". What
  * a rule leaves to its first run (the day, the time) is read off `runAt`. A
@@ -385,10 +399,13 @@ export function repeatWords(recurrence: Recurrence, runAt: string): string {
   const months = values(parts, "BYMONTH")
   const hours = values(parts, "BYHOUR")
   const minutes = values(parts, "BYMINUTE")
-  if (freq === "MINUTELY" || freq === "HOURLY")
-    return [days, monthDays, months, hours, minutes].some((by) => by.length)
-      ? unsaid
-      : every
+  if (freq === "MINUTELY" || freq === "HOURLY") {
+    if ([days, monthDays, months, hours].some((by) => by.length)) return unsaid
+    if (!minutes.length) return every
+    return freq === "HOURLY" && interval === 1
+      ? (minutesWords(minutes) ?? unsaid)
+      : unsaid
+  }
 
   // Without the zone the rule's clock is nobody's.
   const next = zoned(runAt, recurrence.timezone)
@@ -400,7 +417,10 @@ export function repeatWords(recurrence: Recurrence, runAt: string): string {
 
   if (freq === "DAILY" || freq === "WEEKLY") {
     if (monthDays.length || months.length) return unsaid
-    if (freq === "DAILY" && !days.length) return `${every} ${at}`
+    if (freq === "DAILY" && !days.length)
+      return interval === 1 && hours.length > NAMED_TIMES
+        ? `${hours.length} times a day`
+        : `${every} ${at}`
     const named = days.length ? weekdayWords(days) : next.weekday
     if (!named) return unsaid
     if (interval === 1) return `Every ${named} ${at}`
@@ -443,7 +463,7 @@ function onDay(iso: string, now: number): string {
 
 /** When the next run is due: "in 12m", "tomorrow at 09:00", "on Monday at
  * 09:00", or only the day where the words before it end in that clock. */
-function dueWords(runAt: string, now: number, before = ""): string {
+export function dueWords(runAt: string, now: number, before = ""): string {
   const at = Date.parse(runAt)
   if (Number.isNaN(at)) return ""
   if (at - now < HOUR) return relativeTime(runAt, now)
@@ -633,36 +653,47 @@ export function scheduledStatus(
 export const SHOWS = ["active", "ended", "all"] as const
 export const REPEATS = ["any", "repeating", "once"] as const
 export const GROUPS = ["none", "chat", "agent"] as const
+export const SOURCES = ["any", "agents", "packages"] as const
 export const SORTS = ["next", "last", "newest", "name"] as const
 
 export type Show = (typeof SHOWS)[number]
 export type Repeats = (typeof REPEATS)[number]
 export type Group = (typeof GROUPS)[number]
 export type Sort = (typeof SORTS)[number]
+export type Source = (typeof SOURCES)[number]
 
 /** What the reader chose to see of the list. */
 export interface ScheduledView {
   show: Show
+  /** What agents put off, or what packages run on a schedule. */
+  from: Source
   repeats: Repeats
   /** The agent that scheduled it; empty for any. */
   agent: string
+  /** The package it came with, `<authority>/<package>`; empty for any. */
+  package: string
   trouble: boolean
-  /** Words to find in a title, a request, an agent's name or a chat's. */
+  /** Words to find in a title, a request, or the name of an agent, a chat or
+   * a package. */
   q: string
   group: Group
   sort: Sort
 }
 
 export const NO_FILTERS = {
+  from: "any",
   repeats: "any",
   agent: "",
+  package: "",
   trouble: false,
 } as const satisfies Partial<ScheduledView>
 
 /** How many filters are on, the words to find aside. */
 export const filtersOn = (view: ScheduledView): number =>
+  Number(view.from !== "any") +
   Number(view.repeats !== "any") +
   Number(view.agent !== "") +
+  Number(view.package !== "") +
   Number(view.trouble)
 
 export function filterScheduled(
@@ -670,7 +701,7 @@ export function filterScheduled(
   view: ScheduledView,
   chatTitle: (action: ScheduledAction) => string | undefined
 ): ScheduledAction[] {
-  const words = view.q.toLowerCase().split(/\s+/).filter(Boolean)
+  if (view.from === "packages" || view.package) return []
   return actions.filter((action) => {
     if (view.show !== "all" && isActive(action) !== (view.show === "active"))
       return false
@@ -678,20 +709,25 @@ export function filterScheduled(
     if (view.repeats === "once" && action.recurrence) return false
     if (view.agent && action.agent !== view.agent) return false
     if (view.trouble && !hasTrouble(action)) return false
-    if (!words.length) return true
-    const hay = [
+    return holdsWords(view.q, [
       action.title,
       action.work?.type === "ask" ? action.work.prompt : "",
       agentName(action.agent),
       chatTitle(action),
-    ]
-      .join("\n")
-      .toLowerCase()
-    return words.every((word) => hay.includes(word))
+    ])
   })
 }
 
-const instant = (iso: string | undefined): number => {
+/** Whether every word of `q` is in one of the texts. */
+export function holdsWords(q: string, texts: (string | undefined)[]): boolean {
+  const hay = texts.join("\n").toLowerCase()
+  return q
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => hay.includes(word))
+}
+
+export const instant = (iso: string | undefined): number => {
   const at = Date.parse(iso ?? "")
   return Number.isNaN(at) ? 0 : at
 }
@@ -726,24 +762,24 @@ export function sortScheduled(
   )
 }
 
-export interface ScheduledGroup {
+export interface ScheduledGroup<T> {
   key: string
-  actions: ScheduledAction[]
+  held: T[]
 }
 
 /** The list cut into groups, in the order their first rows have. */
-export function groupScheduled(
-  actions: ScheduledAction[],
-  keyOf: (action: ScheduledAction) => string
-): ScheduledGroup[] {
-  const groups = new Map<string, ScheduledAction[]>()
-  for (const action of actions) {
-    const key = keyOf(action)
+export function groupScheduled<T>(
+  list: T[],
+  keyOf: (one: T) => string
+): ScheduledGroup<T>[] {
+  const groups = new Map<string, T[]>()
+  for (const one of list) {
+    const key = keyOf(one)
     const held = groups.get(key)
-    if (held) held.push(action)
-    else groups.set(key, [action])
+    if (held) held.push(one)
+    else groups.set(key, [one])
   }
-  return [...groups].map(([key, held]) => ({ key, actions: held }))
+  return [...groups].map(([key, held]) => ({ key, held }))
 }
 
 /** What the chat a schedule comes from is called. A run nobody asked for in a

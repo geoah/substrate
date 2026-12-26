@@ -230,6 +230,48 @@ func TestScheduleReadersWalkTheTriggersCursor(t *testing.T) {
 	}
 }
 
+// The status names the first occurrence after now, for either way of catching
+// up, and reading it leaves the cursor where the next pass resumes.
+func TestNextFireIsTheFirstOccurrenceAfterNow(t *testing.T) {
+	t.Parallel()
+	anchor := time.Date(2026, 9, 8, 0, 0, 0, 0, time.UTC)
+	for _, missed := range []string{scheduleMissedLatest, scheduleMissedAll} {
+		src := &scheduleSource{Recurrence: "FREQ=HOURLY", StartsAt: &anchor, Missed: missed}
+		lt := loadedTrigger{trigger: &trigger{ID: "hourly", Enabled: true, Schedule: src}, CreatedAt: anchor}
+		ds := &dataset{}
+		if at, ok := ds.nextFire(lt.ID, nowUTC()); ok {
+			t.Fatalf("%s: a trigger no walk reached fires next at %v, want none", missed, at)
+		}
+		before := nowUTC()
+		lastFire := before.Truncate(time.Hour).Add(-3 * time.Hour)
+		for range 2 {
+			if _, _, err := ds.owedFires(context.Background(), lt, lastFire); err != nil {
+				t.Fatal(err)
+			}
+			c := ds.scheduleCursorOf(lt.ID)
+			skipped, held := c.skipped, len(c.held)
+			now := nowUTC()
+			got, ok := ds.nextFire(lt.ID, now)
+			if want := now.Truncate(time.Hour).Add(time.Hour); !ok || !got.Equal(want) {
+				t.Fatalf("%s: fires next at %v (%t), want %v", missed, got, ok, want)
+			}
+			if !c.skipped.Equal(skipped) || len(c.held) != held {
+				t.Fatalf("%s: reading it moved the cursor from %v to %v", missed, skipped, c.skipped)
+			}
+		}
+	}
+
+	src := &scheduleSource{Recurrence: "FREQ=HOURLY;COUNT=2", StartsAt: &anchor}
+	lt := loadedTrigger{trigger: &trigger{ID: "ended", Enabled: true, Schedule: src}, CreatedAt: anchor}
+	ds := &dataset{}
+	if _, _, err := ds.owedFires(context.Background(), lt, anchor); err != nil {
+		t.Fatal(err)
+	}
+	if at, ok := ds.nextFire(lt.ID, nowUTC()); ok {
+		t.Fatalf("a rule that has ended fires next at %v, want none", at)
+	}
+}
+
 // A pass drops the cursor of a trigger that is gone or no longer carries a
 // schedule source, and keeps the others'.
 func TestPruneActivityDropsTheCursorsOfRemovedTriggers(t *testing.T) {
