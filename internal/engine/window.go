@@ -9,6 +9,7 @@ import (
 
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
+	"github.com/geoah/substrate/internal/window"
 )
 
 // The window read's engine half (substrate/occurrence.go). Three reads on ONE
@@ -105,6 +106,17 @@ func (ds *dataset) Window(ctx context.Context, q substrate.WindowQuery) (*substr
 
 	// --- the rows: plain events and overrides in the window, after the key.
 	rb.add(windowBound(rb, atKinds, dueKinds, q.From, q.To))
+	if q.Count {
+		if len(seriesKinds) > 0 {
+			return nil, window.QueryError("count is not supported on a window read that includes recurring kinds: computed occurrences cannot be counted as stored rows")
+		}
+		// Count before windowSeek so every cursor sees the whole window.
+		n, err := countSQL(ctx, tx, rb)
+		if err != nil {
+			return nil, err
+		}
+		page.Count = &n
+	}
 	if len(seriesKinds) > 0 {
 		rb.add(`NOT (kind = ANY(` + rb.textArray(seriesKinds) + `) AND ` + seriesPredicate + `)`)
 	}

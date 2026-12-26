@@ -1156,9 +1156,14 @@ Postgres has no cheaper exact count: a count over a million matching rows
 visits a million index entries or rows. That is why it is opt-in, paid only
 by the reader who asks.
 
-`count` is refused on the [window read](#the-window-read) (`400
-bad_request`): its page merges computed occurrences, which are not rows, so a
-count of the stored rows would disagree with the page beside it. The ranked
+A [window read](#the-window-read) counts the full time range before
+pagination when none of the selected kinds binds `core/recurring`.
+Otherwise it refuses `count` (`400 bad_request`) because a row count
+would omit computed occurrences. This applies even to an empty recurring
+kind. Installing a kind can change whether a broad filter accepts counts.
+Name the kinds explicitly. If a window with an optional count returns
+`400 bad_request`, retry once without `count` and surface any remaining
+error. The ranked
 read and the tail refuse it with every other parameter they do not honor.
 
 Two continuation styles exist, and the parameter name says which you are
@@ -1286,7 +1291,7 @@ them:
 | Feature | Stability | What it covers |
 | ------- | --------- | -------------- |
 | `discovery` | `stable` | This document and `GET /healthz`. Revision 5 distinguishes closed registration, optional enrollment and mandatory TOTP. |
-| `records` | `stable` | [The records route](#the-records-route), `GET` and `POST /api/v1/records`, the record path with its four verbs, and its `pin` and `release` (revision 4 adds them, and `marks` in place of `propertyMeta`) and `forget` (revision 7 adds it, and the record's `erasure`, `kept` among its fields, on a permanent delete's reply; revision 8 adds `me` in a filter on a reference to an actor; revision 9 adds the `referencedBy` filter arm). Revision 10 adds property selection with `select`. |
+| `records` | `stable` | [The records route](#the-records-route), `GET` and `POST /api/v1/records`, the record path with its four verbs, and its `pin` and `release` (revision 4 adds them, and `marks` in place of `propertyMeta`) and `forget` (revision 7 adds it, and the record's `erasure`, `kept` among its fields, on a permanent delete's reply; revision 8 adds `me` in a filter on a reference to an actor; revision 9 adds the `referencedBy` filter arm). Revision 10 adds property selection with `select`. Revision 11 allows counts on windows without recurring kinds. |
 | `errors` | `stable` | The [error](#errors) shape and its closed code set. It holds no route: every route answers with it. |
 | `changefeed` | `stable` | `GET /api/v1/changes`, and the `watch=1` tail of the records route ([the changelog and watch](changelog.md)). |
 | `blobs` | `stable` | [Blob](#blobs) upload and read. Revision 2 counts a blob that `markdown` text names as in use: it is kept, an app's token reads it, and [`referencing`](#who-points-at-a-record-referencing) lists the records that name it. |

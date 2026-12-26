@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
@@ -340,4 +341,34 @@ data:
 			t.Fatalf("the override-binding kind lost its pair: %v", r.Properties)
 		}
 	}
+}
+
+func TestWindowCountBeforeTheCursorForNonRecurringKinds(t *testing.T) {
+	t.Parallel()
+	env, dose, meeting := windowEnv(t)
+	env.put(t, meeting, "lunch", map[string]any{"name": "Lunch", "at": "2026-07-03T12:00:00Z"})
+	env.put(t, meeting, "later", map[string]any{"name": "Later", "at": "2026-08-01T00:00:00Z"})
+	f := substrate.Filter{Kinds: []string{meeting}, Properties: map[string]substrate.Cond{
+		"at": {Gte: "2026-07-01T00:00:00Z", Lt: "2026-08-01T00:00:00Z"},
+	}}
+	after := ""
+	for i := range 2 {
+		rec := env.do(t, http.MethodGet, filterPath(t, f, "first=1", "count=1")+after, env.token, nil)
+		wantStatus(t, rec, http.StatusOK)
+		page := decodeJSON[substrate.Page](t, rec)
+		if page.Count == nil || *page.Count != 2 || len(page.Records) != 1 || (page.Cursor != "") != (i == 0) {
+			t.Fatalf("page %d: %s", i, rec.Body)
+		}
+		after = "&after=" + url.QueryEscape(page.Cursor)
+	}
+	f.IDs = []string{"missing"}
+	rec := env.do(t, http.MethodGet, filterPath(t, f, "count=1"), env.token, nil)
+	wantStatus(t, rec, http.StatusOK)
+	if n, ok := recordsCount(t, rec); !ok || n != 0 {
+		t.Fatal("missing empty count")
+	}
+	f.Kinds = append(f.Kinds, dose)
+	rec = env.do(t, http.MethodGet, filterPath(t, f, "count=1"), env.token, nil)
+	wantStatus(t, rec, http.StatusBadRequest)
+	wantMessage(t, rec, "count is not supported on a window read")
 }

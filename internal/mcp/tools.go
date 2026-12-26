@@ -433,7 +433,7 @@ func queryTool() Tool {
 			"referencing {ref: \"<kind>/<id>\"} lists what points at a record. orderBy is a list of {property, desc}; expand names " +
 			"reference properties whose targets come back under included; count answers the filtered set's size. q ranks within " +
 			"kinds by one or two distinctive words (mode hybrid, lexical or semantic). A filter bounding at on both ends is a " +
-			"window read, a repeating record's occurrences included. aggregate (with downsample) buckets measured values. Page with " +
+			"window read, including occurrences. Windows refuse count if any selected kind can repeat. aggregate (with downsample) buckets measured values. Page with " +
 			"first and the cursor answered, passed back as after; a 410 compacted means list again from the first page. The guide " +
 			"topic query has the grammar in full, with examples.",
 		Input: object(map[string]any{
