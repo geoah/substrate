@@ -1539,7 +1539,13 @@ so no old pending flow can resume. There is no database downgrade step.
 
 An OAuth client the operator registers lists the server's one callback,
 `SUBSTRATE_OAUTH_CALLBACK_URL` (`https://<your-substrate-host>/api/v1/oauth/callback`),
-as its redirect URI. A Google client in Testing mode lets only the test users listed
+as its redirect URI. Before connecting a Google account, enable the APIs
+for the streams you use in the Google Cloud project that owns the OAuth
+client. Contacts and directory sync need the People API, mail needs the
+Gmail API, calendars need the Google Calendar API and files need the
+Google Drive API.
+
+A Google client in Testing mode lets only the test users listed
 on its consent screen connect, at most 100, so the operator adds each
 person's Google address by hand, and the `notice` says so. Google expires a
 Testing client's refresh tokens after 7 days: the refresh then fails with
