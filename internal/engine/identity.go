@@ -66,6 +66,45 @@ func (t *txn) lockRecord(ref eref) error {
 	return t.lockKey("record|" + ref.key())
 }
 
+// lockRecords is lockRecord for each of refs, one lock after another in the
+// order given, in one statement.
+func (t *txn) lockRecords(refs []eref) error {
+	keys := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		if key := "record|" + ref.key(); !t.heldKeys[key] {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	scoped := make([]string, len(keys))
+	for i, key := range keys {
+		scoped[i] = t.ds.scope.lockKey(key)
+	}
+	// The order is taken in the subquery, so the outer SELECT asks for the
+	// locks in it: a transaction parked on one holds those before it and has
+	// not reached for one after it.
+	if _, err := t.exec(`
+		SELECT pg_advisory_xact_lock(`+advisoryKeyOf("k.key")+`)
+		FROM (SELECT u.key FROM unnest($1::text[]) WITH ORDINALITY AS u(key, ord) ORDER BY u.ord) AS k`, scoped); err != nil {
+		return err
+	}
+	t.holdKeys(keys...)
+	return nil
+}
+
+// holdKeys notes exclusive advisory locks the transaction took. Postgres
+// keeps them to its end, so none is asked for twice.
+func (t *txn) holdKeys(keys ...string) {
+	if t.heldKeys == nil {
+		t.heldKeys = make(map[string]bool, len(keys))
+	}
+	for _, key := range keys {
+		t.heldKeys[key] = true
+	}
+}
+
 // lockCanonical is the merge barrier every ADDRESSED write goes through: it
 // takes the per-record advisory lock on the addressed (type, id) BEFORE
 // reading the former-id trail, then re-resolves and re-locks hop by hop until
@@ -131,8 +170,14 @@ func (t *txn) lockCanonicalPair(a, b eref) (eref, eref, error) {
 // it two repositories called `geoah.example.com` in two schemas would take
 // each other's locks and deadlock on rows neither can see.
 func (t *txn) lockKey(key string) error {
-	_, err := t.exec(`SELECT pg_advisory_xact_lock(`+advisoryKeySQL+`)`, t.ds.scope.lockKey(key))
-	return err
+	if t.heldKeys[key] {
+		return nil
+	}
+	if _, err := t.exec(`SELECT pg_advisory_xact_lock(`+advisoryKeySQL+`)`, t.ds.scope.lockKey(key)); err != nil {
+		return err
+	}
+	t.holdKeys(key)
+	return nil
 }
 
 // lockKeyShared takes the SHARED side of a transaction-scoped advisory lock:
@@ -147,6 +192,12 @@ func (t *txn) lockKeyShared(key string) error {
 // current schema and the key, hashed together, so the lock is as local as the
 // tables it guards.
 const advisoryKeySQL = `hashtext(current_schema() || '|' || $1)::bigint`
+
+// advisoryKeyOf is advisoryKeySQL over the scoped key the SQL expression
+// names.
+func advisoryKeyOf(expr string) string {
+	return `hashtext(current_schema() || '|' || ` + expr + `)::bigint`
+}
 
 // lockRegistryDepShared takes the SHARED registry-dependency lock (bundles.go
 // registryDepKey) once per transaction and remembers it. Every data write takes

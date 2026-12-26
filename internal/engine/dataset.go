@@ -927,6 +927,12 @@ type txn struct {
 	// a round trip per ask. An advisory lock is transaction-scoped and released
 	// at commit, so "taken once" is "held to the end".
 	heldRegistryDep bool
+	// heldKeys are the exclusive advisory locks this transaction took
+	// (identity.go lockKey), so asking for one again sends no statement.
+	heldKeys map[string]bool
+	// ahead is what the transaction read before the read that asks for it
+	// (readahead.go).
+	ahead readAhead
 }
 
 func (ds *dataset) inTx(ctx context.Context, actor substrate.Actor, internal bool, fn func(*txn) error) error {

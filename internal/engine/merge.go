@@ -559,6 +559,7 @@ func (t *txn) splitIf(mergeID string, ifVersion *int64) (*substrate.Record, erro
 	// The loser answers to its own id again, and the trail the merge moved
 	// onto the winner goes back with it. Trails are per-type; the pair share
 	// the loser's type.
+	t.dropAhead()
 	if _, err := t.exec(`DELETE FROM former_ids WHERE record_kind = $1 AND former_id = $2`,
 		loserRef.Kind, loserID); err != nil {
 		return nil, err

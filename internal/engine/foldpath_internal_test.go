@@ -36,6 +36,8 @@ var foldWriteSites = map[string]string{
 	"rows.go:applyAnnotation":   "the annotation effect's write",
 	"marks.go:applyMark":        "the mark effect's write",
 	"marks.go:applyUnmark":      "the unmark effect's write",
+	"marks.go:applyMarks":       "applyMark for several properties of one record, one INSERT",
+	"marks.go:applyUnmarks":     "applyUnmark for several properties of one record, one DELETE",
 	"marks.go:insertMark":       "a mark row the resync effect or a state effect restates, applied by applyResync or restateSideRows, or moved by merge before its resync is recorded",
 	"rows.go:applyFormerID":     "the former-id effect's write",
 	"fold.go:applyResync":       "the resync effect's write, which merge and split record and a replay applies",
@@ -59,7 +61,7 @@ var foldWriteSites = map[string]string{
 	"fold.go:rederiveFTS":           "`fts`, the search index over the folded row",
 	"refs.go:syncRefs":              "the refs projection of one row, derived again by foldRecordOp on replay",
 	"refs.go:syncRefsFrom":          "the refs projection, written as the change from the previous rows",
-	"refs.go:insertRefRow":          "one row of syncRefs' and syncRefsFrom's projection",
+	"refs.go:send":                  "the refs rows of insertRefRows and syncRefsOfRows, one INSERT",
 	"refs.go:syncRefsOfRows":        "the refs projection of a page of rows, for a declaration change",
 	"unitgraph.go:replaceUnitUses":  "the unit spellings one row's values store, derived again by foldRecordOp on replay",
 	"unitgraph.go:moveUnitRevision": "the unit graph's revision, moved once per changed unit or conversion row, which a replay moves the same",
@@ -122,6 +124,10 @@ var foldPrimitives = map[string][]string{
 	"applyAnnotation": {"fold.go:foldOne"},
 	"applyMark":       {"fold.go:foldOne"},
 	"applyUnmark":     {"fold.go:foldOne", "fold.go:settleTakenOut"},
+	// foldMarks is fold for the marks one write leaves: it applies them in one
+	// statement a kind and records those that changed, as fold does.
+	"applyMarks":   {"fold.go:foldMarks"},
+	"applyUnmarks": {"fold.go:foldMarks"},
 	// The fold's own rule as a line ends (a mark goes with its value): a
 	// function of the line's record effects, which a replay applies at the
 	// same place, so the write it makes is reproduced though no effect says
@@ -473,4 +479,63 @@ func packageSources(t *testing.T) map[string]*ast.File {
 		t.Fatal("found no source files in the package directory")
 	}
 	return out
+}
+
+// readAheadExempt are the writers of records and former_ids that may leave
+// what a transaction read ahead standing (readahead.go), each with why.
+var readAheadExempt = map[string]string{
+	"fold.go:rederiveFTS":                "writes `fts`, which recordCols does not read",
+	"orphans.go:syncOrphaned":            "writes `orphaned_at`, which recordCols does not read",
+	"orphans.go:clearOrphanMarks":        "writes `orphaned_at`",
+	"mapping.go:afterTombstone":          "writes `orphaned_at`",
+	"ambiguous.go:markAmbiguous":         "writes `ambiguous_at`, which recordCols does not read",
+	"ambiguous.go:deriveAmbiguousOf":     "writes `ambiguous_at`",
+	"rebuild.go:rederiveOffers":          "writes `ambiguous_at`",
+	"bulkwrite.go:flushBulkRecords":      "a bulk run keeps no read (keepsReads)",
+	"rebuild.go:rebuild":                 "a replay keeps no read (keepsReads)",
+	"compact.go:replayFamily":            "a capture is a replay, and clears through applyPurge",
+	"delivery.go:applyDelivery":          "its table is a variable: the delivery tables",
+	"compact.go:applyLedger":             "its table is a variable: the delivery tables",
+	"repositories.go:eraseLocal":         "runs in no txn",
+	"repositories.go:sweepOrphans":       "runs in no txn",
+	"repositoryid.go:keyRow":             "runs in no txn",
+	"embedprovider.go:pruneUnembeddable": "its tables are embeddings and embed_queue",
+	"localnamespace.go:carryAddresses":   "its tables are embeddings, embed_queue and oauth_flows",
+	"move.go:carryVectors":               "its tables are embeddings and embed_queue",
+}
+
+// A transaction serves a records row or a former id it read before
+// (readahead.go) until it writes one, so every function that writes either
+// table drops what was kept, or is listed with why it need not.
+func TestEveryRecordWriterDropsWhatWasReadAhead(t *testing.T) {
+	t.Parallel()
+	drops := map[string]bool{}
+	for name, file := range packageSources(t) {
+		for _, decl := range file.Decls {
+			ast.Inspect(decl, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok && (id.Name == "dropAhead" || id.Name == "dropRowAhead") {
+					drops[name+":"+declOwner(decl)] = true
+				}
+				return true
+			})
+		}
+	}
+	writers := map[string]bool{}
+	for key, tables := range foldWritesInPackage(t) {
+		if !slices.ContainsFunc(tables, func(table string) bool {
+			return table == "records" || table == "former_ids" || table == "a table named at run time"
+		}) {
+			continue
+		}
+		writers[key] = true
+		if _, exempt := readAheadExempt[key]; !exempt && !drops[key] {
+			t.Errorf("%s writes %s and drops nothing the transaction read ahead: call dropRowAhead or dropAhead before the statement (readahead.go), or list it in readAheadExempt with why a kept row stays true",
+				key, strings.Join(tables, ", "))
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(readAheadExempt)) {
+		if !writers[key] {
+			t.Errorf("readAheadExempt lists %s, which writes neither table: drop the entry", key)
+		}
+	}
 }

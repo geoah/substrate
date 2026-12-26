@@ -202,6 +202,39 @@ func refuseKeyOnDeclaration(ctx context.Context) error {
 }
 
 func (t *txn) put(in substrate.PutInput) (*substrate.Record, error) {
+	return t.replyTo(t.putRow(in))
+}
+
+// written is what a write left: the row, its kind, and whether the write
+// created it.
+type written struct {
+	ty      *vocabulary.Kind
+	row     *erow
+	created bool
+}
+
+// replyTo reads the record a write answers with. A caller that answers
+// nobody (an effect, a recompute) calls putRow, patchRow or softDeleteRow
+// and sends none of these reads.
+func (t *txn) replyTo(w *written, err error) (*substrate.Record, error) {
+	if err != nil {
+		return nil, err
+	}
+	// A bulk run's records are not in the table until it flushes, and its
+	// one caller reads none back.
+	if t.bulk != nil {
+		return nil, nil
+	}
+	out, err := t.record(w.row, w.ty)
+	if err != nil {
+		return nil, err
+	}
+	out.Created = w.created
+	return out, nil
+}
+
+// putRow is put without its reply.
+func (t *txn) putRow(in substrate.PutInput) (*written, error) {
 	// The registry-dependency barrier, taken BEFORE the kind is resolved and
 	// held to commit (#321): the declaration this write coerces against is the
 	// declaration its refs rows project against, and a vocabulary apply cannot
@@ -218,7 +251,7 @@ func (t *txn) put(in substrate.PutInput) (*substrate.Record, error) {
 		t.rehomed = true
 		defer func() { t.rehomed = was }()
 	}
-	return t.putKind(ty, in)
+	return t.putKindRow(ty, in)
 }
 
 // putKind is put with the write's kind ALREADY RESOLVED. It has two outside
@@ -232,6 +265,10 @@ func (t *txn) put(in substrate.PutInput) (*substrate.Record, error) {
 // locks, the same system-kind guard, the same coercion and the same apply
 // path.
 func (t *txn) putKind(ty *vocabulary.Kind, in substrate.PutInput) (*substrate.Record, error) {
+	return t.replyTo(t.putKindRow(ty, in))
+}
+
+func (t *txn) putKindRow(ty *vocabulary.Kind, in substrate.PutInput) (*written, error) {
 	sp, err := t.putSpec(ty, in)
 	if err != nil {
 		return nil, err
@@ -712,6 +749,11 @@ func (ds *dataset) patchWith(ctx context.Context, actor substrate.Actor, typ, id
 }
 
 func (t *txn) patch(ref eref, in substrate.PatchInput) (*substrate.Record, error) {
+	return t.replyTo(t.patchRow(ref, in))
+}
+
+// patchRow is patch without its reply.
+func (t *txn) patchRow(ref eref, in substrate.PatchInput) (*written, error) {
 	// Before the kind is resolved, for the reason put takes it there (#321).
 	if err := t.lockRegistryDepShared(); err != nil {
 		return nil, err
@@ -872,7 +914,7 @@ func isTransitionOnly(in substrate.PatchInput, rest map[string]any, hot hotProps
 // reader that defers to it is mapping RECOMPUTE (record 51), which yields to
 // a pinned value — that is recompute restraining itself, not this path
 // guarding anyone (decision 0284).
-func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
+func (t *txn) apply(sp *applySpec) (*written, error) {
 	if err := t.refuseInstalledPolicyWrite(sp.ty.Identity, sp.op); err != nil {
 		return nil, err
 	}
@@ -1578,31 +1620,31 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 		// what it wrote with the sources behind it and pins nothing; and every
 		// direct write marks its own hand, pinned by the hand's type, and the
 		// saved secret it chose.
+		var marks []foldOp
+		var embeds []string
 		for _, name := range accepted {
 			p, declared := sp.ty.Prop(name)
 			switch {
 			case deleted[name], declared && p.MappedBy != "":
-				if err := t.unmark(sp.ref(), name); err != nil {
-					return nil, err
-				}
+				marks = append(marks, unmarkOp(sp.ref(), name))
 			case t.recomputing:
-				if err := t.setMark(sp.ref(), name, mark{DerivedFrom: t.recomputeSources[name], SetAt: t.now}); err != nil {
-					return nil, err
-				}
+				marks = append(marks, t.markOp(sp.ref(), name, mark{DerivedFrom: t.recomputeSources[name], SetAt: t.now}))
 			default:
 				m := t.directMark(t.actor)
 				m.DerivedFrom = sp.chosen[name]
-				if err := t.setMark(sp.ref(), name, m); err != nil {
-					return nil, err
-				}
+				marks = append(marks, t.markOp(sp.ref(), name, m))
 			}
 			// A carried record brings its vectors and its queue with it
 			// (move.go carryVectors): its text is the text they were made of.
-			if p, ok := sp.ty.Prop(name); ok && p.Embed && !t.movingRecords {
-				if err := t.enqueueEmbed(sp.ref(), name); err != nil {
-					return nil, err
-				}
+			if declared && p.Embed && !t.movingRecords {
+				embeds = append(embeds, name)
 			}
+		}
+		if err := t.foldMarks(sp.ref(), marks); err != nil {
+			return nil, err
+		}
+		if err := t.enqueueEmbeds(sp.ref(), embeds); err != nil {
+			return nil, err
 		}
 		if created {
 			payload["created"] = true
@@ -1749,17 +1791,7 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 			return nil, err
 		}
 	}
-	// A bulk run's records are not in the table until it flushes, and its
-	// one caller reads none back.
-	if t.bulk != nil {
-		return nil, nil
-	}
-	out, err := t.record(row, sp.ty)
-	if err != nil {
-		return nil, err
-	}
-	out.Created = created
-	return out, nil
+	return &written{ty: sp.ty, row: row, created: created}, nil
 }
 
 // machineNotifies reports whether any of a machine's transitions carries the
@@ -3322,6 +3354,11 @@ func (t *txn) softDelete(ref eref) (*substrate.Record, error) {
 // against the canonical row under its lock: a former id resolves first, so the
 // version compared is the record the tombstone lands on.
 func (t *txn) softDeleteIf(ref eref, ifVersion *int64) (*substrate.Record, error) {
+	return t.replyTo(t.softDeleteRow(ref, ifVersion))
+}
+
+// softDeleteRow is softDeleteIf without its reply.
+func (t *txn) softDeleteRow(ref eref, ifVersion *int64) (*written, error) {
 	// The shared registry-dependency lock before the record lock and the
 	// kind resolution below, as a put takes it: a delete resolves its kind
 	// inside the transaction, and it must not read a declaration a
@@ -3455,7 +3492,7 @@ func (t *txn) softDeleteIf(ref eref, ifVersion *int64) (*substrate.Record, error
 			return nil, err
 		}
 	}
-	return t.record(row, ty)
+	return &written{ty: ty, row: row}, nil
 }
 
 // purgeNow collects a record the delete just tombstoned (or found

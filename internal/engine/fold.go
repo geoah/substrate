@@ -378,15 +378,63 @@ func (t *txn) fold(op foldOp) (foldResult, error) {
 	if err != nil || !res.changed {
 		return res, err
 	}
+	t.recordFolded(op, res.version)
+	return res, nil
+}
+
+// recordFolded records an effect that changed something, for the entry
+// appendChange writes.
+func (t *txn) recordFolded(op foldOp, version int64) {
 	t.countMove(op)
 	if op.Ref == kindToken {
 		t.tokensMoved = true
 	}
-	if res.version > 0 {
-		op.Version = json.Number(strconv.FormatInt(res.version, 10))
+	if version > 0 {
+		op.Version = json.Number(strconv.FormatInt(version, 10))
 	}
 	t.folded = append(t.folded, op)
-	return res, nil
+}
+
+// foldMarks is fold for the mark and unmark effects a write leaves on one
+// record, with the marks in one statement and the unmarks in another. No
+// effect on one property reads another's mark, so the order between them
+// changes nothing; those that changed something are recorded in the order
+// given, as one fold after another records them. Ops that name a property
+// twice do depend on their order, and a bulk run queues each mark
+// (bulkwrite.go): both fold one at a time.
+func (t *txn) foldMarks(ref eref, ops []foldOp) error {
+	named := make(map[string]bool, len(ops))
+	var marks, unmarks []foldOp
+	for _, op := range ops {
+		named[op.Property] = true
+		if op.Kind == foldMark {
+			marks = append(marks, op)
+		} else {
+			unmarks = append(unmarks, op)
+		}
+	}
+	if t.bulk != nil || len(named) != len(ops) {
+		for _, op := range ops {
+			if _, err := t.fold(op); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	marked, err := t.applyMarks(ref, marks)
+	if err != nil {
+		return err
+	}
+	unmarked, err := t.applyUnmarks(ref, unmarks)
+	if err != nil {
+		return err
+	}
+	for _, op := range ops {
+		if marked[op.Property] || unmarked[op.Property] {
+			t.recordFolded(op, 0)
+		}
+	}
+	return nil
 }
 
 // settleFold closes the transaction's books: an effect applied AFTER the last
@@ -764,6 +812,12 @@ func (t *txn) projectRow(ref eref, row *erow, created bool, usesBefore []string,
 		return nil
 	}
 	switch {
+	case created && !t.replaying && t.bulk == nil && ty != nil && declaresReference(ty):
+		// A purge takes a record's refs rows with its row (applyPurge), so a
+		// row the fold just created has none to read or to delete.
+		if err := t.insertRefRows(ref, deriveRefs(ty, row.Props)); err != nil {
+			return err
+		}
 	case ty != nil && declaresReference(ty) && refsBefore != nil:
 		if err := t.syncRefsFrom(ref, *refsBefore, deriveRefs(ty, row.Props)); err != nil {
 			return err
@@ -1297,6 +1351,7 @@ func (t *txn) applyResync(op foldOp) error {
 			}
 		}
 	}
+	t.dropAhead()
 	if op.Rows == nil {
 		return nil
 	}

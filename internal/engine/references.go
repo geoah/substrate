@@ -205,6 +205,9 @@ func storedReferencePath(v any) string {
 // forbids. The path REPORTED is the one the author wrote, because that is the
 // entry they have to find and drop.
 func (t *txn) duplicateRefs(list []any, where string) ([]string, error) {
+	if len(list) < 2 {
+		return nil, nil
+	}
 	seen := map[eref]bool{}
 	reported := map[eref]bool{}
 	var problems []string

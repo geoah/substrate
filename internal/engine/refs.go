@@ -339,12 +339,7 @@ func (t *txn) syncRefs(ref eref, ty *vocabulary.Kind, props map[string]any) erro
 	if _, err := t.exec(`DELETE FROM refs WHERE src_kind = $1 AND src = $2`, ref.Kind, ref.ID); err != nil {
 		return fmt.Errorf("substrate/engine: refs of %s %s: %w", ref.Kind, ref.ID, err)
 	}
-	for _, r := range want {
-		if err := t.insertRefRow(ref, r); err != nil {
-			return err
-		}
-	}
-	return nil
+	return t.insertRefRows(ref, want)
 }
 
 // A live write may overtake an upgrade's background re-derivation. The
@@ -373,19 +368,52 @@ func (t *txn) storedRefRows(ref eref) ([]refRow, error) {
 	return out, rows.Err()
 }
 
-// insertRefRow writes one refs row of ref.
-func (t *txn) insertRefRow(ref eref, r refRow) error {
+// insertRefRows writes the refs rows of ref in one statement.
+func (t *txn) insertRefRows(ref eref, rows []refRow) error {
+	var b refInsert
+	for _, r := range rows {
+		if err := b.add(ref.ID, r); err != nil {
+			return err
+		}
+	}
+	if err := b.send(t, ref.Kind); err != nil {
+		return fmt.Errorf("substrate/engine: refs of %s %s: %w", ref.Kind, ref.ID, err)
+	}
+	return nil
+}
+
+// refInsert collects refs rows of records of one kind for one INSERT.
+type refInsert struct {
+	src, property, path, dstKind, dst, props []string
+	ord                                      []int64
+}
+
+func (b *refInsert) add(src string, r refRow) error {
 	raw, err := json.Marshal(nonNilMap(r.Props))
 	if err != nil {
 		return err
 	}
-	if _, err := t.exec(`
-		INSERT INTO refs (src_kind, src, property, path, ord, dst_kind, dst, props)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
-		ref.Kind, ref.ID, r.Property, r.Path, r.Ord, r.Dst.Kind, r.Dst.ID, raw); err != nil {
-		return fmt.Errorf("substrate/engine: refs of %s %s (%s): %w", ref.Kind, ref.ID, r.Property, err)
-	}
+	b.src, b.property, b.path, b.ord = append(b.src, src), append(b.property, r.Property), append(b.path, r.Path), append(b.ord, int64(r.Ord))
+	b.dstKind, b.dst, b.props = append(b.dstKind, r.Dst.Kind), append(b.dst, r.Dst.ID), append(b.props, string(raw))
 	return nil
+}
+
+// send writes the rows. A row already at one's key is replaced: a create
+// deletes nothing first (fold.go projectRow), and a row left behind by a
+// record that is gone must not refuse every later create of its id.
+func (b *refInsert) send(t *txn, kind string) error {
+	if len(b.src) == 0 {
+		return nil
+	}
+	_, err := t.exec(`
+		INSERT INTO refs (src_kind, src, property, path, ord, dst_kind, dst, props)
+		SELECT $1, u.src, u.property, u.path, u.ord::integer, u.dst_kind, u.dst, u.props::jsonb
+		FROM unnest($2::text[], $3::text[], $4::text[], $5::bigint[], $6::text[], $7::text[], $8::text[])
+		     AS u(src, property, path, ord, dst_kind, dst, props)
+		ON CONFLICT (repository, src_kind, src, property, path, ord) DO UPDATE SET
+			dst_kind = EXCLUDED.dst_kind, dst = EXCLUDED.dst, props = EXCLUDED.props`,
+		kind, b.src, b.property, b.path, b.ord, b.dstKind, b.dst, b.props)
+	return err
 }
 
 // syncRefsFrom leaves unchanged rows and both of their index entries alone.
@@ -425,12 +453,7 @@ func (t *txn) syncRefsFrom(ref eref, before, want []refRow) error {
 			return fmt.Errorf("substrate/engine: refs of %s %s: %w", ref.Kind, ref.ID, err)
 		}
 	}
-	for _, r := range add {
-		if err := t.insertRefRow(ref, r); err != nil {
-			return err
-		}
-	}
-	return nil
+	return t.insertRefRows(ref, add)
 }
 
 // sameRefRow reports whether two rows at one key are the same row.
@@ -458,31 +481,19 @@ func (t *txn) syncRefsOfRows(kind string, ty *vocabulary.Kind, rows []*erow) err
 		return nil
 	}
 	ids := make([]string, 0, len(rows))
-	var src, property, path, dstKind, dst, props []string
-	var ord []int64
+	var insert refInsert
 	for _, row := range rows {
 		ids = append(ids, row.ID)
 		for _, r := range deriveRefs(ty, row.Props) {
-			raw, err := json.Marshal(nonNilMap(r.Props))
-			if err != nil {
+			if err := insert.add(row.ID, r); err != nil {
 				return err
 			}
-			src, property, path, ord = append(src, row.ID), append(property, r.Property), append(path, r.Path), append(ord, int64(r.Ord))
-			dstKind, dst, props = append(dstKind, r.Dst.Kind), append(dst, r.Dst.ID), append(props, string(raw))
 		}
 	}
 	if _, err := t.exec(`DELETE FROM refs WHERE src_kind = $1 AND src = ANY($2::text[])`, kind, ids); err != nil {
 		return fmt.Errorf("substrate/engine: refs of %d rows of %s: %w", len(rows), kind, err)
 	}
-	if len(src) == 0 {
-		return nil
-	}
-	if _, err := t.exec(`
-		INSERT INTO refs (src_kind, src, property, path, ord, dst_kind, dst, props)
-		SELECT $1, u.src, u.property, u.path, u.ord::integer, u.dst_kind, u.dst, u.props::jsonb
-		FROM unnest($2::text[], $3::text[], $4::text[], $5::bigint[], $6::text[], $7::text[], $8::text[])
-		     AS u(src, property, path, ord, dst_kind, dst, props)`,
-		kind, src, property, path, ord, dstKind, dst, props); err != nil {
+	if err := insert.send(t, kind); err != nil {
 		return fmt.Errorf("substrate/engine: refs of %d rows of %s: %w", len(rows), kind, err)
 	}
 	return nil

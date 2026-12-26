@@ -339,8 +339,21 @@ func (t *txn) lockEffectTargets(effects []effect) error {
 	}
 	// Fold every raw address's canonical target into the set — resolved
 	// under no lock here, re-checked under the lock when each effect applies.
+	// One statement reads the first hop of them all, and only an address
+	// that has one reads on.
+	raw := make([]eref, 0, len(ids))
 	for _, key := range sortedKeys(ids) {
-		canon, err := t.canonicalOf(ids[key])
+		raw = append(raw, ids[key])
+	}
+	former, err := formerTargets(t.ctx, t.tx, raw)
+	if err != nil {
+		return err
+	}
+	for _, ref := range raw {
+		if _, moved := former[ref]; !moved {
+			continue
+		}
+		canon, err := t.canonicalOf(ref)
 		if err != nil {
 			return err
 		}
@@ -351,17 +364,17 @@ func (t *txn) lockEffectTargets(effects []effect) error {
 			return err
 		}
 	}
+	targets := make([]eref, 0, len(ids))
 	for _, key := range sortedKeys(ids) {
-		if err := t.lockRecord(ids[key]); err != nil {
-			return err
-		}
+		targets = append(targets, ids[key])
 	}
-	return nil
+	return t.lockRecords(targets)
 }
 
 // applyEffects is the WRITE HALF of every effect commit, in the one order it
 // is allowed to happen in: arm the emit ceiling, take every lock the whole
-// list needs, then apply each effect in list order. Six callers share it —
+// list needs, then apply each effect in list order, the records a page of them
+// addresses read ahead of it (readahead.go). Six callers share it —
 // the record delivery, the fire, each page of a paged drain, the agent loop's
 // tool batch, a direct call, and the provider suites' stepper (steptest.go) —
 // so the seam a test drives cannot drift from what production does.
@@ -375,8 +388,16 @@ func (t *txn) applyEffects(emit []string, effects []effect) error {
 	if err := t.lockEffectTargets(effects); err != nil {
 		return err
 	}
-	defer func() { t.effectBy = nil }()
-	for _, ef := range effects {
+	defer func() {
+		t.effectBy = nil
+		t.dropAhead()
+	}()
+	for i, ef := range effects {
+		if i%effectPage == 0 {
+			if err := t.readEffectsAhead(effects[i:min(i+effectPage, len(effects))]); err != nil {
+				return err
+			}
+		}
 		t.effectBy = ef.by
 		if err := t.applyEffect(ef); err != nil {
 			return yieldedConflict(ef, err)
@@ -447,16 +468,16 @@ func (t *txn) applyEffect(ef effect) error {
 				return nil
 			}
 		}
-		_, err = t.put(substrate.PutInput{
+		_, err = t.putRow(substrate.PutInput{
 			Kind: ef.Type, ID: ref.ID, Properties: ef.Properties, IfVersion: ef.IfVersion,
 		})
 		return err
 	case effectPatch:
 		// t.patch locks and canonicalizes former ids itself.
-		_, err := t.patch(eref{Kind: ef.Type, ID: ef.ID}, substrate.PatchInput{Properties: ef.Properties, IfVersion: ef.IfVersion})
+		_, err := t.patchRow(eref{Kind: ef.Type, ID: ef.ID}, substrate.PatchInput{Properties: ef.Properties, IfVersion: ef.IfVersion})
 		return err
 	case effectDelete:
-		_, err := t.softDeleteIf(eref{Kind: ef.Type, ID: ef.ID}, ef.IfVersion)
+		_, err := t.softDeleteRow(eref{Kind: ef.Type, ID: ef.ID}, ef.IfVersion)
 		return err
 	case effectMerge:
 		winner := eref{Kind: ef.Type, ID: ef.ID}

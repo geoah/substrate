@@ -147,7 +147,7 @@ func (t *txn) writeSubject(src eref, property string, target eref) error {
 	was := t.internal
 	t.internal = true
 	defer func() { t.internal = was }()
-	_, err := t.patch(src, substrate.PatchInput{Properties: map[string]any{
+	_, err := t.patchRow(src, substrate.PatchInput{Properties: map[string]any{
 		property: vocabulary.RecordPath(target.Kind, target.ID),
 	}})
 	return err
@@ -855,7 +855,7 @@ func (t *txn) recomputeValues(target eref) error {
 	if len(patch) > 0 {
 		if err := t.asRecompute(func() error {
 			t.recomputeSources = sources
-			_, err := t.patch(target, substrate.PatchInput{Properties: patch})
+			_, err := t.patchRow(target, substrate.PatchInput{Properties: patch})
 			return err
 		}); err != nil {
 			return err
@@ -1560,7 +1560,7 @@ func (t *txn) releaseUnpinned(target eref, props []string) error {
 	}
 	if len(patch) > 0 {
 		if err := t.asRecompute(func() error {
-			_, err := t.patch(target, substrate.PatchInput{Properties: patch})
+			_, err := t.patchRow(target, substrate.PatchInput{Properties: patch})
 			return err
 		}); err != nil {
 			return err

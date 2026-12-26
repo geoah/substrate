@@ -82,9 +82,15 @@ func (t *txn) directMark(actor substrate.Actor) mark {
 	return mark{Pinned: pinsWrite(actor), SetBy: links.actor, OnBehalfOf: links.onBehalfOf, SetAt: t.now}
 }
 
-// setMark writes one property's whole mark through the fold. The effect
-// names its time only where it is not the transaction's clock.
+// setMark writes one property's whole mark through the fold.
 func (t *txn) setMark(ref eref, property string, m mark) error {
+	_, err := t.fold(t.markOp(ref, property, m))
+	return err
+}
+
+// markOp is the effect that states one property's whole mark. It names its
+// time only where it is not the transaction's clock.
+func (t *txn) markOp(ref eref, property string, m mark) foldOp {
 	op := foldOp{
 		Kind: foldMark, Ref: ref.Kind, ID: ref.ID, Property: property,
 		Pinned: m.Pinned, SetBy: m.SetBy, OnBehalfOf: m.OnBehalfOf, DerivedFrom: m.DerivedFrom,
@@ -93,16 +99,30 @@ func (t *txn) setMark(ref eref, property string, m mark) error {
 		at := m.SetAt.UTC()
 		op.SetAt = &at
 	}
-	_, err := t.fold(op)
-	return err
+	return op
 }
 
 // unmark drops one property's mark: a deleted property is nobody's, so the
 // next recompute may refill it, and a link a mapping fills carries none.
 func (t *txn) unmark(ref eref, property string) error {
-	_, err := t.fold(foldOp{Kind: foldUnmark, Ref: ref.Kind, ID: ref.ID, Property: property})
+	_, err := t.fold(unmarkOp(ref, property))
 	return err
 }
+
+func unmarkOp(ref eref, property string) foldOp {
+	return foldOp{Kind: foldUnmark, Ref: ref.Kind, ID: ref.ID, Property: property}
+}
+
+// markConflictSQL is what a mark does to the one its property holds: it
+// replaces it where a fact moved and leaves the row alone otherwise.
+const markConflictSQL = `ON CONFLICT (repository, record_kind, record_id, property) DO UPDATE SET
+			pinned = EXCLUDED.pinned, set_by = EXCLUDED.set_by, on_behalf_of = EXCLUDED.on_behalf_of,
+			derived_from = EXCLUDED.derived_from, set_at = EXCLUDED.set_at
+		WHERE property_marks.pinned       IS DISTINCT FROM EXCLUDED.pinned
+		   OR property_marks.set_by       IS DISTINCT FROM EXCLUDED.set_by
+		   OR property_marks.on_behalf_of IS DISTINCT FROM EXCLUDED.on_behalf_of
+		   OR property_marks.derived_from IS DISTINCT FROM EXCLUDED.derived_from
+		   OR property_marks.set_at       IS DISTINCT FROM EXCLUDED.set_at`
 
 // applyMark folds one mark. It reports a change only where a fact moved.
 func (t *txn) applyMark(ref eref, property string, m mark) (bool, error) {
@@ -118,20 +138,75 @@ func (t *txn) applyMark(ref eref, property string, m mark) (bool, error) {
 	res, err := t.exec(`
 		INSERT INTO property_marks (record_kind, record_id, property, pinned, set_by, on_behalf_of, derived_from, set_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)
-		ON CONFLICT (repository, record_kind, record_id, property) DO UPDATE SET
-			pinned = EXCLUDED.pinned, set_by = EXCLUDED.set_by, on_behalf_of = EXCLUDED.on_behalf_of,
-			derived_from = EXCLUDED.derived_from, set_at = EXCLUDED.set_at
-		WHERE property_marks.pinned       IS DISTINCT FROM EXCLUDED.pinned
-		   OR property_marks.set_by       IS DISTINCT FROM EXCLUDED.set_by
-		   OR property_marks.on_behalf_of IS DISTINCT FROM EXCLUDED.on_behalf_of
-		   OR property_marks.derived_from IS DISTINCT FROM EXCLUDED.derived_from
-		   OR property_marks.set_at       IS DISTINCT FROM EXCLUDED.set_at`,
+		`+markConflictSQL,
 		ref.Kind, ref.ID, property, m.Pinned, m.SetBy, m.OnBehalfOf, derived, m.SetAt)
 	if err != nil {
 		return false, err
 	}
 	n, err := res.RowsAffected()
 	return n > 0, err
+}
+
+// applyMarks is applyMark for several properties of one record, each named
+// once, in one statement. It returns the properties whose mark changed.
+func (t *txn) applyMarks(ref eref, ops []foldOp) (map[string]bool, error) {
+	if len(ops) == 0 {
+		return nil, nil
+	}
+	var props, setBy, behalf, derived []string
+	var pinned []bool
+	var setAt []time.Time
+	for _, op := range ops {
+		m := op.mark(t.now)
+		from, err := jsonList(m.DerivedFrom)
+		if err != nil {
+			return nil, err
+		}
+		props, pinned, setBy = append(props, op.Property), append(pinned, m.Pinned), append(setBy, m.SetBy)
+		behalf, derived, setAt = append(behalf, m.OnBehalfOf), append(derived, string(from)), append(setAt, m.SetAt)
+	}
+	return t.changedMarks(`
+		INSERT INTO property_marks (record_kind, record_id, property, pinned, set_by, on_behalf_of, derived_from, set_at)
+		SELECT $1, $2, u.property, u.pinned, u.set_by, u.on_behalf_of, u.derived_from::jsonb, u.set_at
+		FROM unnest($3::text[], $4::boolean[], $5::text[], $6::text[], $7::text[], $8::timestamptz[])
+			AS u(property, pinned, set_by, on_behalf_of, derived_from, set_at)
+		`+markConflictSQL+`
+		RETURNING property`,
+		ref.Kind, ref.ID, props, pinned, setBy, behalf, derived, setAt)
+}
+
+// applyUnmarks is applyUnmark for several properties of one record, in one
+// statement. It returns the properties that held a mark.
+func (t *txn) applyUnmarks(ref eref, ops []foldOp) (map[string]bool, error) {
+	if len(ops) == 0 {
+		return nil, nil
+	}
+	props := make([]string, len(ops))
+	for i, op := range ops {
+		props[i] = op.Property
+	}
+	return t.changedMarks(`
+		DELETE FROM property_marks WHERE record_kind = $1 AND record_id = $2 AND property = ANY($3::text[])
+		RETURNING property`, ref.Kind, ref.ID, props)
+}
+
+// changedMarks runs a mark statement that returns the property of each row it
+// changed.
+func (t *txn) changedMarks(q string, args ...any) (map[string]bool, error) {
+	rows, err := t.query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]bool{}
+	for rows.Next() {
+		var property string
+		if err := rows.Scan(&property); err != nil {
+			return nil, err
+		}
+		out[property] = true
+	}
+	return out, rows.Err()
 }
 
 // insertMark writes one mark row a resync restates, over a scope it cleared.

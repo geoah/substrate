@@ -378,6 +378,7 @@ func (t *txn) writeStateRow(row *erow, r *stateRow) error {
 		return err
 	}
 	fts := t.foldFTS(row)
+	t.dropRowAhead(row.ref())
 	_, err = t.exec(`
 		INSERT INTO records (
 			id, kind, title, states, at, ends_at, due_at, props, labels,

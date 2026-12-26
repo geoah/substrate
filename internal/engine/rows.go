@@ -127,6 +127,26 @@ func (es *recordScan) finish() *erow {
 	return r
 }
 
+// decode is finish for a scan that may be read more than once: it leaves the
+// scan as it was and shares nothing with the row it returns. A nil scan is
+// the absent row.
+func (es *recordScan) decode() *erow {
+	if es == nil {
+		return nil
+	}
+	c := *es
+	c.r.At, c.r.EndsAt, c.r.DueAt, c.r.DeletedAt = timeCopy(es.r.At), timeCopy(es.r.EndsAt), timeCopy(es.r.DueAt), timeCopy(es.r.DeletedAt)
+	return c.finish()
+}
+
+func timeCopy(at *time.Time) *time.Time {
+	if at == nil {
+		return nil
+	}
+	c := *at
+	return &c
+}
+
 func scanRecord(sc scanner) (*erow, error) {
 	var es recordScan
 	if err := sc.Scan(es.dests()...); err != nil {
@@ -141,18 +161,24 @@ func (t *txn) loadRow(ref eref, forUpdate bool) (*erow, error) {
 	if handled, err := t.bulkLoad(ref); handled {
 		return nil, err
 	}
+	if row, known := t.rowAhead(ref, forUpdate); known {
+		return row, nil
+	}
 	q := `SELECT ` + recordCols + ` FROM records WHERE kind = $1 AND id = $2`
 	if forUpdate {
 		q += ` FOR UPDATE`
 	}
-	r, err := scanRecord(t.row(q, ref.Kind, ref.ID))
+	es := &recordScan{}
+	err := t.row(q, ref.Kind, ref.ID).Scan(es.dests()...)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
+		es = nil
+	} else if err != nil {
 		return nil, err
 	}
-	return r, nil
+	if forUpdate {
+		t.keepLocked(ref, es)
+	}
+	return es.decode(), nil
 }
 
 func jsonb(v any) ([]byte, error) {
@@ -202,6 +228,7 @@ func (t *txn) upsertRecord(r *erow, fts [3]string, delta *rowDelta) (changed, cr
 	// same search vector. Compare the vector itself as a declaration change
 	// may still be waiting for the background re-derivation.
 	writesProps := len(delta.Set) != 0 || len(delta.Del) != 0
+	t.dropRowAhead(eref{Kind: r.Kind, ID: r.ID})
 	row := t.row(`
 		INSERT INTO records (
 			id, kind, title, states, at, ends_at, due_at, props, labels,
@@ -431,6 +458,7 @@ func (t *txn) tombstone(ref eref, finalizer string) (bool, error) {
 // applyTombstone returns the version the row reached, so the effect that
 // moved it can record the number the public event names.
 func (t *txn) applyTombstone(ref eref, finalizer string) (bool, int64, error) {
+	t.dropRowAhead(ref)
 	q := `UPDATE records SET deleted_at = $3, version = version + 1, updated_at = $3`
 	args := []any{ref.Kind, ref.ID, t.now}
 	if finalizer != "" {
@@ -463,6 +491,9 @@ func (t *txn) bumpedVersion(q string, args ...any) (bool, int64, error) {
 // formerTarget returns the record a former id now denotes within one type,
 // "" when the id is nobody's former id there.
 func (t *txn) formerTarget(typ, formerID string) (string, error) {
+	if id, known := t.formerAhead(eref{Kind: typ, ID: formerID}); known {
+		return id, nil
+	}
 	var id string
 	err := t.row(`SELECT record_id FROM former_ids WHERE record_kind = $1 AND former_id = $2`,
 		typ, formerID).Scan(&id)
@@ -481,6 +512,7 @@ func (t *txn) recordFormerID(typ, formerID, recordID string) error {
 }
 
 func (t *txn) applyFormerID(typ, formerID, recordID string) error {
+	t.dropAhead()
 	_, err := t.exec(`
 		INSERT INTO former_ids (record_kind, former_id, record_id, created_at) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (repository, record_kind, former_id) DO UPDATE SET record_id = EXCLUDED.record_id`,
@@ -514,6 +546,7 @@ func (t *txn) moveFormerIDs(typ, loserID, winnerID string) ([]string, error) {
 	if len(moved) == 0 {
 		return nil, nil
 	}
+	t.dropAhead()
 	_, err = t.exec(`UPDATE former_ids SET record_id = $3 WHERE record_kind = $1 AND record_id = $2`,
 		typ, loserID, winnerID)
 	return moved, err
@@ -584,16 +617,25 @@ func (t *txn) applyAnnotation(ref eref, key string, value any) (bool, error) {
 // --- embed queue ---
 
 func (t *txn) enqueueEmbed(ref eref, property string) error {
+	return t.enqueueEmbeds(ref, []string{property})
+}
+
+// enqueueEmbeds queues each named property of ref once for every time it is
+// named, in one statement.
+func (t *txn) enqueueEmbeds(ref eref, properties []string) error {
+	if len(properties) == 0 {
+		return nil
+	}
 	// A re-enqueue BUMPS the generation rather than doing nothing: the property's
 	// text changed, so a worker already embedding the previous text must not be
 	// allowed to write its now-stale vectors and drop the row (search.go
 	// ProcessEmbedQueue). The bump is the signal it lost the race.
 	_, err := t.exec(`
 		INSERT INTO embed_queue (record_kind, record_id, property, generation, enqueued_at)
-		VALUES ($1, $2, $3, 1, $4)
+		SELECT $1, $2, u.property, count(*), $4 FROM unnest($3::text[]) AS u(property) GROUP BY u.property
 		ON CONFLICT (repository, record_kind, record_id, property) DO UPDATE
-		    SET generation = embed_queue.generation + 1, enqueued_at = EXCLUDED.enqueued_at`,
-		ref.Kind, ref.ID, property, t.now)
+		    SET generation = embed_queue.generation + EXCLUDED.generation, enqueued_at = EXCLUDED.enqueued_at`,
+		ref.Kind, ref.ID, properties, t.now)
 	return err
 }
 
@@ -629,6 +671,7 @@ func (t *txn) hardDelete(ref eref) error {
 }
 
 func (t *txn) applyPurge(ref eref) error {
+	t.dropAhead()
 	// The record's observed points, with what they touched recomputed at the
 	// end of the transaction: the rollup and latest rows are keyed by stream,
 	// not by record, so they are recomputed rather than deleted.
