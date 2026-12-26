@@ -1561,6 +1561,11 @@ at that record version. Pass the offset to MCP's `query` and check the
 version again before citing the source. MCP spells the two options
 `passages:"selected"` and `passages:"all"`.
 
+An edit to a series can change a computed occurrence's text while its
+version stays zero. The server keeps those occurrences in the window,
+omits their previews and sets `passagesIncomplete:true`. Stored overrides
+have their own versions and can still return previews.
+
 A preview shows nearby text. It cannot explain the ranking. The server
 checks short excerpts of indexed strings and titles against the lexical
 query, keeping words joined by AND together. A match across properties,
@@ -1575,8 +1580,7 @@ part outside the overlap. Use the source text to check every occurrence.
 At most one extra database query shares the search time budget. The
 page sets `passagesIncomplete:true` if extraction fails, runs out of time
 or space, skips an unbroken stretch of text or hits the limit on disjoint
-previews. The flag describes scan limits. An absent flag still does not
-guarantee a preview for every hit.
+previews. Even a complete scan can return hits without previews.
 
 The substrate does retrieval only: it returns typed records with scores, and
 anything generative built on top (a RAG loop, an assistant) is a client

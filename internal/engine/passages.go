@@ -39,14 +39,20 @@ func (ds *dataset) matchPassages(ctx context.Context, q string, records []*subst
 	plan.groups = slices.DeleteFunc(plan.groups, func(group []searchOperand) bool {
 		return !slices.ContainsFunc(group, func(op searchOperand) bool { return !op.negated })
 	})
+	// An edit to a series can change an occurrence's text while its version
+	// stays zero. Keep the occurrence in the page but never quote it.
+	computed := func(r *substrate.Record) bool { return r.Computed }
+	incomplete := slices.ContainsFunc(records, computed)
+	if incomplete {
+		records = slices.DeleteFunc(slices.Clone(records), computed)
+	}
 	if plan.empty() || len(records) == 0 {
-		return nil, false, nil
+		return nil, incomplete, nil
 	}
 	// Split one bounded SQL batch across the page so the first long body
 	// cannot starve later records.
 	const maxSlices = 2048
 	var batch []passageCandidate
-	incomplete := false
 	reg := ds.registry()
 	for i, rec := range records {
 		if err := ctx.Err(); err != nil {

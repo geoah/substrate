@@ -8,6 +8,50 @@ import (
 	"github.com/geoah/substrate/internal/substrate"
 )
 
+func TestWindowPassagesSkipComputedOccurrences(t *testing.T) {
+	t.Parallel()
+	env, dose, _ := windowEnv(t)
+	filter := substrate.Filter{
+		Kinds:  []string{dose},
+		Search: "Levothyroxine",
+		Properties: map[string]substrate.Cond{
+			"at": {Gte: "2026-07-04T00:00:00Z", Lt: "2026-07-06T00:00:00Z"},
+		},
+	}
+	// Editing the series changes the computed text at the same id and version.
+	for _, name := range []string{"Levothyroxine morning", "Levothyroxine evening"} {
+		env.put(t, dose, "levo", map[string]any{"name": name})
+		for _, mode := range []string{"passages=1", "passages=all"} {
+			rec := env.do(t, http.MethodGet, filterPath(t, filter, "select=name", mode), env.token, nil)
+			wantStatus(t, rec, http.StatusOK)
+			page := decodeJSON[substrate.Page](t, rec)
+			if len(page.Records) != 2 {
+				t.Fatalf("want a stored override and a computed occurrence, got %s", rec.Body)
+			}
+			stored, computed := page.Records[0], page.Records[1]
+			if !computed.Computed || computed.Version != 0 || computed.ID != "levo_20260705T060000Z" || computed.Properties["name"] != name {
+				t.Fatalf("computed occurrence after series edit: %+v", computed)
+			}
+			if !page.PassagesIncomplete || len(page.Passages[dose+"/"+computed.ID]) != 0 {
+				t.Fatalf("%s must skip the computed occurrence and mark the page incomplete: %s", mode, rec.Body)
+			}
+			hits := page.Passages[dose+"/"+stored.ID]
+			if stored.Computed || stored.Version == 0 || len(hits) == 0 || hits[0].Version != stored.Version {
+				t.Fatalf("%s lost the stored override's versioned preview: %s", mode, rec.Body)
+			}
+		}
+	}
+
+	// With no stored rows to preview, the page still explains the omission.
+	filter.Properties["at"] = substrate.Cond{Gte: "2026-07-05T00:00:00Z", Lt: "2026-07-06T00:00:00Z"}
+	rec := env.do(t, http.MethodGet, filterPath(t, filter, "passages=1"), env.token, nil)
+	wantStatus(t, rec, http.StatusOK)
+	page := decodeJSON[substrate.Page](t, rec)
+	if len(page.Records) != 1 || !page.Records[0].Computed || !page.PassagesIncomplete || len(page.Passages) != 0 {
+		t.Fatalf("computed-only window: %s", rec.Body)
+	}
+}
+
 func TestSearchPassagesRespectSelection(t *testing.T) {
 	t.Parallel()
 	env := newDBEnv(t)
