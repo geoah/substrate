@@ -68,6 +68,7 @@ vi.mock("@/components/agent/thread-list", () => ({
 }))
 vi.mock("@/components/agent/agent-panel", () => ({ AgentPanel: () => null }))
 
+import { ASSISTANT_AGENT } from "@/lib/core-kinds"
 import { AgentsPage } from "./agents"
 
 beforeEach(() => {
@@ -254,6 +255,75 @@ describe("AgentsPage", () => {
     )
     expect(screen.getByTestId("thread").textContent).toBe("")
     expect(screen.getByTestId("conversation").dataset.mount).not.toBe(first)
+  })
+
+  describe("the agent a new chat opens with", () => {
+    const coder = "substrate.reamde.dev/assistant/coder"
+
+    const row = (kind: string, id: string, properties: object) => ({
+      id,
+      kind,
+      properties,
+      labels: {},
+      version: 1,
+      createdAt: "2026-09-25T10:00:00Z",
+      updatedAt: "2026-09-25T10:00:00Z",
+    })
+
+    /** The two primary agents every repository has, the newest first, and
+     * the chats there are, each with the agent named. */
+    function serve(...chattedWith: string[]) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          const asked = String(url)
+          const records = asked.includes("core%2Fagent%22")
+            ? [coder, ASSISTANT_AGENT].map((id) =>
+                row("substrate.reamde.dev/core/agent", id, {
+                  purpose: "primary",
+                })
+              )
+            : asked.includes("llm%2Fthread%22")
+              ? chattedWith.map((id, i) =>
+                  row("substrate.reamde.dev/llm/thread", `t-${i}`, {
+                    mode: "chat",
+                    status: "ok",
+                    subject: "Earlier",
+                    agent: { ref: `substrate.reamde.dev/core/agent/${id}` },
+                  })
+                )
+              : []
+          return new Response(JSON.stringify({ records }), { status: 200 })
+        })
+      )
+    }
+
+    it("is Moss for someone who has not chatted yet", async () => {
+      serve()
+      renderPage("")
+      await act(() => new Promise((r) => setTimeout(r, 20)))
+      expect(screen.getByTestId("agent").textContent).toBe(ASSISTANT_AGENT)
+    })
+
+    it("is the one last chatted with, once there is a chat", async () => {
+      serve(coder)
+      renderPage("")
+      await act(() => new Promise((r) => setTimeout(r, 20)))
+      expect(screen.getByTestId("agent").textContent).toBe(coder)
+    })
+
+    it("is Moss for New chat beside a chat whose agent is not known", async () => {
+      serve()
+      const onUrlUpdate = renderPage("?thread=t-gone")
+      await act(() => new Promise((r) => setTimeout(r, 20)))
+      expect(screen.getByTestId("agent").textContent).toBe("")
+      await act(async () =>
+        fireEvent.click(screen.getByRole("button", { name: /New chat/ }))
+      )
+      expect(onUrlUpdate.mock.lastCall?.[0].searchParams.get("agent")).toBe(
+        ASSISTANT_AGENT
+      )
+    })
   })
 
   it("hands the addressed environment to the new chat, and to no later one", async () => {
