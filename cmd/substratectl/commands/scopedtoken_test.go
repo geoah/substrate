@@ -66,8 +66,17 @@ func TestScopedTokenApproval(t *testing.T) {
 					}
 				}
 			})
-			if (err != nil) != tc.partial || (err != nil && !strings.Contains(err.Error(), "different scopes")) || !strings.Contains(out.String(), "ada.example.com") || !strings.Contains(out.String(), "when revoked") || strings.Count(out.String(), "only-once") != 1 || strings.Contains(stderr.String(), "only-once") || !strings.Contains(out.String(), "read:~/notes/note") || strings.Contains(out.String(), "write:") || a.cl.token != "private" {
-				t.Fatalf("approval: %v, %s", err, out.String())
+			if (err != nil) != tc.partial || (err != nil && !strings.Contains(err.Error(), "different scopes")) {
+				t.Fatalf("approval: %v", err)
+			}
+			for _, want := range []string{"ada.example.com", "when revoked", "read:~/notes/note", "tok1"} {
+				if !strings.Contains(out.String(), want) {
+					t.Fatalf("missing %q in grant", want)
+				}
+			}
+			if strings.Count(out.String(), "only-once") != 1 || strings.Contains(stderr.String(), "only-once") ||
+				strings.Contains(out.String(), "write:") || a.cl.token != "private" {
+				t.Fatal("incorrect secret, scope or context after approval")
 			}
 		})
 	}
@@ -120,6 +129,7 @@ func TestScopedGrantComparison(t *testing.T) {
 		t.Fatal("incorrect local name comparison")
 	}
 }
+
 func TestListLocalScriptLabels(t *testing.T) {
 	var out bytes.Buffer
 	err := printTokenTable(&out, []substrate.TokenInfo{{ID: "t1", Label: "127.0.0.1", AppLocal: true, ClientID: localScriptPrefix + "notes%20import"}, {ID: "t2", Label: "127.0.0.1", AppLocal: true, ClientID: localScriptPrefix + "bad%0Alabel"}}, time.Now())
