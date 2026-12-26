@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/geoah/substrate/internal/strictjson"
 	"github.com/geoah/substrate/internal/substrate"
@@ -38,10 +39,10 @@ const recordsRoute = "/records"
 
 var (
 	// recordsListParams is the list grammar.
-	recordsListParams = []string{"filter", "orderBy", "first", "after", "offset", "expand", "withAnnotations", "count", "select"}
+	recordsListParams = []string{"filter", "orderBy", "first", "after", "offset", "expand", "withAnnotations", "count", "select", "passages"}
 	// recordsRankedParams is the ranked read's grammar: the query, its mode,
 	// the kind narrowing and the hit count.
-	recordsRankedParams = []string{"q", "mode", "filter", "first", "select"}
+	recordsRankedParams = []string{"q", "mode", "filter", "first", "select", "passages"}
 	// recordsWatchParams is the tail: the mode switch, the kind narrowing and
 	// the resume cursor.
 	recordsWatchParams = []string{"watch", "filter", "from", "generation"}
@@ -60,6 +61,12 @@ func (h *handler) getRecords(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := r.URL.Query()
+	started := time.Now()
+	passages := v.Get("passages")
+	if v.Has("passages") && ((passages != "1" && passages != "all") || len(v["passages"]) != 1) {
+		writeError(w, http.StatusBadRequest, codeBadRequest, "passages accepts 1 or all")
+		return
+	}
 	var selection []string
 	if v.Has("select") {
 		selection = strings.Split(v.Get("select"), ",")
@@ -101,6 +108,10 @@ func (h *handler) getRecords(w http.ResponseWriter, r *http.Request) {
 		}
 		h.streamChanges(w, r, ds, substrate.ChangeFilter{Kinds: kinds}, false)
 	case v.Has("q"):
+		if passages != "" && strings.EqualFold(v.Get("mode"), "semantic") {
+			writeError(w, http.StatusBadRequest, codeBadRequest, "passages requires lexical or hybrid search")
+			return
+		}
 		if bad := unsupportedParam(r, recordsRankedParams...); bad != "" {
 			writeError(w, http.StatusBadRequest, codeBadRequest, bad+" is not supported with q")
 			return
@@ -136,8 +147,19 @@ func (h *handler) getRecords(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		page := substrate.Ranked(res)
+		visible := page.Records
 		page.Select = selection
-		page.Records = selectProperties(page.Records, selection)
+		page.Records = selectProperties(visible, selection)
+		if passages != "" {
+			if passages != "all" {
+				visible = page.Records
+			}
+			page.Passages, page.PassagesIncomplete, err = ds.Passages(ctx, v.Get("q"), visible, started)
+			if err != nil {
+				writeSubstrateError(w, r, err)
+				return
+			}
+		}
 		writeJSON(w, http.StatusOK, page)
 	default:
 		if bad := unsupportedParam(r, recordsListParams...); bad != "" {
@@ -147,6 +169,10 @@ func (h *handler) getRecords(w http.ResponseWriter, r *http.Request) {
 		q, err := parseQuery(r)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, codeBadRequest, err.Error())
+			return
+		}
+		if passages != "" && strings.TrimSpace(q.Filter.Search) == "" {
+			writeError(w, http.StatusBadRequest, codeBadRequest, "passages requires q or filter.search")
 			return
 		}
 		if len(q.Filter.Kinds) > 0 {
@@ -206,8 +232,19 @@ func (h *handler) getRecords(w http.ResponseWriter, r *http.Request) {
 			writeSubstrateError(w, r, err)
 			return
 		}
+		visible := page.Records
 		page.Select = selection
-		page.Records = selectProperties(page.Records, selection)
+		page.Records = selectProperties(visible, selection)
+		if passages != "" {
+			if passages != "all" {
+				visible = page.Records
+			}
+			page.Passages, page.PassagesIncomplete, err = ds.Passages(ctx, q.Filter.Search, visible, started)
+			if err != nil {
+				writeSubstrateError(w, r, err)
+				return
+			}
+		}
 		writeJSON(w, http.StatusOK, page)
 	}
 }

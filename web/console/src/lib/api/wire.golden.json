@@ -930,9 +930,17 @@
     "head": true,
     "included": false,
     "matches": false,
+    "passages": false,
+    "passagesIncomplete": false,
     "problems": false,
     "records": true,
     "select": false
+  },
+  "Passage": {
+    "offset": true,
+    "property": true,
+    "text": true,
+    "version": true
   },
   "ProblemDetail": {
     "message": true,
@@ -1013,6 +1021,8 @@
   "RankedPage": {
     "capped": false,
     "note": false,
+    "passages": false,
+    "passagesIncomplete": false,
     "pending": true,
     "records": true,
     "scores": true,

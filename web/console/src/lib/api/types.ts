@@ -380,6 +380,13 @@ export interface PutInput {
   rehomed?: boolean
 }
 
+export interface Passage {
+  version: number
+  property: string
+  offset: number
+  text: string
+}
+
 /** One keyset page of a records list (`substrate.Page`). `cursor` is the
  * OPAQUE continuation token — store it and resend it VERBATIM as `after=` for
  * the next page; it is omitted once the walk is exhausted. `head` is the
@@ -387,6 +394,8 @@ export interface PutInput {
  * generation it belongs to (open `records?watch=1&from={head}&generation=
  * {generation}` for a gapless handoff). The server has NO offset. */
 export interface Page<T = SubstrateRecord> {
+  passages?: Record<string, Passage[]>
+  passagesIncomplete?: boolean
   select?: string[]
   records: T[]
   cursor?: string
@@ -412,6 +421,8 @@ export interface Page<T = SubstrateRecord> {
  * how many (record, property) pairs the semantic index still has to embed. No
  * cursor, head or generation: a ranking has no keyset and opens no snapshot. */
 export interface RankedPage<T = SubstrateRecord> {
+  passages?: Record<string, Passage[]>
+  passagesIncomplete?: boolean
   select?: string[]
   records: T[]
   scores: Record<string, Scores>

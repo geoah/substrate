@@ -337,6 +337,7 @@ var featureTable = []feature{
 		"* /site/*",
 		"GET /favicon.ico",
 	}},
+	{name: "passages", stability: substrate.StabilityExperimental, revision: 1, surfaces: []string{surfaceREST}, modeOf: recordsRead},
 	// The aggregate read is the list route's `aggregate=` (decision 0161):
 	// experimental while the observations it reduces are a first release.
 	{name: "aggregate", stability: substrate.StabilityExperimental, revision: 1, surfaces: []string{surfaceREST}, modeOf: recordsRead},
@@ -419,7 +420,8 @@ var featureTable = []feature{
 	// Revision 5 lets the chat tool select effort. Revision 6 reports cutBy.
 	// Revision 7: adds JSON chunks for oversized structured properties.
 	// Revision 8: adds `select` to query.
-	{name: "mcp", stability: substrate.StabilityExperimental, revision: 8, surfaces: []string{surfaceMCP}, routes: []string{
+	// Revision 9 adds experimental search previews.
+	{name: "mcp", stability: substrate.StabilityExperimental, revision: 9, surfaces: []string{surfaceMCP}, routes: []string{
 		"* /mcp",
 		"GET /.well-known/oauth-protected-resource/mcp",
 	}},

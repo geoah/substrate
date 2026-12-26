@@ -690,3 +690,7 @@ func (a *assistantDataset) OpenVoiceSession(context.Context, substrate.Actor, st
 func (a *assistantDataset) SubscribeVoiceControl(context.Context, substrate.Actor, string) (<-chan substrate.VoiceControlEvent, func(), error) {
 	return nil, nil, errScope("voice")
 }
+
+func (a *assistantDataset) Passages(ctx context.Context, q string, records []*substrate.Record, started time.Time) (map[string][]substrate.Passage, bool, error) {
+	return a.inner.Passages(ctx, q, records, started)
+}

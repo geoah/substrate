@@ -11,6 +11,10 @@ Use `kind` + `id` for one record, `q` for ranked search, `aggregate` for buckets
 
 ## Lists
 
+With `q` or `filter.search`, `passages:"selected"` previews selected text. Use `"all"` to include omitted properties. Check `passagesIncomplete`. Verify the property and version before citing a preview. Read `kind` and `id` with `property` and `offset` for context. Omit passages in semantic mode.
+
+Computed occurrences always have version zero. A window containing them sets `passagesIncomplete` when you request previews and only quotes stored records.
+
 Use `select: ["name", "dueAt"]` on a list or ranked search to keep long
 properties out of the reply. The page echoes `select`. Keep `partial:true` rows separate from full records.
 

@@ -447,6 +447,7 @@ func queryTool() Tool {
 			"q":          str("search words, one or two distinctive ones; makes the read ranked and needs kinds"),
 			"mode":       enum("the search mode", "lexical", "semantic", "hybrid"),
 			"expand":     stringList("reference properties whose targets to include"),
+			"passages":   enum("search previews from selected properties, or all visible properties including omitted ones", "selected", "all"),
 			"select":     stringList("on lists and searches, return only these properties on each record"),
 			"aggregate":  anyObject(`an aggregate read over measured values, such as {"metric": {"ref": "<metric ref>"}, "range": {"gte": …, "lt": …}, "bucket": {"calendar": "day"}, "reducers": ["avg"]}`),
 			"downsample": anyObject(`beside aggregate: {"points": N}`),
@@ -467,6 +468,7 @@ func queryTool() Tool {
 				Q          string         `json:"q"`
 				Mode       string         `json:"mode"`
 				Expand     []string       `json:"expand"`
+				Passages   string         `json:"passages"`
 				Select     []string       `json:"select"`
 				Aggregate  map[string]any `json:"aggregate"`
 				Downsample map[string]any `json:"downsample"`
@@ -476,6 +478,9 @@ func queryTool() Tool {
 			}
 			if err := decode(args, &in); err != nil {
 				return nil, err
+			}
+			if in.Passages != "" && (in.ID != "" || in.Aggregate != nil || (in.Passages != "selected" && in.Passages != "all")) {
+				return nil, refuse("passages needs selected or all on a search")
 			}
 			if in.Select != nil && (len(in.Select) == 0 || in.ID != "" || in.Aggregate != nil) {
 				return nil, refuse("select needs a nonempty list of property names on a list or search")
@@ -532,6 +537,11 @@ func queryTool() Tool {
 					}
 				}
 				return send(ctx, api, Request{Method: http.MethodGet, Path: "/records", Query: q})
+			}
+			if in.Passages == "selected" {
+				q.Set("passages", "1")
+			} else if in.Passages == "all" {
+				q.Set("passages", "all")
 			}
 			if in.Select != nil {
 				for _, name := range in.Select {

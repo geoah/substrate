@@ -172,6 +172,7 @@ import type {
   PropertyChange,
   PropertyMark,
   PutInput,
+  Passage,
   RankedPage,
   RecordFilter,
   RecordLink,
@@ -641,6 +642,8 @@ const changeRunPage: Shape<ChangeRunPage> = {
 
 /** The list envelope; the element type does not change its keys. */
 const page: Shape<Page<unknown>> = {
+  passages: false,
+  passagesIncomplete: false,
   select: false,
   records: true,
   cursor: false,
@@ -654,6 +657,8 @@ const page: Shape<Page<unknown>> = {
 
 /** The ranked read's envelope, and one hit's per-arm scores. */
 const rankedPage: Shape<RankedPage> = {
+  passages: false,
+  passagesIncomplete: false,
   select: false,
   records: true,
   scores: true,
@@ -1693,6 +1698,12 @@ const mirrors: Record<string, Record<string, boolean>> = {
   AggregateGroup: aggregateGroup,
   AggregateRecord: aggregateRecord,
   AggregateValue: aggregateValue,
+  Passage: {
+    version: true,
+    property: true,
+    offset: true,
+    text: true,
+  } satisfies Shape<Passage>,
   RankedPage: rankedPage,
   Scores: scores,
   OperationalList: operationalList,
