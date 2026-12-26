@@ -1517,6 +1517,14 @@ case:
 | `-lunch` | without this word; `-"weekly sync"` without this phrase |
 | `rack OR lunch` | either word (`OR` in capitals; `or` is a word) |
 
+Quoted phrases can miss matches late in a long record.
+[Postgres limits](https://www.postgresql.org/docs/current/textsearch-limitations.html)
+positions in a search vector to 16,383 and stores at most 256 positions
+per lexeme. Once the index loses positions it cannot reliably tell which
+words are adjacent. A negated phrase can also let such a record through.
+Search without quotes to find candidates, then check the original text
+for the exact phrase.
+
 A word with a diacritic also matches its folded spelling, so `José` and
 `jose` find the same records. Nothing typed reaches the query parser as an
 operator: `geo:*` is the word `geo:` as a prefix, `a&b` is one word.
