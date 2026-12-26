@@ -7,7 +7,7 @@ How to read with query and history: one record, lists and the filter grammar, ra
 ## One record
 
 - `{"kind": "~/tasks/task", "id": "<id>"}` answers the record: `id`, `kind`, `properties`, `labels`, `annotations`, `version`, `createdAt`, `updatedAt`. A reference reads as `{"ref": "<kind>/<id>"}`. Read by a merged-away id, it answers the winner with `canonicalId`.
-- `property` reads one value; a text longer than 8,192 characters comes in chunks: `{"kind", "id", "property": "body", "offset": 0}` answers `{value, length, offset, next?}`; pass `next` back as `offset`.
+- Add `property` to read one value. Pass `next` as `offset` until absent. For `encoding: "json"`, join chunks and parse once. Restart if `version` or `representation` changes. Each chunk rereads the record.
 
 ## Lists
 

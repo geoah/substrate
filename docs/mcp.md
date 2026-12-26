@@ -148,6 +148,15 @@ carries at most 32 KiB: a larger answer's long values are cut and named, a
 write's answer becomes a receipt of what it wrote, and each read that can
 grow pages.
 
+If even one record exceeds the limit, call `query` with `kind`, `id` and
+`property`. Pass each `next` back as `offset` until the reply omits `next`.
+Each chunk includes `value`, `offset`, the total `length` and the record
+`version`. Offsets count Unicode characters. A chunk holds up to 8,192.
+For oversized lists and objects, `encoding: "json"` means to concatenate
+the strings and parse once. Restart at zero if `version` or the JSON
+`representation` changes. Key order alone can move an offset. Each call
+reads the record again. This encoding belongs to experimental MCP.
+
 ## The protocol
 
 Stateless: one JSON-RPC message per `POST /mcp`, answered as JSON, with no
