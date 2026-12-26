@@ -224,6 +224,12 @@
     ]
   },
   {
+    "name": "passages",
+    "stability": "experimental",
+    "revision": 1,
+    "routes": []
+  },
+  {
     "name": "aggregate",
     "stability": "experimental",
     "revision": 1,
@@ -261,7 +267,7 @@
   {
     "name": "mcp",
     "stability": "experimental",
-    "revision": 8,
+    "revision": 9,
     "routes": [
       "* /mcp",
       "GET /.well-known/oauth-protected-resource/mcp"

@@ -1311,11 +1311,12 @@ them:
 | `search` | `beta` | The ranked read, `q=` on the records route ([search](#search)). It has no route of its own. Revision 2 adds property selection with `select`. |
 | `metrics` | `beta` | `GET /metrics`. |
 | `site` | `beta` | The deployment's site under `/site/`, and its tab icon. |
+| `passages` | `experimental` | [Search passages](#search-passages) on ranked reads and lists with `filter.search`. |
 | `aggregate` | `experimental` | [The aggregate read](#the-aggregate-read), `aggregate=` on the records route. |
 | `embeddings` | `experimental` | The semantic arm of `q=`, its one door. |
 | `units` | `experimental` | `GET /api/v1/units` and `GET /api/v1/units/convert` ([units](#units-and-conversions)). |
 | `agents` | `experimental` | The agent chat and call routes, and a thread's `events`, `stop` and `continue` ([agents](agents.md)). Since revision 6 a message sent while a chat turn runs joins it ([a message while a turn runs](agents.md#a-message-while-a-turn-runs)). Since revision 7 a chat message may name the question it answers, `repliesTo` ([a message that answers a question](agents.md#a-message-that-answers-a-question)), and a resolved question, approval and change request link whose hand resolved it ([who resolved it](agents.md#who-resolved-it)). Since revision 8 the tool events and a tool row say when the call ran, `startedAt` and `finishedAt` ([when a call ran](agents.md#when-a-call-ran)). Revision 9 adds optional [chat effort](agents.md#chat-effort). Revision 10 adds [desktop expiry and owner stop requests](agent-sandbox.md#use-an-offline-desktop) on approval records. Revision 11 adds [tool review](agents.md#tool-review) through `autonomy` on chat and the thread, plus [task history and grants](agents.md#work-across-turns). Revision 15 adds [`cutBy` on the result](agents.md#a-reply-that-was-cut-short) and the causes `output_limit` and `output_filtered` for empty cuts. Revision 17 adds owner-initiated disposal of an idle draft at `llm/task/{id}/close`. Revision 18 lets an agent [open the sandbox a request needs](agent-sandbox.md) and starts its new chats with the review its owner chose. Revision 19 lets [work longer than one run](agents.md#work-longer-than-one-run) go on by itself, with `continues` on the result and on the `error` event. Revision 21 says which [spend limit a chat waits at](agents.md#a-chat-that-waits-at-a-spend-limit), `paused`, and keeps a thread's cost by the hour, `hourlyCost`. Revision 22 lets a message name [another model for an open chat](agents.md#session-options). Revision 23 lets the owner [decline a call with a reason](agents.md#approvals). |
-| `mcp` | `experimental` | The MCP door at `/mcp` and its protected-resource metadata ([connecting an assistant](mcp.md)). Revision 5 adds optional [effort](agents.md#chat-effort) to the chat tool. Revision 6 adds `cutBy` to the chat answer and reports empty cuts as `failed`. Revision 7 adds JSON chunks for oversized structured properties. Revision 8 adds `select` to query. |
+| `mcp` | `experimental` | The MCP door at `/mcp` and its protected-resource metadata ([connecting an assistant](mcp.md)). Revision 5 adds optional [effort](agents.md#chat-effort) to the chat tool. Revision 6 adds `cutBy` to the chat answer and reports empty cuts as `failed`. Revision 7 adds JSON chunks for oversized structured properties. Revision 8 adds `select` to query. Revision 9 adds `passages`. |
 | `images` | `experimental` | The outbound image proxy `GET /api/v1/images` ([image proxy](#image-proxy)). |
 | `operatorDefaults` | `experimental` | `GET /api/v1/operator/defaults` ([operator defaults](#operator-defaults)). |
 | `speech` | `experimental` | `GET /api/v1/speech`, `POST /api/v1/speech/transcriptions` and `POST /api/v1/speech/sessions`: speech to text on the operator's keys ([speech to text](speech.md)). |
@@ -1542,6 +1543,40 @@ A query that is stars, quotes and dashes alone has no word to match and is
 refused as `422 validation` naming the door (`q`, `filter.search`, or the
 property), never answered as "no matches". The semantic arm embeds the query
 as typed: a prefix means nothing to an embedding.
+
+### Search passages
+
+The experimental `passages` feature previews text on a ranked read or a
+list with `filter.search`. Check discovery before requesting it.
+`passages=1` searches only the properties returned by `select`. To preview
+other visible text while downloading just titles, ask explicitly for
+`GET /api/v1/records?q=layout&select=title&passages=all`.
+
+```json
+{"passages":{"~/notes/note/abc":[{"version":7,"property":"body","offset":128,"text":"Rack layout for floor two"}]}}
+```
+
+Each offset counts Unicode code points from the start of that property
+at that record version. Pass the offset to MCP's `query` and check the
+version again before citing the source. MCP spells the two options
+`passages:"selected"` and `passages:"all"`.
+
+A preview shows nearby text. It cannot explain the ranking. The server
+checks short excerpts of indexed strings and titles against the lexical
+query, keeping words joined by AND together. A match across properties,
+a long phrase or a relaxed or semantic hit may have no preview.
+Semantic-only mode refuses `passages` with `400 bad_request`. Previews
+cannot recover records missing from search.
+
+The server keeps up to three disjoint previews per record. It skips any
+excerpt that overlaps one it kept, even if another match falls in the
+part outside the overlap. Use the source text to check every occurrence.
+
+At most one extra database query shares the search time budget. The
+page sets `passagesIncomplete:true` if extraction fails, runs out of time
+or space, skips an unbroken stretch of text or hits the limit on disjoint
+previews. The flag describes scan limits. An absent flag still does not
+guarantee a preview for every hit.
 
 The substrate does retrieval only: it returns typed records with scores, and
 anything generative built on top (a RAG loop, an assistant) is a client

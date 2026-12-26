@@ -56,6 +56,7 @@ var wireTypes = map[string]any{
 	"ReferenceSite":       ReferenceSite{},
 	"Referencing":         Referencing{},
 	"ReferencedBy":        ReferencedBy{},
+	"Passage":             Passage{},
 	"RankedPage":          RankedPage{},
 	"Scores":              Scores{},
 	"PropertyMark":        PropertyMark{},

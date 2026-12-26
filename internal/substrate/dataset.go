@@ -102,6 +102,8 @@ type Dataset interface {
 	// row is read.
 	Aggregate(ctx context.Context, q AggregateQuery) (*AggregateResult, error)
 	Search(ctx context.Context, in SearchInput) (SearchResult, error)
+	// Passages searches only the visible text supplied by the caller.
+	Passages(ctx context.Context, q string, records []*Record, started time.Time) (map[string][]Passage, bool, error)
 	Neighborhood(ctx context.Context, in NeighborhoodInput) (NeighborhoodResult, error)
 	Changes(ctx context.Context, after int64, f ChangeFilter, limit int) ([]Change, error)
 	// Head is the changelog's highest committed seq and its history

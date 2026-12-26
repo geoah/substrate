@@ -267,6 +267,8 @@ const IdentityOrder = 2
 // always emitted, 0 included (an empty changelog), so the list→watch handoff
 // is never ambiguous.
 type Page struct {
+	Passages           map[string][]Passage `json:"passages,omitempty"`
+	PassagesIncomplete bool                 `json:"passagesIncomplete,omitempty"`
 	// Select lists the properties requested for each primary record.
 	Select     []string  `json:"select,omitempty"`
 	Records    []*Record `json:"records"`
@@ -296,6 +298,8 @@ type Page struct {
 // still being built (SearchResult.Pending). No cursor, head or generation: a
 // ranking has no keyset and opens no single snapshot, so it claims none.
 type RankedPage struct {
+	Passages           map[string][]Passage `json:"passages,omitempty"`
+	PassagesIncomplete bool                 `json:"passagesIncomplete,omitempty"`
 	// Select lists the properties requested for each primary record.
 	Select  []string          `json:"select,omitempty"`
 	Records []*Record         `json:"records"`
@@ -304,6 +308,15 @@ type RankedPage struct {
 	// Capped and Note are SearchResult's: the ranking is partial, and why.
 	Capped bool   `json:"capped,omitempty"`
 	Note   string `json:"note,omitempty"`
+}
+
+// Passage is a verbatim excerpt. Offset counts Unicode code points from
+// the start of Property, in the same units as an MCP property read.
+type Passage struct {
+	Version  int64  `json:"version"`
+	Property string `json:"property"`
+	Offset   int    `json:"offset"`
+	Text     string `json:"text"`
 }
 
 // Scores are one hit's raw per-arm scores: the BM25F sum for the lexical arm

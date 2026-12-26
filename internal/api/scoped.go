@@ -1923,3 +1923,7 @@ func (s *scopedDataset) voiceControlEventAllowed(ctx context.Context, ev substra
 	}
 	return true
 }
+
+func (s *scopedDataset) Passages(ctx context.Context, q string, records []*substrate.Record, started time.Time) (map[string][]substrate.Passage, bool, error) {
+	return s.inner.Passages(ctx, q, records, started)
+}
