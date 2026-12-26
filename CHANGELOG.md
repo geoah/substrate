@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.147.0](https://github.com/geoah/substrate/compare/v0.146.0...v0.147.0) (2026-12-26)
+
+
+### Added
+
+* **records:** let clients select properties on lists and searches ([#1936](https://github.com/geoah/substrate/issues/1936)) ([9c604a1](https://github.com/geoah/substrate/commit/9c604a18d5c765e91eb7283656a0098f1720707d))
+* **records:** mark partial records returned by select ([9c604a1](https://github.com/geoah/substrate/commit/9c604a18d5c765e91eb7283656a0098f1720707d))
+* **search:** preview matching text at its record version ([#1939](https://github.com/geoah/substrate/issues/1939)) ([5e6241d](https://github.com/geoah/substrate/commit/5e6241d63e5ca89c3760c5e3807e18fc4e3134b0))
+* **window:** count records when no selected kind can repeat ([#1938](https://github.com/geoah/substrate/issues/1938)) ([9ac9166](https://github.com/geoah/substrate/commit/9ac9166a70552f3b4a188a76f2fa0030ee38651a))
+
+
+### Fixed
+
+* **mcp:** page oversized list and object properties as JSON ([#1932](https://github.com/geoah/substrate/issues/1932)) ([134cc28](https://github.com/geoah/substrate/commit/134cc284795de521e262702221e339c2fbbcf8df))
+
 ## [0.146.0](https://github.com/geoah/substrate/compare/v0.145.0...v0.146.0) (2026-12-25)
 
 
