@@ -60,7 +60,7 @@ import { ProvidersPage } from "./providers"
 
 const CATALOG_PATH = "/api/v1/catalog"
 const SHIPPED_PATH = "/api/v1/vocabulary/upgrade"
-const STATUS_PATH = "/api/v1/substrate.reamde.dev/core/bundle/status"
+const STATUS_PATH = "/api/v1/substrate.reamde.dev/core/bundle/status?countTo=1"
 const HOME = "ada.example.com"
 const GOOGLE_ID = "providers.substrate.reamde.dev/google"
 

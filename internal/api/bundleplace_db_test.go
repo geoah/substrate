@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"testing"
 
 	"github.com/geoah/substrate/internal/catalog"
@@ -95,5 +97,49 @@ func TestBundleStatusesSayWhatEachPackageIsFor(t *testing.T) {
 	}
 	if reads != 0 {
 		t.Error("the registry was read for a package the binary ships")
+	}
+}
+
+// `countTo` on the status list stops each kind's count there, the list without
+// it counts every record, and a value that is no count is refused.
+func TestBundleStatusListCountsToALimit(t *testing.T) {
+	t.Parallel()
+	env := newDBEnv(t)
+	notes := env.repository + "/notes"
+	if _, err := env.ds.ApplyVocabularyDocuments(t.Context(), substrate.ActorPerson, []map[string]any{
+		vocabulary.PackageManifest(notes, 0),
+		vocabulary.BundleManifest(notes, map[string]any{"installs": []any{notes + "/note"}}),
+		vocabulary.KindManifest(notes, map[string]any{"singular": "note"}, map[string]any{
+			"properties": map[string]any{"text": map[string]any{"type": "string"}},
+		}),
+	}); err != nil {
+		t.Fatalf("declare the package: %v", err)
+	}
+	for range 3 {
+		if _, err := env.ds.Put(t.Context(), substrate.ActorPerson, substrate.PutInput{Kind: "~/notes/note"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const path = "/api/v1/substrate.reamde.dev/core/bundle/status"
+	for query, want := range map[string]int64{"": 3, "?countTo=1": 1, "?countTo=2": 2, "?countTo=9": 3} {
+		got := env.do(t, http.MethodGet, path+query, env.token, nil)
+		var list substrate.OperationalList[substrate.BundleStatus]
+		if err := json.Unmarshal(got.Body.Bytes(), &list); got.Code != http.StatusOK || err != nil {
+			t.Fatalf("%q: %d %v %s", query, got.Code, err, got.Body)
+		}
+		held := int64(-1)
+		for _, st := range list.Items {
+			if st.ID == "~/notes" {
+				held = st.LiveRecords
+			}
+		}
+		if held != want {
+			t.Errorf("%q: the package counts %d live records, want %d", query, held, want)
+		}
+	}
+	for _, bad := range []string{"0", "-1", "some", "1.5"} {
+		if got := env.do(t, http.MethodGet, path+"?countTo="+bad, env.token, nil); got.Code != http.StatusBadRequest {
+			t.Errorf("countTo=%s: %d, want 400", bad, got.Code)
+		}
 	}
 }

@@ -78,7 +78,7 @@ beforeEach(() => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === "/api/v1/substrate.reamde.dev/core/bundle/status") {
+      if (url === "/api/v1/substrate.reamde.dev/core/bundle/status?countTo=1") {
         return Response.json({
           items: [
             {
@@ -758,7 +758,7 @@ describe("the Providers count", () => {
       "fetch",
       vi.fn(async (input: string) => {
         const url = String(input)
-        if (url === "/api/v1/substrate.reamde.dev/core/bundle/status")
+        if (url === "/api/v1/substrate.reamde.dev/core/bundle/status?countTo=1")
           return Response.json({
             items: [
               {

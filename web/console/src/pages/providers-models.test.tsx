@@ -319,7 +319,7 @@ beforeEach(() => {
             revision: 1,
           })),
         })
-      if (url === "/api/v1/substrate.reamde.dev/core/bundle/status")
+      if (url === "/api/v1/substrate.reamde.dev/core/bundle/status?countTo=1")
         return Response.json({ items: statuses })
       if (url === "/api/v1/operator/defaults") {
         await holdDefaults

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strconv"
 	"text/template"
 
 	"github.com/geoah/substrate/internal/substrate"
@@ -12,9 +13,22 @@ import (
 )
 
 // getBundleStatuses lists every installed bundle's computed runtime state.
+// `countTo=n` stops each kind's record count at n, for a caller that asks
+// whether a package holds any and not how many.
 func (h *handler) getBundleStatuses(w http.ResponseWriter, r *http.Request) {
 	ds := DatasetFrom(r.Context())
-	statuses, err := ds.BundleStatuses(r.Context())
+	var statuses []substrate.BundleStatus
+	var err error
+	if raw := r.URL.Query().Get("countTo"); raw != "" {
+		n, perr := strconv.Atoi(raw)
+		if perr != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, codeBadRequest, "countTo: not a whole number of 1 or more")
+			return
+		}
+		statuses, err = ds.BundleStatusesCountedTo(r.Context(), n)
+	} else {
+		statuses, err = ds.BundleStatuses(r.Context())
+	}
 	if err == nil {
 		err = h.placeBundles(r.Context(), ds, statuses)
 	}

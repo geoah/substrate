@@ -593,6 +593,10 @@ func (a *assistantDataset) BundleStatuses(ctx context.Context) ([]substrate.Bund
 	return a.inner.BundleStatuses(ctx)
 }
 
+func (a *assistantDataset) BundleStatusesCountedTo(ctx context.Context, limit int) ([]substrate.BundleStatus, error) {
+	return a.inner.BundleStatusesCountedTo(ctx, limit)
+}
+
 func (a *assistantDataset) BundleStatusesUncounted(ctx context.Context) ([]substrate.BundleStatus, error) {
 	return a.inner.BundleStatusesUncounted(ctx)
 }

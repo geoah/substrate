@@ -801,20 +801,36 @@ func (ds *dataset) liveIDsOf(ctx context.Context, typeIdent string, limit int) (
 // so it is listed separately from its stored rows — the console needs to show
 // it needs a re-install.
 func (ds *dataset) BundleStatuses(ctx context.Context) ([]substrate.BundleStatus, error) {
-	return ds.bundleStatuses(ctx, true)
+	return ds.bundleStatuses(ctx, countEvery)
+}
+
+// BundleStatusesCountedTo is BundleStatuses with every kind's count stopped at
+// limit, so its cost grows with the kinds and not with their records.
+func (ds *dataset) BundleStatusesCountedTo(ctx context.Context, limit int) ([]substrate.BundleStatus, error) {
+	if limit < 1 {
+		return nil, fmt.Errorf("%w: a count stops at 1 record or more, not at %d", substrate.ErrValidation, limit)
+	}
+	return ds.bundleStatuses(ctx, limit)
 }
 
 // BundleStatusesUncounted is BundleStatuses with Accounts and LiveRecords
 // left zero: what the catalog reads, whose cost must not grow with the data.
 func (ds *dataset) BundleStatusesUncounted(ctx context.Context) ([]substrate.BundleStatus, error) {
-	return ds.bundleStatuses(ctx, false)
+	return ds.bundleStatuses(ctx, countNone)
 }
 
-func (ds *dataset) bundleStatuses(ctx context.Context, counted bool) ([]substrate.BundleStatus, error) {
+// How far bundleStatus counts the live rows of a kind, where it is not a
+// number to stop at.
+const (
+	countNone  = 0
+	countEvery = -1
+)
+
+func (ds *dataset) bundleStatuses(ctx context.Context, countTo int) ([]substrate.BundleStatus, error) {
 	bundles := ds.registry().Bundles()
 	out := make([]substrate.BundleStatus, 0, len(bundles))
 	for _, b := range bundles {
-		st, err := ds.bundleStatus(ctx, b, counted)
+		st, err := ds.bundleStatus(ctx, b, countTo)
 		if err != nil {
 			return nil, err
 		}
@@ -1002,7 +1018,7 @@ func stampedVersionOf(pkg, prop string, raw []byte) (int64, error) {
 func (ds *dataset) BundleStatus(ctx context.Context, id string) (substrate.BundleStatus, error) {
 	b, err := ds.bundleByID(id)
 	if err == nil {
-		return ds.bundleStatus(ctx, b, true)
+		return ds.bundleStatus(ctx, b, countEvery)
 	}
 	if !errors.Is(err, substrate.ErrNotFound) {
 		return substrate.BundleStatus{}, err
@@ -1037,11 +1053,61 @@ func bundleFeatures(b *vocabulary.Bundle) []substrate.BundleFeature {
 	return out
 }
 
-// bundleStatus computes one bundle's status. counted reads Accounts and
-// LiveRecords: an exact count of every live row of each of its kinds, which
-// for a large kind is a scan of the table, so a read that does not show them
-// passes false.
-func (ds *dataset) bundleStatus(ctx context.Context, b *vocabulary.Bundle, counted bool) (substrate.BundleStatus, error) {
+// countLiveRows sets Accounts and LiveRecords from the live rows of the
+// package's kinds, each kind's count stopped at countTo.
+func (ds *dataset) countLiveRows(ctx context.Context, g *vocabulary.Package, countTo int, st *substrate.BundleStatus) error {
+	accounts := map[string]bool{}
+	add := func(kind string, n int64) {
+		st.LiveRecords += n
+		if accounts[kind] {
+			st.Accounts += int(n)
+		}
+	}
+	identities := make([]string, 0, len(g.KindOrder))
+	for _, name := range g.KindOrder {
+		t := g.Kinds[name]
+		identities = append(identities, t.Identity)
+		accounts[t.Identity] = t.Implements(vocabulary.TraitAccountConfigCore)
+	}
+	if countTo == countEvery {
+		// A statement for each kind: over all of them at once Postgres prices
+		// the counts high enough to compile the query first, which takes longer
+		// than counting.
+		for _, kind := range identities {
+			var n int64
+			if err := ds.db.QueryRowContext(ctx,
+				`SELECT count(*) FROM records WHERE kind = $1 AND deleted_at IS NULL`, kind).Scan(&n); err != nil {
+				return err
+			}
+			add(kind, n)
+		}
+		return nil
+	}
+	rows, err := ds.db.QueryContext(ctx, `
+		SELECT k.kind, (SELECT count(*) FROM (
+			SELECT 1 FROM records r WHERE r.kind = k.kind AND r.deleted_at IS NULL LIMIT $2) live)
+		FROM unnest($1::text[]) AS k(kind)`, identities, countTo)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var kind string
+		var n int64
+		if err := rows.Scan(&kind, &n); err != nil {
+			return err
+		}
+		add(kind, n)
+	}
+	return rows.Err()
+}
+
+// bundleStatus computes one bundle's status. countTo says how far Accounts and
+// LiveRecords are counted: countEvery reads every live row of each of its
+// kinds, which for a large kind is a scan of the table, so a read that does not
+// show the numbers passes countNone, and one that asks only whether there are
+// any passes 1.
+func (ds *dataset) bundleStatus(ctx context.Context, b *vocabulary.Bundle, countTo int) (substrate.BundleStatus, error) {
 	authority, _ := vocabulary.SplitPackageRef(b.Package)
 	st := substrate.BundleStatus{
 		ID: b.Identity(), Name: b.Name, Authority: authority, Package: b.Name,
@@ -1067,18 +1133,9 @@ func (ds *dataset) bundleStatus(ctx context.Context, b *vocabulary.Bundle, count
 	if err := ds.packageOrigin(ctx, b.Package, &st); err != nil {
 		return st, err
 	}
-	if counted {
-		for _, tn := range g.KindOrder {
-			t := g.Kinds[tn]
-			var n int64
-			if err := ds.db.QueryRowContext(ctx,
-				`SELECT count(*) FROM records WHERE kind = $1 AND deleted_at IS NULL`, t.Identity).Scan(&n); err != nil {
-				return st, err
-			}
-			st.LiveRecords += n
-			if t.Implements(vocabulary.TraitAccountConfigCore) {
-				st.Accounts += int(n)
-			}
+	if countTo != countNone {
+		if err := ds.countLiveRows(ctx, g, countTo, &st); err != nil {
+			return st, err
 		}
 	}
 	// Setup mirrors what dispatch would refuse, and nothing else: each

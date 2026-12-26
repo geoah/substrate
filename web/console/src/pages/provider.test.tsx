@@ -71,7 +71,7 @@ const ACCOUNT = `${GOOGLE}/account`
 const CONFIG = `${GOOGLE}/config`
 const CONTACT = `${GOOGLE}/contact`
 const HOME = "ada.example.com"
-const STATUS_PATH = "/api/v1/substrate.reamde.dev/core/bundle/status"
+const STATUS_PATH = "/api/v1/substrate.reamde.dev/core/bundle/status?countTo=1"
 const BUNDLE_PATH = "/api/v1/substrate.reamde.dev/core/bundle"
 const CATALOG_PATH = "/api/v1/catalog"
 const CONSENT_URL = "https://accounts.google.com/o/oauth2/v2/auth?x=1"
@@ -175,7 +175,8 @@ function status(over: Partial<BundleStatus> = {}): BundleStatus {
     accounts: 2,
     functions: 1,
     kinds: 4,
-    liveRecords: 4210,
+    // The list counts no further than one.
+    liveRecords: 1,
     ...over,
   }
 }
@@ -415,6 +416,9 @@ describe("ProviderPage", () => {
       if (path === STATUS_PATH) {
         return jsonResponse(200, { items: wire.statuses ?? [status()] })
       }
+      // The one bundle's own status, which counts every record.
+      if (path === `${BUNDLE_PATH}/${encodeURIComponent(GOOGLE)}/status`)
+        return jsonResponse(200, status({ liveRecords: 4210 }))
       if (path === CATALOG_PATH) {
         return jsonResponse(200, { items: wire.catalog ?? [CATALOG] })
       }
@@ -1397,7 +1401,9 @@ describe("ProviderPage", () => {
       fireEvent.click(screen.getByRole("button", { name: "Remove…" }))
       const dialog = await screen.findByRole("dialog")
       expect(
-        within(dialog).getByText(/deletes the 4,210 records Google brought in/)
+        await within(dialog).findByText(
+          /deletes the 4,210 records Google brought in/
+        )
       ).toBeTruthy()
       expect(within(dialog).getByText(/cannot be undone/)).toBeTruthy()
       expect(calls("PATCH")).toHaveLength(0)

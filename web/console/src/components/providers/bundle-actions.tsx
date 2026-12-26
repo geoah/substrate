@@ -11,7 +11,7 @@
  * about is said when the button is pressed (owner ruling). */
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
 import {
   CircleArrowUpIcon,
@@ -37,6 +37,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import {
+  bundleStatusQueryOptions,
   purgeBundle,
   refetchBundleStateSoon,
   runBundleVerb,
@@ -917,7 +918,19 @@ export function RemoveBundleButton({
   const navigate = useNavigate()
   const [confirming, setConfirming] = useState(false)
   const ladder = removalLadder(bundle)
-  const records = bundle.liveRecords ?? 0
+  // The bundle given here can come from the list, which counts no further than
+  // one record. What the removal deletes is counted when it is asked about,
+  // and until that answers the sentence names no number.
+  const counted = useQuery({
+    ...bundleStatusQueryOptions(bundle.id),
+    enabled: confirming,
+    staleTime: 0,
+  })
+  const some = (counted.data ?? bundle).liveRecords > 0
+  const records =
+    counted.data && !counted.isFetching
+      ? `the ${counted.data.liveRecords.toLocaleString()} ${counted.data.liveRecords === 1 ? "record" : "records"}`
+      : "every record"
   const remove = useMutation({
     mutationFn: async () => {
       let last: BundleStatus | null = null
@@ -976,12 +989,12 @@ export function RemoveBundleButton({
           title={`Remove ${name}?`}
           consequence={
             owned
-              ? (records > 0
-                  ? `This deletes the ${records.toLocaleString()} ${records === 1 ? "record" : "records"} in ${name}’s collections, yours included, `
+              ? (some
+                  ? `This deletes ${records} in ${name}’s collections, yours included, `
                   : "This deletes any records in its collections, ") +
                 `and removes its collections and tools. Anything that linked to them points nowhere afterwards. This cannot be undone. To stop it for a while instead, pause it.`
-              : (records > 0
-                  ? `This deletes the ${records.toLocaleString()} ${records === 1 ? "record" : "records"} ${name} brought in, its connected accounts among them, `
+              : (some
+                  ? `This deletes ${records} ${name} brought in, its connected accounts among them, `
                   : "This deletes its connected accounts, if any, ") +
                 `and removes its collections and tools. Your own records stay, but whatever they linked to from ${name} points nowhere afterwards. This cannot be undone. To stop it for a while instead, pause it.`
           }

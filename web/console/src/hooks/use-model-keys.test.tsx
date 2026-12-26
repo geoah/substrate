@@ -90,7 +90,7 @@ beforeEach(() => {
           )
         return Response.json(answer)
       }
-      if (url === "/api/v1/substrate.reamde.dev/core/bundle/status")
+      if (url === "/api/v1/substrate.reamde.dev/core/bundle/status?countTo=1")
         return Response.json({
           // What each package is for rides on its status: an add-on is
           // listed on its provider's page and a standard collection is no

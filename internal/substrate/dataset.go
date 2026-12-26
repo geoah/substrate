@@ -256,6 +256,11 @@ type Dataset interface {
 	// one account record, named by its record path
 	// `<authority>/<package>/<kind>/<id>` and by nothing shorter (record 0102).
 	BundleStatuses(ctx context.Context) ([]BundleStatus, error)
+	// BundleStatusesCountedTo is BundleStatuses with each kind's records
+	// counted no further than limit, which is at least 1: at 1 Accounts and
+	// LiveRecords say whether there are any, at a cost that does not grow with
+	// the records.
+	BundleStatusesCountedTo(ctx context.Context, limit int) ([]BundleStatus, error)
 	// BundleStatusesUncounted is BundleStatuses without the two fields read
 	// off the live data rows: Accounts and LiveRecords are zero. Counting
 	// them reads every live row of every installed kind, so the catalog,

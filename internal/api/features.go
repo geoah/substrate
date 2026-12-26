@@ -212,7 +212,8 @@ var featureTable = []feature{
 	// keep for less time (retentionShortens, decision 0282).
 	// Revision 4: a sample added lands at `~/<package>`, and a bundle's id
 	// and status say `~` (decision 0259).
-	{name: "bundles", stability: substrate.StabilityStable, revision: 4, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 5: `countTo` on the status list stops each kind's record count.
+	{name: "bundles", stability: substrate.StabilityStable, revision: 5, surfaces: []string{surfaceREST}, routes: []string{
 		"GET /api/v1/substrate.reamde.dev/core/bundle/status",
 		"GET /api/v1/substrate.reamde.dev/core/bundle/{id}/status",
 		"POST /api/v1/substrate.reamde.dev/core/bundle/{id}/bind",

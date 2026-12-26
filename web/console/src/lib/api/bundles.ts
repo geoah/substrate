@@ -35,13 +35,16 @@ export const ACCOUNT_CONFIG_TRAIT = `${CORE_PACKAGE}/accountconfig`
 
 const BUNDLES = corePath("bundle")
 
-/** Every installed bundle's computed status. */
+/** Every installed bundle's computed status. Its `accounts` and
+ * `liveRecords` say whether there are any and not how many: each kind is
+ * counted no further than one record, because the sidebar reads this on every
+ * page. A place that shows the number reads the one bundle's status. */
 export async function fetchBundleStatuses(
   signal?: AbortSignal
 ): Promise<BundleStatus[]> {
   const res = await request<OperationalList<BundleStatus>>(
     "GET",
-    `${BUNDLES}/status`,
+    `${BUNDLES}/status?countTo=1`,
     undefined,
     { signal }
   )

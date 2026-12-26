@@ -306,6 +306,9 @@ catalog installed, `shippedVersion` is the shipped package version that install 
 which can sit below `version`: the API lands every change at stored+1, so an
 install over hand applies lands above the shipped number. `id` is the package the bundle
 owns, and `name` and `package` are both that package's own word.
+`accounts` and `liveRecords` count every live record, so the list costs more the
+more records there are. `?countTo=n` on the list stops the count of each kind at
+`n`: at `countTo=1` a number above zero says only that there are some.
 `inputs` is each declared input's resolution: `{name, kind, description?,
 record?, via?}`,
 where `via` names the matching rule from

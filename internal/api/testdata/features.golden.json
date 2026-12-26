@@ -75,7 +75,7 @@
   {
     "name": "bundles",
     "stability": "stable",
-    "revision": 4,
+    "revision": 5,
     "routes": [
       "GET /api/v1/catalog",
       "GET /api/v1/catalog/{id}",
