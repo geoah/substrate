@@ -20,6 +20,12 @@ type Service interface {
 	// repository's other writes wait for it.
 	FlushIndexes(ctx context.Context) (int64, error)
 
+	// BuildListIndexes builds the shared indexes a list of one kind reads
+	// that the store does not have yet. A server calls it once it has
+	// started, and again after an error. A list answers the same without
+	// them, slower.
+	BuildListIndexes(ctx context.Context) error
+
 	// Dataset opens a repository's dataset by its id, the authority.
 	Dataset(ctx context.Context, repository string) (Dataset, error)
 

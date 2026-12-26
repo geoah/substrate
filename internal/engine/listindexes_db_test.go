@@ -1,0 +1,222 @@
+package engine
+
+// A list of one kind reads that kind's rows, however many another kind has
+// beside it. The indexes it reads are built behind the listener, so these
+// tests build them as the server does, and take each plan on ds.db, the
+// application's pool, where row level security binds.
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/geoah/substrate/internal/substrate"
+)
+
+var actualRows = regexp.MustCompile(`actual rows=(\d+)(?:\.\d+)? loops=(\d+)`)
+
+// mostRows is the most rows any node of an analyzed plan handled: what it
+// returned and what it read and dropped.
+func mostRows(t *testing.T, plan string) int {
+	t.Helper()
+	most := 0
+	for _, m := range actualRows.FindAllStringSubmatch(plan, -1) {
+		rows, _ := strconv.Atoi(m[1])
+		loops, _ := strconv.Atoi(m[2])
+		most = max(most, rows*loops)
+	}
+	for _, m := range rowsRemoved.FindAllStringSubmatch(plan, -1) {
+		n, _ := strconv.Atoi(m[1])
+		most = max(most, n)
+	}
+	if most == 0 {
+		t.Fatalf("the plan names no rows:\n%s", plan)
+	}
+	return most
+}
+
+// rareAmongMany plants few contacts, then many things written after them, so
+// a walk newest first meets every thing before the first contact. Each has an
+// at, the contacts' the oldest.
+func rareAmongMany(t *testing.T, ds *dataset, few, many int) {
+	t.Helper()
+	installShapes(t, ds)
+	plant := func(kind string, n int, from time.Time) {
+		t.Helper()
+		if err := ds.inTx(context.Background(), substrate.ActorPerson, false, func(tx *txn) error {
+			for i := range n {
+				if _, err := tx.put(substrate.PutInput{
+					Kind: kind, ID: fid(fmt.Sprintf("%s-%04d", kind, i)),
+					Properties: map[string]any{"name": fmt.Sprintf("n%04d", i)},
+				}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("plant %s: %v", kind, err)
+		}
+		// The kinds bind no temporal trait. The column is what the index and
+		// the order read, so it is set beside the write path.
+		if _, err := ds.svc.admin.ExecContext(context.Background(), `
+			UPDATE records r SET at = $2::timestamptz + n.i * interval '1 minute'
+			FROM (SELECT id, row_number() OVER (ORDER BY id) AS i FROM records WHERE kind = $1) n
+			WHERE r.kind = $1 AND r.id = n.id`, kind, from); err != nil {
+			t.Fatalf("date %s: %v", kind, err)
+		}
+	}
+	plant(shapesContact, few, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))
+	plant(shapesThing, many, time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC))
+	analyzeTables(t, ds)
+}
+
+func TestAListOfOneKindReadsItsOwnRows(t *testing.T) {
+	t.Parallel()
+	const few, many, first = 30, 1200, 10
+	ctx := context.Background()
+	log := &queryLog{}
+	ds := openInternalDataset(t, WithTestQueryTracer(log))
+	rareAmongMany(t, ds, few, many)
+
+	reads := []struct {
+		name, index string
+		q           substrate.Query
+		count       bool
+	}{
+		{name: "the default order", index: "records_kind_created_idx"},
+		{name: "createdAt oldest first", index: "records_kind_created_idx", q: substrate.Query{OrderBy: []substrate.Order{{Property: "createdAt"}}}},
+		{name: "updatedAt newest first", index: "records_kind_updated_idx", q: substrate.Query{OrderBy: []substrate.Order{{Property: "updatedAt", Desc: true}}}},
+		{name: "at newest first", index: "records_kind_at_idx", q: substrate.Query{OrderBy: []substrate.Order{{Property: "at", Desc: true}}}},
+		// Any of the three holds what a count reads.
+		{name: "a count", index: "records_kind_", q: substrate.Query{Count: true}, count: true},
+	}
+	// read runs one list and explains the statement it sent.
+	read := func(i int) (ids []string, plan string) {
+		t.Helper()
+		q := reads[i].q
+		q.Filter.Kinds, q.First = []string{shapesContact}, first
+		marker := "deleted_at IS NULL ORDER BY "
+		if reads[i].count {
+			marker = "SELECT count(*) FROM records"
+		}
+		sent := log.sent(t, marker, func() {
+			page, err := ds.List(ctx, q)
+			if err != nil {
+				t.Fatalf("%s: %v", reads[i].name, err)
+			}
+			if page.Cursor == "" || (reads[i].count && (page.Count == nil || *page.Count != few)) {
+				t.Fatalf("%s: cursor %q, count %v, want a further page and %d", reads[i].name, page.Cursor, page.Count, few)
+			}
+			for _, r := range page.Records {
+				ids = append(ids, r.ID)
+			}
+		})
+		return ids, analyzedPlan(t, ds, sent)
+	}
+
+	before := make([][]string, len(reads))
+	for i, r := range reads {
+		var plan string
+		before[i], plan = read(i)
+		if strings.Contains(plan, r.index) {
+			t.Fatalf("%s reads %s before it was built:\n%s", r.name, r.index, plan)
+		}
+	}
+	if err := ds.svc.BuildListIndexes(ctx); err != nil {
+		t.Fatalf("build the list indexes: %v", err)
+	}
+	analyzeTables(t, ds)
+	for i, r := range reads {
+		ids, plan := read(i)
+		if !slices.Equal(ids, before[i]) {
+			t.Errorf("%s answers %v with the index, %v without it", r.name, ids, before[i])
+		}
+		// A page reads one row past its end, and a count each row it counts.
+		want := first + 1
+		if r.count {
+			want = few
+			if !strings.Contains(plan, "Index Only Scan") {
+				t.Errorf("%s visits rows, not the index alone:\n%s", r.name, plan)
+			}
+		}
+		if n := mostRows(t, plan); !strings.Contains(plan, r.index) || n > want || strings.Contains(plan, "Sort") {
+			t.Errorf("%s handled %d rows, want at most %d, read in order from %s:\n%s", r.name, n, want, r.index, plan)
+		}
+	}
+}
+
+// listIndexes is what the catalog holds under the list indexes' names: the
+// oid of each valid one, 0 where there is none, and whether any scratch index
+// is left.
+func listIndexes(t *testing.T, ds *dataset) (oids []uint32, leftover bool) {
+	t.Helper()
+	for _, s := range listIndexStatements() {
+		st, err := s.inspect(context.Background(), ds.svc.admin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var oid uint32
+		if st.current(s.stmt) {
+			if err := ds.svc.admin.QueryRow(`SELECT to_regclass($1)::oid`, s.name).Scan(&oid); err != nil {
+				t.Fatal(err)
+			}
+		}
+		oids, leftover = append(oids, oid), leftover || st.leftover
+	}
+	return oids, leftover
+}
+
+// A server that dies mid-build leaves an INVALID index that every write
+// maintains and no read uses. The next boot serves without waiting for it,
+// and the next build drops it and finishes. A build with nothing to do builds
+// nothing.
+func TestAListIndexBuildThatDiedIsFinishedByTheNextServer(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	open, closeSvc := reopenableWidgetDataset(t)
+	ds := open()
+	db := rawDB(t, ds)
+
+	release := holdRecords(t, db, false)
+	built := make(chan error, 1)
+	go func() { built <- ds.svc.BuildListIndexes(ctx) }()
+	waitFor(t, "the build to wait on the held reader", func() bool {
+		_, leftover := listIndexes(t, ds)
+		return leftover && sessionsWaiting(t, db, "CREATE INDEX CONCURRENTLY records_kind_%") > 0
+	})
+	if _, err := db.Exec(`
+		SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+		WHERE datname = current_database() AND query ILIKE 'CREATE INDEX CONCURRENTLY records_kind_%'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := receive(t, "the build whose session died", built); err == nil {
+		t.Fatal("the build whose session died succeeded")
+	}
+	closeSvc()
+
+	// The reader is still held, so a boot that dropped the leftover would
+	// wait here for ever.
+	ds = open()
+	if oids, leftover := listIndexes(t, ds); !leftover || slices.Max(oids) != 0 {
+		t.Fatalf("after the boot: indexes %v, leftover %v, want none and the one the dead build left", oids, leftover)
+	}
+	release()
+	if err := ds.svc.BuildListIndexes(ctx); err != nil {
+		t.Fatalf("the next build: %v", err)
+	}
+	first, leftover := listIndexes(t, ds)
+	if leftover || slices.Min(first) == 0 {
+		t.Fatalf("after the next build: indexes %v, leftover %v, want them all and none left over", first, leftover)
+	}
+	if err := ds.svc.BuildListIndexes(ctx); err != nil {
+		t.Fatalf("a build with nothing to do: %v", err)
+	}
+	if again, _ := listIndexes(t, ds); !slices.Equal(again, first) {
+		t.Fatalf("a build with nothing to do replaced the indexes: %v, then %v", first, again)
+	}
+}

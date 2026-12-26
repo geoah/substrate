@@ -2378,6 +2378,23 @@ will then apply to the proxy as a whole.
   change queues the rows of its streams the same way. While any of this is
   owed for a kind, an aggregate read over it answers `503` with
   `Retry-After`.
+- **The indexes that lists of one kind read are built in the background**
+  where the database lacks them: three on `records`, `records_kind_created_idx`,
+  `records_kind_updated_idx` and `records_kind_at_idx`, at the first start of a
+  release that has them
+  ([decision 0377](decisions/0377-the-indexes-of-a-kinds-lists-are-built-behind-the-listener-and-not-by-a-migration.md)).
+  The server serves meanwhile, and a list answers the same without them, only
+  slower. Each is built `CONCURRENTLY`, so writes go on. It logs `substrate:
+  building a list index behind the listener` and `substrate: built a list
+  index` with `took`. As measured on a test machine with the table in memory,
+  the three took 18 s over 1.66 million records and hold 0.6 GB there. A build
+  waits for every transaction older than it, a long archive pass or a dump
+  included, and a vocabulary apply that needs an index of its own waits for
+  the build. One that fails logs `building the list indexes failed` and is
+  tried again after a minute, then at longer pauses up to an hour. A server
+  stopped or killed mid-build leaves an invalid index ending in `_new`, which
+  the next start's build drops. An older release keeps the indexes up to date
+  and does not remove such a leftover.
 - Persisted function bodies re-warm in the background. One that no longer
   prepares logs an error naming the function, and its deliveries park rather
   than the repository failing.
