@@ -10,7 +10,9 @@ import "time"
 // so the JSON shows one map. The Go fields below carry the same values for
 // callers that hold an Record in-process, and are not serialized.
 type Record struct {
-	ID string `json:"id"`
+	// Partial marks a response with a property selection, even after it leaves its page.
+	Partial bool   `json:"partial,omitempty"`
+	ID      string `json:"id"`
 	// Kind is the record's kind REFERENCE, always fully qualified
 	// (decision 0042): "samples.substrate.reamde.dev/calendar/calendarevent".
 	Kind string `json:"kind"`

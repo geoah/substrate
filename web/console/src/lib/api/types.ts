@@ -183,6 +183,11 @@ export class ApiError extends Error {
   }
 }
 
+/** Use Page<SelectedRecord> or RankedPage<SelectedRecord> for a select query. */
+export type SelectedRecord = Omit<SubstrateRecord, "partial"> & {
+  partial: true
+}
+
 /** One record as every read serves it (`substrate.Record`). Everything authored
  * lives in `properties` (title/state included); `marks` arrives only on a
  * single-record read.
@@ -192,6 +197,8 @@ export class ApiError extends Error {
  * `Record<string, unknown>` in the console. `SubstrateRecord` is the same thing
  * with the collision avoided. */
 export interface SubstrateRecord {
+  /** Full reads omit this marker. A selected row cannot enter a full record cache. */
+  partial?: never
   id: string
   /** The record's kind reference. */
   kind: string
@@ -380,6 +387,7 @@ export interface PutInput {
  * generation it belongs to (open `records?watch=1&from={head}&generation=
  * {generation}` for a gapless handoff). The server has NO offset. */
 export interface Page<T = SubstrateRecord> {
+  select?: string[]
   records: T[]
   cursor?: string
   head: number
@@ -403,8 +411,9 @@ export interface Page<T = SubstrateRecord> {
  * records in rank order, each one's per-arm scores keyed by record path, and
  * how many (record, property) pairs the semantic index still has to embed. No
  * cursor, head or generation: a ranking has no keyset and opens no snapshot. */
-export interface RankedPage {
-  records: SubstrateRecord[]
+export interface RankedPage<T = SubstrateRecord> {
+  select?: string[]
+  records: T[]
   scores: Record<string, Scores>
   pending: number
   /** The lexical arm stopped short of ranking every match by BM25F (a

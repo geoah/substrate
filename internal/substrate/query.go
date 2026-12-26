@@ -268,6 +268,8 @@ const IdentityOrder = 2
 // always emitted, 0 included (an empty changelog), so the list→watch handoff
 // is never ambiguous.
 type Page struct {
+	// Select lists the properties requested for each primary record.
+	Select     []string  `json:"select,omitempty"`
 	Records    []*Record `json:"records"`
 	Cursor     string    `json:"cursor,omitempty"`
 	Head       int64     `json:"head"`
@@ -295,6 +297,8 @@ type Page struct {
 // still being built (SearchResult.Pending). No cursor, head or generation: a
 // ranking has no keyset and opens no single snapshot, so it claims none.
 type RankedPage struct {
+	// Select lists the properties requested for each primary record.
+	Select  []string          `json:"select,omitempty"`
 	Records []*Record         `json:"records"`
 	Scores  map[string]Scores `json:"scores"`
 	Pending int               `json:"pending"`

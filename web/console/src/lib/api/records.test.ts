@@ -1,5 +1,13 @@
 import { QueryClient } from "@tanstack/react-query"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  expectTypeOf,
+  it,
+  vi,
+} from "vitest"
 
 import {
   countRecords,
@@ -19,7 +27,13 @@ import {
   searchQueryOptions,
   type ReferencingRow,
 } from "./records"
-import type { Page, SubstrateRecord } from "./types"
+import type { Page, RankedPage, SelectedRecord, SubstrateRecord } from "./types"
+
+it("keeps selected records out of full record caches", () => {
+  expectTypeOf<SelectedRecord>().not.toExtend<SubstrateRecord>()
+  expectTypeOf<Page<SelectedRecord>>().not.toExtend<Page>()
+  expectTypeOf<RankedPage<SelectedRecord>>().not.toExtend<RankedPage>()
+})
 
 describe("listPath", () => {
   it("carries first, the opaque cursor verbatim, the kind inside the filter, and orderBy", () => {

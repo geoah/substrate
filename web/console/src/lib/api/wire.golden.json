@@ -931,7 +931,8 @@
     "included": false,
     "matches": false,
     "problems": false,
-    "records": true
+    "records": true,
+    "select": false
   },
   "ProblemDetail": {
     "message": true,
@@ -1014,7 +1015,8 @@
     "note": false,
     "pending": true,
     "records": true,
-    "scores": true
+    "scores": true,
+    "select": false
   },
   "RecordFilter": {
     "ambiguous": false,
@@ -1194,6 +1196,7 @@
     "labels": true,
     "linkedFrom": false,
     "marks": false,
+    "partial": false,
     "properties": true,
     "updatedAt": true,
     "version": true

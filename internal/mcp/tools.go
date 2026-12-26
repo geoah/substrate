@@ -447,6 +447,7 @@ func queryTool() Tool {
 			"q":          str("search words, one or two distinctive ones; makes the read ranked and needs kinds"),
 			"mode":       enum("the search mode", "lexical", "semantic", "hybrid"),
 			"expand":     stringList("reference properties whose targets to include"),
+			"select":     stringList("on lists and searches, return only these properties on each record"),
 			"aggregate":  anyObject(`an aggregate read over measured values, such as {"metric": {"ref": "<metric ref>"}, "range": {"gte": …, "lt": …}, "bucket": {"calendar": "day"}, "reducers": ["avg"]}`),
 			"downsample": anyObject(`beside aggregate: {"points": N}`),
 			"count":      boolean("with a list: also answer how many records the filter holds"),
@@ -466,6 +467,7 @@ func queryTool() Tool {
 				Q          string         `json:"q"`
 				Mode       string         `json:"mode"`
 				Expand     []string       `json:"expand"`
+				Select     []string       `json:"select"`
 				Aggregate  map[string]any `json:"aggregate"`
 				Downsample map[string]any `json:"downsample"`
 				Count      bool           `json:"count"`
@@ -474,6 +476,9 @@ func queryTool() Tool {
 			}
 			if err := decode(args, &in); err != nil {
 				return nil, err
+			}
+			if in.Select != nil && (len(in.Select) == 0 || in.ID != "" || in.Aggregate != nil) {
+				return nil, refuse("select needs a nonempty list of property names on a list or search")
 			}
 			if in.ID != "" {
 				if in.Kind == "" {
@@ -527,6 +532,14 @@ func queryTool() Tool {
 					}
 				}
 				return send(ctx, api, Request{Method: http.MethodGet, Path: "/records", Query: q})
+			}
+			if in.Select != nil {
+				for _, name := range in.Select {
+					if !vocabulary.ValidCamel(name) {
+						return nil, refuse("invalid property in select: %q", name)
+					}
+				}
+				q.Set("select", strings.Join(in.Select, ","))
 			}
 			if in.OrderBy != nil {
 				if err := jsonParam(q, "orderBy", in.OrderBy); err != nil {
