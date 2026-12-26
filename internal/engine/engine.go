@@ -1192,6 +1192,14 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		return nil, err
 	}
 
+	// The login timing equalizer, before the engine can answer a login: a
+	// failure stops the boot. The operator hat serves no login and skips it.
+	if !o.operator {
+		if _, err := dummyPasswordHash(); err != nil {
+			return nil, err
+		}
+	}
+
 	// The data root, before any connection: a boot that cannot hold its
 	// files must not touch the database. The repositories directory is made
 	// here so a repository's own directory is always one level below a
