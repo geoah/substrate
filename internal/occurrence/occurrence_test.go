@@ -200,3 +200,17 @@ func TestRefusals(t *testing.T) {
 		t.Fatalf("a second-by-second rule over a month must blow the budget, got %v", err)
 	}
 }
+
+func TestRdatesIncludeTheAnchorOnceUnlessExcluded(t *testing.T) {
+	from, to := utc("2026-07-01T00:00:00Z"), utc("2026-08-01T00:00:00Z")
+	r := occurrence.Rule{StartsAt: from, RDates: []time.Time{utc("2026-07-08T00:00:00Z")}}
+	check := func(want ...string) {
+		t.Helper()
+		wantTimes(t, mustExpand(t, r, from, to, 0).Times, want...)
+	}
+	check("2026-07-01T00:00:00Z", "2026-07-08T00:00:00Z")
+	r.RDates = append(r.RDates, from)
+	check("2026-07-01T00:00:00Z", "2026-07-08T00:00:00Z")
+	r.ExDates = []time.Time{from}
+	check("2026-07-08T00:00:00Z")
+}

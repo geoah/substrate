@@ -103,16 +103,15 @@ func Expand(r Rule, from, to time.Time, maxSlots int) (Expansion, error) {
 		times = append(times, t)
 	}
 
+	// DTSTART is an occurrence even when only RDATE supplies other slots.
+	// keep applies the same exclusions and deduplication to all three sources.
+	if !r.StartsAt.IsZero() {
+		keep(r.StartsAt)
+	}
 	if body := strings.TrimPrefix(r.Recurrence, "RRULE:"); body != "" {
 		if r.StartsAt.IsZero() {
 			return Expansion{}, errors.New("the rule has no anchor: at is not set")
 		}
-		// The anchor is the first instance by definition. rrule-go, like
-		// dateutil, omits a DTSTART the rule does not produce (a weekly
-		// Wednesday rule anchored on a Monday), so it is kept here, before
-		// the walk, and dedup below makes it harmless when the rule does
-		// produce it.
-		keep(r.StartsAt)
 		opt, err := rrule.StrToROption(body)
 		if err != nil {
 			return Expansion{}, fmt.Errorf("expected an RFC 5545 RRULE string: %w", err)
