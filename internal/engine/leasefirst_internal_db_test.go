@@ -605,7 +605,7 @@ var directGoroutines = map[string]launches{
 	"dataset.go (*broadcaster).nudge":                         {1, "the change stream's flush; it writes nothing"},
 	"dataset.go newWriteCtx":                                  {1, "a write's cancel with its caller"},
 	"dataset.go (*writeCtx).detach":                           {1, "a write's commit budget, which cancels it"},
-	"functions.go (*dataset).processTriggers":                 {1, "the schedule lane of one trigger pass, which the pass waits for; the pass is a call its caller makes, and reads its triggers when it starts"},
+	"functions.go (*dataset).runLanes":                        {1, "the schedule lane of one trigger pass, which the pass waits for; the pass is a call its caller makes, and reads its triggers when it starts"},
 	"functions.go (*dataset).scheduleLane":                    {1, "one schedule's firing inside a trigger pass, which the lane waits for"},
 	"scope.go closeRepositoryPool":                            {1, "the shutdown's close of the repository pool; it writes nothing"},
 	"conversion.go convertPage":                               {1, "the workers that convert one page of a conversion's walk, which the walk waits for before it writes; they write nothing"},

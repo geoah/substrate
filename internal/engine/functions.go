@@ -239,6 +239,28 @@ func (ds *dataset) DispatchTriggers(ctx context.Context) (int, error) {
 	return ds.processTriggers(ctx, true)
 }
 
+// DispatchRecordTriggers is the pass a commit asked for (triggerwork.go):
+// the record lane of DispatchTriggers, over the triggers a commit may ask
+// for. What the tick paces stays the tick's: the upkeep, the retries, the
+// webhook resumes, the alerts, and a schedule trigger's first look. The
+// schedule lane still starts to look after scheduleLanePoll, so a record
+// backlog this pass drains holds back no schedule (decision 0147).
+func (ds *dataset) DispatchRecordTriggers(ctx context.Context) (int, error) {
+	start := time.Now()
+	defer func() { metrics.TriggerPassSeconds.Observe(time.Since(start).Seconds()) }()
+	triggers, err := ds.loadPassTriggers(ctx)
+	if err != nil {
+		return 0, err
+	}
+	_, records := ds.dispatchable(triggers, false)
+	records = slices.DeleteFunc(records, func(lt loadedTrigger) bool { return lt.waitsForTick() })
+	pass, err := ds.readPassStart(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return ds.runLanes(ctx, pass, nil, records, true)
+}
+
 func (ds *dataset) processTriggers(ctx context.Context, agentsBehind bool) (int, error) {
 	// The whole pass is one observation, whatever it drained or fired.
 	start := time.Now()
@@ -268,16 +290,45 @@ func (ds *dataset) processTriggers(ctx context.Context, agentsBehind bool) (int,
 	// open's first pass. Detached for the same reason as the resume
 	// (agents.go rerunInterruptedAgentRuns).
 	ds.rerunInterruptedAgentRuns()
-	triggers, err := ds.loadTriggers(ctx)
+	triggers, err := ds.loadPassTriggers(ctx)
 	if err != nil {
 		return 0, err
 	}
-	ds.pruneActivity(triggers)
 	schedules, records := ds.dispatchable(triggers, true)
 	pass, err := ds.readPassStart(ctx)
 	if err != nil {
 		return 0, err
 	}
+	ran, err := ds.runLanes(ctx, pass, schedules, records, agentsBehind)
+	// After both lanes, so the pass's own parks and settlements are in the
+	// runs it reads. Best effort, like the sweep: a failed read raises
+	// nothing this pass and blocks no delivery.
+	if ctx.Err() == nil {
+		if err := ds.raiseFailingAlerts(ctx, triggers); err != nil {
+			ds.svc.log.Warn("substrate: raising failing-trigger alerts", "error", err)
+		}
+	}
+	return ran, err
+}
+
+// loadPassTriggers loads the triggers of a pass. What commits ask passes for
+// is published before the pass reads the changelog's head (readPassStart), so
+// a commit that was held against the triggers before it is one this pass
+// delivers.
+func (ds *dataset) loadPassTriggers(ctx context.Context) ([]loadedTrigger, error) {
+	triggers, err := ds.loadTriggers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ds.pruneActivity(triggers)
+	ds.publishTriggerWork(triggers)
+	return triggers, nil
+}
+
+// runLanes runs a pass's two lanes side by side, and returns once both have
+// ended. schedules are what the schedule lane fires at once; it looks for
+// more by itself.
+func (ds *dataset) runLanes(ctx context.Context, pass *passStart, schedules, records []loadedTrigger, agentsBehind bool) (int, error) {
 	run := func(triggers []loadedTrigger) []loadedTrigger { return triggers }
 	if agentsBehind {
 		run = func(triggers []loadedTrigger) []loadedTrigger { return ds.queueAgents(ctx, triggers, pass) }
@@ -339,14 +390,6 @@ func (ds *dataset) processTriggers(ctx context.Context, agentsBehind bool) (int,
 		}
 	}
 	res := stopLane()
-	// After both lanes, so the pass's own parks and settlements are in the
-	// runs it reads. Best effort, like the sweep: a failed read raises
-	// nothing this pass and blocks no delivery.
-	if ctx.Err() == nil {
-		if err := ds.raiseFailingAlerts(ctx, triggers); err != nil {
-			ds.svc.log.Warn("substrate: raising failing-trigger alerts", "error", err)
-		}
-	}
 	return total + res.ran, errors.Join(append(errs, res.errs...)...)
 }
 

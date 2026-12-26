@@ -1466,6 +1466,10 @@ func (s *scopedDataset) DispatchTriggers(context.Context) (int, error) {
 	return 0, errScope("triggers")
 }
 
+func (s *scopedDataset) DispatchRecordTriggers(context.Context) (int, error) {
+	return 0, errScope("triggers")
+}
+
 func (s *scopedDataset) ProcessTriggers(context.Context) (int, error) {
 	return 0, errScope("triggers")
 }

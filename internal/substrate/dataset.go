@@ -214,6 +214,10 @@ type Dataset interface {
 	// which does not wait for them, and work until ctx ends. Nothing reachable
 	// from the network calls it.
 	DispatchTriggers(ctx context.Context) (int, error)
+	// DispatchRecordTriggers is the pass a commit asks the service for: the
+	// record triggers of DispatchTriggers without what its ticks pace. It
+	// and DispatchTriggers never run at once for one repository.
+	DispatchRecordTriggers(ctx context.Context) (int, error)
 	// ProcessTriggers is the same pass with the agents in it, for a caller
 	// that waits for their work.
 	ProcessTriggers(ctx context.Context) (int, error)
