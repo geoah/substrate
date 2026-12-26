@@ -3366,7 +3366,29 @@ SUBSTRATE_CREDENTIAL_KEY=… DATABASE_URL=… SUBSTRATE_DATA_ROOT=… substratec
 SUBSTRATE_CREDENTIAL_KEY=… DATABASE_URL=… SUBSTRATE_DATA_ROOT=… substratectl user reset ada.example.com          # a repository nobody signs in to yet
 ```
 
-**Restoring a dump takes one more step.** A change cursor is a seq under the
+**Before restoring a dump into a new cluster**, create the roles that
+receive the table grants. `pg_dump` omits cluster roles. If the roles
+are missing during restore, the grants fail and the server cannot use
+the tables. Boot skips migrations the dump already records as complete.
+
+As a cluster administrator, create any missing roles before running
+`pg_restore` or loading a plain SQL dump. Include the source table owner
+if it differs from the two roles below. PostgreSQL must be able to
+assign each table to the role named in the dump.
+
+```sql
+CREATE ROLE substrate_app NOLOGIN;
+CREATE ROLE substrate_maint NOLOGIN BYPASSRLS;
+```
+
+Restore ownership and grants with the tables. Omit both `--no-owner` and
+`--no-acl` so that `substrate_maint` owns the privileged functions and
+the roles receive their grants. Make sure the server's database
+user can `SET ROLE` to both roles. Keep `substrate_app` subject to row
+level security.
+
+**After restoring a dump, rotate the history generation.**
+A change cursor is a seq under the
 repository's history generation
 ([the changelog](changelog.md#watching)), and the restore has to change that
 generation whenever the history clients saved cursors against is not the one
