@@ -89,6 +89,33 @@ const recoveryAllowance = 60_000
 /** The most records kept known absent; the oldest go first, and one asked
  * for again is read again. */
 const absentLimit = 1_000
+/** How long the records named after a read went out are gathered before the
+ * next one goes: the first of a burst waits for nothing. */
+const gatherWindow = 50
+/** The most records one list names, and the most characters their ids take
+ * in its URL: a common proxy refuses a request line past 8 KB. */
+const idsPerList = 200
+const idsLength = 6_000
+
+/** `ids` in runs one list each can name. */
+function idRuns(ids: readonly string[]): string[][] {
+  const runs: string[][] = []
+  let length = 0
+  for (const id of ids) {
+    // As the URL spells it: `=`, the quoted id, then `%2C`.
+    const own =
+      new URLSearchParams([["", JSON.stringify(id)]]).toString().length + 2
+    const run = runs.at(-1)
+    if (run && run.length < idsPerList && length + own <= idsLength) {
+      run.push(id)
+      length += own
+    } else {
+      runs.push([id])
+      length = own
+    }
+  }
+  return runs
+}
 
 /** `kind/id` split after the kind's three segments: an id may hold a
  * slash, a kind never more than two. */
@@ -252,6 +279,11 @@ export class LinkedRecords {
    * answered into nothing. */
   private inflight = new Map<string, number>()
   private tickets = 0
+  /** Records the feed named that no read was sent for yet, by `kind/id`. */
+  private waiting = new Set<string>()
+  /** When the last read of them went, by the timers' clock, and the next. */
+  private gatheredAt = -Infinity
+  private gathering?: ReturnType<typeof setTimeout>
   /** The last ticket handed out before a list was taken: a read from
    * before it that found nothing is older than the list. */
   private listedAt = 0
@@ -305,6 +337,7 @@ export class LinkedRecords {
     for (const key of [...this.wanted]) if (gone(key)) this.wanted.delete(key)
     for (const key of [...this.inflight.keys()])
       if (gone(key)) this.inflight.delete(key)
+    for (const key of [...this.waiting]) if (gone(key)) this.waiting.delete(key)
     for (const key of [...this.readErrors.keys()])
       if (gone(key)) this.clearReadError(key)
     for (const key of [...this.absentKeys])
@@ -374,7 +407,7 @@ export class LinkedRecords {
     const key = recordKey(kind, id)
     this.wanted.add(key)
     const partial = this.coverage.get(kind) === "partial"
-    if (partial && this.abort && !this.inflight.has(key))
+    if (partial && this.abort && !this.reading(key))
       void this.refresh(kind, id, this.watch?.signal)
   }
 
@@ -598,6 +631,7 @@ export class LinkedRecords {
     this.readErrors.clear()
     for (const u of this.unsubscribers) u()
     this.unsubscribers = []
+    this.dropWaiting()
   }
 
   /** Reads every record again and follows the feed from the read's head. */
@@ -643,6 +677,7 @@ export class LinkedRecords {
   private connect(): void {
     if (!this.abort || this.abort.signal.aborted) return
     this.watch?.abort()
+    this.dropWaiting()
     clearTimeout(this.listRetry)
     this.listRetry = undefined
     const watch = new AbortController()
@@ -666,7 +701,7 @@ export class LinkedRecords {
             this.cache?.bookmark(e.cursor)
             this.cached = false
             this.setStatus("live")
-            this.rereadStale(watch.signal)
+            this.rereadStale()
           }
           break
         case "row": {
@@ -684,7 +719,7 @@ export class LinkedRecords {
           } else if (row.removes) {
             this.removed(key)
           } else {
-            void this.refresh(row.kind, row.recordId, watch.signal)
+            this.reread(key)
           }
           if (!this.listing) this.setStatus("live")
           break
@@ -810,10 +845,7 @@ export class LinkedRecords {
         if (whole || this.server.get(key)) this.wanted.delete(key)
         else keys.add(key)
       }
-      for (const key of keys) {
-        const [kind, id] = splitKey(key)
-        void this.refresh(kind, id, signal)
-      }
+      for (const key of keys) this.reread(key)
     } catch (e) {
       if (signal.aborted) return
       if (e instanceof SubstrateError && e.status === 401)
@@ -853,19 +885,17 @@ export class LinkedRecords {
 
   /** The records the watch named while away, and those a screen still
    * waits for, read again. */
-  private rereadStale(signal: AbortSignal): void {
+  private rereadStale(): void {
     const keys = new Set(this.cache?.staleKeys)
     for (const key of this.wanted) keys.add(key)
-    for (const key of keys) {
-      const [kind, id] = splitKey(key)
-      void this.refresh(kind, id, signal)
-    }
+    for (const key of keys) this.reread(key)
   }
 
   /** A record the server says is gone: a read of it in flight answers
    * from before, or from a restore whose own row reads it again. */
   private removed(key: string): void {
     this.inflight.delete(key)
+    this.waiting.delete(key)
     this.landedAt.delete(key)
     this.wanted.delete(key)
     this.clearReadError(key)
@@ -914,55 +944,168 @@ export class LinkedRecords {
       wait === undefined
         ? undefined
         : setTimeout(() => {
-            const [kind, id] = splitKey(key)
-            if (this.abort && !this.inflight.has(key))
-              void this.refresh(kind, id, this.watch?.signal)
+            if (this.abort && !this.reading(key)) this.reread(key)
           }, wait)
     this.readErrors.set(key, { words, tries, timer })
     this.emit()
   }
 
-  /** Reads one record again, as the feed named it. An answer a removal,
-   * a list or a landed write overtook while it was read is dropped, and a
-   * version older than the one here never replaces it. */
+  /** Whether a read of a record is on its way, or waits to be sent. */
+  private reading(key: string): boolean {
+    return this.inflight.has(key) || this.waiting.has(key)
+  }
+
+  /** Reads a record again with the others named beside it: at once after a
+   * quiet moment, so one change waits for nothing, and otherwise with every
+   * record named within `gatherWindow` of the last read. One named again
+   * before its read is sent is read once. */
+  private reread(key: string): void {
+    this.waiting.add(key)
+    if (this.gathering !== undefined) return
+    const wait = this.gatheredAt + gatherWindow - performance.now()
+    if (wait > 0) {
+      this.gathering = setTimeout(() => this.readWaiting(), wait)
+      return
+    }
+    // The rows of one chunk of the feed, or the stale records of a resume,
+    // are named in the same turn.
+    this.gatheredAt = performance.now()
+    queueMicrotask(() => this.readWaiting())
+  }
+
+  private readWaiting(): void {
+    clearTimeout(this.gathering)
+    this.gathering = undefined
+    const signal = this.watch?.signal
+    if (!this.waiting.size || !signal || signal.aborted) return
+    this.gatheredAt = performance.now()
+    const byKind = new Map<string, string[]>()
+    for (const key of this.waiting) {
+      const [kind, id] = splitKey(key)
+      const ids = byKind.get(kind)
+      if (ids) ids.push(id)
+      else byKind.set(kind, [id])
+    }
+    this.waiting.clear()
+    for (const [kind, ids] of byKind)
+      for (const run of idRuns(ids)) void this.refreshAll(kind, run, signal)
+  }
+
+  /** Forgets the records waiting to be read, as the watch that named them
+   * ends: the cache keeps them stale, and the next watch reads them. */
+  private dropWaiting(): void {
+    clearTimeout(this.gathering)
+    this.gathering = undefined
+    this.waiting.clear()
+  }
+
+  /** Reads several records of one kind in one list. One the list leaves out
+   * is read by itself, which says whether it is gone, merged into another
+   * or a computed occurrence; and so is every one when the server refuses
+   * the list itself. */
+  private async refreshAll(
+    kind: string,
+    ids: readonly string[],
+    signal: AbortSignal
+  ): Promise<void> {
+    if (ids.length === 1) return this.refresh(kind, ids[0], signal)
+    if (!this.kinds.includes(kind)) return
+    const tickets = new Map<string, number>()
+    for (const id of ids) tickets.set(id, this.ticket(recordKey(kind, id)))
+    const alone = () => {
+      if (signal.aborted) return
+      for (const [id, ticket] of tickets)
+        if (this.inflight.get(recordKey(kind, id)) === ticket)
+          void this.refresh(kind, id, signal)
+    }
+    try {
+      const page = await this.client.list(
+        { kinds: [kind], ids: [...ids], first: ids.length },
+        signal
+      )
+      for (const record of page.records ?? []) {
+        const ticket = tickets.get(record.id)
+        if (ticket === undefined || record.deletedAt) continue
+        tickets.delete(record.id)
+        this.answered(kind, record.id, ticket, record, signal)
+      }
+      alone()
+    } catch (e) {
+      if (e instanceof SubstrateError && !e.transient && e.status !== 401)
+        return alone()
+      for (const [id, ticket] of tickets)
+        this.unanswered(recordKey(kind, id), ticket, e, signal)
+    }
+  }
+
+  /** Reads one record again now. An answer a removal, a list or a landed
+   * write overtook while it was read is dropped, and a version older than
+   * the one here never replaces it. */
   async refresh(kind: string, id: string, signal?: AbortSignal): Promise<void> {
     if (!this.kinds.includes(kind)) return
     const key = recordKey(kind, id)
-    const ticket = ++this.tickets
-    this.inflight.set(key, ticket)
+    const ticket = this.ticket(key)
     try {
       const record = await this.client.record(kind, id, signal)
-      if (this.inflight.get(key) !== ticket || signal?.aborted) return
-      if (!this.kinds.includes(kind)) return
-      this.inflight.delete(key)
-      this.clearReadError(key)
-      const before = Math.max(this.listedAt, this.landedAt.get(key) ?? 0)
-      if (!record && ticket <= before) return
-      this.wanted.delete(key)
-      const here = this.server.get(key)
-      const next =
-        record && here && (here.version > record.version || same(here, record))
-          ? here
-          : record
-      if (next) {
-        this.absentKeys.delete(key)
-        this.server.set(key, next)
-      } else {
-        this.noteAbsent(key)
-        // A read that found none moves nothing a reader holds but
-        // `isAbsent`, which every listener reads again.
-        if (!this.server.delete(key)) this.emit()
-      }
-      this.cache?.refreshed(key, next)
+      this.answered(kind, id, ticket, record, signal)
     } catch (e) {
-      const current = this.inflight.get(key) === ticket
-      if (current) this.inflight.delete(key)
-      if (signal?.aborted) return
-      if (e instanceof SubstrateError && e.status === 401)
-        return this.setStatus("signedOut", signedOutWords)
-      // Read again by itself a few times, and when the watch opens again.
-      if (current) this.readFailed(key, describe(e))
+      this.unanswered(key, ticket, e, signal)
     }
+  }
+
+  /** A record's read as it is sent: it replaces one in flight. */
+  private ticket(key: string): number {
+    this.inflight.set(key, ++this.tickets)
+    return this.tickets
+  }
+
+  /** What a read of a record found, null for none. */
+  private answered(
+    kind: string,
+    id: string,
+    ticket: number,
+    record: SubstrateRecord | null,
+    signal?: AbortSignal
+  ): void {
+    const key = recordKey(kind, id)
+    if (this.inflight.get(key) !== ticket || signal?.aborted) return
+    if (!this.kinds.includes(kind)) return
+    this.inflight.delete(key)
+    this.clearReadError(key)
+    const before = Math.max(this.listedAt, this.landedAt.get(key) ?? 0)
+    if (!record && ticket <= before) return
+    this.wanted.delete(key)
+    const here = this.server.get(key)
+    const next =
+      record && here && (here.version > record.version || same(here, record))
+        ? here
+        : record
+    if (next) {
+      this.absentKeys.delete(key)
+      this.server.set(key, next)
+    } else {
+      this.noteAbsent(key)
+      // A read that found none moves nothing a reader holds but
+      // `isAbsent`, which every listener reads again.
+      if (!this.server.delete(key)) this.emit()
+    }
+    this.cache?.refreshed(key, next)
+  }
+
+  /** A read of a record that failed. */
+  private unanswered(
+    key: string,
+    ticket: number,
+    e: unknown,
+    signal?: AbortSignal
+  ): void {
+    const current = this.inflight.get(key) === ticket
+    if (current) this.inflight.delete(key)
+    if (signal?.aborted) return
+    if (e instanceof SubstrateError && e.status === 401)
+      return this.setStatus("signedOut", signedOutWords)
+    // Read again by itself a few times, and when the watch opens again.
+    if (current) this.readFailed(key, describe(e))
   }
 
   /** A write the outbox says landed, laid over the server's copy before it

@@ -263,9 +263,13 @@ export class FakeSubstrate {
     }
     const filter = JSON.parse(url.searchParams.get("filter") ?? "{}") as {
       kinds?: string[]
+      ids?: string[]
     }
     const all = [...this.records.values()].filter(
-      (r) => !r.deletedAt && (filter.kinds ?? []).includes(r.kind)
+      (r) =>
+        !r.deletedAt &&
+        (filter.kinds ?? []).includes(r.kind) &&
+        (filter.ids?.includes(r.id) ?? true)
     )
     const from = Number(url.searchParams.get("after") ?? 0)
     const first = Number(url.searchParams.get("first") ?? 200)

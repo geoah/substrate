@@ -31,6 +31,12 @@ private final class HistoryServer: HTTPTransport, @unchecked Sendable {
     struct Sent: Sendable {
         var path: String
         var query: [String: String]
+
+        /// The ids a list names, nil where it names none.
+        var ids: [String]? {
+            struct Filter: Decodable { var ids: [String]? }
+            return try? JSONDecoder().decode(Filter.self, from: Data((query["filter"] ?? "").utf8)).ids
+        }
     }
 
     private let lock = NSLock()
@@ -54,6 +60,10 @@ private final class HistoryServer: HTTPTransport, @unchecked Sendable {
     /// Every watch, once open at its bookmark, ends with a terminal
     /// `compacted` frame.
     private var endsCompacted = false
+    /// What each list by ids is answered, 0 for a dropped connection; nil
+    /// where it is read.
+    private var idLists: Int?
+    private var idListsTake: Duration = .zero
 
     init(head: Int, generation: String, horizon: Int = 0, pageSize: Int = .max, notes: [Record]) {
         self.head = head
@@ -111,6 +121,21 @@ private final class HistoryServer: HTTPTransport, @unchecked Sendable {
         }
     }
 
+    /// A note gone with no row that says so.
+    func lose(_ id: String) {
+        lock.withLock { notes[id] = nil }
+    }
+
+    /// Every list by ids from now on is answered this status, or none.
+    func answerIdLists(_ status: Int?) {
+        lock.withLock { idLists = status }
+    }
+
+    /// How long every list by ids takes, while the watch's rows gather.
+    func slowIdLists(_ time: Duration) {
+        lock.withLock { idListsTake = time }
+    }
+
     /// Whether reading the note fails as a dropped connection does.
     func failReads(of id: String, _ failing: Bool) {
         lock.withLock {
@@ -146,10 +171,20 @@ private final class HistoryServer: HTTPTransport, @unchecked Sendable {
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url!
+        let wait = lock.withLock { Sent(path: url.path, query: Self.query(url)).ids == nil ? .zero : idListsTake }
+        if wait > .zero { try await Task.sleep(for: wait) }
         let answer = lock.withLock { () -> (Int, String)? in
             let query = Self.query(url)
-            kept.append(Sent(path: url.path, query: query))
+            let sent = Sent(path: url.path, query: query)
+            kept.append(sent)
             if url.path == "/api/v1/records" {
+                if let ids = sent.ids {
+                    if let idLists {
+                        return idLists == 0 ? nil : (idLists, #"{"error":{"code":"bad_request","message":"refused"}}"#)
+                    }
+                    let found = Set(ids).compactMap { notes[$0] }
+                    return (200, #"{"records":[\#(found.map(Self.json).joined(separator: ","))]}"#)
+                }
                 if query["after"] != nil, compactions > 0 {
                     compactions -= 1
                     return (410, #"{"error":{"code":"compacted","message":"the cursor's history was replaced: list again from the first page"}}"#)
@@ -529,30 +564,99 @@ struct LinkedRecordsSyncTests {
         #expect(state.server[key]?.properties["title"] == "Newer")
     }
 
+    /// An app that kept `count` notes and comes back to every one retitled.
+    private func away(_ count: Int, _ prepare: (HistoryServer) -> Void = { _ in }) async throws -> (HistoryServer, RecordCache, ControllerHarness<Notebook>) {
+        let notes = (1 ... count).map { note("n\($0)", "Old", version: 1) }
+        let cache = RecordCache(folder: try RepositoryFolder(root: temporaryFolder()))
+        await cache.listed(RecordPage(records: notes, head: 5, generation: "g1"), kinds: [noteKind])
+        let server = HistoryServer(head: 5, generation: "g1", notes: notes)
+        for index in 1 ... count { server.write("n\(index)", title: "New") }
+        prepare(server)
+        let harness = notebook(cache, server)
+        await harness.runtime.linkChanged(online)
+        return (server, cache, harness)
+    }
+
+    private func retitled(_ harness: ControllerHarness<Notebook>) async -> Int {
+        await harness.state.linked.server.values.filter { $0.properties["title"] == "New" }.count
+    }
+
+    private func singles(_ server: HistoryServer) -> [String] {
+        server.sent.filter { $0.path.hasPrefix("/api/v1/\(noteKind)/") }.map { String($0.path.split(separator: "/").last!) }
+    }
+
+    @Test func aCatchUpReadsItsRecordsByIdInLists() async throws {
+        let (server, cache, harness) = try await away(250)
+        try await harness.until(timeout: .seconds(20)) { harness in
+            await retitled(harness) == 250
+        }
+        let lists = server.sent.filter { $0.path == "/api/v1/records" }.map(\.ids)
+        #expect(!lists.contains(nil))
+        #expect(lists.allSatisfy { ($0?.count ?? 0) <= 200 })
+        #expect(lists.count <= 5)
+        #expect(singles(server).count <= 1)
+        #expect(await cache.stale.isEmpty)
+        #expect(await cache.record(noteKind, "n250")?.version == 2)
+    }
+
+    @Test func aRecordAListLeavesOutIsReadByItselfAndGoes() async throws {
+        let (server, cache, harness) = try await away(20) { $0.lose("n7") }
+        try await harness.until(timeout: .seconds(20)) { harness in
+            let shown = await harness.state.linked.server.count
+            return await retitled(harness) == 19 && shown == 19
+        }
+        #expect(singles(server).contains("n7"))
+        #expect(singles(server).count <= 2)
+        #expect(await cache.record(noteKind, "n7") == nil)
+    }
+
+    @Test func aRefusedListIsReadOneByOne() async throws {
+        let (server, _, harness) = try await away(20) { $0.answerIdLists(414) }
+        try await harness.until(timeout: .seconds(20)) { harness in
+            await retitled(harness) == 20
+        }
+        #expect(Set(singles(server)).count == 20)
+    }
+
+    @Test func aListThatFailsKeepsEveryRecordToReadAgain() async throws {
+        let (server, cache, harness) = try await away(20) { $0.answerIdLists(0) }
+        try await harness.until(timeout: .seconds(20)) { await $0.state.linked.stale.count >= 19 }
+        #expect(await cache.stale.count >= 19)
+        server.answerIdLists(nil)
+        await harness.runtime.close()
+        let again = notebook(cache, server)
+        await again.runtime.linkChanged(online)
+        try await again.until(timeout: .seconds(20)) { harness in
+            await retitled(harness) == 20
+        }
+        #expect(await cache.stale.isEmpty)
+    }
+
     @Test func largeCatchUpBurstRelistsAtomicallyAndResumesWatch() async throws {
-        let initialNotes = (1 ... 45).map { note("n\($0)", "Old \($0)", version: 1) }
+        let initialNotes = (1 ... 1500).map { note("n\($0)", "Old \($0)", version: 1) }
         let cache = RecordCache(folder: try RepositoryFolder(root: temporaryFolder()))
         await cache.listed(RecordPage(records: initialNotes, head: 5, generation: "g1"), kinds: [noteKind])
 
         let server = HistoryServer(head: 5, generation: "g1", notes: initialNotes)
-        for index in 1 ... 45 {
+        server.slowIdLists(.milliseconds(300))
+        for index in 1 ... 1500 {
             server.write("n\(index)", title: "Catchup \(index)")
         }
 
         let harness = notebook(cache, server)
         await harness.runtime.linkChanged(online)
         try await harness.until(timeout: .seconds(20)) { harness in
-            let currentTitle = await title(harness, "n45")
+            let currentTitle = await title(harness, "n1500")
             let cursor = await harness.state.linked.cursor
-            return currentTitle == "Catchup 45" && cursor == WatchCursor(seq: 50, generation: "g1")
+            return currentTitle == "Catchup 1500" && cursor == WatchCursor(seq: 1505, generation: "g1")
         }
-        // Bulk relist handled all 45 changes in one `/api/v1/records` read instead of 45 per-record GETs.
-        #expect(server.sent.contains { $0.path == "/api/v1/records" })
-        #expect(server.sent.filter { $0.path.hasPrefix("/api/v1/\(noteKind)/") }.isEmpty)
+        // A full batch was one whole read, not a list by ids per 200 of the rest.
+        #expect(server.sent.contains { $0.path == "/api/v1/records" && $0.ids == nil })
+        #expect(server.sent.compactMap(\.ids).flatMap { $0 }.count < 1000)
 
-        // Following continues live from the fresh bookmark (seq 50).
+        // Following continues live from the fresh bookmark (seq 1505).
         server.write("n1", title: "Live after relist")
         try await harness.until(timeout: .seconds(20)) { await title($0, "n1") == "Live after relist" }
-        #expect(await cache.cursor == WatchCursor(seq: 51, generation: "g1"))
+        #expect(await cache.cursor == WatchCursor(seq: 1506, generation: "g1"))
     }
 }

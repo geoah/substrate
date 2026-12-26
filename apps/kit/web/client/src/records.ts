@@ -21,9 +21,12 @@ export interface RecordPage {
   generation?: string
 }
 
-/** A list read: the kinds in `filter.kinds`, the property arms beside them. */
+/** A list read: the kinds in `filter.kinds`, the property arms beside them.
+ * `ids` narrows it to those records of the kinds: one deleted, merged away
+ * or out of the token's reach is left out of the answer, not refused. */
 export interface ListQuery {
   kinds: string[]
+  ids?: string[]
   properties?: Record<string, unknown>
   first?: number
   after?: string
