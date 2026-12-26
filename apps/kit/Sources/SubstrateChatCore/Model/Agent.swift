@@ -40,6 +40,9 @@ struct AgentTool: Hashable, Sendable {
 struct Agent: Hashable, Sendable, Identifiable {
     enum Purpose: String, Sendable { case primary, supporting, `internal` }
 
+    /// Moss, the owner's assistant, seeded with every repository.
+    static let assistant = "substrate.reamde.dev/assistant/moss"
+
     let record: Record
     var id: String { record.id }
     var name: String { agentName(record.id) }
