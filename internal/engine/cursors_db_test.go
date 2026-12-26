@@ -63,7 +63,7 @@ func TestTriggerCursorSwapLosesToReplay(t *testing.T) {
 	}
 	// …and the stale delivery loses whole: errCursorMoved, the effect rolled
 	// back, the reset cursor intact.
-	settle := ds.dispatchSettlement(tr, ch, cursor, nowUTC())
+	settle := ds.dispatchSettlement(tr, ch, cursor, nowUTC(), true)
 	settle.attempt = 1
 	if _, err := ds.deliver(ctx, tr, ch, cursor, 0, pagedProgress{}, settle); !errors.Is(err, errCursorMoved) {
 		t.Fatalf("stale delivery returned %v, want errCursorMoved", err)

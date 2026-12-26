@@ -88,6 +88,14 @@ var supersedeBatch = 1000
 // rest go at the trigger's next settles. A var, so a test can lower it.
 var pruneBatch = 100
 
+// pruneEvery is how many deliveries of a record trigger's walk lie between
+// two that prune its runs (processRecordTrigger). The prune reads every run
+// the trigger has, the tombstones GC has yet to purge included, so pruning
+// in each settling transaction cost a draining backlog a read that grew with
+// every run until the next sweep. It stays under pruneBatch, so one prune
+// takes every run past the retention the walk added.
+const pruneEvery = 10
+
 // triggerPassBudget bounds the wall-clock one dispatcher pass spends on one
 // trigger: past it the trigger stops at the delivery in hand and the pass
 // moves on, and the next pass resumes from the cursor (or fire state) that
@@ -725,7 +733,7 @@ func (ds *dataset) dispatchable(triggers []loadedTrigger, warn bool) (schedules,
 //
 // A trigger another walk holds in this process, a pass's turn or a wake's,
 // ends the call at 0 with no statement (startRecordWalk, decision 0182).
-func (ds *dataset) processRecordTrigger(ctx context.Context, tr *trigger, deadline passDeadline, pass *passStart) (int, error) {
+func (ds *dataset) processRecordTrigger(ctx context.Context, tr *trigger, deadline passDeadline, pass *passStart) (ran int, err error) {
 	if pass.idleRecord(tr.ID) {
 		return 0, nil
 	}
@@ -739,11 +747,22 @@ func (ds *dataset) processRecordTrigger(ctx context.Context, tr *trigger, deadli
 		return 0, nil
 	}
 	defer release()
+	// The walk's first delivery and every pruneEvery-th after it prune the
+	// trigger's runs in their settling transaction, the others do not, and
+	// a walk of more than one delivery prunes once more when it ends
+	// without an error, so the retention holds again after every walk and a
+	// walk of one delivery costs what it did. A walk cut off by a crash
+	// leaves its last runs to the next walk's prune.
+	delivered := 0
+	defer func() {
+		if delivered > 1 && err == nil {
+			err = ds.pruneTriggerRuns(ctx, tr.ID)
+		}
+	}()
 	cursor, err := ds.ensureCursor(ctx, tr.ID)
 	if err != nil {
 		return 0, err
 	}
-	ran := 0
 	for {
 		changes, scanned, err := ds.changesPast(ctx, tr, cursor)
 		if err != nil {
@@ -769,8 +788,9 @@ func (ds *dataset) processRecordTrigger(ctx context.Context, tr *trigger, deadli
 				return ran, nil
 			}
 			pass.startDelivery()
-			n, next, err := ds.deliverWithRetry(dctx, tr, ch, cursor)
+			n, next, err := ds.deliverWithRetry(dctx, tr, ch, cursor, delivered%pruneEvery == 0)
 			ran += n
+			delivered++
 			if errors.Is(err, errUnstartedAtAllowance) {
 				// The allowance ran out between the hold and the call's
 				// reservation: nothing ran, so the walk stops as a hold does.
@@ -889,8 +909,9 @@ func coalesceKey(ch substrate.Change) string { return ch.Kind + "\x00" + ch.Reco
 
 // deliverWithRetry runs one delivery to completion: retry with backoff, then
 // park-and-advance. It returns the cursor position the delivery left behind.
-// Its own error return is infrastructure only.
-func (ds *dataset) deliverWithRetry(ctx context.Context, tr *trigger, ch substrate.Change, from int64) (int, int64, error) {
+// Its own error return is infrastructure only. prune says whether an ok or
+// skipped run prunes the trigger's runs in the transaction that settles it.
+func (ds *dataset) deliverWithRetry(ctx context.Context, tr *trigger, ch substrate.Change, from int64, prune bool) (int, int64, error) {
 	delivery, leave := ds.startRecordDelivery(tr.ID)
 	// Deferred, so a delivery that panics leaves the running set too.
 	defer leave()
@@ -910,7 +931,7 @@ func (ds *dataset) deliverWithRetry(ctx context.Context, tr *trigger, ch substra
 	var lastErr error
 	attempts := triggerAttempts
 	chain := ds.recordChainKey(tr.ID, ch.Seq)
-	settle := ds.dispatchSettlement(tr, ch, from, started)
+	settle := ds.dispatchSettlement(tr, ch, from, started, prune)
 	settle.delivery = delivery
 	// The claim an agent attempt takes is held through every attempt and
 	// the park, so a retry by hand cannot start a second loop between them.
@@ -955,7 +976,7 @@ func (ds *dataset) deliverWithRetry(ctx context.Context, tr *trigger, ch substra
 			if res.skipped {
 				// The guard said no: a skip is a settled attempt — record it
 				// and advance the cursor in one transaction.
-				if err := ds.recordSkipAndAdvance(ctx, tr, ch, from, started, res.reason); err != nil {
+				if err := ds.recordSkipAndAdvance(ctx, tr, ch, from, started, res.reason, prune); err != nil {
 					return 0, from, err
 				}
 				return 0, ch.Seq, nil
@@ -984,7 +1005,7 @@ func (ds *dataset) deliverWithRetry(ctx context.Context, tr *trigger, ch substra
 			// declared it could lose: either way the work is another
 			// invocation's, this pass moves past it and says so. Nothing
 			// committed — the transaction rolled back whole.
-			if err := ds.recordSkipAndAdvance(ctx, tr, ch, from, started, err.Error()); err != nil {
+			if err := ds.recordSkipAndAdvance(ctx, tr, ch, from, started, err.Error(), prune); err != nil {
 				return 0, from, err
 			}
 			return 0, ch.Seq, nil
@@ -1595,8 +1616,8 @@ func (s *settlement) complete(t *txn, claim int64, res deliverResult) error {
 
 // dispatchSettlement settles a dispatched record delivery: the cursor advance
 // from the position the pass read to the change's seq, then the OK run
-// record.
-func (ds *dataset) dispatchSettlement(tr *trigger, ch substrate.Change, from int64, started time.Time) *settlement {
+// record, which prunes the trigger's runs when prune says so.
+func (ds *dataset) dispatchSettlement(tr *trigger, ch substrate.Change, from int64, started time.Time, prune bool) *settlement {
 	s := &settlement{
 		ds: ds, trigger: tr.ID, seq: ch.Seq, started: started, callable: tr.callablePath(),
 		acknowledge: func(t *txn) error { return t.advanceCursorTx(tr.ID, from, ch.Seq) },
@@ -1606,7 +1627,7 @@ func (ds *dataset) dispatchSettlement(tr *trigger, ch substrate.Change, from int
 			trigger: tr.ID, callable: tr.callablePath(), mode: runner.ModeRecord,
 			seq: ch.Seq, recordID: ch.RecordID, status: runStatusOK,
 			attempt: s.attempt, startedAt: started, effects: res.effects, pages: res.pages, thread: res.thread,
-		}, true)
+		}, prune)
 	}
 	return s
 }
@@ -1856,8 +1877,9 @@ func (ds *dataset) parkAndAdvance(ctx context.Context, tr *trigger, ch substrate
 }
 
 // recordSkipAndAdvance writes the skipped run and moves the cursor in one
-// transaction: a guard-false is a settled attempt, not lag.
-func (ds *dataset) recordSkipAndAdvance(ctx context.Context, tr *trigger, ch substrate.Change, from int64, started time.Time, reason string) error {
+// transaction: a guard-false is a settled attempt, not lag. It prunes the
+// trigger's runs when prune says so (processRecordTrigger).
+func (ds *dataset) recordSkipAndAdvance(ctx context.Context, tr *trigger, ch substrate.Change, from int64, started time.Time, reason string, prune bool) error {
 	return ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error {
 		if err := t.advanceCursorTx(tr.ID, from, ch.Seq); err != nil {
 			return err
@@ -1869,11 +1891,17 @@ func (ds *dataset) recordSkipAndAdvance(ctx context.Context, tr *trigger, ch sub
 			trigger: tr.ID, callable: tr.callablePath(), mode: runner.ModeRecord,
 			seq: ch.Seq, recordID: ch.RecordID, status: runStatusSkipped,
 			attempt: 1, startedAt: started, errMsg: reason,
-		}); err != nil {
+		}); err != nil || !prune {
 			return err
 		}
 		return t.pruneRuns(tr.ID)
 	})
+}
+
+// pruneTriggerRuns prunes one trigger's runs (pruneRuns) in a transaction of
+// its own, for a record trigger's walk.
+func (ds *dataset) pruneTriggerRuns(ctx context.Context, triggerID string) error {
+	return ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error { return t.pruneRuns(triggerID) })
 }
 
 // skipClaimed settles a declined attempt whose body's agent had already
@@ -2804,10 +2832,11 @@ func (t *txn) putSystemRun(r runRecord, prune bool) error {
 // and a parked run whose delivery still stands in the ledger is the history
 // of a failure a person has yet to retry or forget: neither takes a place.
 // Any other park belongs to an episode that ended and leaves with the runs
-// past the twenty (decision 0178), at most pruneBatch of them per settling
-// transaction, oldest first. It runs in every settling
-// transaction, under the changelog lock, so it finds the trigger's runs
-// through refs (triggerRunsSQL).
+// past the twenty (decision 0178), at most pruneBatch of them per
+// transaction, oldest first. It runs in a fire's and a retry's settling
+// transaction and in a record trigger's walk (processRecordTrigger),
+// under the changelog lock, so it finds the trigger's runs through refs
+// (triggerRunsSQL).
 func (t *txn) pruneRuns(triggerID string) error {
 	viaRefs, err := runsViaRefs(t.ctx, t.tx)
 	if err != nil {

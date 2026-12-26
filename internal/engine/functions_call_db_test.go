@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/geoah/substrate/internal/engine"
 	"github.com/geoah/substrate/internal/engine/enginetest"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
@@ -548,6 +549,48 @@ def main(input, host):
 	}
 	if !strings.Contains(k1, "/call/1/"+fnPackage+"/echo") || !strings.Contains(k2, "/call/2/"+fnPackage+"/echo") {
 		t.Fatalf("keys lack the stack path + ordinal: %q %q", k1, k2)
+	}
+}
+
+// A record trigger's walk prunes its runs at its 1st, 11th and 21st delivery
+// and once when it ends, not in each delivery's settling transaction: the
+// prune reads every run of the trigger that GC has yet to purge, so a
+// draining backlog paid that read once per run. 25 deliveries in one walk
+// prune four times and leave the newest 20 runs; a walk of one delivery
+// prunes once, in its settling transaction, as every delivery did.
+func TestAWalkPrunesItsRunsEveryTenDeliveriesAndAtItsEnd(t *testing.T) {
+	t.Parallel()
+	log := &statements{}
+	_, ds := newDataset(t, engine.WithTestQueryTracer(log))
+	if err := enginetest.Install(context.Background(), ds, owner, fnConnector(
+		[]enginetest.Trigger{trigOn("mirror", map[string]any{"kinds": []any{widgetType}})},
+		pyFn("mirror", map[string]any{}, []any{taskType}, mirrorSource))); err != nil {
+		t.Fatalf("register connector: %v", err)
+	}
+	walk := func(puts int) int {
+		for i := range puts {
+			mustPut(t, ds, fnActor, substrate.PutInput{Kind: widgetType, Properties: map[string]any{"name": fmt.Sprintf("w%d", i)}})
+		}
+		from := log.mark()
+		process(t, ds)
+		log.mu.Lock()
+		defer log.mu.Unlock()
+		prunes := 0
+		for _, sql := range log.list[from:] {
+			if strings.Contains(sql, "WITH okat AS") {
+				prunes++
+			}
+		}
+		return prunes
+	}
+	if got := walk(25); got != 4 {
+		t.Fatalf("the walk of 25 deliveries pruned %d times, want 4: at the 1st, the 11th, the 21st and at its end", got)
+	}
+	if oks := runRowsOf(t, ds, trigID("mirror"), "ok"); len(oks) != 20 {
+		t.Fatalf("ok runs after the walk: %d, want the newest 20", len(oks))
+	}
+	if got := walk(1); got != 1 {
+		t.Fatalf("the walk of one delivery pruned %d times, want 1", got)
 	}
 }
 

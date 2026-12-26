@@ -71,6 +71,7 @@ var systemHands = map[string]string{
 	"functions.go:skipClaimed":                   "decides: a claimed delivery skipped",
 	"functions.go:deliverFire":                   "decides: a schedule fire's state",
 	"functions.go:ensureScheduleState":           "decides: a schedule's fire state",
+	"functions.go:pruneTriggerRuns":              "decides: a trigger's runs past the retention, tombstoned",
 	"functions.go:putSystemRun":                  "decides: a run record",
 	"functions.go:sweepPagedCursors":             "decides: paged chains a stop cut short",
 	"functions.go:ensureCursor":                  "decides: a trigger's cursor",

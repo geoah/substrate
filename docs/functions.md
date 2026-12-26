@@ -1943,6 +1943,10 @@ however old, the parked runs after it, and a parked run whose delivery still
 stands parked. A park older than the newest `ok` run whose delivery was
 retried or forgotten leaves with the rest
 ([decision 0178](decisions/0178-a-sync-delivery-that-settles-ok-retires-the-accounts-older-parks-of-the-same-callable.md)).
+A record trigger's walk prunes at its first delivery, at every tenth after
+it and when it ends, so while it drains a backlog up to nine more runs
+stand; a schedule fire, a webhook fire and a retry prune in the
+transaction that settles them.
 A manual run and a host call mint nothing.
 
 **A trigger whose deliveries park has one open alert.** The transaction that

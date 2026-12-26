@@ -771,7 +771,7 @@ func TestAnOperatorPaidRecordTriggerWaitsForTheReset(t *testing.T) {
 	if len(matched) != 1 || matched[0].RecordID != fid("b") {
 		t.Fatalf("the change owed is %+v, want b's", matched)
 	}
-	_, next, err := ds.deliverWithRetry(ctx, tr, matched[0], cursor)
+	_, next, err := ds.deliverWithRetry(ctx, tr, matched[0], cursor, true)
 	if !errors.Is(err, errUnstartedAtAllowance) || !errors.Is(err, substrate.ErrAllowance) || next != cursor {
 		t.Fatalf("a delivery refused at its reservation = next %d (cursor %d), %v; want the cursor kept and the allowance's refusal", next, cursor, err)
 	}
@@ -927,7 +927,7 @@ func TestAnOperatorPaidSyncHeldAtItsReservationLeavesItsRecordAsItWas(t *testing
 	if len(matched) != 1 || matched[0].RecordID != fid("acct") {
 		t.Fatalf("the change owed is %+v, want the account's edit", matched)
 	}
-	_, next, err := ds.deliverWithRetry(ctx, tr, matched[0], cursor)
+	_, next, err := ds.deliverWithRetry(ctx, tr, matched[0], cursor, true)
 	if !errors.Is(err, errUnstartedAtAllowance) || next != cursor {
 		t.Fatalf("a delivery refused at its reservation = next %d (cursor %d), %v; want the cursor kept and the allowance's refusal", next, cursor, err)
 	}
