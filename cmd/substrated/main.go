@@ -67,6 +67,12 @@ const (
 	// write that finds 4 MB of them moves them itself, and only a large
 	// import writes that much in a few seconds.
 	indexFlushInterval = 10 * time.Second
+	// listIndexRetry is the pause after a list index build that failed. It
+	// doubles up to listIndexRetryMax: each try scans the records table, and
+	// what fails one (a full disk, a statement_timeout) seldom ends in a
+	// minute.
+	listIndexRetry    = time.Minute
+	listIndexRetryMax = time.Hour
 	// triggerDispatchPasses caps the repository passes the dispatcher runs at
 	// once. A pass takes a connection per statement or transaction and none
 	// while a function body runs, but each pass has a runner process or a
@@ -429,6 +435,9 @@ func run() error {
 	// boot starts draining without a restart.
 	start("embed queue", embedInterval, func(ctx context.Context) { drainEmbeds(ctx, svc) })
 	start("index flush", indexFlushInterval, newIndexFlush(svc))
+	loops.Go(func() {
+		pass(ctx, "list indexes", func(ctx context.Context) { buildListIndexes(ctx, svc, listIndexRetry) })
+	})
 
 	loops.Add(1)
 	go func() {
@@ -629,6 +638,26 @@ func newIndexFlush(svc substrate.Service) func(context.Context) {
 			slog.Info("index flush works again")
 		}
 		failing = err != nil
+	}
+}
+
+// buildListIndexes builds the list indexes the database lacks
+// (Service.BuildListIndexes), once the server has started, and ends when it
+// has them all. It is no loop: nothing drops them while the server runs.
+func buildListIndexes(ctx context.Context, svc substrate.Service, retry time.Duration) {
+	for {
+		err := svc.BuildListIndexes(ctx)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		slog.Error("building the list indexes failed: lists of one kind stay slower until it works",
+			"error", err, "retry_in", retry.String())
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(retry):
+		}
+		retry = min(2*retry, listIndexRetryMax)
 	}
 }
 

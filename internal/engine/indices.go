@@ -58,6 +58,12 @@ func ensureIndices(ctx context.Context, admin *sql.DB, types []*vocabulary.Kind,
 	if err != nil {
 		return err
 	}
+	return ensureIndexStatements(ctx, admin, stmts, progress)
+}
+
+// ensureIndexStatements is ensureIndices over statements already rendered:
+// the declared ones, or the server's own (listindexes.go).
+func ensureIndexStatements(ctx context.Context, admin *sql.DB, stmts []indexStmt, progress indexProgress) error {
 	// The build lock, taken at the first index that needs work and held to
 	// the end of the batch. Every catalog read after it runs on its session.
 	// refused is whether another session held it at a try (lockAdvisory's
