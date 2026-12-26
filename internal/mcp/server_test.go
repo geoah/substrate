@@ -489,3 +489,17 @@ func TestLargeResultBypassesSummaryAndEnforcesCeiling(t *testing.T) {
 		t.Fatalf("expected error for oversized LargeResult, got %v", r)
 	}
 }
+
+func TestFitPreservesThePageCursorOnTheSecondPass(t *testing.T) {
+	cursor := strings.Repeat("c", 280)
+	record := `{"properties":{"cursor":"` + strings.Repeat("v", 1200) + `"}}`
+	page := `{"cursor":"` + cursor + `","records":[` + strings.Repeat(record+",", 39) + record + "]}"
+	text, ok := fit(page, true)
+	var got struct {
+		Answer struct{ Cursor string }
+		Cut    []string
+	}
+	if !ok || json.Unmarshal([]byte(text), &got) != nil || got.Answer.Cursor != cursor || len(got.Cut) != 40 {
+		t.Fatalf("shortened page = %.500s", text)
+	}
+}

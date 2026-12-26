@@ -369,6 +369,12 @@ func shorten(v any, limit int, path string, cut *[]string) any {
 	case map[string]any:
 		out := make(map[string]any, len(x))
 		for k, e := range x {
+			// A shortened page cursor cannot be passed back as after.
+			// A record property named cursor is still ordinary content.
+			if path == "" && k == "cursor" {
+				out[k] = e
+				continue
+			}
 			out[k] = shorten(e, limit, path+"."+k, cut)
 		}
 		return out
