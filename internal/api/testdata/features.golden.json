@@ -261,7 +261,7 @@
   {
     "name": "mcp",
     "stability": "experimental",
-    "revision": 6,
+    "revision": 7,
     "routes": [
       "* /mcp",
       "GET /.well-known/oauth-protected-resource/mcp"

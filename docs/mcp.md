@@ -148,6 +148,12 @@ carries at most 32 KiB: a larger answer's long values are cut and named, a
 write's answer becomes a receipt of what it wrote, and each read that can
 grow pages.
 
+If even one record exceeds the limit, call `query` with `kind`, `id` and
+`property`. Pass each `next` back as `offset` until the reply omits `next`.
+Offsets count characters. For a list or object too large for one result,
+`encoding: "json"` means to concatenate the `value` strings and parse the
+result as JSON. Restart if the record version changes between reads.
+
 ## The protocol
 
 Stateless: one JSON-RPC message per `POST /mcp`, answered as JSON, with no

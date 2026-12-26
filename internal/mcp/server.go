@@ -315,7 +315,7 @@ func (s *Server) call(ctx context.Context, api API, t Tool, args json.RawMessage
 	if fitted, ok := fit(text, t.Hints.ReadOnly); ok {
 		return toolResult(fitted, false)
 	}
-	return toolResult(fmt.Sprintf("the answer is %d KiB, past the %d KiB one result carries: ask again with a smaller `first` and page with `after`, or read one record at a time",
+	return toolResult(fmt.Sprintf("the answer is %d KiB, past the %d KiB one result carries: ask again with a smaller `first` and page with `after`, or query one record by kind, id and `property` and pass `next` as `offset`",
 		len(text)>>10, MaxResult>>10), true)
 }
 

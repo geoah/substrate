@@ -414,7 +414,8 @@ var featureTable = []feature{
 	// 4: the overview names the repository's own namespace, `ownNamespace`,
 	// and every own kind it lists is under it (decision 0259).
 	// Revision 5 lets the chat tool select effort. Revision 6 reports cutBy.
-	{name: "mcp", stability: substrate.StabilityExperimental, revision: 6, surfaces: []string{surfaceMCP}, routes: []string{
+	// Revision 7: adds JSON chunks for oversized structured properties.
+	{name: "mcp", stability: substrate.StabilityExperimental, revision: 7, surfaces: []string{surfaceMCP}, routes: []string{
 		"* /mcp",
 		"GET /.well-known/oauth-protected-resource/mcp",
 	}},

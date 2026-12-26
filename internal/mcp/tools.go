@@ -425,7 +425,7 @@ func queryTool() Tool {
 		Name:  "query",
 		Title: "Read records",
 		Description: "Read records: one record, a page, a search, a window or an aggregate. kind and id read one record; " +
-			"property with them reads one of its values, a long text in chunks from offset, with next where more follows. Otherwise " +
+			"property with them reads one of its values, long text or oversized JSON in chunks from offset, with next where more follows. Otherwise " +
 			"it lists a page: kinds (or kind) narrow it, and filter is {search, kinds, purposes, ids, implements, properties, labels, " +
 			"deleted, referencing}, where properties maps a property to a condition (eq, in, prefix, match, gt, gte, lt, lte, " +
 			"contains, exists; timestamps RFC 3339), search and match take words, \"a phrase\", -word, a OR b and prefix*, and " +
@@ -439,7 +439,7 @@ func queryTool() Tool {
 			"kind":       kindArg,
 			"id":         str("a record id from an earlier result; with kind, reads that record"),
 			"property":   str("with kind and id: read this one property's value"),
-			"offset":     integer("with property: the character to start a long text at, from the previous chunk's next"),
+			"offset":     integer("with property: the character to start text or encoded JSON at, from the previous chunk's next"),
 			"kinds":      stringList("kinds to list or search, each a full reference"),
 			"filter":     anyObject(`the records filter, such as {"properties": {"status": {"in": ["todo"]}, "dueAt": {"lt": "2026-12-01T00:00:00Z"}}}`),
 			"orderBy":    map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "description": `the order, a list of {"property": "dueAt", "desc": true}`},
@@ -555,8 +555,8 @@ func queryTool() Tool {
 	}
 }
 
-// propertyChunk is one property of a record: its value whole, or for a
-// text longer than one chunk, chunkChars characters of it from offset.
+// Keep small structured values typed. For a large one, page its JSON as
+// text so even a single element larger than MaxResult can be read in full.
 func propertyChunk(raw json.RawMessage, property string, offset int) (map[string]any, error) {
 	var rec struct {
 		ID         string                     `json:"id"`
@@ -573,20 +573,39 @@ func propertyChunk(raw json.RawMessage, property string, offset int) (map[string
 	}
 	out := map[string]any{"id": rec.ID, "kind": rec.Kind, "version": rec.Version, "property": property}
 	var text string
-	if json.Unmarshal(value, &text) != nil {
+	if value[0] != '"' {
 		out["value"] = value
-		return out, nil
+		whole, err := encode(out)
+		if err != nil || len(whole) <= MaxResult {
+			return out, err
+		}
+		out["encoding"] = "json"
+		text = string(value)
+	} else if err := json.Unmarshal(value, &text); err != nil {
+		return nil, err
 	}
 	runes := []rune(text)
 	if offset < 0 || offset > len(runes) {
 		return nil, refuse("offset %d is outside the value's %d characters", offset, len(runes))
 	}
 	end := min(offset+chunkChars, len(runes))
-	out["length"], out["offset"], out["value"] = len(runes), offset, string(runes[offset:end])
-	if end < len(runes) {
-		out["next"] = end
+	out["length"], out["offset"] = len(runes), offset
+	// Escaped characters can cost six bytes each. Measure the envelope
+	// too, or fit could cut the chunk while next skips the missing text.
+	for {
+		out["value"] = string(runes[offset:end])
+		if end < len(runes) {
+			out["next"] = end
+		}
+		chunk, err := encode(out)
+		if err != nil || len(chunk) <= MaxResult {
+			return out, err
+		}
+		if end-offset <= 1 {
+			return nil, refuse("the property header exceeds the result limit")
+		}
+		end = offset + (end-offset)/2
 	}
-	return out, nil
 }
 
 // --- history ---
