@@ -687,6 +687,10 @@ func sweepResolutions(ctx context.Context, svc substrate.Service) {
 // the changelog after the last of them. That pass runs the record triggers
 // alone (DispatchRecordTriggers): the tick keeps the pace of everything else,
 // and a tick that finds such a pass running has its own pass behind it.
+//
+// AN IDLE REPOSITORY'S TICK RUNS NO PASS. The engine knows from the last passes
+// and from the commits since whether a pass could find anything due before the
+// next tick (Service.SkipIdleTick), and the tick asks it before it queues one.
 type triggerDispatcher struct {
 	// svc is set before run, and read by nothing earlier: ask runs from the
 	// moment the engine opens.
@@ -710,6 +714,8 @@ type triggerDispatcher struct {
 	// tie.
 	started map[string]passStarted
 	turn    uint64
+	// every is the time between two ticks.
+	every time.Duration
 }
 
 // claim is where a repository's pass is.
@@ -764,6 +770,7 @@ func (d *triggerDispatcher) signal() {
 // ends.
 func (d *triggerDispatcher) run(ctx context.Context, every time.Duration) {
 	const name = "trigger dispatch"
+	d.every = every
 	tick := time.NewTicker(every)
 	defer tick.Stop()
 	gap := time.NewTimer(askedPassGap)
@@ -814,8 +821,9 @@ func (d *triggerDispatcher) takeAsks(ctx context.Context) time.Duration {
 	return next
 }
 
-// dispatch is one tick: a pass queued for every repository with none running
-// or queued, longest waiting first, and the queue started up to the cap.
+// dispatch is one tick: a pass queued for every repository that is not idle and
+// has none running or queued, longest waiting first, and the queue started up
+// to the cap.
 func (d *triggerDispatcher) dispatch(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
@@ -826,11 +834,22 @@ func (d *triggerDispatcher) dispatch(ctx context.Context) {
 		slog.Error("list repositories", "error", err)
 		return
 	}
+	// Asked without d.mu, which a writer takes after its commit (ask).
+	idle := make(map[string]bool, len(repos))
+	for _, r := range repos {
+		if !idle[r.ID] {
+			idle[r.ID] = d.svc.SkipIdleTick(r.ID, d.every)
+		}
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	listed := make(map[string]bool, len(repos))
 	var eligible []string
 	for _, r := range repos {
+		if idle[r.ID] {
+			listed[r.ID] = true
+			continue
+		}
 		// Checked against listed too, so a repository the listing names twice
 		// is queued once: one pass per repository is this type's rule to
 		// hold, not the listing's.

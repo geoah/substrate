@@ -319,12 +319,23 @@ func runDispatcher(t *testing.T, svc substrate.Service, interval time.Duration) 
 	return stop
 }
 
-// dispatchService is the two calls the dispatcher makes of a service: the
-// listing, oldest first as the control plane answers it, and the open.
+// dispatchService is the calls the dispatcher makes of a service: the
+// listing, oldest first as the control plane answers it, whether a tick is
+// idle, and the open.
 type dispatchService struct {
 	substrate.Service
 	datasets []*dispatchDataset
 	fail     error
+}
+
+func (s *dispatchService) SkipIdleTick(id string, _ time.Duration) bool {
+	for _, ds := range s.datasets {
+		if ds.id == id && ds.idle.Load() {
+			ds.skipped.Add(1)
+			return true
+		}
+	}
+	return false
 }
 
 func (s *dispatchService) Repositories(context.Context) ([]substrate.RepositoryInfo, error) {
@@ -355,6 +366,9 @@ type dispatchDataset struct {
 	mu      sync.Mutex
 	n       int
 	records int
+	// idle has the service skip its ticks, and skipped counts them.
+	idle    atomic.Bool
+	skipped atomic.Int32
 }
 
 func (d *dispatchDataset) Repository() substrate.RepositoryInfo {
@@ -403,4 +417,35 @@ func (d *dispatchDataset) calls() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.n
+}
+
+// AN IDLE REPOSITORY'S TICK RUNS NO PASS, and is asked for once a tick. A
+// commit's ask runs its pass all the same, and the first tick at which the
+// repository is no longer idle runs one.
+func TestATickRunsNoPassOfAnIdleRepository(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		none := func(context.Context) {}
+		idle, busy := &dispatchDataset{id: "a.localhost", process: none}, &dispatchDataset{id: "b.localhost", process: none}
+		idle.idle.Store(true)
+		ctx, cancel := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+		d := newTriggerDispatcher(&dispatchService{datasets: []*dispatchDataset{idle, busy}}, &wg)
+		wg.Go(func() { d.run(ctx, 5*time.Second) })
+		defer func() { cancel(); wg.Wait() }()
+		time.Sleep(51 * time.Second)
+		if idle.calls() != 0 || idle.skipped.Load() != 10 || busy.calls() != 10 {
+			t.Fatalf("ten ticks ran %d passes of the idle repository, asked %d times, and %d of the other, want 0, 10 and 10",
+				idle.calls(), idle.skipped.Load(), busy.calls())
+		}
+		d.ask("a.localhost")
+		synctest.Wait()
+		if idle.recordCalls() != 1 || idle.calls() != 0 {
+			t.Fatalf("an ask ran %d record passes and %d whole ones, want 1 and 0", idle.recordCalls(), idle.calls())
+		}
+		idle.idle.Store(false)
+		time.Sleep(5 * time.Second)
+		if idle.calls() != 1 {
+			t.Fatalf("the tick past the idle ones ran %d passes, want 1", idle.calls())
+		}
+	})
 }

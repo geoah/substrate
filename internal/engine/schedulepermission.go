@@ -135,13 +135,15 @@ func (t *txn) settleScheduleAlert(row *erow, nextState string, out schedOutcome)
 }
 
 // resolveEndedScheduleAlerts resolves the alerts of actions that were
-// canceled, deleted or ran out: nothing of theirs waits for the owner.
-func (ds *dataset) resolveEndedScheduleAlerts(ctx context.Context) {
+// canceled, deleted or ran out: nothing of theirs waits for the owner. It
+// reports whether it could.
+func (ds *dataset) resolveEndedScheduleAlerts(ctx context.Context) bool {
 	keys, err := ds.openScheduleAlerts(ctx)
 	if err != nil {
 		ds.svc.log.Warn("substrate: read the open schedule alerts", "error", err)
-		return
+		return false
 	}
+	ok := true
 	for _, key := range keys {
 		id := strings.TrimPrefix(key, alertKeySchedulePermission)
 		row, err := ds.loadRowDB(ctx, eref{Kind: vocabulary.KindCoreScheduledAction, ID: id})
@@ -157,8 +159,10 @@ func (ds *dataset) resolveEndedScheduleAlerts(ctx context.Context) {
 		}
 		if err != nil {
 			ds.svc.log.Warn("substrate: resolve a schedule's alert", "action", id, "error", err)
+			ok = false
 		}
 	}
+	return ok
 }
 
 func (ds *dataset) openScheduleAlerts(ctx context.Context) ([]string, error) {

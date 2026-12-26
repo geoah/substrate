@@ -91,11 +91,29 @@ func (r failingRead) due(now time.Time, window time.Duration) bool {
 	return now.Sub(r.updated) >= alertRepeatInterval && r.newest.After(r.updated)
 }
 
+// dueFrom is when a read that is not due becomes so with nothing written,
+// zero for never.
+func (r failingRead) dueFrom(window time.Duration) time.Time {
+	if r.count == 0 || r.standing == 0 || r.open && !r.newest.After(r.updated) {
+		return time.Time{}
+	}
+	from := r.oldest.Add(window)
+	if repeat := r.updated.Add(alertRepeatInterval); r.open && repeat.After(from) {
+		from = repeat
+	}
+	return from
+}
+
+// healthReadEvery is the least time between two reads of the triggers' health.
+func (ds *dataset) healthReadEvery() time.Duration {
+	return min(ds.svc.healthFailingAfter/10, healthReadMax)
+}
+
 // healthDue claims this pass's read of the triggers' health, at most one per
 // healthReadMax (or a tenth of the window) on the health clock. A clock that
 // stepped back reads at once.
 func (ds *dataset) healthDue(now time.Time) bool {
-	every := min(ds.svc.healthFailingAfter/10, healthReadMax)
+	every := ds.healthReadEvery()
 	last := ds.healthReadAt.Load()
 	if since := now.Sub(time.Unix(0, last)); last != 0 && since >= 0 && since < every {
 		return false
@@ -113,8 +131,16 @@ func (ds *dataset) healthDue(now time.Time) bool {
 func (ds *dataset) raiseFailingAlerts(ctx context.Context, triggers []loadedTrigger) error {
 	now := ds.svc.healthNow().UTC()
 	if !ds.healthDue(now) {
+		// What the last read left stands until a commit. Past one, the
+		// tick after the next read's time has a pass.
+		if last := ds.idle.parts[idleHealth].Load(); last == nil || last.commits != ds.idle.commits.Load() {
+			look := ds.lookForWork(idleHealth, ds.svc.healthNow)
+			look.until(time.Unix(0, ds.healthReadAt.Load()).Add(ds.healthReadEvery()))
+			look.nothingLeft()
+		}
 		return nil
 	}
+	look := ds.lookForWork(idleHealth, ds.svc.healthNow)
 	window := ds.svc.healthFailingAfter
 	active := map[string]*trigger{}
 	enabled := map[string]bool{}
@@ -164,14 +190,20 @@ func (ds *dataset) raiseFailingAlerts(ctx context.Context, triggers []loadedTrig
 		if err != nil {
 			errs = append(errs, fmt.Errorf("trigger %s: %w", r.triggerID, err))
 		}
+		if from := r.dueFrom(window); active[r.triggerID] != nil && !from.IsZero() {
+			look.until(from)
+		}
 	}
 	if ctx.Err() == nil {
-		if err := ds.settleUnfinishedAlerts(ctx, active, enabled); err != nil {
+		if err := ds.settleUnfinishedAlerts(ctx, look, active, enabled); err != nil {
 			errs = append(errs, err)
 		}
 		if err := ds.resolveGoneTriggerAlerts(ctx, enabled); err != nil {
 			errs = append(errs, err)
 		}
+	}
+	if len(errs) == 0 && ctx.Err() == nil {
+		look.nothingLeft()
 	}
 	return errors.Join(errs...)
 }

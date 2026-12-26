@@ -328,6 +328,7 @@ func (s *service) RebuildRepository(ctx context.Context, repository string) (Reb
 		ctx: ctx, ds: ds, tx: tx, actor: substrate.ActorSystem,
 		now: nowUTC(), internal: true,
 	}
+	defer ds.idle.changed()
 	if err := t.rebuild(&report); err != nil {
 		return report, err
 	}

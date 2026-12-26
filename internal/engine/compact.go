@@ -1813,5 +1813,6 @@ func (ds *dataset) withCompactionTx(ctx context.Context, lock bool, fn func(t *t
 	if err := ds.svc.lease.err(); err != nil {
 		return err
 	}
+	defer ds.idle.changed()
 	return tx.Commit()
 }

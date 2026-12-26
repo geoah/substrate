@@ -44,7 +44,10 @@ func (ds *dataset) ProcessScheduledActions(ctx context.Context) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, schedulePassBudget)
 	defer cancel()
 
+	look := ds.lookForWork(idleActions, nowUTC)
+	left := false
 	if err := ds.recoverStaleScheduledActions(ctx); err != nil {
+		left = true
 		ds.svc.log.Warn("substrate: recover stale scheduled actions", "error", err)
 	}
 
@@ -52,10 +55,16 @@ func (ds *dataset) ProcessScheduledActions(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	ds.resolveEndedScheduleAlerts(ctx)
+	if !ds.resolveEndedScheduleAlerts(ctx) {
+		left = true
+	}
 	now := nowUTC()
 	var due []*erow
 	for _, row := range rows {
+		if row.States["state"] == schedStateRunning {
+			// Nobody may be at it once its run is lost.
+			left = true
+		}
 		if row.States["state"] != schedStateScheduled {
 			continue
 		}
@@ -63,10 +72,17 @@ func (ds *dataset) ProcessScheduledActions(ctx context.Context) (int, error) {
 			continue
 		}
 		runAt, err := parseScheduleTime(row.Props["runAt"])
-		if err != nil || runAt.After(now) {
+		if err != nil {
+			continue
+		}
+		if runAt.After(now) {
+			look.until(runAt)
 			continue
 		}
 		due = append(due, row)
+	}
+	if !left && len(due) == 0 {
+		look.nothingLeft()
 	}
 	sort.Slice(due, func(i, j int) bool {
 		ti, _ := parseScheduleTime(due[i].Props["runAt"])

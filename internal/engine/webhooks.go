@@ -491,10 +491,15 @@ func (ds *dataset) resumeWebhooks() {
 // the race the read cannot. The triggers that do not run are named once
 // each, with the rows they hold back.
 func (ds *dataset) runPendingWebhooks(ctx context.Context) {
+	look := ds.lookForWork(idleWebhooks, nowUTC)
 	pending, err := ds.pendingWebhooks(ctx, 0)
 	if err != nil {
 		ds.svc.log.Error("substrate: pending webhook deliveries could not be read",
 			"repository", ds.info.ID, "error", err)
+		return
+	}
+	if len(pending) == 0 {
+		look.nothingLeft()
 		return
 	}
 	held := map[string]int{}

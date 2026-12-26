@@ -89,6 +89,7 @@ func (e *pendingWatchEntry) cleanup() {
 // behind the pass, because a repository's triggers wait for it and a worker or
 // GitHub may take long to answer.
 func (ds *dataset) ProcessWorkspaceWatches(ctx context.Context) (int, error) {
+	look := ds.lookForWork(idleWatches, nowUTC)
 	rows, err := ds.liveRowsOf(ctx, vocabulary.KindLLMWatch)
 	if err != nil {
 		return 0, err
@@ -103,13 +104,22 @@ func (ds *dataset) ProcessWorkspaceWatches(ctx context.Context) (int, error) {
 			due = append(due, row)
 			continue
 		}
-		if exp, ok := parseWatchTime(row.Props["expiresAt"]); ok && !now.Before(exp) {
+		if exp, ok := parseWatchTime(row.Props["expiresAt"]); ok {
+			if !now.Before(exp) {
+				due = append(due, row)
+				continue
+			}
+			look.until(exp)
+		}
+		nextAt, ok := parseWatchTime(row.Props["nextCheckAt"])
+		if !ok || !nextAt.After(now) {
 			due = append(due, row)
 			continue
 		}
-		if nextAt, ok := parseWatchTime(row.Props["nextCheckAt"]); !ok || !nextAt.After(now) {
-			due = append(due, row)
-		}
+		look.until(nextAt)
+	}
+	if len(due) == 0 {
+		look.nothingLeft()
 	}
 	sort.Slice(due, func(i, j int) bool {
 		ti, _ := parseWatchTime(due[i].Props["nextCheckAt"])

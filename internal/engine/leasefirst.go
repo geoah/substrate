@@ -346,6 +346,8 @@ func (s *service) leaseRetaken(ctx context.Context, stale bool) (func(), bool) {
 // nil where the retake found the database migrated and they stay stopped.
 // stopped is false where one did not return within the drain budget.
 func (ds *dataset) resetForRetake(stale bool) (resume func(), stopped bool) {
+	// Another server may have written while this one held no lease.
+	ds.idle.changed()
 	if !closedChan(ds.reindex.finished()) {
 		ds.reindexOwed.Store(true)
 	}

@@ -290,6 +290,7 @@ func (ds *dataset) processTriggers(ctx context.Context, agentsBehind bool) (int,
 	// open's first pass. Detached for the same reason as the resume
 	// (agents.go rerunInterruptedAgentRuns).
 	ds.rerunInterruptedAgentRuns()
+	look := ds.lookForWork(idleTriggers, ds.scheduleNow)
 	triggers, err := ds.loadPassTriggers(ctx)
 	if err != nil {
 		return 0, err
@@ -299,7 +300,11 @@ func (ds *dataset) processTriggers(ctx context.Context, agentsBehind bool) (int,
 	if err != nil {
 		return 0, err
 	}
+	resting := ds.restingTriggers(look, pass, schedules, records)
 	ran, err := ds.runLanes(ctx, pass, schedules, records, agentsBehind)
+	if resting && err == nil && ctx.Err() == nil {
+		look.nothingLeft()
+	}
 	// After both lanes, so the pass's own parks and settlements are in the
 	// runs it reads. Best effort, like the sweep: a failed read raises
 	// nothing this pass and blocks no delivery.
@@ -2130,11 +2135,13 @@ func (ds *dataset) activityLocked(triggerID string) *triggerActivity {
 	return a
 }
 
-// markPassed records that a dispatcher pass reached the trigger now.
-func (ds *dataset) markPassed(triggerID string) {
+// markPassed records that a dispatcher pass reached the triggers now.
+func (ds *dataset) markPassed(triggerIDs ...string) {
 	ds.activityMu.Lock()
 	defer ds.activityMu.Unlock()
-	ds.activityLocked(triggerID).lastPassAt = nowUTC()
+	for _, id := range triggerIDs {
+		ds.activityLocked(id).lastPassAt = nowUTC()
+	}
 }
 
 // markDelivered records that a delivery of the trigger settled now.
@@ -3416,17 +3423,27 @@ const orphanPagedSQL = `(NOT EXISTS (
 // stale-and-unreferenced arm. Each row is checked again under its lock
 // before it goes, so a drain that took the row back since the scan keeps it.
 func (ds *dataset) sweepPagedCursors(ctx context.Context) error {
+	look := ds.lookForWork(idlePaged, nowUTC)
 	horizon := nowUTC().Add(-pagedSweepGrace)
-	rows, err := ds.db.QueryContext(ctx, `SELECT chain, trigger_id FROM paged_cursors pc WHERE `+orphanPagedSQL, horizon)
+	rows, err := ds.db.QueryContext(ctx, `SELECT chain, trigger_id, updated_at, `+orphanPagedSQL+` FROM paged_cursors pc`, horizon)
 	if err != nil {
 		return err
 	}
 	byTrigger := map[string][]string{}
 	for rows.Next() {
 		var chain, triggerID string
-		if err := rows.Scan(&chain, &triggerID); err != nil {
+		var updated time.Time
+		var orphan bool
+		if err := rows.Scan(&chain, &triggerID, &updated, &orphan); err != nil {
 			_ = rows.Close()
 			return err
+		}
+		if !orphan {
+			// A row past the grace has an owner until a commit takes it.
+			if !updated.Before(horizon) {
+				look.until(updated.Add(pagedSweepGrace))
+			}
+			continue
 		}
 		byTrigger[triggerID] = append(byTrigger[triggerID], chain)
 	}
@@ -3435,6 +3452,9 @@ func (ds *dataset) sweepPagedCursors(ctx context.Context) error {
 		return err
 	}
 	_ = rows.Close()
+	if len(byTrigger) == 0 {
+		look.nothingLeft()
+	}
 	for _, triggerID := range sortedKeys(byTrigger) {
 		chains := byTrigger[triggerID]
 		if err := ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error {

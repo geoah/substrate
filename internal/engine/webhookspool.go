@@ -389,6 +389,14 @@ func (ds *dataset) spooledNames() ([]string, error) {
 	return names, nil
 }
 
+// spoolIsEmpty reports whether the spool is known to hold no request.
+func (ds *dataset) spoolIsEmpty() bool {
+	sp := &ds.spool
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	return sp.loaded && len(sp.entries) == 0
+}
+
 // forgetSpooled drops a file the drain deleted or set aside from the index.
 func (ds *dataset) forgetSpooled(name string) {
 	sp := &ds.spool

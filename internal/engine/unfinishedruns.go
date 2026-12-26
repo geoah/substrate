@@ -45,6 +45,14 @@ func (r unfinishedRead) due(now time.Time) bool {
 		(!r.open || r.newest.After(r.updated) && now.Sub(r.updated) >= alertRepeatInterval)
 }
 
+// dueFrom is failingRead.dueFrom for the streak.
+func (r unfinishedRead) dueFrom() time.Time {
+	if r.count < unfinishedStreak || !r.open || !r.newest.After(r.updated) {
+		return time.Time{}
+	}
+	return r.updated.Add(alertRepeatInterval)
+}
+
 func (r unfinishedRead) over() bool { return r.open && r.finished && r.count < unfinishedStreak }
 
 // readUnfinished reads the streak of a trigger that runs an agent. An alert
@@ -108,8 +116,9 @@ func readUnfinished(ctx context.Context, q dbx, tr *trigger) (unfinishedRead, er
 }
 
 // settleUnfinishedAlerts raises and resolves these alerts at a pass's end.
-// active holds the enabled triggers whose callables resolve.
-func (ds *dataset) settleUnfinishedAlerts(ctx context.Context, active map[string]*trigger, enabled map[string]bool) error {
+// active holds the enabled triggers whose callables resolve, and look is told
+// when an alert is due again.
+func (ds *dataset) settleUnfinishedAlerts(ctx context.Context, look *idleLook, active map[string]*trigger, enabled map[string]bool) error {
 	open, err := openAlerts(ctx, ds.db, alertKeyTriggerUnfinished)
 	if err != nil {
 		return err
@@ -135,6 +144,9 @@ func (ds *dataset) settleUnfinishedAlerts(ctx context.Context, active map[string
 			continue
 		}
 		r, err := readUnfinished(ctx, ds.db, tr)
+		if from := r.dueFrom(); err == nil && !from.IsZero() {
+			look.until(from)
+		}
 		if err == nil && (r.due(nowUTC()) || r.over()) {
 			err = ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error {
 				// Again under the changelog lock, which every settle takes.

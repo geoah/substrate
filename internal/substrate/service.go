@@ -1,6 +1,9 @@
 package substrate
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Service is the process-wide handle: schema files loaded, database
 // connected, the shared schema migrated. One per process.
@@ -19,6 +22,14 @@ type Service interface {
 	// calls it every few seconds, so that a write seldom has to while the
 	// repository's other writes wait for it.
 	FlushIndexes(ctx context.Context) (int64, error)
+
+	// SkipIdleTick reports whether a dispatcher's tick need not run its
+	// passes over the repository, by its id (Dataset.ProcessWorkspaceWatches,
+	// ProcessScheduledActions and DispatchTriggers), because none could find
+	// anything due before the next tick, every from now. It asks the store
+	// nothing, and where it is unsure it answers false. A true answer stands
+	// in for the passes: the caller asks once per tick and runs none.
+	SkipIdleTick(repository string, every time.Duration) bool
 
 	// Dataset opens a repository's dataset by its id, the authority.
 	Dataset(ctx context.Context, repository string) (Dataset, error)

@@ -162,14 +162,27 @@ var latestDueSteps = 100_000
 // again from the anchor: the dispatcher asks with the fire state its pass
 // began with, which a fire earlier in the pass, or a wake, has moved on.
 func (ds *dataset) owesAfter(triggerID string, s *scheduleSource, createdAt, after, now time.Time) (bool, error) {
+	owes, _, err := ds.nextAfter(triggerID, s, createdAt, after, now)
+	return owes, err
+}
+
+// nextAfter is owesAfter, and for a trigger that owes nothing its first
+// occurrence past now, zero where the rule has none left.
+func (ds *dataset) nextAfter(triggerID string, s *scheduleSource, createdAt, after, now time.Time) (owes bool, next time.Time, err error) {
 	c := ds.scheduleCursorOf(triggerID)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.next != nil && c.key.equal(scheduleKeyOf(s, createdAt)) && after.Before(c.skipped) && !c.skipped.After(now) {
-		return true, nil
+		return true, time.Time{}, nil
 	}
 	due, err := c.due(s, createdAt, after, now, 1)
-	return len(due) > 0, err
+	if err != nil || len(due) > 0 {
+		return len(due) > 0, time.Time{}, err
+	}
+	if len(c.held) > 0 {
+		next = c.held[0]
+	}
+	return false, next, nil
 }
 
 // scheduleCursorOf is the trigger's cursor, made on first use.

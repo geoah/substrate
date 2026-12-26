@@ -124,6 +124,9 @@ type dataset struct {
 	// It is given back once the changelog lock is held, so it comes before
 	// that lock in the lock order and is never held with it.
 	gate writeGate
+	// idle is what the last passes left, which says whether a tick needs
+	// another (idletick.go).
+	idle idleGate
 	// unsettled is the latched refusal after a commit that would have
 	// published a registry answered failure: it may have committed, and this
 	// process serves the declarations it replaced, so writes and the passes
@@ -810,6 +813,9 @@ type txn struct {
 	// seqLocked records that this transaction already holds the changelog's
 	// ordering lock (taken once, on the first append).
 	seqLocked bool
+	// turn is which holder of the changelog lock this inTx transaction is
+	// (idleGate.turns).
+	turn uint64
 	// keptCursors marks a replay that copied the resume cursors paged_cursors
 	// held into pg_temp.substrate_kept_cursors before it cleared the table
 	// (rebuild.go keepPagedCursors): a page entry that names its cursor by
@@ -1006,6 +1012,7 @@ func (ds *dataset) inTxOn(ctx context.Context, db *sql.DB, actor substrate.Actor
 	timing.acquired = time.Now()
 	pass()
 	t.seqLocked = true
+	t.turn = ds.idle.turns.Add(1)
 	// The clock is read under the lock, so times follow the order of the
 	// commits: what a transaction writes is newer than all it waited for.
 	t.now = nowUTC()
@@ -1072,6 +1079,7 @@ func (ds *dataset) inTxOn(ctx context.Context, db *sql.DB, actor substrate.Actor
 		ds.svc.tokens.fence(repository)
 	}
 	err = ds.commit(tx, t)
+	ds.idle.passedCommit(t.turn, errors.Is(err, substrate.ErrWriteInDoubt))
 	// Stop timing before signaling observers or running post-commit hooks.
 	// A refusal before COMMIT still holds the lock until deferred rollback.
 	if t.commitSent {

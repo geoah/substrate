@@ -1815,7 +1815,8 @@ repository.
   (deliveries the server runs now, a record trigger's included) in a single
   answer. `lastPassAt` is when a dispatcher pass, or an agent's turn behind
   it, last reached a record or schedule trigger, and `lastDeliveredAt` when a
-  delivery of it last settled (ran, skipped or parked past). The server
+  delivery of it last settled (ran, skipped or parked past). A tick that ran no
+  pass because nothing was due counts as one that reached it. The server
   process keeps those two in memory, not in the database, so a restart clears
   them and a webhook trigger carries neither. A trigger with lag and an old
   `lastPassAt` is one no pass reaches, or an agent's that waits for its turn.

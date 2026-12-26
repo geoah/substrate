@@ -120,6 +120,7 @@ func (ds *dataset) retryTemporaryFailures() {
 // callable may now run an agent is set aside for a person. Each row is read again
 // under its hold, so one a hand retried or forgot meanwhile is left alone.
 func (ds *dataset) runDueRetries(ctx context.Context) {
+	look := ds.lookForWork(idleRetries, ds.svc.retryNow)
 	waiting, err := ds.waitingRetries(ctx)
 	if err != nil {
 		ds.svc.log.Error("substrate: deliveries waiting for a retry could not be read",
@@ -127,13 +128,16 @@ func (ds *dataset) runDueRetries(ctx context.Context) {
 		return
 	}
 	now := ds.svc.retryNow().UTC()
+	left := false
 	for _, w := range waiting {
 		if ctx.Err() != nil {
 			return
 		}
-		if now.Before(retryDueAt(w.row)) {
+		if at := retryDueAt(w.row); now.Before(at) {
+			look.until(at)
 			continue
 		}
+		left = true
 		if _, running := ds.runningClaims.Load(int64(w.row.ID)); running {
 			continue
 		}
@@ -145,6 +149,9 @@ func (ds *dataset) runDueRetries(ctx context.Context) {
 			continue
 		}
 		ds.retryWaiting(ctx, tr, int64(w.row.ID))
+	}
+	if !left {
+		look.nothingLeft()
 	}
 }
 
