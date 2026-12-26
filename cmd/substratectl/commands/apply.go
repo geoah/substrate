@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -40,6 +42,12 @@ Every document wears the envelope — kind, metadata, data:
       dueAt: 2026-08-08T00:00:00Z
       detail: "rack layout"
       source: samples.substrate.reamde.dev/calendar/transcript/f81k
+
+Record documents are written one at a time, in file order, and the first
+one refused stops the run with nothing after it written. Apply reads each
+record before writing it, to print created, updated or unchanged, and sends
+those reads up to eight documents ahead. A request answered 429 is sent
+again after its Retry-After.
 
 The kind is the full reference, ` + "`<authority>/<package>/<name>`" + `; a bare
 name is refused by the substrate, naming the kinds it declares under that
@@ -175,12 +183,7 @@ whose source kind is present but does not fit it still refuses the batch.`,
 					return err
 				}
 			}
-			for _, d := range docs {
-				if err := a.applyDocument(cmd.Context(), cl, d); err != nil {
-					return err
-				}
-			}
-			return nil
+			return a.applyRecordDocuments(cmd.Context(), cl, docs)
 		},
 	}
 	cmd.Flags().StringArrayVarP(&files, "filename", "f", nil, "YAML file to apply, or - for stdin (repeatable)")
@@ -685,38 +688,155 @@ func documentRef(file string, index int) string {
 	return fmt.Sprintf("%s document %d", file, index)
 }
 
-func (a *app) applyDocument(ctx context.Context, cl *client, d *document) error {
-	in, err := d.putInput()
-	if err != nil {
-		return err
+// applyLookahead is how many prior reads apply has in flight ahead of the
+// write it is on. Only reads run ahead: the writes go one at a time in file
+// order, because a failed document stops the run and no document after it
+// may have been written, and because a later document may reference an
+// earlier one (a `mustExist` reference is refused while its target is
+// absent).
+const applyLookahead = 8
+
+// applyRateRetries bounds how often one request is sent again after a 429.
+// The person's rate refuses before the handler runs, so a refused write
+// wrote nothing and sending it again is safe.
+const applyRateRetries = 30
+
+// priorRead is one document's read of the record it is about to write,
+// started ahead of its turn.
+type priorRead struct {
+	done chan struct{}
+	rec  *substrate.Record
+	err  error
+}
+
+// applyRecordDocuments writes the record documents in file order and stops at the
+// first failure. The read of each record before its write, which tells
+// unchanged from updated (a PUT answers 200 for both), is sent up to
+// applyLookahead documents ahead, so a write does not wait on its own read.
+// A document whose record an earlier document of the input also writes
+// reads at its turn, after that write, as every document did before.
+func (a *app) applyRecordDocuments(ctx context.Context, cl *client, docs []*document) error {
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+
+	cols := make([]collection, len(docs))
+	colErrs := make([]error, len(docs))
+	priors := make([]*priorRead, len(docs))
+	seen := map[string]bool{}
+	for i, d := range docs {
+		cols[i], colErrs[i] = a.collectionForKind(ctx, d.Kind)
+		if colErrs[i] != nil || d.Metadata.ID == "" {
+			continue
+		}
+		key := cols[i].ref(d.Metadata.ID)
+		if !seen[key] {
+			priors[i] = &priorRead{done: make(chan struct{})}
+		}
+		seen[key] = true
 	}
-	col, err := a.collectionForKind(ctx, d.Kind)
-	if err != nil {
-		return err
-	}
-	id := d.Metadata.ID
-	var prior *substrate.Record
-	if id != "" {
-		in.ID = id
-		prior, _, err = cl.get(ctx, col.pkg(), col.Name, id)
+	slots := make(chan struct{}, applyLookahead)
+	wg.Go(func() {
+		for i, p := range priors {
+			if p == nil {
+				continue
+			}
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			wg.Go(func() {
+				defer close(p.done)
+				p.rec, p.err = readPrior(ctx, cl, cols[i], docs[i].Metadata.ID)
+			})
+		}
+	})
+
+	for i, d := range docs {
+		in, err := d.putInput()
 		if err != nil {
-			var ae *apiError
-			if !errors.As(err, &ae) || ae.Status != 404 {
+			return err
+		}
+		if colErrs[i] != nil {
+			return colErrs[i]
+		}
+		col, id := cols[i], d.Metadata.ID
+		var prior *substrate.Record
+		if id != "" {
+			in.ID = id
+			if p := priors[i]; p != nil {
+				// A canceled run starts no more reads, so their channels
+				// never close.
+				select {
+				case <-p.done:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				<-slots
+				prior, err = p.rec, p.err
+			} else {
+				prior, err = readPrior(ctx, cl, col, id)
+			}
+			if err != nil {
 				return err
 			}
-			prior = nil
 		}
+		e, err := withRateRetry(ctx, func() (*substrate.Record, error) {
+			return cl.put(ctx, col.pkg(), col.Name, id, in)
+		})
+		if err != nil {
+			var ae *apiError
+			if d.rehomed && errors.As(err, &ae) && ae.Status == http.StatusBadRequest && strings.Contains(ae.Error(), `unknown field "rehomed"`) {
+				return fmt.Errorf("%s: this server is older than substratectl and cannot tell a file of somebody else's from your own choice of a secret. Update the server, then apply the file again: %w", d.where, err)
+			}
+			return err
+		}
+		fmt.Fprintf(a.out, "%s %s\n", col.ref(e.ID), applyVerb(prior, e))
 	}
-	e, err := cl.put(ctx, col.pkg(), col.Name, id, in)
+	return nil
+}
+
+// readPrior reads the record a document is about to write; nil when there is
+// none.
+func readPrior(ctx context.Context, cl *client, col collection, id string) (*substrate.Record, error) {
+	prior, err := withRateRetry(ctx, func() (*substrate.Record, error) {
+		e, _, err := cl.get(ctx, col.pkg(), col.Name, id)
+		return e, err
+	})
 	if err != nil {
 		var ae *apiError
-		if d.rehomed && errors.As(err, &ae) && ae.Status == http.StatusBadRequest && strings.Contains(ae.Error(), `unknown field "rehomed"`) {
-			return fmt.Errorf("%s: this server is older than substratectl and cannot tell a file of somebody else's from your own choice of a secret. Update the server, then apply the file again: %w", d.where, err)
+		if !errors.As(err, &ae) || ae.Status != http.StatusNotFound {
+			return nil, err
 		}
-		return err
+		return nil, nil
 	}
-	fmt.Fprintf(a.out, "%s %s\n", col.ref(e.ID), applyVerb(prior, e))
-	return nil
+	return prior, nil
+}
+
+// withRateRetry sends a request again while the server answers 429, after
+// the Retry-After it names (a second when it names none), so a run that the
+// person's request rate paces is slowed and not failed.
+func withRateRetry(ctx context.Context, call func() (*substrate.Record, error)) (*substrate.Record, error) {
+	for attempt := 0; ; attempt++ {
+		e, err := call()
+		var ae *apiError
+		if err == nil || attempt == applyRateRetries || !errors.As(err, &ae) || ae.Status != http.StatusTooManyRequests {
+			return e, err
+		}
+		wait := time.Second
+		if secs, perr := strconv.Atoi(ae.RetryAfter); perr == nil && secs > 0 {
+			wait = time.Duration(secs) * time.Second
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+			return e, err
+		}
+	}
 }
 
 // applyVerb names what the write did: unchanged when the returned version

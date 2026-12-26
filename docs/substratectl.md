@@ -351,7 +351,14 @@ each kind's `EFFECTIVE` retention.
 - `apply -f FILE` applies YAML manifests (`---`-separated; `-` reads stdin). A
   document with `metadata.id` is put at that id; without one it creates. Apply
   is `put`: it **merges and never prunes**; deletion is only ever the explicit
-  `delete` verb. Vocabulary documents apply too ([vocabulary](vocabulary.md)): they ride
+  `delete` verb. Record documents are written one at a time, in file order,
+  and the first one refused stops the run with nothing after it written.
+  Before each write `apply` reads the record, to print `created`, `updated`
+  or `unchanged` (a `PUT` answers `200` for the last two alike), and sends
+  those reads up to eight documents ahead of the write; a document whose
+  record an earlier one in the input writes reads after that write. A
+  request the server answers `429` is sent again after its `Retry-After`.
+  Vocabulary documents apply too ([vocabulary](vocabulary.md)): they ride
   the batch vocabulary verb as one transaction, and each one there is a
   whole declaration. A declaration document naming neither `data.authority`
   nor `data.package` is a change to the stored one: `apply` reads it, replaces
