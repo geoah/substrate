@@ -55,3 +55,18 @@ func TestJSONChunksIdentifyTheSerializedValue(t *testing.T) {
 		t.Fatal("the representation must identify the bytes across pages")
 	}
 }
+
+func TestQueryRestartsWhenAChunkedPropertyShrinks(t *testing.T) {
+	raw := json.RawMessage(`{"version":2,"properties":{"body":[1]}}`)
+	if _, err := propertyChunk(raw, "body", 8192); err == nil || !strings.Contains(err.Error(), "restart") {
+		t.Fatal("silently discarded a continuation")
+	}
+}
+
+func TestQueryNamesLargestPropertyWhenRecordCannotFit(t *testing.T) {
+	raw := []byte(`{"version":1,"properties":{"body":[` + strings.Repeat("1,", 20000) + `2],"name":"hello"}}`)
+	msg, failed := call(t, &fakeAPI{answers: []Response{{Status: 200, Body: raw}}}, "query", `{"kind":"~/notes/note","id":"x"}`)
+	if !failed || !strings.Contains(msg, `"body"`) {
+		t.Fatalf("missing property in %.100s", msg)
+	}
+}

@@ -150,9 +150,12 @@ grow pages.
 
 If even one record exceeds the limit, call `query` with `kind`, `id` and
 `property`. Pass each `next` back as `offset` until the reply omits `next`.
-Offsets count characters. For a list or object too large for one result,
-`encoding: "json"` means to concatenate the `value` strings and parse the
-result as JSON. Restart if the record version changes between reads.
+Each chunk includes `value`, `offset`, the total `length` and the record
+`version`. Offsets count Unicode characters. A chunk holds up to 8,192.
+For oversized lists and objects, `encoding: "json"` means to concatenate
+the strings and parse once. Restart at zero if `version` or the JSON
+`representation` changes. Key order alone can move an offset. Each call
+reads the record again. This encoding belongs to experimental MCP.
 
 ## The protocol
 

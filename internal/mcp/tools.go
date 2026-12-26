@@ -579,6 +579,9 @@ func propertyChunk(raw json.RawMessage, property string, offset int) (map[string
 			out["value"] = value
 			whole, err := encode(out)
 			if err != nil || len(whole) <= MaxResult {
+				if offset != 0 {
+					return nil, refuse("this value now fits in one result, restart the property read at offset 0")
+				}
 				return out, err
 			}
 		}

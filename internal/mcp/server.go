@@ -300,6 +300,22 @@ func (s *Server) call(ctx context.Context, api API, t Tool, args json.RawMessage
 			limit = MaxBrokerResult
 		}
 		if len(text) > limit {
+			if t.Name == "query" {
+				var record struct {
+					Properties map[string]json.RawMessage `json:"properties"`
+				}
+				if json.Unmarshal([]byte(text), &record) == nil {
+					var largest string
+					for key, value := range record.Properties {
+						if len(value) > len(record.Properties[largest]) {
+							largest = key
+						}
+					}
+					if len(record.Properties[largest]) > MaxResult && len(largest) < 256 {
+						return toolResult(fmt.Sprintf("the record exceeds %d KiB. Read its largest property with query, property %q and offset 0", MaxResult>>10, largest), true)
+					}
+				}
+			}
 			return toolResult(fmt.Sprintf("the answer is %d KiB, past the %d KiB maximum MCP payload",
 				len(text)>>10, limit>>10), true)
 		}
@@ -314,6 +330,22 @@ func (s *Server) call(ctx context.Context, api API, t Tool, args json.RawMessage
 	}
 	if fitted, ok := fit(text, t.Hints.ReadOnly); ok {
 		return toolResult(fitted, false)
+	}
+	if t.Name == "query" {
+		var record struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		}
+		if json.Unmarshal([]byte(text), &record) == nil {
+			var largest string
+			for key, value := range record.Properties {
+				if len(value) > len(record.Properties[largest]) {
+					largest = key
+				}
+			}
+			if len(record.Properties[largest]) > MaxResult && len(largest) < 256 {
+				return toolResult(fmt.Sprintf("the record exceeds %d KiB. Read its largest property with query, property %q and offset 0", MaxResult>>10, largest), true)
+			}
+		}
 	}
 	return toolResult(fmt.Sprintf("the answer is %d KiB, past the %d KiB one result carries: ask again with a smaller `first` and page with `after`, or query one record by kind, id and `property` and pass `next` as `offset`",
 		len(text)>>10, MaxResult>>10), true)
