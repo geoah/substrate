@@ -297,6 +297,26 @@ describe("Signed in and API tokens", () => {
     )
   })
 
+  it("identifies the selected grant when two local scripts share a label", async () => {
+    const items = ["t1", "t2"].map((id) => ({
+      ...APP_TOKEN,
+      id,
+      clientName: undefined,
+      appLocal: true,
+      clientId: "http://127.0.0.1/substratectl/importer",
+    }))
+    fetchMock.mockImplementation(async () => jsonResponse(200, { items }))
+    renderWithClient(<AppTokenRows />)
+    expect(await screen.findByText("Token t1")).toBeTruthy()
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Revoke Local script “importer”, token t2",
+      })
+    )
+    expect((await screen.findByRole("dialog")).textContent).toContain(
+      "revoking token t2"
+    )
+  })
   it("heads an app that gave no name by its host", async () => {
     fetchMock.mockImplementation(async () =>
       jsonResponse(200, { items: [{ ...APP_TOKEN, clientName: undefined }] })
@@ -588,6 +608,23 @@ describe("appName, appPublisher and appActor", () => {
     createdAt: "2026-08-12T00:00:00Z",
     clientId: "https://notes.example.com/client.json",
   }
+  it("distinguishes local scripts without treating a label as a verified app", () => {
+    const local = {
+      ...base,
+      appLocal: true,
+      clientId: "http://127.0.0.1/substratectl/notes%20import",
+    }
+    expect(appName(local)).toBe("Local script “notes import”")
+    for (const raw of ["a/b", "%6E", "x%E2%80%A8y", "a%C2%A0b", "%"]) {
+      expect(
+        appName({ ...local, clientId: "http://127.0.0.1/substratectl/" + raw })
+      ).toBe("127.0.0.1")
+    }
+    expect(appName({ ...local, appLocal: false })).toBe("127.0.0.1")
+    expect(appName({ ...local, clientId: local.clientId + "%0A" })).toBe(
+      "127.0.0.1"
+    )
+  })
   it("heads an app by its name, else by its host", () => {
     expect(appName({ ...base, clientName: "Notes for Ada" })).toBe(
       "Notes for Ada"

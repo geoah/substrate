@@ -35,3 +35,29 @@ export function accessGoesTo(request: AuthorizationRequest): string {
     return request.redirect.host
   }
 }
+
+/** A script label is self-reported. Require the exact client id that
+ * substratectl emits with Go's url.PathEscape before displaying it. */
+export function localScriptLabel(clientId?: string): string | undefined {
+  const prefix = "http://127.0.0.1/substratectl/"
+  if (!clientId?.startsWith(prefix)) return
+  const raw = clientId.slice(prefix.length)
+  try {
+    const label = decodeURIComponent(raw)
+    if (
+      !label.trim() ||
+      /[^\p{L}\p{M}\p{N}\p{P}\p{S} ]/u.test(label) ||
+      new TextEncoder().encode(label).length > 100
+    )
+      return
+    const escaped = encodeURIComponent(label)
+      .replace(
+        /[!'()*]/g,
+        (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase()
+      )
+      .replace(/%(24|26|2B|3A|3D|40)/g, decodeURIComponent)
+    return escaped === raw ? label : undefined
+  } catch {
+    return
+  }
+}

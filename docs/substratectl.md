@@ -152,6 +152,29 @@ token at all**: the
 [password-factor rule](auth.md#the-credential-and-the-password-factor-rule)
 refuses one as evidence.
 
+To limit a script to named kinds, request each scope separately.
+
+```bash
+substratectl token create --label importer --scope 'write:~/notes/note' --scope 'read:~/people/person'
+```
+
+Run this on the computer with your browser. The CLI opens the
+[app approval page](apps.md) and prints its URL in case you need to open
+it yourself. The person signed in to the browser chooses the repository,
+scopes and lifetime. Check all three even if you have a CLI context.
+The CLI listens on a temporary loopback port for five minutes. It prints
+the repository, token id, granted scopes, expiry and secret once. It leaves
+the current context unchanged. If the scopes differ it still shows the
+issued token and exits with an error. Check the grant before using it.
+Use `~` for local kinds. The CLI recognizes the current repository name
+but cannot verify a former name against the grant.
+
+`token list` and the console show the script label from its local client URL.
+Anyone on the device can claim a label. Use the token id to distinguish
+two copies and run `token revoke <id>` in the approving repository.
+A named kind scope cannot authorize MCP. See [assistant access](mcp.md).
+Omit `--expires` for this flow.
+
 Every prompt has a flag or a `--*-stdin` twin so the same command scripts
 headlessly, and a password is never an argument.
 
