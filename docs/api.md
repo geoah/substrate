@@ -976,6 +976,10 @@ binding [`recurring`](data-model.md#traits) whose `recurrence` or `rdates` is
 set) is expanded inside the window, and its occurrences are merged into the
 page beside the plain rows and the overrides, ordered by slot
 ([decision 0081](decisions/0081-the-window-read-computes-occurrences-and-recurring-is-core.md)).
+The series start counts once even if `rdates` supplies the only other
+dates or repeats the start. Existing series with only `rdates` can now
+show one more occurrence. Clients that schedule reminders from windows
+should refresh those dates.
 A slot the series' `exdates` names, or that an `override` row claims through
 `recurrenceOf` and `originalAt` (whatever that row's own `at` and kind), is
 left out; the series row itself is never on the page, it is on the timeline
