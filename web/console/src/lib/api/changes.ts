@@ -558,18 +558,18 @@ export interface WatchHandle {
 
 const RETRY_DELAY_MS = 3_000
 
-/** The tail: opens `watch=1` (same facets as history), reports rows and the
- * connection's state, and reconnects from the last seen seq when the server or
- * a proxy drops the stream — no gap, rows arrive exactly once per seq.
- * `request` cannot carry it (the body never ends); this reads the stream.
- *
- * Two terminal signals stop the loop instead of reconnecting silently:
- * - HTTP 410 `compacted`: the resume cursor no longer addresses this
- *   changelog (below the retention horizon, above the head, or from a history
- *   generation the server does not hold).
- * - a terminal error control frame — a mid-stream failure sent as a problem
- *   object. The status flips to `stopped` with the problem's message. */
-export function watchChanges(opts: {
+/** How long a hidden page keeps its stream. Showing it again costs one
+ * request, so this only spares a quick look at another tab. A browser keeps
+ * six connections to an HTTP/1.1 server for all its tabs together, and a
+ * stream holds one for as long as it is open. */
+export const HIDDEN_GRACE_MS = 5_000
+
+/** How old a stream's position may be when a reader of other kinds joins.
+ * The stream opens again from that position, and the server replays the new
+ * kinds from there too, so an older one is read again first. */
+const FRESH_MS = 10_000
+
+interface WatchOptions {
   /** Resume above this seq; absent = the server starts at the head. */
   from?: number
   /** The history generation `from` was read under (a list page's or a
@@ -587,142 +587,518 @@ export function watchChanges(opts: {
   /** The recovery, on a `compacted` that starts one: the caller reads again
    * what it shows and opens a watch at the head. */
   onCompacted: () => void
-}): WatchHandle {
-  const ctrl = new AbortController()
-  const session = sessionRequest(ctrl.signal)
-  let cursor = opts.from
-  let generation = opts.generation
+}
 
-  // RULE W: a `compacted` within a minute of the start of the reader's last
-  // recovery, by this watch or an earlier one under its key, is the failure,
-  // reported as `stopped` with the server's words, never another re-list, so
-  // a server that keeps refusing cannot drive a loop. One later than that is
-  // a new recovery, whatever the stream delivered between.
-  const compacted = (refusal: ApiError) => {
-    if (!recoverOrFail(opts.reader, refusal)) {
-      opts.onStatus?.("stopped", refusal.message)
-      return
-    }
-    opts.onStatus?.("compacted", refusal.message)
-    opts.onCompacted()
+/** One watch on a stream. */
+interface StreamReader {
+  opts: WatchOptions
+  /** The kinds it asked for, where that is its whole filter: such a reader
+   * shares a stream, and any other has one of its own. */
+  kinds?: ReadonlySet<string>
+  stream: ChangeStream
+  /** Every row at or below this seq was told, or is not this reader's to
+   * hear. Absent until the server names the head the reader starts at. */
+  seen?: number
+  /** A connection opened with this reader on it. */
+  joined?: boolean
+  /** Its caller stopped it. */
+  stopped?: boolean
+  status?: WatchStatus
+}
+
+/** The stream the page's readers share. */
+let shared: ChangeStream | undefined
+
+/** The open streams, and whether the page has been hidden past the grace. */
+const streams = new Set<ChangeStream>()
+let away = false
+let awayTimer: ReturnType<typeof setTimeout> | undefined
+
+function visibilityChanged() {
+  clearTimeout(awayTimer)
+  if (document.hidden) {
+    awayTimer = setTimeout(() => {
+      away = true
+      for (const stream of streams) stream.rest()
+    }, HIDDEN_GRACE_MS)
+    return
+  }
+  away = false
+  for (const stream of streams) stream.wake()
+}
+
+function track(stream: ChangeStream) {
+  if (!streams.size && typeof document !== "undefined") {
+    // A page that opened hidden gets no grace: nobody has looked at it.
+    away = document.hidden
+    document.addEventListener("visibilitychange", visibilityChanged)
+  }
+  streams.add(stream)
+}
+
+function untrack(stream: ChangeStream) {
+  streams.delete(stream)
+  if (shared === stream) shared = undefined
+  if (streams.size || typeof document === "undefined") return
+  clearTimeout(awayTimer)
+  document.removeEventListener("visibilitychange", visibilityChanged)
+}
+
+/** The kinds several readers asked for, each once. */
+function unionOf(readers: readonly StreamReader[]): string[] {
+  return [...new Set(readers.flatMap((r) => [...(r.kinds ?? [])]))].sort()
+}
+
+/** Opens one connection to the feed. */
+function openWatch(opts: {
+  from?: number
+  generation?: string
+  filter?: ChangeFeedFilter
+  token: string | null
+  signal: AbortSignal
+}): Promise<Response> {
+  const params = changesSearch(opts.filter)
+  params.set("watch", "1")
+  if (opts.from !== undefined) {
+    params.set("from", String(opts.from))
+    if (opts.generation !== undefined) params.set("generation", opts.generation)
+  }
+  const headers: Record<string, string> = { Accept: "application/x-ndjson" }
+  if (opts.token) headers.Authorization = `Bearer ${opts.token}`
+  return fetch(`${rootPath("changes")}?${params}`, {
+    headers,
+    signal: opts.signal,
+  })
+}
+
+/** One connection to the feed and the readers it serves. Each reader keeps
+ * its own position (`seen`), and a connection opens at the lowest of them:
+ * a reader ahead of it drops the rows it is past, so readers that join from
+ * different positions miss nothing and hear nothing twice. */
+class ChangeStream {
+  private readonly session = sessionRequest()
+  private readonly readers = new Set<StreamReader>()
+  private generation?: string
+  /** When the position was last the head, near enough. */
+  private freshAt = 0
+  private conn?: {
+    ctrl: AbortController
+    kinds: ReadonlySet<string>
+    /** Every row above this seq is still to come; absent until the bookmark
+     * of a connection opened at the head. */
+    at?: number
+    live: boolean
+    /** A reader it does not serve joined before the bookmark came. */
+    outgrown?: boolean
+  }
+  private endPause?: () => void
+
+  constructor() {
+    track(this)
+    void this.run()
   }
 
-  void (async () => {
-    let opened = false
-    while (session.active()) {
-      opts.onStatus?.(opened ? "retrying" : "connecting")
-      try {
-        const params = changesSearch(opts.filter)
-        params.set("watch", "1")
-        if (cursor !== undefined) {
-          params.set("from", String(cursor))
-          if (generation !== undefined) params.set("generation", generation)
-        }
-        const headers: Record<string, string> = {
-          Accept: "application/x-ndjson",
-        }
-        const { token, signal } = session
-        if (!session.active()) return
-        if (token) headers.Authorization = `Bearer ${token}`
-        const res = await fetch(`${rootPath("changes")}?${params}`, {
-          headers,
-          signal,
-        })
-        if (!session.active()) return
-        if (res.status === 401) {
-          sessionExpired()
-          opts.onStatus?.("off", "session expired")
-          return
-        }
-        // An unresumable cursor is refused before the stream opens (a 410, not
-        // a frame). Re-listing is the only recovery — do not reconnect in a loop.
-        if (res.status === 410) {
-          const refusal = envelopeError(res.status, await parseBody(res))
-          if (session.active()) compacted(refusal)
-          return
-        }
-        if (!res.ok || !res.body) {
-          const err = envelopeError(res.status, await parseBody(res))
-          if (!session.active()) return
-          if (params.has("values") && refusedValues(err)) {
-            // An older server: reopen at once, names alone.
-            valuesSupported = false
-            continue
-          }
-          throw err
-        }
-        opened = true
-        opts.onStatus?.("live")
+  active(): boolean {
+    return this.session.active()
+  }
 
-        const reader = res.body.getReader()
-        const decoder = new TextDecoder()
-        let buffer = ""
-        let terminated = false
-        for (;;) {
-          const { done, value } = await reader.read()
-          if (!session.active()) return
-          if (done) break
-          buffer += decoder.decode(value, { stream: true })
-          let nl = buffer.indexOf("\n")
-          for (; nl >= 0; nl = buffer.indexOf("\n")) {
-            const line = parseWatchLine(buffer.slice(0, nl))
-            buffer = buffer.slice(nl + 1)
-            if (!line) continue
-            if (line.error) {
-              // The reserved terminal frame: surface it and stop — a silent
-              // reconnect would hammer a stream the server just closed. An
-              // `auth` frame is the stream's token ending (revoked, or a sign
-              // out everywhere): the session is over, as on a 401.
-              if (line.error.code === "compacted")
-                compacted(
-                  new ApiError(
-                    "compacted",
-                    line.error.message,
-                    410,
-                    line.error.problems,
-                    line.error.problemDetails
-                  )
-                )
-              else if (line.error.code === "auth") {
-                sessionExpired()
-                opts.onStatus?.("off", "session expired")
-              } else opts.onStatus?.("stopped", line.error.message)
-              ctrl.abort()
-              terminated = true
-              break
-            }
-            if (line.bookmark !== undefined) {
-              // The bookmark names the generation every later reconnect
-              // resumes under; the seq is taken only when none was supplied.
-              if (cursor === undefined) cursor = line.bookmark
-              if (line.generation !== undefined) generation = line.generation
-            }
-            if (line.row) {
-              cursor = line.row.seq
-              opts.onRow(line.row)
-              if (!session.active()) return
-            }
-          }
-          if (terminated) break
-        }
-        if (terminated) return
-        // The server ended a healthy stream — reconnect from the cursor.
-      } catch (cause) {
-        if (!session.active()) return
-        const detail =
-          cause instanceof ApiError
-            ? cause.message
-            : ((cause as Error).message ?? "stream failed")
-        opts.onStatus?.("retrying", detail)
-      }
-      if (!session.active()) return
-      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
+  /** Whether a watch may join: a stream reads one history. */
+  admits(opts: WatchOptions): boolean {
+    return (
+      this.active() &&
+      (opts.from === undefined ||
+        opts.generation === this.generation ||
+        ![...this.readers].some((r) => r.seen !== undefined))
+    )
+  }
+
+  join(reader: StreamReader, generation?: string) {
+    if (reader.seen !== undefined) {
+      if (![...this.readers].some((r) => r.seen !== undefined))
+        this.freshAt = Date.now()
+      this.generation = generation
     }
-  })()
+    reader.stream = this
+    this.readers.add(reader)
+    const { conn } = this
+    if (!conn || conn.ctrl.signal.aborted) {
+      this.wake()
+      return
+    }
+    const covered =
+      [...(reader.kinds ?? [])].every((k) => conn.kinds.has(k)) &&
+      (reader.seen === undefined ||
+        (conn.at !== undefined && reader.seen >= conn.at))
+    if (!covered) {
+      // Until the bookmark names it, the position its readers start at is
+      // the server's alone, and another connection would start them later.
+      if (conn.at === undefined) conn.outgrown = true
+      else conn.ctrl.abort()
+      return
+    }
+    if (!conn.live) return
+    // A caller may still be opening its watch, as it is when a stream opens.
+    queueMicrotask(() => {
+      if (this.conn === conn && this.readers.has(reader)) this.opened(reader)
+    })
+  }
 
+  leave(reader: StreamReader) {
+    this.readers.delete(reader)
+    if (this.readers.size) return
+    this.conn?.ctrl.abort()
+    this.wake()
+  }
+
+  /** Ends the wait before the next connection. */
+  wake() {
+    this.endPause?.()
+  }
+
+  /** Closes the connection of a page nobody is looking at, once every
+   * reader has a position to resume from. */
+  rest() {
+    if (this.resting()) this.conn?.ctrl.abort()
+  }
+
+  private resting(): boolean {
+    return away && [...this.readers].every((r) => r.seen !== undefined)
+  }
+
+  private pause(ms?: number): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = ms === undefined ? undefined : setTimeout(resolve, ms)
+      this.endPause = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+    })
+  }
+
+  private tell(status: WatchStatus, detail?: string) {
+    for (const reader of [...this.readers])
+      if (this.readers.has(reader)) say(reader, status, detail)
+  }
+
+  /** A connection serves the reader from here on. */
+  private opened(reader: StreamReader) {
+    reader.joined = true
+    reader.seen ??= this.conn?.at
+    if (reader.status !== "live") say(reader, "live")
+  }
+
+  private async run() {
+    // Readers mounted together are served by the first connection.
+    await Promise.resolve()
+    let dropped = false
+    while (this.readers.size && this.active()) {
+      if (this.resting()) {
+        await this.pause()
+        continue
+      }
+      if (dropped) this.tell("retrying")
+      if (!this.readers.size || !this.active()) break
+      dropped = false
+      const ctrl = new AbortController()
+      try {
+        // A stopped stream ends here whether or not the transport honours
+        // the abort: the readers that join next must not wait for it.
+        dropped = await Promise.race([this.connect(ctrl), stopped(ctrl.signal)])
+      } catch (cause) {
+        if (!this.active()) break
+        if (!ctrl.signal.aborted) {
+          dropped = true
+          this.tell("retrying", (cause as Error).message || "stream failed")
+        }
+      } finally {
+        // A stream left before its end holds its connection until aborted.
+        ctrl.abort()
+        this.conn = undefined
+      }
+      if (dropped && this.readers.size && this.active())
+        await this.pause(RETRY_DELAY_MS)
+    }
+    untrack(this)
+  }
+
+  /** Opens a connection and reads it to its end. True: the connection was
+   * lost, and the next waits; false: the stream ended it, to open another at
+   * once or none. */
+  private async connect(ctrl: AbortController): Promise<boolean> {
+    const own = [...this.readers].find((r) => !r.kinds)
+    const kinds = unionOf([...this.readers])
+    this.conn = {
+      ctrl,
+      kinds: new Set(kinds),
+      at: this.lowest(),
+      live: false,
+    }
+    const { conn } = this
+    const { token, signal } = sessionRequest(ctrl.signal)
+    await this.catchUp(signal)
+    if (signal.aborted) return false
+    const from = this.lowest()
+    conn.at = from
+    const filter = own ? own.opts.filter : { kinds }
+    const res = await openWatch({
+      from,
+      generation: this.generation,
+      filter,
+      token,
+      signal,
+    })
+    if (!this.active() || signal.aborted) return false
+    if (res.status === 401) {
+      this.signedOut()
+      return false
+    }
+    if (!res.ok || !res.body) {
+      const err = envelopeError(res.status, await parseBody(res))
+      if (!this.active() || signal.aborted) return false
+      // An unresumable cursor is refused before the stream opens (a 410, not
+      // a frame). Re-listing is the only recovery: no reconnect in a loop.
+      if (res.status === 410) {
+        this.refused(err)
+        return false
+      }
+      if (filter?.values && valuesSupported && refusedValues(err)) {
+        // An older server: reopen at once, names alone.
+        valuesSupported = false
+        return false
+      }
+      throw err
+    }
+    conn.live = true
+    for (const reader of [...this.readers])
+      if (this.readers.has(reader)) this.opened(reader)
+    this.rest()
+
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ""
+    for (;;) {
+      if (!this.active() || signal.aborted) return false
+      const { done, value } = await reader.read()
+      if (!this.active() || signal.aborted) return false
+      // The server ended a healthy stream: reconnect from the position.
+      if (done) return true
+      buffer += decoder.decode(value, { stream: true })
+      let nl = buffer.indexOf("\n")
+      for (; nl >= 0; nl = buffer.indexOf("\n")) {
+        const line = parseWatchLine(buffer.slice(0, nl))
+        buffer = buffer.slice(nl + 1)
+        if (line) this.read(line)
+        // The rest of the buffer comes again on the next connection.
+        if (!this.active() || signal.aborted) return false
+      }
+    }
+  }
+
+  private read(line: WatchLine) {
+    const { conn } = this
+    if (!conn) return
+    if (line.error) {
+      // The reserved terminal frame: a silent reconnect would hammer a
+      // stream the server just closed.
+      this.failed(line.error)
+      return
+    }
+    if (line.bookmark !== undefined) {
+      // The bookmark names the generation every later reconnect resumes
+      // under; the seq is taken only when none was supplied.
+      if (line.generation !== undefined) this.generation = line.generation
+      if (conn.at === undefined) {
+        conn.at = line.bookmark
+        this.freshAt = Date.now()
+      }
+      for (const reader of this.readers) reader.seen ??= conn.at
+      if (conn.outgrown) conn.ctrl.abort()
+      this.rest()
+    }
+    const { row } = line
+    if (!row) return
+    conn.at = row.seq
+    this.freshAt = Date.now()
+    let wanted = false
+    for (const reader of [...this.readers]) {
+      if (!this.readers.has(reader)) continue
+      const wants = !reader.kinds || reader.kinds.has(row.kind)
+      wanted ||= wants
+      if (reader.seen !== undefined && row.seq <= reader.seen) continue
+      reader.seen = row.seq
+      if (wants) reader.opts.onRow(row)
+      if (!this.active()) return
+    }
+    // The kind of a reader that left: open again without it.
+    if (!wanted) conn.ctrl.abort()
+  }
+
+  /** The position the next connection opens at: the lowest of the readers',
+   * or none, the server's head. */
+  private lowest(): number | undefined {
+    const seen = [...this.readers].flatMap((r) => r.seen ?? [])
+    return seen.length ? Math.min(...seen) : undefined
+  }
+
+  /** Before a reader of other kinds joins a stream that has been idle: the
+   * newest row of the kinds followed so far, with the head it was read at.
+   * Where that row was told already, every reader is at that head, and the
+   * server replays nothing for the kinds that join. */
+  private async catchUp(signal: AbortSignal) {
+    const readers = [...this.readers]
+    const joined = readers.filter((r) => r.joined)
+    if (
+      !joined.length ||
+      joined.length === readers.length ||
+      Date.now() - this.freshAt < FRESH_MS
+    )
+      return
+    try {
+      const page = await fetchChangesPage({
+        first: 1,
+        filter: { kinds: unionOf(joined) },
+        signal,
+      })
+      const newest = page.changes[0]?.seq
+      if (signal.aborted) return
+      if (page.generation !== this.generation) return
+      if (newest === undefined && page.cursor !== undefined) return
+      for (const reader of joined)
+        if (reader.seen === undefined || (newest ?? 0) > reader.seen) return
+      for (const reader of joined)
+        reader.seen = Math.max(reader.seen ?? 0, page.head)
+      this.freshAt = Date.now()
+    } catch {
+      // The older position stands, and the server replays more from it.
+    }
+  }
+
+  private signedOut() {
+    this.conn?.ctrl.abort()
+    const readers = [...this.readers]
+    this.readers.clear()
+    sessionExpired()
+    for (const reader of readers) say(reader, "off", "session expired")
+  }
+
+  /** The server cannot resume the position the connection stood at. The
+   * readers at it are refused, each under its own RULE W; one ahead of it
+   * opens again from its own. */
+  private refused(refusal: ApiError) {
+    const at = this.conn?.at
+    // Closed first: a reader opens its next watch from inside the refusal,
+    // and must not join the connection that was refused.
+    this.conn?.ctrl.abort()
+    const refused = [...this.readers].filter(
+      (r) => at === undefined || (r.seen !== undefined && r.seen <= at)
+    )
+    for (const reader of refused) this.readers.delete(reader)
+    for (const reader of refused) {
+      if (!this.active()) return
+      if (!reader.stopped) compacted(reader, refusal)
+    }
+  }
+
+  private failed(error: WatchError) {
+    if (error.code === "compacted") {
+      this.refused(
+        new ApiError(
+          "compacted",
+          error.message,
+          410,
+          error.problems,
+          error.problemDetails
+        )
+      )
+      return
+    }
+    // The stream's token ended (revoked, or a sign out everywhere): the
+    // session is over, as on a 401.
+    if (error.code === "auth") {
+      this.signedOut()
+      return
+    }
+    this.conn?.ctrl.abort()
+    const readers = [...this.readers]
+    this.readers.clear()
+    if (readers.length === 1 || error.code !== "validation") {
+      for (const reader of readers)
+        if (!reader.stopped) say(reader, "stopped", error.message)
+      return
+    }
+    // One reader named a kind the server does not have: each asks again
+    // alone, and only that one stops.
+    for (const reader of readers)
+      new ChangeStream().join(reader, this.generation)
+  }
+}
+
+/** False once `signal` aborts. */
+function stopped(signal: AbortSignal): Promise<false> {
+  return new Promise((resolve) => {
+    signal.addEventListener("abort", () => resolve(false), { once: true })
+  })
+}
+
+function say(reader: StreamReader, status: WatchStatus, detail?: string) {
+  reader.status = status
+  reader.opts.onStatus?.(status, detail)
+}
+
+/** RULE W: a `compacted` within a minute of the start of the reader's last
+ * recovery, by this watch or an earlier one under its key, is the failure,
+ * reported as `stopped` with the server's words, never another re-list, so
+ * a server that keeps refusing cannot drive a loop. One later than that is
+ * a new recovery, whatever the stream delivered between. */
+function compacted({ opts }: StreamReader, refusal: ApiError) {
+  if (!recoverOrFail(opts.reader, refusal)) {
+    opts.onStatus?.("stopped", refusal.message)
+    return
+  }
+  opts.onStatus?.("compacted", refusal.message)
+  opts.onCompacted()
+}
+
+/** The tail: follows `watch=1` (same facets as history), reports rows and
+ * the connection's state, and reconnects from the last seen seq when the
+ * server or a proxy drops the stream: no gap, rows arrive exactly once per
+ * seq. `request` cannot carry it (the body never ends); this reads the
+ * stream.
+ *
+ * Every watch filtered by kinds alone shares one connection, which asks for
+ * all their kinds; one with another filter has its own. A page hidden for
+ * `HIDDEN_GRACE_MS` closes its connections and resumes when it is shown, so
+ * a row waits until then: nothing that must happen while the page is hidden
+ * may hang on a watch.
+ *
+ * Two terminal signals stop a watch instead of reconnecting silently:
+ * - HTTP 410 `compacted`: the resume cursor no longer addresses this
+ *   changelog (below the retention horizon, above the head, or from a history
+ *   generation the server does not hold).
+ * - a terminal error control frame — a mid-stream failure sent as a problem
+ *   object. The status flips to `stopped` with the problem's message. */
+export function watchChanges(opts: WatchOptions): WatchHandle {
+  const { kinds, ...rest } = opts.filter ?? {}
+  const sharable =
+    kinds?.length && Object.values(rest).every((value) => value === undefined)
+  let stream: ChangeStream
+  if (sharable && shared?.admits(opts)) stream = shared
+  else {
+    stream = new ChangeStream()
+    if (sharable && !shared?.active()) shared = stream
+  }
+  const reader: StreamReader = {
+    opts,
+    kinds: sharable ? new Set(kinds) : undefined,
+    stream,
+    seen: opts.from,
+  }
+  stream.join(reader, opts.generation)
+  say(reader, "connecting")
   return {
     stop: () => {
-      ctrl.abort()
+      reader.stopped = true
+      reader.stream.leave(reader)
       opts.onStatus?.("off")
     },
   }
