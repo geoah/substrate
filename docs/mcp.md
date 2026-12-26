@@ -51,9 +51,50 @@ variable, and send it as a header. In `~/.cursor/mcp.json`:
 }}}
 ```
 
+## Limit an assistant to reading records
+
+The `mcp` scope restricts where a token works. The [roles](auth.md#roles)
+of the person it acts for limit what the assistant can read and write.
+Use a separate person with only the role you intend. Roles add permissions.
+
+The built-in `viewer` can read non-control kinds and write their own chat
+read positions and device records. To grant only record reads, an admin
+can create a role with just a read rule. Replace `*` with specific kinds
+for narrower access. Use the admin's own sign-in token to create the
+role and add the person.
+
+Even a read rule can allow calls to functions and agents whose access it
+covers. Agent chats save their own messages and can spend model budget.
+Check which calls the role permits before giving out the token.
+
+```http
+PUT /api/v1/substrate.reamde.dev/core/role/reader
+{"ifVersion":0,"properties":{"name":"Reader","rules":[{"verbs":["read"],"kinds":["*"]}]}}
+```
+
+If the server allows people without a sign-in, use the admin's own token
+for both requests below. Use the returned actor's `id` as `person`.
+
+```http
+POST /api/v1/records
+{"kind":"substrate.reamde.dev/core/actor","properties":{"type":"person","name":"Assistant","roles":["reader"]}}
+
+POST /tokens
+{"person":"<actor id>","label":"Assistant","scopes":["mcp"]}
+```
+
+If the server requires a second factor, include `"identity":"<sign-in name>"`
+in the new actor's properties to add an existing identity. That person
+signs in to this repository with both factors and calls `POST /tokens`
+with `{"label":"Assistant","scopes":["mcp"]}`, omitting `person`.
+In either case give the client only the returned `secret` as its bearer
+token. To allow chat read positions, substitute `viewer` for `reader`
+when adding the person and skip creating the role.
+
 ## What an assistant can do
 
-Most of what the owner does in the console: read every record, the token
+An admin's assistant can do most of what the admin does in the console.
+It can read every record, the token
 records among them (their secrets are digests and redacted values); write any record but those and the protected
 `substrate.reamde.dev/core/secret` records (a secret-typed property of
 another kind, such as a provider's `apiKey`, is written like any other);
