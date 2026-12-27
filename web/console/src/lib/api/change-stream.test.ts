@@ -298,6 +298,25 @@ describe("the connection a page's watches share", () => {
     expect(server.watches.map((w) => w.get("from"))).not.toContain("50")
   })
 
+  it("gives a watch of another history its own connection when the watch that opened one has left", async () => {
+    const server = feed(60)
+    server.state.generation = "g2"
+    const first = watching([TASK], { from: 40, generation: "g2" })
+    const head = watching([TASK])
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(server.watches).toHaveLength(1)
+    first.stop()
+    const old = watching([TASK], { from: 50, generation: "g1" })
+    await settle()
+    expect(old.compacted).toHaveBeenCalledOnce()
+    server.write(TASK)
+    await settle()
+    expect(old.heard).toEqual([])
+    expect(head.heard).toEqual([61])
+    expect(head.compacted).not.toHaveBeenCalled()
+  })
+
   it("stops asking for the kind of a watch that left at that kind's next row", async () => {
     const server = feed()
     watching([UNIT])

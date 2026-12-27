@@ -702,13 +702,15 @@ class ChangeStream {
     return this.session.active()
   }
 
-  /** Whether a watch may join: a stream reads one history. */
+  /** Whether a watch may join: a stream reads one history, its readers' or,
+   * once they have left, the one its connection was opened in. */
   admits(opts: WatchOptions): boolean {
     return (
       this.active() &&
       (opts.from === undefined ||
         opts.generation === this.generation ||
-        ![...this.readers].some((r) => r.seen !== undefined))
+        (this.conn?.at === undefined &&
+          ![...this.readers].some((r) => r.seen !== undefined)))
     )
   }
 
