@@ -564,7 +564,7 @@ func (h *handler) mountResources(r chi.Router) {
 			//
 			// THE RECORDS ROUTE: every list, the ranked read and the tail, one
 			// grammar (records.go); and the body-addressed create.
-			r.Get(recordsRoute, h.getRecords)
+			r.With(compressJSON).Get(recordsRoute, h.getRecords)
 			r.Post(recordsRoute, h.postRecords)
 			// One- or two-hop temporally filtered subgraph query (neighborhood.go).
 			r.Post(neighborhoodRoute, h.postNeighborhood)
@@ -576,7 +576,7 @@ func (h *handler) mountResources(r chi.Router) {
 			r.Get(pushEventsRoute, h.getPushEvent)
 			// The repository's unit graph, and one conversion through it
 			// (units.go).
-			r.Get(unitsRoute, h.getUnits)
+			r.With(compressJSON).Get(unitsRoute, h.getUnits)
 			r.Get(unitsConvertRoute, h.getUnitsConvert)
 			// The change feed: an app's token reaches its live tail alone,
 			// held to the records it reads (watch.go, decision 0195).
@@ -614,7 +614,7 @@ func (h *handler) mountResources(r chi.Router) {
 			// the implementors its grant reaches (scopedDataset), so an app
 			// over every kind with a status learns them without reading every
 			// declaration (docs/plans/tasks-sources.md). Five segments.
-			r.Get("/"+corePackage+"/trait/{id}/implementors", h.getTraitImplementors)
+			r.With(compressJSON).Get("/"+corePackage+"/trait/{id}/implementors", h.getTraitImplementors)
 			// Whether an app is still set up, asked with its own token
 			// (appsetup.go). The static segment wins over the owner's
 			// /authorizations/{request} below, whichever group holds it.
@@ -631,7 +631,7 @@ func (h *handler) mountResources(r chi.Router) {
 			// route (every list is /records), so an unknown word answers the
 			// router's JSON 404 and a wrong method on a reserved word its JSON
 			// 405, never the console's index.html.
-			r.Get("/{a1}/{a2}/{a3}/{a4}", h.getResource)
+			r.With(compressJSON).Get("/{a1}/{a2}/{a3}/{a4}", h.getResource)
 			r.Put("/{a1}/{a2}/{a3}/{a4}", h.putResource)
 			r.Patch("/{a1}/{a2}/{a3}/{a4}", h.patchResource)
 			r.Delete("/{a1}/{a2}/{a3}/{a4}", h.deleteResource)
