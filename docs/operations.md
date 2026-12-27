@@ -273,7 +273,7 @@ boot.
 | `SUBSTRATE_ARCHIVE_S3_PATH_STYLE` | `false`                             | Names the bucket in the path rather than the host name, which most services other than Amazon's need. |
 | `SUBSTRATE_ARCHIVE_S3_ACCESS_KEY_ID` | unset: `AWS_ACCESS_KEY_ID`       | The access key id the requests are signed with. Unset together with the secret, both are read from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN`). An S3 archive with neither refuses the boot. |
 | `SUBSTRATE_ARCHIVE_S3_SECRET_ACCESS_KEY` | unset: `AWS_SECRET_ACCESS_KEY` | The secret access key. Never logged: the boot line and the metrics name the store by its endpoint, bucket and prefix. |
-| `SUBSTRATE_REPOSITORY_CONNECTIONS` | `16`                            | The Postgres connections every repository of the process shares, however many repositories it has opened. One repository takes at most half of them, and never more than eight, so two busy repositories cannot take the whole pool. A process holds at most this cap plus 12 more: 4 for the admin pool, 5 for the maintenance pool, 2 for repository migrations running at once (each dials a connection of its own) and 1 for a commit-time catch-up after a foreign writer. The default therefore holds a process to 16 + 12 = 28. Keep the cap plus 12, for every process on the database, under the cluster's `max_connections`. At least 4; a lower value refuses the boot, naming the variable. |
+| `SUBSTRATE_REPOSITORY_CONNECTIONS` | `16`                            | The Postgres connections every repository of the process shares, however many repositories it has opened. One repository takes at most half of them, and never more than eight, so two busy repositories cannot take the whole pool. A process holds at most this cap plus 16 more: 4 for the admin pool, 5 for the maintenance pool, 2 for repository migrations running at once (each dials a connection of its own), 1 for a commit-time catch-up after a foreign writer and 4 for the snapshots of the [archive passes](#the-archive). The default therefore holds a process to 16 + 16 = 32. Keep the cap plus 16, for every process on the database, under the cluster's `max_connections`. At least 4; a lower value refuses the boot, naming the variable. |
 | `SUBSTRATE_ARCHIVE_BYTES_PER_SECOND` | `8388608`                       | The most bytes per second the process's archive passes copy, over every repository together ([the archive](#the-archive)). A pass encodes and checksums every line it copies, one core busy for as long as the bytes last, so the default, 8 MiB, keeps it under half a core on a four-core arm64 box, where the first pass over a 27 GB history takes about an hour; the passes also pause while a function or an agent runs for every four cores of the process, whatever the cap, for at most 30 s at a time. `0` removes the cap; a negative value, or one above `0` and below `65536`, refuses the boot, naming the variable. |
 | `SUBSTRATE_CONVERSION_CEILING` | `10000`                                | The most live records one declaration change (a vocabulary apply, a provider upgrade, the boot upgrade) may rewrite in its transaction ([vocabulary evolution](vocabulary.md#backfilling-and-remapping)). A plan above it is refused and the previews list the refusal; `0` removes the ceiling. |
 | `SUBSTRATE_TOKEN_MAX_AGE` | `0` (no server limit) | A positive duration such as `12h` limits existing and new bearer tokens, bounds delegation by the approving token's deadline and signs the person out everywhere on password change. A negative or malformed duration refuses startup. See [limiting token lifetime](#limiting-token-lifetime). |
@@ -606,6 +606,16 @@ at the default, after an upgrade from a release before the archive, a new
 archive, or a move to a new store. A process stopped in the middle of it
 copies the history again from the start ([the first copy and a
 restart](#the-archives-contract)).
+
+**Four repositories are copied at once.** A pass reads its snapshot on one of
+four connections kept for the archive, apart from
+`SUBSTRATE_REPOSITORY_CONNECTIONS`, so a store that is slow or hangs never
+takes the connections requests are answered on
+([decision 0379](decisions/0379-an-archive-pass-reads-its-snapshot-on-a-connection-of-its-own.md)).
+Past four, repositories take turns in the order they asked, one turn each, and
+one with nothing new asks for its turn too but gives it back at once. A turn
+lasts as long as the pass copies: four repositories copying a long history for
+the first time hold back every other archive until one of them is done.
 
 **What a lost store costs.** A write confirmed and not yet archived is in
 Postgres alone, and is lost if Postgres's storage is lost before the next
@@ -1539,7 +1549,13 @@ so no old pending flow can resume. There is no database downgrade step.
 
 An OAuth client the operator registers lists the server's one callback,
 `SUBSTRATE_OAUTH_CALLBACK_URL` (`https://<your-substrate-host>/api/v1/oauth/callback`),
-as its redirect URI. A Google client in Testing mode lets only the test users listed
+as its redirect URI. Before connecting a Google account, enable the APIs
+for the streams you use in the Google Cloud project that owns the OAuth
+client. Contacts and directory sync need the People API, mail needs the
+Gmail API, calendars need the Google Calendar API and files need the
+Google Drive API.
+
+A Google client in Testing mode lets only the test users listed
 on its consent screen connect, at most 100, so the operator adds each
 person's Google address by hand, and the `notice` says so. Google expires a
 Testing client's refresh tokens after 7 days: the refresh then fails with
@@ -3383,7 +3399,29 @@ SUBSTRATE_CREDENTIAL_KEY=… DATABASE_URL=… SUBSTRATE_DATA_ROOT=… substratec
 SUBSTRATE_CREDENTIAL_KEY=… DATABASE_URL=… SUBSTRATE_DATA_ROOT=… substratectl user reset ada.example.com          # a repository nobody signs in to yet
 ```
 
-**Restoring a dump takes one more step.** A change cursor is a seq under the
+**Before restoring a dump into a new cluster**, create the roles that
+receive the table grants. `pg_dump` omits cluster roles. If the roles
+are missing during restore, the grants fail and the server cannot use
+the tables. Boot skips migrations the dump already records as complete.
+
+As a cluster administrator, create any missing roles before running
+`pg_restore` or loading a plain SQL dump. Include the source table owner
+if it differs from the two roles below. PostgreSQL must be able to
+assign each table to the role named in the dump.
+
+```sql
+CREATE ROLE substrate_app NOLOGIN;
+CREATE ROLE substrate_maint NOLOGIN BYPASSRLS;
+```
+
+Restore ownership and grants with the tables. Omit both `--no-owner` and
+`--no-acl` so that `substrate_maint` owns the privileged functions and
+the roles receive their grants. Make sure the server's database
+user can `SET ROLE` to both roles. Keep `substrate_app` subject to row
+level security.
+
+**After restoring a dump, rotate the history generation.**
+A change cursor is a seq under the
 repository's history generation
 ([the changelog](changelog.md#watching)), and the restore has to change that
 generation whenever the history clients saved cursors against is not the one

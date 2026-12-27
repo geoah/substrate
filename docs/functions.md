@@ -1795,7 +1795,8 @@ resource). No path carries a repository segment: the bearer token implies the
 repository.
 
 - `GET …/trigger/status` is the one collection-level verb: every trigger's
-  kind, callable, cursor, head, lag, last fire, parked count, pending count
+  kind, callable, cursor, head, lag, last fire, next fire (for one on a
+  schedule that has a run to come), parked count, pending count
   (accepted webhook requests whose fire has not settled) and in-flight count
   (deliveries the server runs now, a record trigger's included) in a single
   answer. `lastPassAt` is when a dispatcher pass, or an agent's turn behind

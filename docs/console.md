@@ -1277,7 +1277,10 @@ write that adds a card.
 
 ## Scheduled
 
-**Scheduled** (`/scheduled`) lists the work your agents put off with the
+**Scheduled** (`/scheduled`) lists what runs by itself, in two sections:
+**Agents** and **Packages**. Without anything from a package it is one list.
+
+**Agents** holds the work your agents put off with the
 [`core/schedule`](agents.md#tools) tool: a request an agent is given later, or
 a change to one record, once or again and again. A row says in words how often
 it runs and when it is due next, which agent scheduled it and in which chat,
@@ -1299,8 +1302,16 @@ time has passed too. **Stop for good** asks first. A run already under way
 goes on to its end either way. The page does not change when a row runs or
 what it does: ask the agent for a new one.
 
-What a package's own triggers run on a schedule is not listed here. A
-[tool](#tools)'s page says when that tool runs.
+**Packages** holds every [trigger](functions.md) that runs on a schedule, such
+as a sync each quarter of an hour. A row says how often it runs and when next,
+which package it came with, when it last ran, and why it fails or waits at a
+spending limit. One that is switched off says so. It opens to what the tool or
+the agent it runs does, with a link to its page. These never end, so **Ended**
+holds none of them.
+
+**Filter** keeps one of the two (**From**), then one package or one agent, and
+grouping by agent or package gives each a section of its own. The address of
+one package's is `/scheduled?from=packages&package=<authority>/<package>`.
 
 ## Tools
 

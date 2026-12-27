@@ -1887,6 +1887,10 @@ export interface TriggerStatus extends AllowanceLimit {
   lag?: number
   /** The newest schedule occurrence delivered or parked past. */
   lastFire?: string
+  /** A schedule trigger's first occurrence still to come; absent while it is
+   * disabled or cannot run, before its first pass, and once its rule ended.
+   * An older server never says. */
+  nextFire?: string
   /** A webhook trigger's public path, relative to the server root. */
   webhookPath?: string
   /** Deliveries the trigger gave up on, `inFlight` rows excluded. */

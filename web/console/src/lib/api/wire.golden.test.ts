@@ -1509,6 +1509,7 @@ const triggerStatus: Shape<TriggerStatus> = {
   head: true,
   lag: false,
   lastFire: false,
+  nextFire: false,
   webhookPath: false,
   parked: true,
   pending: true,

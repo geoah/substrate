@@ -51,7 +51,7 @@
   {
     "name": "triggers",
     "stability": "stable",
-    "revision": 3,
+    "revision": 4,
     "routes": [
       "DELETE /api/v1/substrate.reamde.dev/core/trigger/{id}/parked/{fid}",
       "GET /api/v1/substrate.reamde.dev/core/trigger/status",

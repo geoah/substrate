@@ -189,8 +189,9 @@ var featureTable = []feature{
 		"GET /api/v1/blobs/{digest}",
 	}},
 	// Revision 2: a webhook address names the repository by its id, which
-	// the trigger's `webhookPath` gives out, or by its name.
-	{name: "triggers", stability: substrate.StabilityStable, revision: 3, surfaces: []string{surfaceREST}, routes: []string{
+	// the trigger's `webhookPath` gives out, or by its name. Revision 4:
+	// `nextFire` in a schedule trigger's status.
+	{name: "triggers", stability: substrate.StabilityStable, revision: 4, surfaces: []string{surfaceREST}, routes: []string{
 		"GET /api/v1/substrate.reamde.dev/core/trigger/status",
 		"POST /api/v1/substrate.reamde.dev/core/trigger/{id}/replay",
 		"POST /api/v1/substrate.reamde.dev/core/trigger/{id}/run",

@@ -9,6 +9,7 @@ package engine_test
 
 import (
 	"context"
+	"io"
 	"testing"
 	"time"
 
@@ -126,6 +127,60 @@ func TestNoPathTakesASecondConnectionWhileHoldingOne(t *testing.T) {
 		}
 		if !report.OK {
 			t.Fatalf("verify on one connection found: %+v", report.Findings)
+		}
+	})
+
+	// The archive pass writes a row for each object it puts while its
+	// snapshot is open (putWith): first with a blob and the whole history to
+	// copy, then with the small last piece to write again and objects to drop.
+	t.Run("archive pass", func(t *testing.T) {
+		ctx := within(t)
+		for i := range 2 {
+			if _, err := ds.PutBlob(ctx, owner, substrate.BlobUpload{MediaType: "text/plain"}, []byte{byte(i)}, ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := engine.ArchivePass(ctx, ds); err != nil {
+				t.Fatalf("archive pass %d on one connection: %v", i+1, err)
+			}
+		}
+	})
+
+	// An export keeps its snapshot open while it streams: nothing it reads
+	// on the way, nor a write beside it, may need that connection.
+	t.Run("export", func(t *testing.T) {
+		export, err := ds.Export(within(t))
+		if err != nil {
+			t.Fatalf("pin an export on one connection: %v", err)
+		}
+		if _, err := export.WriteTo(io.Discard); err != nil {
+			t.Fatalf("stream an export on one connection: %v", err)
+		}
+	})
+
+	// A compaction's transaction and the pass that plans one.
+	t.Run("compaction", func(t *testing.T) {
+		ctx := within(t)
+		if _, err := svc.(interface {
+			CompactRepository(ctx context.Context, repository string, upTo int64) (engine.CompactReport, error)
+		}).CompactRepository(ctx, home, 0); err != nil {
+			t.Fatalf("compact on one connection: %v", err)
+		}
+		if _, err := ds.(interface {
+			CompactionPass(ctx context.Context) (engine.CompactionPassReport, error)
+		}).CompactionPass(ctx); err != nil {
+			t.Fatalf("compaction pass on one connection: %v", err)
+		}
+	})
+
+	// The two passes an open and an apply leave running.
+	t.Run("reindex and reprojection", func(t *testing.T) {
+		ctx := within(t)
+		for name, done := range map[string]<-chan struct{}{"reindex": engine.SearchReindexDone(ds), "reprojection": engine.IndexReprojectionDone(ds)} {
+			select {
+			case <-done:
+			case <-ctx.Done():
+				t.Fatalf("the %s did not end on one connection", name)
+			}
 		}
 	})
 

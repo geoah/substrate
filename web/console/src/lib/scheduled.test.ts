@@ -250,6 +250,12 @@ describe("how often, in words", () => {
     ["FREQ=MINUTELY;INTERVAL=30", "Every 30 minutes"],
     ["FREQ=HOURLY", "Every hour"],
     ["FREQ=HOURLY;INTERVAL=4", "Every 4 hours"],
+    ["FREQ=HOURLY;BYMINUTE=40", "Every hour"],
+    ["FREQ=HOURLY;BYMINUTE=9,24,39,54", "Every 15 minutes"],
+    [
+      "FREQ=DAILY;BYHOUR=5,7,9,11,13,15,17;BYMINUTE=20;BYSECOND=0",
+      "7 times a day",
+    ],
     ["FREQ=DAILY", "Every day at 09:00"],
     ["RRULE:FREQ=DAILY;INTERVAL=2", "Every 2 days at 09:00"],
     ["FREQ=DAILY;BYHOUR=18,8;BYMINUTE=30", "Every day at 08:30 and 18:30"],
@@ -298,6 +304,8 @@ describe("how often, in words", () => {
     "FREQ=DAILY;BYHOUR=noon",
     "FREQ=DAILY;INTERVAL=2;BYDAY=MO",
     "FREQ=HOURLY;BYHOUR=9,10",
+    "FREQ=HOURLY;BYMINUTE=0,10",
+    "FREQ=HOURLY;INTERVAL=2;BYMINUTE=40",
     "FREQ=MINUTELY;BYSECOND=0,30",
     "FREQ=DAILY;BYSECOND=0,30",
     "FREQ=WEEKLY;BYDAY=1MO",
@@ -584,8 +592,10 @@ describe("how it goes", () => {
 describe("the list", () => {
   const view: ScheduledView = {
     show: "all",
+    from: "any",
     repeats: "any",
     agent: "",
+    package: "",
     trouble: false,
     q: "",
     group: "none",
@@ -706,6 +716,14 @@ describe("the list", () => {
     expect(found({ trouble: true })).toEqual(["soon"])
   })
 
+  it("holds nothing of an agent’s where a package’s are asked for", () => {
+    expect(found({ from: "agents" })).toHaveLength(all.length)
+    expect(found({ from: "packages" })).toEqual([])
+    expect(found({ package: "samples.substrate.reamde.dev/garden" })).toEqual(
+      []
+    )
+  })
+
   it("finds words in the title, the request, the agent and the chat", () => {
     expect(found({ q: "birthday" })).toEqual(["soon"])
     expect(found({ q: "GARDENER åsa" })).toEqual(["soon"])
@@ -723,6 +741,13 @@ describe("the list", () => {
     expect(
       filtersOn({ ...view, repeats: "once", agent: MOSS, trouble: true })
     ).toBe(3)
+    expect(
+      filtersOn({
+        ...view,
+        from: "packages",
+        package: "samples.substrate.reamde.dev/garden",
+      })
+    ).toBe(2)
   })
 
   it("groups in the order of the first rows", () => {
@@ -730,7 +755,7 @@ describe("the list", () => {
       sortScheduled(all, "next"),
       (a) => a.chat ?? ""
     )
-    expect(groups.map((g) => [g.key, ids(g.actions)])).toEqual([
+    expect(groups.map((g) => [g.key, ids(g.held)])).toEqual([
       ["", ["running", "stopped", "done"]],
       ["chat2", ["soon"]],
       ["chat1", ["later", "paused"]],

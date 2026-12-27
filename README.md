@@ -30,9 +30,9 @@ its own copy. It runs on a machine you choose.
   Substrate apps for iPhone, iPad and Mac (Chat, Tasks, Workouts, Sync and
   the console) are on [reamde.dev/substrate](https://reamde.dev/substrate).
 - **Yours to keep.** The latest state of everything is always kept. Your own
-  collections keep their whole history, and what a provider brings in keeps
-  a month of it, unless you set it otherwise. You can download everything, as
-  one file, whenever you like.
+  collections and records synced from providers keep their whole history
+  unless you change retention. Sync bookkeeping keeps seven days by default.
+  You can download everything as one file whenever you like.
 
 To get one, have someone you trust host it for you, or run your own: the
 next section is all it takes.

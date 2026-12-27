@@ -172,6 +172,22 @@ func (ds *dataset) owesAfter(triggerID string, s *scheduleSource, createdAt, aft
 	return len(due) > 0, err
 }
 
+// nextFire is the trigger's first occurrence after now, as the last walk to
+// now left it held (due). It walks nothing itself: a walk from now would step
+// the cursor past the fire state, and the next pass would start again from
+// the anchor. ok is false when no walk reached now, or the rule has ended.
+func (ds *dataset) nextFire(triggerID string, now time.Time) (time.Time, bool) {
+	c := ds.scheduleCursorOf(triggerID)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, at := range c.held {
+		if at.After(now) {
+			return at.UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
 // scheduleCursorOf is the trigger's cursor, made on first use.
 func (ds *dataset) scheduleCursorOf(triggerID string) *scheduleCursor {
 	ds.scheduleCursorsMu.Lock()
