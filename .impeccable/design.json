@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-16T12:25:30Z",
+  "generatedAt": "2026-12-27T13:07:34Z",
   "title": "Design System: Substrate Console (Paper)",
   "extensions": {
     "colorMeta": {
@@ -292,7 +292,7 @@
       "refersTo": "card-paper",
       "description": "Flat-at-rest Paper container with subtle 1px hairline separation and recessed Warm Stone footer.",
       "html": "<div class=\"ds-card\"><div class=\"ds-card-head\"><div class=\"ds-card-title\">Google Contacts</div><div class=\"ds-card-desc\">Last synced 2 min ago</div></div><div class=\"ds-card-foot\">Kept up to date by Google</div></div>",
-      "css": ".ds-card { display: flex; flex-direction: column; overflow: hidden; border-radius: 0.75rem; background: var(--card, #ffffff); color: var(--card-foreground, #252420); border: 1px solid var(--border, #ecebe7); font-family: var(--font-sans, \"Geist Variable\", sans-serif); } .ds-card-head { display: flex; flex-direction: column; gap: 0.25rem; padding: 1rem; } .ds-card-title { font-size: 0.9375rem; font-weight: 600; letter-spacing: -0.01em; } .ds-card-desc { font-size: 0.875rem; color: var(--muted-foreground, #5d5c56); } .ds-card-foot { padding: 0.75rem 1rem; border-top: 1px solid var(--border, #ecebe7); background: var(--panel, #fbfaf8); font-size: 0.75rem; color: var(--faint-text, #6a6861); }"
+      "css": ".ds-card { display: flex; flex-direction: column; overflow: hidden; border-radius: var(--radius-2xl, 0.675rem); background: var(--card, #ffffff); color: var(--card-foreground, #252420); border: 1px solid var(--border, #ecebe7); font-family: var(--font-sans, \"Geist Variable\", sans-serif); } .ds-card-head { display: flex; flex-direction: column; gap: 0.25rem; padding: 1rem; } .ds-card-title { font-size: 0.9375rem; font-weight: 600; letter-spacing: -0.01em; } .ds-card-desc { font-size: 0.875rem; color: var(--muted-foreground, #5d5c56); } .ds-card-foot { padding: 0.75rem 1rem; border-top: 1px solid var(--border, #ecebe7); background: var(--panel, #fbfaf8); font-size: 0.75rem; color: var(--faint-text, #6a6861); }"
     },
     {
       "name": "Status Pill",
@@ -308,7 +308,7 @@
       "refersTo": "state-badge",
       "description": "Collection record lifecycle mark pairing a semantic dot with plain Charcoal Ink.",
       "html": "<span class=\"ds-state\"><span class=\"ds-state-dot\" aria-hidden=\"true\"></span><span class=\"ds-state-word\">Open</span></span>",
-      "css": ".ds-state { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.0625rem 0.5rem; border-radius: 5px; background: var(--primary-soft, #eaf1fd); color: var(--primary-text, #2358bf); font-family: var(--font-sans, \"Geist Variable\", sans-serif); font-size: 0.875rem; font-weight: 500; white-space: nowrap; } .ds-state-dot { width: 0.5rem; height: 0.5rem; border-radius: 9999px; background: currentColor; } .ds-state-word { color: inherit; }"
+      "css": ".ds-state { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.0625rem 0.5rem; border-radius: var(--radius-md, 0.3rem); background: var(--primary-soft, #eaf1fd); color: var(--primary-text, #2358bf); font-family: var(--font-sans, \"Geist Variable\", sans-serif); font-size: 0.875rem; font-weight: 500; white-space: nowrap; } .ds-state-dot { width: 0.5rem; height: 0.5rem; border-radius: 9999px; background: currentColor; } .ds-state-word { color: inherit; }"
     },
     {
       "name": "Segmented Control",
@@ -316,7 +316,7 @@
       "refersTo": "segmented-control",
       "description": "Boxed radio-group switcher with inverted Charcoal Ink active selection.",
       "html": "<div class=\"ds-segmented\" role=\"radiogroup\" aria-label=\"Density\"><button type=\"button\" class=\"ds-seg-item ds-seg-active\" role=\"radio\" aria-checked=\"true\">Comfortable</button><button type=\"button\" class=\"ds-seg-item\" role=\"radio\" aria-checked=\"false\">Compact</button></div>",
-      "css": ".ds-segmented { display: inline-flex; gap: 0.125rem; padding: 0.125rem; border-radius: 7px; border: 1px solid var(--border-strong, #dedcd6); background: var(--background, #ffffff); font-family: var(--font-sans, \"Geist Variable\", sans-serif); } .ds-seg-item { border: none; border-radius: 5px; background: transparent; padding: 0.25rem 0.625rem; font-size: 0.78125rem; color: var(--muted-foreground, #5d5c56); cursor: pointer; outline: none; transition: color 150ms ease, background-color 150ms ease; } .ds-seg-item:hover { color: var(--foreground, #252420); } .ds-seg-item:focus-visible { box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring, #2f6bdb) 50%, transparent); } .ds-seg-active { background: var(--foreground, #252420); color: var(--background, #ffffff); } .ds-seg-active:hover { color: var(--background, #ffffff); }"
+      "css": ".ds-segmented { display: inline-flex; gap: 0.125rem; padding: 0.125rem; border-radius: var(--radius-lg, 0.375rem); border: 1px solid var(--border-strong, #dedcd6); background: var(--background, #ffffff); font-family: var(--font-sans, \"Geist Variable\", sans-serif); } .ds-seg-item { border: none; border-radius: 5px; background: transparent; padding: 0.25rem 0.625rem; font-size: 0.78125rem; color: var(--muted-foreground, #5d5c56); cursor: pointer; outline: none; transition: color 150ms ease, background-color 150ms ease; } .ds-seg-item:hover { color: var(--foreground, #252420); } .ds-seg-item:focus-visible { box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring, #2f6bdb) 50%, transparent); } .ds-seg-active { background: var(--foreground, #252420); color: var(--background, #ffffff); } .ds-seg-active:hover { color: var(--background, #ffffff); }"
     },
     {
       "name": "Kind Glyph & Ref",
@@ -324,7 +324,7 @@
       "refersTo": "kind-glyph",
       "description": "Canonical KindRef mark pairing a deterministic KindGlyph tile with its collection display plural.",
       "html": "<a class=\"ds-kind-ref\" href=\"#/tasks\"><span class=\"ds-kind-glyph\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" width=\"13\" height=\"13\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m9 11 3 3L22 4\"/><path d=\"M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11\"/></svg></span><span>Tasks</span></a>",
-      "css": ".ds-kind-ref { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.125rem 0.375rem 0.125rem 0.125rem; border-radius: var(--radius-lg, 0.375rem); color: var(--foreground, #252420); text-decoration: none; font-family: var(--font-sans, \"Geist Variable\", sans-serif); font-size: 0.875rem; font-weight: 500; outline: none; transition: background-color 150ms ease; } .ds-kind-ref:hover { background: var(--hover, rgba(55, 53, 47, 0.055)); } .ds-kind-ref:focus-visible { box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring, #2f6bdb) 50%, transparent); } .ds-kind-glyph { display: inline-grid; place-items: center; width: 1.25rem; height: 1.25rem; border-radius: 5px; background: var(--kind-blue-bg, #e3edfb); color: var(--kind-blue-fg, #2f63c0); }"
+      "css": ".ds-kind-ref { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.125rem 0.375rem 0.125rem 0.125rem; border-radius: var(--radius-lg, 0.375rem); color: var(--foreground, #252420); text-decoration: none; font-family: var(--font-sans, \"Geist Variable\", sans-serif); font-size: 0.875rem; font-weight: 500; outline: none; transition: background-color 150ms ease; } .ds-kind-ref:hover { background: var(--hover, rgba(55, 53, 47, 0.055)); } .ds-kind-ref:focus-visible { box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring, #2f6bdb) 50%, transparent); } .ds-kind-glyph { display: inline-grid; place-items: center; width: 1.25rem; height: 1.25rem; border-radius: var(--radius-md, 0.3rem); background: var(--kind-blue-bg, #e3edfb); color: var(--kind-blue-fg, #2f63c0); }"
     },
     {
       "name": "Sidebar Nav Item",
