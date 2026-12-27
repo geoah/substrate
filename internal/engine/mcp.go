@@ -1102,6 +1102,16 @@ func (l *agentLoop) dispatchMCPTool(ctx context.Context, c *toolRun, offered *re
 			return toolError(err.Error()), false
 		}
 	}
+	if live.sandbox && live.remoteName == "workspace_read" && args["screenshot"] != nil {
+		if l.reviewRemoteCall(ctx, live) {
+			return toolError("image reads require a sandbox that permits direct reads"), false
+		}
+		raw, problem, ok := l.invokeRawMCPTool(ctx, row, live, args)
+		if !ok {
+			return problem, false
+		}
+		return c.acceptScreenshot(args, raw)
+	}
 	if l.reviewRemoteCall(ctx, live) {
 		if out, ok, closed := l.closeEmptyDraft(ctx, row, live, args); closed {
 			return out, ok
@@ -1161,6 +1171,10 @@ func (l *agentLoop) invokeRawMCPTool(ctx context.Context, row *erow, tool *resol
 		// They bring whole files for this server to publish (finishWorkspace).
 		// The connection's `maxResultBytes` is about what a model reads.
 		cfg.MaxBytes, cfg.MaxText = mcp.DefaultClientMaxBytes, mcp.MaxBrokerResult
+	}
+	if tool.sandbox && tool.remoteName == "workspace_read" && args["screenshot"] != nil {
+		// The payload goes directly to the image adapter. Never truncate it into a text result.
+		cfg.MaxBytes = mcp.DefaultClientMaxBytes
 	}
 	client, err := mcp.NewClient(cfg)
 	if err != nil {

@@ -601,10 +601,14 @@ func loadedReferences(m Message, deferred map[string]bool) []any {
 func anthropicBlocks(m Message) (string, []any) {
 	switch m.Role {
 	case RoleTool:
+		content := []any{newAnthropicText(m.Content)}
+		if len(m.ScreenshotPNG) > 0 && !m.Failed {
+			content = append(content, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": m.ScreenshotPNG}})
+		}
 		return RoleUser, []any{anthropicToolResult{
 			Type:      "tool_result",
 			ToolUseID: m.ToolCallID,
-			Content:   []any{newAnthropicText(m.Content)},
+			Content:   content,
 			IsError:   m.Failed,
 		}}
 	case RoleAssistant:

@@ -287,6 +287,7 @@ type workspace struct {
 	Files             agentgithub.Files
 	Build             []byte
 	LastCheck         *result
+	Screenshot        []byte     `json:"screenshot,omitempty"`
 	LastExec          *result    `json:"lastExec,omitempty"`
 	Queued            *queuedRun `json:"queued,omitempty"`
 	NotRun            *unstarted `json:"notRun,omitempty"`
@@ -1016,6 +1017,11 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 	if p := s.config.Profile; p != nil && p.MaxExecutions > 0 && w.Executions >= p.MaxExecutions {
 		return nil, errors.New("workspace execution limit reached")
 	}
+	if a.Screenshot != "" {
+		if err := s.allowCapture(ctx, a); err != nil {
+			return nil, err
+		}
+	}
 	if a.Keep && (s.guests == nil || len(w.Conflicts) > 0 || w.Edits >= maxEdits) {
 		return nil, errors.New("keep requires a prepared sandbox, resolved conflicts and an available edit")
 	}
@@ -1023,7 +1029,7 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 		return nil, err
 	}
 	prevPhase := w.Phase
-	job := &pendingCheck{scope: a.Scope, done: make(chan struct{}), isExec: true, command: a.Command, keep: a.Keep, prevPhase: prevPhase, callbackURL: cbURL, callbackToken: cbToken}
+	job := &pendingCheck{scope: a.Scope, done: make(chan struct{}), isExec: true, command: a.Command, keep: a.Keep, screenshot: a.Screenshot, prevPhase: prevPhase, callbackURL: cbURL, callbackToken: cbToken}
 	if a.queue {
 		return s.enqueueLocked(ctx, job, w)
 	}
@@ -1056,7 +1062,7 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 	case s.config.Worktree != nil:
 		*locked = false
 		s.mu.Unlock()
-		out, err = s.execWorktree(ctx, a.Scope, w, a.Command, false, a.Keep)
+		out, err = s.execWorktree(ctx, a.Scope, w, a.Command, false, a.Keep, a.Screenshot)
 		s.mu.Lock()
 		*locked = true
 	default:
@@ -1081,6 +1087,7 @@ func (s *workspaceStore) execLocked(ctx context.Context, a workspaceArgs, w *wor
 	if loadErr != nil || current == nil || current.Task != w.Task || current.Revision != w.Revision || current.Project != w.Project {
 		return nil, staleError(current, w.Task, w.Revision)
 	}
+	current.capture(&out, a.Screenshot)
 	return s.finishExec(ctx, a.Scope, current, out, prevPhase, a.Keep)
 }
 
@@ -1094,6 +1101,7 @@ type pendingCheck struct {
 	isExec        bool
 	command       string
 	keep          bool
+	screenshot    string
 	prevPhase     string
 	callbackURL   string
 	callbackToken string
@@ -1293,7 +1301,7 @@ func (s *workspaceStore) runBackground(ctx context.Context, job *pendingCheck, w
 	var runErr error
 	if s.config.Worktree != nil {
 		if job.isExec {
-			out, runErr = s.execWorktree(ctx, job.scope, w, job.command, true, job.keep)
+			out, runErr = s.execWorktree(ctx, job.scope, w, job.command, true, job.keep, job.screenshot)
 		} else {
 			out, runErr = s.checkWorktree(ctx, job.scope, w, true)
 		}
@@ -1336,6 +1344,7 @@ func (s *workspaceStore) runBackground(ctx context.Context, job *pendingCheck, w
 		job.err = cmp.Or(runErr, ctx.Err())
 	} else {
 		if job.isExec {
+			current.capture(&out, job.screenshot)
 			job.answer, err = s.finishExec(ctx, job.scope, current, out, job.prevPhase, job.keep)
 		} else {
 			current.CheckedDelta = w.CheckedDelta

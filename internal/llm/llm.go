@@ -122,8 +122,11 @@ type Config struct {
 // Message is one turn. An assistant turn may carry ToolCalls; a tool turn
 // answers exactly one of them, naming it by ToolCallID.
 type Message struct {
-	Role    string
-	Content string
+	// ScreenshotPNG is the live image on a sandbox tool result. Logs,
+	// persisted messages and replays keep just its digest in Content.
+	ScreenshotPNG []byte `json:"-"`
+	Role          string
+	Content       string
 	// Context is a user turn's turn context (decision 0196): the engine's
 	// block after the text, sent as a content block of its own on a wire
 	// that has them, and verbatim, because a cached prefix holds only while

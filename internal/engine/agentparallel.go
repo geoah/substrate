@@ -35,6 +35,7 @@ type toolRun struct {
 
 	out string
 	ok  bool
+	png []byte // delivered once, never written to the tool row
 	// cut is the index work a `vocabulary` call's context ended before it
 	// finished (indexBuildCut), nil otherwise.
 	cut *indexBuildCut

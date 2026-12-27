@@ -342,6 +342,26 @@ form says so before you save. It asks for a token again if you typed it in.
 A new value of a secret on the **Secrets** page reaches the next command by
 itself.
 
+## Inspect a screenshot
+
+With a prepared container and a model that accepts images, ask your assistant
+to render a page with sample data. The repository setup has to supply the
+browser. A capture needs no upload service or network access.
+
+1. In `workspace_exec`, write a new PNG in the editable checkout, for example
+   `preview.png`. Pass that relative path as `screenshot`. Leave `keep` off.
+   Git must see the file. Commands with secret variables cannot capture.
+2. After the command succeeds, pass its screenshot digest as `screenshot`
+   to `workspace_read` with the current task and revision. The digest is also
+   in `workspace_status`. Only the latest capture stays with the draft.
+3. The model sees the image on its next call. The conversation keeps a
+   receipt, so read it again to inspect it later. A capture alone adds
+   nothing to Git.
+
+Use a crop if needed. The PNG must fit 360 KiB before and after re-encoding,
+4 million pixels and 2560 pixels per side. Anything visible in it goes to
+the model provider on a read. Keep private data out of the page.
+
 ## What the states mean
 
 ### Machines

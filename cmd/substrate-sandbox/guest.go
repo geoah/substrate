@@ -146,8 +146,9 @@ type guestCall struct {
 	// check runs the command in a new copy of the image, so that no earlier
 	// command has a part in its result.
 	check bool
-	// keep reads the files that the command changed.
-	keep bool
+	// screenshot reads a single changed blob, keep reads them all.
+	screenshot string
+	keep       bool
 }
 
 // draftChange is a file that a command left different from the draft. Its data
@@ -271,7 +272,10 @@ func (g *preparedGuests) command(ctx context.Context, c guestCall) (out result, 
 			out.note(fmt.Sprintf("The command was stopped after %s. Do less at once, or pass background=true for up to %d minutes.", left.Round(time.Second), cfg.backgroundTimeout()/60))
 		}
 	}
-	out.changes, err = g.changes(ctx, name, draft, c.keep && code == 0)
+	if code != 0 {
+		c.screenshot = ""
+	}
+	out.changes, err = g.changes(ctx, name, draft, c.keep && code == 0, c.screenshot)
 	switch {
 	case ctx.Err() != nil:
 		return result{}, context.Cause(ctx)
@@ -543,7 +547,7 @@ func parseChanges(raw []byte) ([]draftChange, error) {
 }
 
 // changes reads what a command left different from the draft.
-func (g *preparedGuests) changes(ctx context.Context, name, draft string, contents bool) ([]draftChange, error) {
+func (g *preparedGuests) changes(ctx context.Context, name, draft string, contents bool, screenshot string) ([]draftChange, error) {
 	var raw bytes.Buffer
 	if err := g.script(ctx, name, nil, &limitedBuffer{buf: &raw, limit: maxChangeList}, guestChanges, draft); err != nil {
 		return nil, err
@@ -552,13 +556,13 @@ func (g *preparedGuests) changes(ctx context.Context, name, draft string, conten
 		return nil, errors.New("too many changes")
 	}
 	all, err := parseChanges(raw.Bytes())
-	if err != nil || !contents {
+	if err != nil || !contents && screenshot == "" {
 		return all, err
 	}
 	var want []int
 	var ids strings.Builder
 	for i, c := range all {
-		if c.mode == "100644" || c.mode == "100755" {
+		if (contents || c.name == screenshot) && (c.mode == "100644" || c.mode == "100755") {
 			want = append(want, i)
 			ids.WriteString(c.id + "\n")
 		}
