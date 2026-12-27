@@ -126,8 +126,8 @@ type Config struct {
 	SchedulePermissions string `envconfig:"SUBSTRATE_SCHEDULE_PERMISSIONS" default:"report"`
 
 	// TriggerInterval is the trigger dispatcher's tick: how often every
-	// repository is checked for a trigger due to run, so it bounds the delay
-	// between a record write and the delivery it fires. Each tick lists the
+	// repository is checked for a trigger due to run. A record write asks for
+	// its delivery without it (decision 0378). Each tick lists the
 	// repositories and runs one pass per idle repository, so a busy host with
 	// many repositories may want a slower tick; a test suite that waits on
 	// deliveries in a loop wants a faster one. At most 5s by default; zero or

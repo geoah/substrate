@@ -376,6 +376,13 @@ func run() error {
 		slog.Warn("SUBSTRATE_INSECURE_ALLOW_FOREIGN_PACKAGES is set: a token may declare packages under any authority; local development only")
 		opts = append(opts, engine.WithInsecureForeignPackages(true))
 	}
+	// loops counts the background loops and the dispatcher's passes; its
+	// barrier is below.
+	var loops sync.WaitGroup
+	// A commit asks the dispatcher for a pass, so the engine is given it and
+	// it is handed the service once that is open.
+	dispatcher := newTriggerDispatcher(nil, &loops)
+	opts = append(opts, engine.WithTriggerWork(dispatcher.ask))
 	svc, err := engine.Open(ctx, cfg.DatabaseURL, opts...)
 	close(booted)
 	if err != nil {
@@ -404,7 +411,6 @@ func run() error {
 	// tasks — the judge, a notified thread's resume, the open-time function
 	// warm — are counted by the service and drained inside svc.Close(), which
 	// is why they are not added here.
-	var loops sync.WaitGroup
 	defer func() {
 		cancel()
 		loops.Wait()
@@ -427,9 +433,10 @@ func run() error {
 	start("resolution sweep", resumeInterval, func(ctx context.Context) { sweepResolutions(ctx, svc) })
 	// The dispatcher's per-repository passes outlive the tick that started
 	// them, so they are counted on the same barrier as the loops.
-	// The tick is SUBSTRATE_TRIGGER_INTERVAL (5s unless set): a record write
-	// waits at most one tick for the delivery it fires.
-	start("trigger dispatch", cfg.TriggerInterval, newTriggerDispatcher(svc, &loops).dispatch)
+	// The tick is SUBSTRATE_TRIGGER_INTERVAL (5s unless set). A record write
+	// asks for its delivery and waits for the tick only where the ask is lost.
+	dispatcher.svc = svc
+	loops.Go(func() { dispatcher.run(ctx, cfg.TriggerInterval) })
 	// The drain runs unconditionally: whether a repository embeds is its own
 	// row's answer, given fresh on every pass, so a provider written after
 	// boot starts draining without a restart.
@@ -701,26 +708,139 @@ func sweepResolutions(ctx context.Context, svc substrate.Service) {
 // busy ones exactly as it did under the serial walk. So each tick queues its
 // repositories by when their last pass started, one that never ran first, and
 // the queue keeps what earlier ticks put in it ahead of them.
+//
+// A COMMIT ASKS FOR A PASS (ask) when it appended a change that a record
+// trigger may deliver, so the delivery does not wait for the tick. Asks of one
+// repository coalesce: one stands at a time, it waits for the pass that runs
+// and for askedPassGap since the last one started, and the pass it gets reads
+// the changelog after the last of them. That pass runs the record triggers
+// alone (DispatchRecordTriggers): the tick keeps the pace of everything else,
+// and a tick that finds such a pass running has its own pass behind it.
 type triggerDispatcher struct {
+	// svc is set before run, and read by nothing earlier: ask runs from the
+	// moment the engine opens.
 	svc substrate.Service
 	// passes counts the goroutines, and is the shutdown barrier's own group:
 	// svc.Close must not run under a pass still in flight.
 	passes *sync.WaitGroup
+	// wake has run look at the asks.
+	wake chan struct{}
 
 	mu sync.Mutex
 	// claimed holds every repository with a pass running or queued.
-	claimed map[string]bool
+	claimed map[string]claim
 	queue   []string
 	running int
-	// started is the turn each repository's last pass started on; a
-	// repository missing from it has never run. turn is a counter rather than
-	// a clock so two starts never tie.
-	started map[string]uint64
+	// asked and ticked hold the repositories a commit or a tick wants a pass
+	// of that none has started for.
+	asked, ticked map[string]bool
+	// started is the last pass of each repository; one missing from it has
+	// never run. turn is a counter rather than a clock so two starts never
+	// tie.
+	started map[string]passStarted
 	turn    uint64
 }
 
+// claim is where a repository's pass is.
+type claim int
+
+const (
+	claimQueued claim = iota + 1
+	claimAsked        // a commit's pass runs
+	claimTicked       // a tick's pass runs
+)
+
+type passStarted struct {
+	turn uint64
+	at   time.Time
+}
+
+// askedPassGap is the least time between the start of a repository's pass and
+// the start of one a commit asked for. It is what a burst of commits, or a
+// loop through a callable the causal depth cap cannot see, costs in passes:
+// four a second.
+const askedPassGap = 250 * time.Millisecond
+
 func newTriggerDispatcher(svc substrate.Service, passes *sync.WaitGroup) *triggerDispatcher {
-	return &triggerDispatcher{svc: svc, passes: passes, claimed: map[string]bool{}, started: map[string]uint64{}}
+	return &triggerDispatcher{
+		svc: svc, passes: passes, wake: make(chan struct{}, 1),
+		claimed: map[string]claim{}, asked: map[string]bool{}, ticked: map[string]bool{},
+		started: map[string]passStarted{},
+	}
+}
+
+// ask wants a pass of the repository now. It is called after a commit, on the
+// writer's goroutine, and starts nothing itself: run does, which the shutdown
+// barrier counts.
+func (d *triggerDispatcher) ask(repository string) {
+	d.mu.Lock()
+	standing := d.asked[repository]
+	d.asked[repository] = true
+	d.mu.Unlock()
+	if !standing {
+		d.signal()
+	}
+}
+
+func (d *triggerDispatcher) signal() {
+	select {
+	case d.wake <- struct{}{}:
+	default:
+	}
+}
+
+// run ticks every interval, and takes the asks between the ticks, until ctx
+// ends.
+func (d *triggerDispatcher) run(ctx context.Context, every time.Duration) {
+	const name = "trigger dispatch"
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	gap := time.NewTimer(askedPassGap)
+	defer gap.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			pass(ctx, name, d.dispatch)
+			continue
+		case <-d.wake:
+		case <-gap.C:
+		}
+		pass(ctx, name, func(ctx context.Context) {
+			if wait := d.takeAsks(ctx); wait > 0 {
+				gap.Reset(wait)
+			}
+		})
+	}
+}
+
+// takeAsks queues a pass for each repository asked for whose gap is over, and
+// answers how long the next of the others has to wait, 0 for none. The ask of
+// a repository with a pass stands: a queued one covers it, and a running one
+// wakes run when it ends.
+func (d *triggerDispatcher) takeAsks(ctx context.Context) time.Duration {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var next time.Duration
+	var due []string
+	for id := range d.asked {
+		if d.claimed[id] != 0 {
+			continue
+		}
+		wait := time.Duration(0)
+		if last, ran := d.started[id]; ran {
+			wait = askedPassGap - time.Since(last.at)
+		}
+		switch {
+		case wait <= 0:
+			due = append(due, id)
+		case next == 0 || wait < next:
+			next = wait
+		}
+	}
+	d.queueLocked(ctx, due)
+	return next
 }
 
 // dispatch is one tick: a pass queued for every repository with none running
@@ -743,21 +863,32 @@ func (d *triggerDispatcher) dispatch(ctx context.Context) {
 		// Checked against listed too, so a repository the listing names twice
 		// is queued once: one pass per repository is this type's rule to
 		// hold, not the listing's.
-		if !d.claimed[r.ID] && !listed[r.ID] {
+		if d.claimed[r.ID] == 0 && !listed[r.ID] {
 			eligible = append(eligible, r.ID)
+		}
+		// A tick's own pass that still runs is this tick's as well.
+		if d.claimed[r.ID] != claimTicked {
+			d.ticked[r.ID] = true
 		}
 		listed[r.ID] = true
 	}
-	// A repository that left the listing takes its turn record with it.
+	// A repository that left the listing takes its records with it.
 	for id := range d.started {
 		if !listed[id] {
 			delete(d.started, id)
+			delete(d.ticked, id)
 		}
 	}
+	d.queueLocked(ctx, eligible)
+}
+
+// queueLocked queues a pass for each of the repositories, longest waiting
+// first, and starts the queue up to the cap. The caller holds d.mu.
+func (d *triggerDispatcher) queueLocked(ctx context.Context, ids []string) {
 	// Stable, so repositories that never ran keep the listing's order.
-	sort.SliceStable(eligible, func(i, j int) bool { return d.started[eligible[i]] < d.started[eligible[j]] })
-	for _, id := range eligible {
-		d.claimed[id] = true
+	sort.SliceStable(ids, func(i, j int) bool { return d.started[ids[i]].turn < d.started[ids[j]].turn })
+	for _, id := range ids {
+		d.claimed[id] = claimQueued
 		d.queue = append(d.queue, id)
 	}
 	d.startLocked(ctx)
@@ -772,23 +903,40 @@ func (d *triggerDispatcher) startLocked(ctx context.Context) {
 		d.queue = d.queue[1:]
 		d.running++
 		d.turn++
-		d.started[id] = d.turn
+		d.started[id] = passStarted{turn: d.turn, at: time.Now()}
+		// Either pass reads the changelog from here on, so it covers the asks
+		// so far. One asked for later stands until it ends.
+		dispatch := dispatchRecords
+		d.claimed[id] = claimAsked
+		if d.ticked[id] {
+			dispatch = dispatchRepository
+			d.claimed[id] = claimTicked
+		}
+		delete(d.asked, id)
+		delete(d.ticked, id)
 		d.passes.Add(1)
-		go d.run(ctx, id)
+		go d.runPass(ctx, id, dispatch)
 	}
 }
 
-// run is one repository's pass in its slot. Releasing the slot starts the
+// runPass is one repository's pass in its slot. Releasing the slot starts the
 // next queued pass before the barrier's Done, so the WaitGroup never reaches
 // zero with a pass about to start.
-func (d *triggerDispatcher) run(ctx context.Context, id string) {
+func (d *triggerDispatcher) runPass(ctx context.Context, id string, dispatch func(context.Context, substrate.Dataset)) {
 	defer d.passes.Done()
 	defer func() {
 		d.mu.Lock()
+		defer d.mu.Unlock()
 		d.running--
 		delete(d.claimed, id)
+		if d.ticked[id] {
+			d.queueLocked(ctx, []string{id})
+			return
+		}
+		if d.asked[id] {
+			d.signal()
+		}
 		d.startLocked(ctx)
-		d.mu.Unlock()
 	}()
 	// The loop's recover does not reach this goroutine, so the pass carries
 	// its own.
@@ -800,7 +948,7 @@ func (d *triggerDispatcher) run(ctx context.Context, id string) {
 			slog.Error("open repository", "repository", id, "error", err)
 			return
 		}
-		dispatchRepository(ctx, ds)
+		dispatch(ctx, ds)
 	})
 }
 
@@ -816,7 +964,16 @@ func dispatchRepository(ctx context.Context, ds substrate.Dataset) {
 	} else if n > 0 {
 		slog.Info("scheduled action dispatch", "repository", ds.Repository().ID, "ran", n)
 	}
-	n, err := ds.DispatchTriggers(ctx)
+	dispatchTriggers(ctx, ds, ds.DispatchTriggers)
+}
+
+// dispatchRecords runs the pass of one repository that a commit asked for.
+func dispatchRecords(ctx context.Context, ds substrate.Dataset) {
+	dispatchTriggers(ctx, ds, ds.DispatchRecordTriggers)
+}
+
+func dispatchTriggers(ctx context.Context, ds substrate.Dataset, dispatch func(context.Context) (int, error)) {
+	n, err := dispatch(ctx)
 	if err != nil {
 		slog.Error("trigger dispatch", "repository", ds.Repository().ID, "error", err)
 		return

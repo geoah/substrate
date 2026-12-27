@@ -124,6 +124,8 @@ type options struct {
 	requireWebhookAuth bool
 	// pushSink receives the push signals (WithPushSink); nil hands out none.
 	pushSink substrate.PushSink
+	// onTriggerWork is WithTriggerWork; nil asks for no pass.
+	onTriggerWork func(repository string)
 	// chatTurnsPerPerson is how many detached chat turns one person runs at
 	// once (WithChatTurnsPerPerson).
 	chatTurnsPerPerson int
@@ -506,6 +508,15 @@ func WithRequiredWebhookAuth(required bool) Option {
 // SUBSTRATE_PUSH=false.
 func WithPushSink(s substrate.PushSink) Option { return func(o *options) { o.pushSink = s } }
 
+// WithTriggerWork hands the engine what it calls once a commit appended a
+// change that a record trigger may deliver (triggerwork.go), with the id of
+// the repository: the host then runs Dataset.DispatchRecordTriggers. It is
+// called on the writer's goroutine and must not block. Nil, or not given,
+// leaves every change to the host's next DispatchTriggers.
+func WithTriggerWork(ask func(repository string)) Option {
+	return func(o *options) { o.onTriggerWork = ask }
+}
+
 // WithChatTurnsPerPerson sets how many detached chat turns one person runs at
 // once (SUBSTRATE_CHAT_TURNS_PER_PERSON, agents.go ChatAgent). Zero, or not
 // given, is maxRunningChatTurns.
@@ -794,6 +805,9 @@ type service struct {
 	chatTurnsPerPerson int
 	// pushSink receives the push signals; nil hands out none.
 	pushSink substrate.PushSink
+	// onTriggerWork asks the host for a dispatcher pass (triggerwork.go);
+	// nil asks for none.
+	onTriggerWork func(repository string)
 	// voiceHub distributes proactive alerts and pending approvals to active
 	// live voice sessions and idle /api/v1/voice/control WebSocket clients.
 	voiceHub *voiceControlHub
@@ -1388,6 +1402,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		laneWorkers:                o.laneWorkers,
 		chatTurnsPerPerson:         o.chatTurnsPerPerson,
 		pushSink:                   o.pushSink,
+		onTriggerWork:              o.onTriggerWork,
 		voiceHub:                   newVoiceControlHub(),
 		testLiveDialer:             o.liveDialer,
 		deliverySlots:              make(chan struct{}, TriggerDeliverySlots),

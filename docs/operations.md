@@ -281,7 +281,7 @@ boot.
 | `SUBSTRATE_TOKEN_MAX_AGE` | `0` (no server limit) | A positive duration such as `12h` limits existing and new bearer tokens, bounds delegation by the approving token's deadline and signs the person out everywhere on password change. A negative or malformed duration refuses startup. See [limiting token lifetime](#limiting-token-lifetime). |
 | `SUBSTRATE_SCHEDULE_PERMISSIONS` | `report` | What happens to a scheduled action whose agent has since lost the permission it was made with. `report` runs it as before and raises an alert; `enforce` pauses it, or runs it without the lost writes. Any other value refuses the boot, naming the variable. See [schedules that outlive a permission](#schedules-that-outlive-a-permission). |
 | `SUBSTRATE_ORPHAN_GRACE`       | — (unset: nothing is collected)        | Turns the GC sweep's **orphan collection** on, and sets the window a marked record waits out first (`168h`, `720h`). A mapping target with no live source, nothing above the machine tier holding a property, and nothing live pointing at it is tombstoned once its mark is older than this. Unset or `0` collects nothing, which is the default: the mark is derived either way and `filter.orphaned` lists it. See [collecting orphaned mapping targets](#collecting-orphaned-mapping-targets). |
-| `SUBSTRATE_TRIGGER_INTERVAL`   | `5s`                                   | How often the trigger dispatcher checks every repository for a delivery due, so the longest a record write waits for the trigger it fires. Each tick lists the repositories and runs one pass per idle repository, at most eight passes at once; a host with many repositories may want a slower tick, a test suite that waits on deliveries a faster one. Zero or negative refuses the boot, naming the variable. |
+| `SUBSTRATE_TRIGGER_INTERVAL`   | `5s`                                   | How often the trigger dispatcher checks every repository for a delivery due. A record write asks for its own pass and does not wait for the tick, except where [a trigger waits for it](functions.md#triggers). Each tick lists the repositories and runs one pass per idle repository, at most eight passes at once; a host with many repositories may want a slower tick, a test suite that waits on deliveries a faster one. Zero or negative refuses the boot, naming the variable. |
 | `SUBSTRATE_REQUIRE_WEBHOOK_AUTH` | `false` | Set to `true` on a hosted server. Every enabled webhook trigger needs a key or a timestamped signature. Webhook keys must travel in the Authorization header. See [webhook authentication](#webhook-authentication). |
 | `SUBSTRATE_TRIGGER_LANE_WORKERS` | `4`                                  | How many due schedule fires one repository's dispatcher pass runs at once, each of a different trigger, so syncs due at the same minute start together instead of one after another. It is also how many agents a repository's record triggers keep at work at once behind the pass, and how many its schedule triggers do. Every delivery the dispatcher runs also holds one of 16 process-wide slots, an agent's one of 16 others, so raising this does not raise what the process runs at once ([what happens at boot](#what-happens-at-boot)). `1` fires one schedule at a time; below `1` or above `16` refuses the boot, naming the variable. |
 | `SUBSTRATE_REQUESTS_PER_PERSON` | `100`                                | How many requests a second one person may send once their token is read, sustained; past it, and past the burst below, a request answers `429 rate_limited` with a `Retry-After`. A person is a repository's sign-in. The default sits far above what a person in the console or an app syncing a device sends, and bounds a script left running in a loop. A watch counts once, when it opens, and a call to the [MCP door](mcp.md) once, whatever its tool asks of the API. A person's requests to manage their tokens (`/tokens`) with a token of their own are paced by a second allowance of the same size, which no app's scoped token reaches. An app with full access does reach it, so each token also keeps 20 requests per ten seconds to list and revoke tokens. No app can keep its person from revoking it. The sign-in door, and every route that takes the factors instead of a token, has its own pacing. `0` paces nothing; a negative value refuses the boot, naming the variable. |
@@ -2417,9 +2417,9 @@ will then apply to the proxy as a whole.
   prepares logs an error naming the function, and its deliveries park rather
   than the repository failing.
 
-Six loops then run in-process: the trigger dispatcher every 5 seconds, garbage
-collection every 5 minutes, OAuth refresh and finalizer processing every
-minute, the resolution sweep (the recovery path for a resume that a restart or
+Six loops then run in-process: the trigger dispatcher every 5 seconds
+and when a commit asks for a pass, garbage collection every 5 minutes, OAuth
+refresh and finalizer processing every minute, the resolution sweep (the recovery path for a resume that a restart or
 a lost lease dropped, and for a `running` thread whose run died with its lease
 expired) every 2 minutes, the embed-queue drain every minute,
 whether or not any repository holds an embedding provider yet, and the index
@@ -2466,9 +2466,13 @@ transactions the dispatcher has in flight; a pass takes a connection for each
 statement or transaction and none while a function body runs. Every tick
 queues one pass for each repository that has none running or queued, and a
 pass that ends starts the next queued one at once, so while passes are short
-every repository gets a pass per tick. The queue takes repositories in order
-of how long ago their last pass started, a repository that has never run
-first, so busy older repositories cannot keep a new one at the back
+every repository gets a pass per tick. A commit that a record trigger may
+deliver queues a pass of its repository as well, of the record triggers alone
+and at most four a second
+([decision 0378](decisions/0378-a-commit-asks-the-dispatcher-for-a-pass-and-the-tick-stays-behind-it.md));
+a tick that finds one running has its own pass start when it ends. The queue
+takes repositories in order of how long ago their last pass started, a
+repository that has never run first, so busy older repositories cannot keep a new one at the back
 ([#639](https://github.com/geoah/substrate/issues/639)). Eight long passes do
 fill every slot, and then a new repository waits for one of them to end.
 What bounds that wait is the per-trigger budget: inside a pass each record
