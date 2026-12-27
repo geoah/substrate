@@ -190,6 +190,12 @@ func (d Delta) Review() (string, error) {
 			continue
 		}
 		changed = true
+		if !had && has && !after.Executable && !TextFile(after.Data) {
+			if err := appendScreenshot(&b, path, after.Data); err != nil {
+				return "", err
+			}
+			continue
+		}
 		if err := appendFileReview(&b, path, before, had, after, has); err != nil {
 			return "", err
 		}
