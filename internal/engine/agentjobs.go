@@ -617,7 +617,7 @@ func (l *agentLoop) deliverJobs(messages []llm.Message) []llm.Message {
 		}
 		seen[d.row] = true
 		l.consumed = append(l.consumed, d.row)
-		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: d.content})
+		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: d.content, ImageDigests: approvalImages(d.content)})
 	}
 	l.jobMu.Unlock()
 	return messages

@@ -85,6 +85,14 @@ func WireNames() string {
 	return strings.Join(out, ", ")
 }
 
+// Image holds a validated raster only for the duration of a provider request.
+type Image struct {
+	MediaType string
+	Base64    string
+}
+
+func (i Image) dataURL() string { return "data:" + i.MediaType + ";base64," + i.Base64 }
+
 // The message roles the contract carries. There is no system role: a system
 // prompt rides Request.System, because that is where half the wires want it
 // and the other half can prepend it themselves.
@@ -122,8 +130,10 @@ type Config struct {
 // Message is one turn. An assistant turn may carry ToolCalls; a tool turn
 // answers exactly one of them, naming it by ToolCallID.
 type Message struct {
-	Role    string
-	Content string
+	ImageDigests []string
+	Images       []Image
+	Role         string
+	Content      string
 	// Context is a user turn's turn context (decision 0196): the engine's
 	// block after the text, sent as a content block of its own on a wire
 	// that has them, and verbatim, because a cached prefix holds only while

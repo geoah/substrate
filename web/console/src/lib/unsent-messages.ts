@@ -24,6 +24,7 @@ export interface SentRequest {
   /** The thread it continued; empty for a message that opens a chat. */
   thread: string
   messageId: string
+  images?: string[]
   effort?: ChatRequest["effort"]
   autonomy?: ChatRequest["autonomy"]
   model?: string

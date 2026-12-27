@@ -1215,6 +1215,7 @@ const agentMention: Shape<AgentMention> = {
 }
 
 const chatRequest: Shape<ChatRequest> = {
+  images: false,
   thread: false,
   message: true,
   effort: false,
@@ -1231,6 +1232,7 @@ const chatRequest: Shape<ChatRequest> = {
 }
 
 const agentEvent: Shape<AgentEvent> = {
+  images: false,
   kind: true,
   thread: false,
   text: false,

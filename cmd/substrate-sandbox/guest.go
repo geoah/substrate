@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -252,6 +253,12 @@ func (g *preparedGuests) command(ctx context.Context, c guestCall) (out result, 
 		return result{}, errors.New("getting the sandbox ready took all the time of this call. Run it again with background=true")
 	}
 	run := []string{agentShell, c.command}
+	var shot string
+	if !c.check && strings.Contains(c.command, "SUBSTRATE_SCREENSHOT") {
+		shot = ".substrate-" + rand.Text() + ".png"
+		run[0] = `export SUBSTRATE_SCREENSHOT="$PWD/$2"; ` + agentShell
+		run = append(run, shot)
+	}
 	if c.check {
 		run = run[1:]
 	}
@@ -261,6 +268,12 @@ func (g *preparedGuests) command(ctx context.Context, c guestCall) (out result, 
 	}
 	out.ExitCode = code
 	out.Output, out.Truncated = said.text()
+	if shot != "" {
+		out.screenshot = g.takeScreenshot(ctx, name, shot)
+		if len(out.screenshot) == 0 {
+			out.note("Could not collect SUBSTRATE_SCREENSHOT. Save one PNG up to 2 MiB during this command.")
+		}
+	}
 	if code == 128+9 {
 		switch {
 		case time.Since(from) < left-time.Second:
@@ -690,6 +703,20 @@ func (g *preparedGuests) script(ctx context.Context, name string, stdin io.Reade
 		return errSandbox
 	}
 	return nil
+}
+
+// Read as the command user inside the same guest. The worker never opens
+// a guest-supplied path on its own filesystem or adds the PNG to the draft.
+func (g *preparedGuests) takeScreenshot(ctx context.Context, name, file string) []byte {
+	const limit = 2 << 20
+	data := capture{limit: limit}
+	const script = `trap 'rm -f "./$1"' EXIT
+test -f "./$1" && test ! -L "./$1" && head -c 2097153 "./$1"`
+	err := g.rooms.exec(ctx, name, roomCommand{limit: 5 * time.Second, stdout: &data, stderr: io.Discard, argv: []string{"/bin/sh", "-c", script, "screenshot", file}})
+	if err != nil || data.truncated || !bytes.HasPrefix(data.bytes, []byte("\x89PNG\r\n\x1a\n")) {
+		return nil
+	}
+	return data.bytes
 }
 
 // shell runs a command of the profile or of the agent in a container, with the

@@ -20,6 +20,7 @@ import {
   INTERACTION_KIND_PRE_MOVE,
 } from "@/lib/core-kinds"
 
+import { readBlobInfo, isBlobDigest } from "./blobs"
 import { backgroundRun } from "@/lib/sandbox"
 import type { AgentMention } from "./agents"
 import { readReference, type SubstrateRecord } from "./types"
@@ -104,6 +105,7 @@ export interface CompactionView {
 }
 
 export interface TurnView {
+  images?: string[]
   /** Stable across a re-render and across the live→persisted handover. */
   key: string
   /** `system` is the substrate's own turn — a proposal decision the engine
@@ -468,6 +470,13 @@ export function transcriptOf(
           ? num(record.properties.reasoningMillis)
           : undefined
       const mentions = role === "assistant" ? mentionsOf(record) : undefined
+      const images =
+        role === "user" && Array.isArray(record.properties.images)
+          ? record.properties.images.flatMap((v: unknown) => {
+              const digest = readBlobInfo(v)?.digest ?? v
+              return isBlobDigest(digest) ? [digest] : []
+            })
+          : []
       const about = role === "user" ? contextRecordsOf(record) : undefined
       const cutBy = role === "assistant" ? str(record.properties.cutBy) : ""
       turns.push({
@@ -476,6 +485,7 @@ export function transcriptOf(
         content: str(record.properties.content),
         tools,
         ...(cutBy ? { cutBy } : {}),
+        ...(images.length ? { images } : {}),
         ...(about ? { contextRecords: about } : {}),
         ...(reasoning ? { reasoning } : {}),
         ...(reasoning && reasoningMillis !== undefined
@@ -975,6 +985,7 @@ export function pushQueued(
     id: string
     content: string
     turn?: number
+    images?: string[]
     contextRecords?: ContextRecord[]
   },
   seq: number
@@ -1000,6 +1011,7 @@ export function pushQueued(
         tools: [],
         sentId: message.id,
         queued: "waiting",
+        ...(message.images?.length ? { images: message.images } : {}),
         ...(message.turn !== undefined ? { sentTurn: message.turn } : {}),
         ...(message.contextRecords?.length
           ? { contextRecords: message.contextRecords }

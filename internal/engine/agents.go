@@ -355,6 +355,13 @@ func (ds *dataset) ChatAgent(ctx context.Context, actor substrate.Actor, name st
 			return ds.answerRepeatedSend(ctx, thread, emit)
 		}
 	}
+	if err := ds.validateChatImages(ctx, in.Images); err != nil {
+		return nil, err
+	}
+	if len(in.Images) == 0 {
+		// stampImages omits empty lists, so replay will read nil.
+		in.Images = nil
+	}
 	var hub *turnHub
 	for attempt := 1; ; attempt++ {
 		// A message that names its id joins the chat turn running on its
@@ -370,7 +377,7 @@ func (ds *dataset) ChatAgent(ctx context.Context, actor substrate.Actor, name st
 			}
 		}
 		hub, err = ds.startChatTurn(ctx, actor, ag, func(ctx context.Context) (agentInvocation, error) {
-			if in.Message == "" {
+			if in.Message == "" && len(in.Images) == 0 {
 				return agentInvocation{}, fmt.Errorf("%w: a chat turn needs a message", substrate.ErrValidation)
 			}
 			turnCtx, err := ds.chatTurnContext(ctx, ag, in, nowUTC())
@@ -378,7 +385,7 @@ func (ds *dataset) ChatAgent(ctx context.Context, actor substrate.Actor, name st
 				return agentInvocation{}, err
 			}
 			return agentInvocation{
-				user: in.Message, userActor: actor, messageID: in.MessageID, repliesTo: in.RepliesTo,
+				user: in.Message, images: in.Images, userActor: actor, messageID: in.MessageID, repliesTo: in.RepliesTo,
 				turnContext: turnCtx.withRunBudget(ag), threadID: in.Thread,
 				modelRecord: in.Model, reasoningEffort: in.ReasoningEffort, environment: in.Environment,
 				accounts: normAccounts, accountsRestricted: len(normAccounts) > 0, handoffFrom: in.HandoffFrom,
@@ -599,6 +606,9 @@ func (ds *dataset) sentMessage(ctx context.Context, actor substrate.Actor, ag *v
 	}
 	if agent := referenceID(trow.Props["agent"]); agent != ag.Identity() {
 		return taken("was sent to agent " + agent)
+	}
+	if !slices.Equal(anyStrings(row.Props["images"]), in.Images) {
+		return taken("was sent with different images")
 	}
 	if content, _ := row.Props["content"].(string); content != in.Message {
 		return taken("was sent with another text")

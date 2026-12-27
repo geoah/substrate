@@ -165,6 +165,9 @@ func TestReplayViewReplaysToolExchanges(t *testing.T) {
 			view, origin, _ := replayView(tc.rows, tc.tools, nil)
 			got := make([]string, 0, len(view))
 			for _, m := range view {
+				if m.ImageDigests != nil {
+					t.Fatalf("replay added an image list to a text-only %s message", m.Role)
+				}
 				got = append(got, replayLine(m))
 			}
 			if strings.Join(got, "\n") != strings.Join(tc.want, "\n") {

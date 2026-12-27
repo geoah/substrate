@@ -1,6 +1,8 @@
 import { Fragment, type ReactNode } from "react"
 import { chatBlocks, type Block, type Inline } from "./chat-text"
 
+type PictureRun = Extract<Inline, { type: "picture" | "webPicture" }>
+
 export interface ChatMessageProps {
   text: string
   streaming?: boolean
@@ -33,6 +35,8 @@ export interface ChatMessageProps {
   >
   record: (run: Extract<Inline, { type: "record" }>) => ReactNode
   picture?: (run: Extract<Inline, { type: "picture" }>) => ReactNode
+  /** Render inline pictures and consecutive picture-only lines. Takes precedence over picture. */
+  gallery?: (pictures: PictureRun[]) => ReactNode
   link: (run: Extract<Inline, { type: "link" }>) => ReactNode
   copyCode?: (text: string) => ReactNode
 }
@@ -73,7 +77,21 @@ function Runs({ runs, host }: { runs: Inline[]; host: ChatMessageProps }) {
           case "record":
             return <Fragment key={i}>{host.record(run)}</Fragment>
           case "picture":
-            return <Fragment key={i}>{host.picture?.(run) ?? run.alt}</Fragment>
+          case "webPicture":
+            if (host.gallery) {
+              return <Fragment key={i}>{host.gallery([run])}</Fragment>
+            }
+            return (
+              <Fragment key={i}>
+                {run.type === "picture"
+                  ? (host.picture?.(run) ?? run.alt)
+                  : host.link({
+                      type: "link",
+                      href: run.href,
+                      text: run.alt || run.href,
+                    })}
+              </Fragment>
+            )
           case "link":
             return <Fragment key={i}>{host.link(run)}</Fragment>
           default:
@@ -84,11 +102,58 @@ function Runs({ runs, host }: { runs: Inline[]; host: ChatMessageProps }) {
   )
 }
 
+// A run of image-only lines is one gallery, including when a model
+// separates pictures with blank lines or spaces.
+function groupPictures(blocks: Block[]) {
+  const out: (
+    | Block
+    | {
+        type: "gallery"
+        pictures: PictureRun[]
+      }
+  )[] = []
+  let gallery: PictureRun[] = []
+  function flush() {
+    if (gallery.length) {
+      out.push({ type: "gallery", pictures: gallery })
+      gallery = []
+    }
+  }
+  for (const block of blocks) {
+    if (block.type !== "paragraph") {
+      flush()
+      out.push(block)
+      continue
+    }
+    let prose: Inline[][] = []
+    for (const line of block.lines) {
+      const runs = line.filter((r) => r.type !== "text" || r.text.trim())
+      if (
+        runs.length &&
+        runs.every((r) => r.type === "picture" || r.type === "webPicture")
+      ) {
+        if (prose.length) out.push({ type: "paragraph", lines: prose })
+        prose = []
+        gallery.push(...runs)
+      } else {
+        flush()
+        prose.push(line)
+      }
+    }
+    if (prose.length) out.push({ type: "paragraph", lines: prose })
+  }
+  flush()
+  return out
+}
+
 const HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const
 
 function Blocks({ blocks, host }: { blocks: Block[]; host: ChatMessageProps }) {
-  return blocks.map((block, i) => {
+  const items = host.gallery ? groupPictures(blocks) : blocks
+  return items.map((block, i) => {
     switch (block.type) {
+      case "gallery":
+        return <Fragment key={i}>{host.gallery?.(block.pictures)}</Fragment>
       case "heading": {
         const Heading = HEADINGS[block.level - 1]
         return (

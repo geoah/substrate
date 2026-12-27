@@ -3,7 +3,7 @@ import { memo } from "react"
 import { ExternalLink } from "@/components/external-link"
 import { CopyButton } from "@/components/identity/copy-button"
 import { RecordRef } from "@/components/identity/record-ref"
-import { StoredFile, StoredPicture } from "@/components/media/picture"
+import { StoredFile, PictureGallery } from "@/components/media/picture"
 import type { AgentMention } from "@/lib/api/agents"
 import { ChatMessage } from "@substrate/chat"
 import { BLOB_KIND } from "@/lib/core-kinds"
@@ -68,9 +68,7 @@ export const MessageText = memo(function MessageText({
             <RecordRef kind={kind} id={id} />
           )
         }
-        picture={({ digest, alt }) => (
-          <StoredPicture digest={digest} alt={alt} />
-        )}
+        gallery={(pictures) => <PictureGallery pictures={pictures} />}
         link={({ href, text }) => (
           <ExternalLink
             href={href}

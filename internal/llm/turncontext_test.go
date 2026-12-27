@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -63,4 +64,19 @@ func TestTurnContextIsItsOwnBlockOnBothWires(t *testing.T) {
 			t.Fatalf("context-only turn = %s", mustJSON(wire[2]))
 		}
 	})
+}
+
+func TestImageBlocksOnChatWires(t *testing.T) {
+	m := Message{Role: RoleUser, Content: "See", Images: []Image{{MediaType: "image/png", Base64: "YWJj"}}, Context: "context"}
+	_, blocks := anthropicBlocks(m)
+	if len(blocks) != 3 || !strings.Contains(mustJSON(blocks[1]), `"media_type":"image/png"`) || !strings.Contains(mustJSON(blocks[1]), `"data":"YWJj"`) {
+		t.Fatalf("Anthropic: %s", mustJSON(blocks))
+	}
+	const url = "data:image/png;base64,YWJj"
+	if parts := openaiUserMessage(m).MultiContent; len(parts) != 3 || parts[1].ImageURL == nil || parts[1].ImageURL.URL != url || parts[2].Text != "context" {
+		t.Fatalf("chat completions: %s", mustJSON(parts))
+	}
+	if wire := mustJSON(responsesInput([]Message{m})); !strings.Contains(wire, `"type":"input_image"`) || !strings.Contains(wire, url) {
+		t.Fatalf("Responses: %s", wire)
+	}
 }

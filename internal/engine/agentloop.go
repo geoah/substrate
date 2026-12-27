@@ -201,7 +201,8 @@ type agentInvocation struct {
 	// user is the first user message: the delivery envelope (JSON) on
 	// triggered runs, the human's text on chat, the caller's input on call
 	// and sub-agent invocations.
-	user string
+	user   string
+	images []string
 	// turnContext is the block the user row carries after its text
 	// (agentturncontext.go); empty on the entries that render none.
 	turnContext turnContext
@@ -1520,6 +1521,11 @@ loop:
 				toolProps := map[string]any{
 					"role": "tool", "content": c.out, "toolCallId": c.call.ID, "name": c.call.Name, "ok": c.ok,
 				}
+				var images []string
+				if c.ok && c.tool.mcp != nil {
+					images = resultImages(c.out)
+					stampImages(toolProps, images)
+				}
 				if callable := l.byName[c.call.Name].callable(); callable != "" {
 					toolProps["callable"] = callable
 				}
@@ -1553,7 +1559,7 @@ loop:
 					l.startJob(c.call, c.turn, row, jobStarted, c.job)
 				}
 				messages = append(messages, llm.Message{
-					Role: llm.RoleTool, ToolCallID: c.call.ID, ToolName: c.call.Name, Content: c.out,
+					Role: llm.RoleTool, ToolCallID: c.call.ID, ToolName: c.call.Name, Content: c.out, ImageDigests: images,
 					Failed: !c.ok,
 				})
 			}
@@ -2184,7 +2190,7 @@ func (l *agentLoop) openThread(ctx context.Context) ([]llm.Message, error) {
 	}
 	// A decision resume continues with NO new user turn: the system row the
 	// decision wrote is already the thread's last message, replayed above.
-	if l.in.user != "" {
+	if l.in.user != "" || len(l.in.images) > 0 {
 		userActor := l.in.userActor
 		if userActor == "" {
 			userActor = l.actor
@@ -2194,7 +2200,7 @@ func (l *agentLoop) openThread(ctx context.Context) ([]llm.Message, error) {
 				return nil, l.failWrite(ctx, err)
 			}
 		}
-		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: l.in.user, Context: l.userContext().text})
+		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: l.in.user, ImageDigests: l.in.images, Context: l.userContext().text})
 	}
 	return messages, nil
 }
@@ -2203,6 +2209,7 @@ func (l *agentLoop) openThread(ctx context.Context) ([]llm.Message, error) {
 // ordinal and its thread.
 func (l *agentLoop) userRowProps() map[string]any {
 	props := map[string]any{"role": "user", "content": l.in.user}
+	stampImages(props, l.in.images)
 	l.userContext().stamp(props)
 	return props
 }
@@ -2226,7 +2233,7 @@ func (l *agentLoop) userContext() turnContext {
 // the claim with it. A turn with no chosen id writes its row after the
 // claim, as before.
 func (l *agentLoop) putSentMessage(t *txn) error {
-	if l.in.messageID == "" || l.in.user == "" {
+	if l.in.messageID == "" || (l.in.user == "" && len(l.in.images) == 0) {
 		return nil
 	}
 	// A message that names the question it answers resolves it here, with
@@ -4577,6 +4584,9 @@ func (l *agentLoop) complete(ctx context.Context, req llm.Request) (*llm.Result,
 				l.event(substrate.AgentEvent{Kind: substrate.AgentEventDelta, Text: d.Text, Turn: turn, At: &at})
 			}
 		}
+	}
+	if err := l.ds.loadChatImages(ctx, &req); err != nil {
+		return nil, err
 	}
 	return l.client.Complete(ctx, req, onDelta)
 }

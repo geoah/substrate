@@ -1,6 +1,6 @@
 /** When a read the server refused is asked again, and after how long: the
  * one policy every console query follows (`main.tsx`). Transport trouble
- * and a rate limit earn two more attempts, as does a `503 unavailable`,
+ * gets three retries. A rate limit earns two more attempts, as does a `503 unavailable`,
  * which the server answers while its aggregate slots are busy and always
  * with a Retry-After. One narrowed to `observed_rederiving` is not asked
  * again: the re-derivation takes minutes, and the page says so with a
@@ -13,6 +13,7 @@
  * page that sat loading for a minute before saying so would hide it.
  * Every other refusal is definitive. */
 
+import type { Query, QueryClient } from "@tanstack/react-query"
 import { ApiError } from "@/lib/api/types"
 
 /** Attempts after the first. */
@@ -38,7 +39,7 @@ export function retryRead(failureCount: number, error: unknown): boolean {
     if (!transient) return false
     if (error.retryAfter && error.retryAfter > MAX_WAIT_S) return false
   }
-  return failureCount < RETRIES
+  return failureCount < (isTransportFailure(error) ? 3 : RETRIES)
 }
 
 /** How long before the next attempt: the Retry-After the server named, in
@@ -48,4 +49,60 @@ export function retryDelay(attempt: number, error: unknown): number {
     return error.retryAfter * 1000
   }
   return Math.min(1000 * 2 ** attempt, MAX_BACKOFF_MS)
+}
+
+/** Safari may suspend a fetch while a tab is hidden and reject it only
+ * after the page comes back. Retry the affected active reads even if their
+ * last good data is still fresh. A failed mutation never enters this cache. */
+export function resumeReads(client: QueryClient) {
+  const cache = client.getQueryCache()
+  const interrupted = (query: Query) =>
+    query.options.retry !== false &&
+    query.state.fetchStatus === "idle" &&
+    isTransportFailure(query.state.error)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  function schedule() {
+    if (timer !== undefined || document.hidden || !navigator.onLine) return
+    timer = setTimeout(() => {
+      timer = undefined
+      resume()
+    }, 30_000)
+  }
+  function resume() {
+    clearTimeout(timer)
+    timer = undefined
+    if (document.hidden || !navigator.onLine) return
+    void client.refetchQueries(
+      { type: "active", predicate: interrupted },
+      { cancelRefetch: false }
+    )
+  }
+  const unsubscribe = cache.subscribe((event) => {
+    if (
+      event.type === "updated" &&
+      event.action.type === "error" &&
+      event.query.options.retry !== false &&
+      isTransportFailure(event.action.error)
+    )
+      schedule()
+  })
+  window.addEventListener("online", resume)
+  window.addEventListener("pageshow", resume)
+  document.addEventListener("visibilitychange", resume)
+  return () => {
+    unsubscribe()
+    clearTimeout(timer)
+    window.removeEventListener("online", resume)
+    window.removeEventListener("pageshow", resume)
+    document.removeEventListener("visibilitychange", resume)
+  }
+}
+
+export function isTransportFailure(error: unknown) {
+  return error instanceof ApiError
+    ? error.code === "network"
+    : error instanceof TypeError &&
+        /load failed|failed to fetch|fetch failed|networkerror/i.test(
+          error.message
+        )
 }

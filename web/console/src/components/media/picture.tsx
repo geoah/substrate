@@ -3,10 +3,25 @@
  * A file the console does not draw (lib/pictures.ts) reads as its name with a
  * download, wherever it is named. */
 
-import { useState, type ReactNode } from "react"
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type TouchList,
+} from "react"
 import { useQuery } from "@tanstack/react-query"
-import { FileIcon, ImageOffIcon } from "lucide-react"
+import {
+  FileIcon,
+  ImageOffIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
+} from "lucide-react"
 
+import { Button } from "@/components/ui/button"
+import { ExternalLink } from "@/components/external-link"
 import { BlobChip } from "@/components/ink/blob-chip"
 import {
   Dialog,
@@ -20,7 +35,8 @@ import { byteSize } from "@/lib/ink-record"
 import {
   THUMBNAIL_SOURCE_BYTES,
   maybePicture,
-  pictureQueryOptions,
+  type Picture,
+  sourceQueryOptions,
   thumbnailQueryOptions,
 } from "@/lib/pictures"
 import { cn } from "@/lib/utils"
@@ -60,65 +76,132 @@ export function StoredPicture({
   /** Whether a click opens it full size. Not while its text is edited. */
   opens?: boolean
 }) {
-  const [ref, seen] = useSeen()
-  const [large, setLarge] = useState(false)
-  const picture = useQuery({ ...pictureQueryOptions(digest), enabled: seen })
-  const [broken, setBroken] = useState(false)
+  return <PictureGallery pictures={[{ digest, alt }]} opens={opens} />
+}
 
-  if (picture.data === null) return <StoredFile digest={digest} name={alt} />
-  if (picture.isError || broken) {
-    const gone =
-      picture.error instanceof ApiError && picture.error.status === 404
-    return (
+export function PictureGallery({
+  pictures,
+  opens = true,
+}: {
+  pictures: Picture[]
+  opens?: boolean
+}) {
+  const [index, setIndex] = useState<number | null>(null)
+  const many = pictures.length > 1
+  const selected = index === null ? undefined : pictures[index]
+  return (
+    <>
       <span
-        role="img"
-        aria-label={alt || "Picture"}
-        className="inline-flex max-w-full items-center gap-2 rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground"
+        className={
+          many
+            ? cn(
+                "my-1 grid w-full min-w-0 grid-cols-2 gap-1.5",
+                pictures.length > 2 && "sm:grid-cols-3"
+              )
+            : "inline-block max-w-full align-middle"
+        }
       >
+        {pictures.map((picture, i) => (
+          <GalleryItem
+            key={("href" in picture ? picture.href : picture.digest) + i}
+            picture={picture}
+            many={many}
+            onOpen={opens ? () => setIndex(i) : undefined}
+          />
+        ))}
+      </span>
+      {selected && index !== null && (
+        <PictureDialog
+          picture={selected}
+          index={index}
+          count={pictures.length}
+          onPick={setIndex}
+        />
+      )}
+    </>
+  )
+}
+
+function GalleryItem({
+  picture,
+  many,
+  onOpen,
+}: {
+  picture: Picture
+  many: boolean
+  onOpen?: () => void
+}) {
+  const [ref, seen] = useSeen()
+  const [broken, setBroken] = useState(false)
+  const query = useQuery({ ...sourceQueryOptions(picture), enabled: seen })
+  const alt = picture.alt || "Picture"
+  if (query.data === null && "digest" in picture)
+    return <StoredFile digest={picture.digest} name={picture.alt} />
+  if (query.isError || broken || query.data === null) {
+    const gone =
+      query.error instanceof ApiError &&
+      query.error.status === 404 &&
+      "digest" in picture
+    return (
+      <span className="inline-flex min-w-0 items-center gap-2 rounded-md border border-dashed p-2 text-sm text-muted-foreground">
         <ImageOffIcon aria-hidden className="size-4 shrink-0" />
-        <span className="min-w-0">
-          {alt && <span className="font-medium">{alt}: </span>}
-          {gone
-            ? "this picture is no longer stored"
-            : broken
-              ? "this picture could not be drawn"
-              : "this picture did not load"}
+        <span>
+          {alt} {gone ? "is no longer stored" : "couldn’t load"}.{" "}
+          {"href" in picture ? (
+            <ExternalLink href={picture.href} nofollow className="underline">
+              Open source
+            </ExternalLink>
+          ) : (
+            !gone && (
+              <button
+                type="button"
+                className="underline"
+                onClick={() => {
+                  setBroken(false)
+                  void query.refetch()
+                }}
+              >
+                Retry
+              </button>
+            )
+          )}
         </span>
       </span>
     )
   }
-  if (!picture.data) {
+  const box = many
+    ? "aspect-[4/3] w-full object-cover"
+    : "max-h-96 max-w-full object-contain"
+  if (!query.data)
     return (
       <span
         ref={ref}
         role="img"
-        aria-label={alt || "Picture"}
-        className="inline-block h-40 w-64 max-w-full animate-pulse rounded-md bg-hover"
+        aria-label={alt}
+        className={cn(
+          "inline-block animate-pulse rounded-md bg-hover",
+          many ? box : "h-40 w-64 max-w-full"
+        )}
       />
     )
-  }
   const img = (
     <BytesImage
-      bytes={picture.data}
-      alt={alt}
+      bytes={query.data}
+      alt={picture.alt}
       draggable={false}
       onError={() => setBroken(true)}
-      className="block max-h-96 max-w-full rounded-md"
+      className={cn("block rounded-md", box)}
     />
   )
-  if (!opens) return img
+  if (!onOpen) return img
   return (
-    <>
-      <OpenButton label={alt} onOpen={() => setLarge(true)}>
-        {img}
-      </OpenButton>
-      <PictureDialog
-        digest={digest}
-        name={alt || "Picture"}
-        open={large}
-        onOpenChange={setLarge}
-      />
-    </>
+    <OpenButton
+      className={many ? "w-full min-w-0 self-start" : undefined}
+      label={picture.alt}
+      onOpen={onOpen}
+    >
+      {img}
+    </OpenButton>
   )
 }
 
@@ -153,51 +236,177 @@ function OpenButton({
   )
 }
 
+function fingerDistance(touches: TouchList) {
+  if (touches.length !== 2) return 0
+  const [a, b] = [touches[0], touches[1]]
+  return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+}
+
 function PictureDialog({
-  digest,
-  name,
-  open,
-  onOpenChange,
+  picture,
+  index,
+  count,
+  onPick,
 }: {
-  digest: string
-  name: string
-  open: boolean
-  onOpenChange: (open: boolean) => void
+  picture: Picture
+  index: number
+  count: number
+  onPick: (i: number | null) => void
 }) {
+  const [zoom, setZoom] = useState(1)
+  const viewport = useRef<HTMLDivElement>(null)
+  const previousZoom = useRef(1)
+  const pinch = useRef<{ scale: number; x: number; y: number } | null>(null)
+  // Anchor the picture at the pinch midpoint, or the centre for the buttons.
+  useLayoutEffect(() => {
+    const el = viewport.current
+    if (!el) return
+    const ratio = zoom / previousZoom.current
+    previousZoom.current = zoom
+    const x = pinch.current?.x ?? el.clientWidth / 2
+    const y = pinch.current?.y ?? el.clientHeight / 2
+    el.scrollLeft = (el.scrollLeft + x) * ratio - x
+    el.scrollTop = (el.scrollTop + y) * ratio - y
+  }, [zoom])
+  const query = useQuery(sourceQueryOptions(picture))
+  const name = picture.alt || "Picture"
+  function move(step: number) {
+    setZoom(1)
+    onPick((index + count + step) % count)
+  }
   return (
-    // React hands a dialog's clicks and keys to the row that rendered it.
     <span
       className="contents"
       onClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation()
+        if (count > 1 && e.key === "ArrowRight") move(1)
+        if (count > 1 && e.key === "ArrowLeft") move(-1)
+      }}
     >
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="w-auto sm:max-w-[min(72rem,calc(100%-2rem))]">
-          <DialogHeader className="pr-8">
-            <DialogTitle className="break-words">{name}</DialogTitle>
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) onPick(null)
+        }}
+      >
+        <DialogContent className="flex h-[min(90dvh,60rem)] flex-col gap-3 sm:max-w-[min(72rem,calc(100%-2rem))]">
+          <DialogHeader className="pr-9">
+            <DialogTitle className="line-clamp-2 wrap-anywhere">
+              {name}
+            </DialogTitle>
             <DialogDescription render={<div />}>
-              <StoredFile digest={digest} />
+              {"digest" in picture ? (
+                <StoredFile digest={picture.digest} />
+              ) : (
+                <ExternalLink
+                  href={picture.href}
+                  nofollow
+                  className="underline"
+                >
+                  {new URL(picture.href).hostname}
+                </ExternalLink>
+              )}
             </DialogDescription>
           </DialogHeader>
-          {open && <LargePicture digest={digest} alt={name} />}
+          <div
+            key={index}
+            ref={viewport}
+            style={{ touchAction: "pan-x pan-y" }}
+            onTouchStart={({ touches, currentTarget }) => {
+              const distance = fingerDistance(touches)
+              if (!distance) return
+              const rect = currentTarget.getBoundingClientRect()
+              pinch.current = {
+                scale: zoom / distance,
+                x: (touches[0].clientX + touches[1].clientX) / 2 - rect.left,
+                y: (touches[0].clientY + touches[1].clientY) / 2 - rect.top,
+              }
+            }}
+            onTouchMove={({ touches }) => {
+              const distance = fingerDistance(touches)
+              if (pinch.current && distance)
+                setZoom(
+                  Math.min(8, Math.max(1, pinch.current.scale * distance))
+                )
+            }}
+            onTouchEnd={() => {
+              pinch.current = null
+            }}
+            onTouchCancel={() => {
+              pinch.current = null
+            }}
+            className="min-h-0 flex-1 overflow-auto overscroll-contain rounded-md bg-panel"
+          >
+            {query.data ? (
+              <BytesImage
+                bytes={query.data}
+                alt={name}
+                style={{ width: zoom * 100 + "%", height: zoom * 100 + "%" }}
+                className="max-w-none object-contain"
+              />
+            ) : (
+              <p role="status">
+                {query.isPending
+                  ? "Loading picture…"
+                  : "This picture could not load."}
+              </p>
+            )}
+          </div>
+          <div className="flex items-center justify-center gap-1">
+            {count > 1 && (
+              <>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label="Previous picture"
+                  onClick={() => move(-1)}
+                >
+                  <ChevronLeftIcon />
+                </Button>
+                <span className="text-sm tabular-nums" aria-live="polite">
+                  {index + 1} of {count}
+                </span>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label="Next picture"
+                  onClick={() => move(1)}
+                >
+                  <ChevronRightIcon />
+                </Button>
+                <span className="mx-1 h-5 border-l" />
+              </>
+            )}
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label="Zoom out"
+              disabled={zoom === 1}
+              onClick={() => setZoom(Math.max(1, zoom / 2))}
+            >
+              <ZoomOutIcon />
+            </Button>
+            <Button
+              variant="ghost"
+              aria-label="Fit picture"
+              onClick={() => setZoom(1)}
+            >
+              {zoom === 1 ? "Fit" : Number(zoom.toFixed(1)) + "×"}
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label="Zoom in"
+              disabled={zoom === 8}
+              onClick={() => setZoom(Math.min(8, zoom * 2))}
+            >
+              <ZoomInIcon />
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
     </span>
-  )
-}
-
-function LargePicture({ digest, alt }: { digest: string; alt: string }) {
-  const picture = useQuery(pictureQueryOptions(digest))
-  if (picture.isError)
-    return <p className="text-destructive">This picture did not load.</p>
-  return picture.data ? (
-    <BytesImage
-      bytes={picture.data}
-      alt={alt}
-      className="mx-auto max-h-[calc(100dvh-10rem)] max-w-full rounded-md object-contain"
-    />
-  ) : (
-    <div className="h-64 w-96 max-w-full animate-pulse rounded-md bg-hover" />
   )
 }
 
@@ -252,12 +461,14 @@ export function Thumbnail({
       <OpenButton label={name} onOpen={() => setLarge(true)}>
         {picture}
       </OpenButton>
-      <PictureDialog
-        digest={blob.digest}
-        name={name}
-        open={large}
-        onOpenChange={setLarge}
-      />
+      {large && (
+        <PictureDialog
+          picture={{ digest: blob.digest, alt: name }}
+          index={0}
+          count={1}
+          onPick={() => setLarge(false)}
+        />
+      )}
     </>
   )
 }

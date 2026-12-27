@@ -1130,6 +1130,15 @@ func (l *agentLoop) mcpTimeout(tool *resolvedMCPTool) time.Duration {
 }
 
 func (l *agentLoop) invokeRawMCPTool(ctx context.Context, row *erow, tool *resolvedMCPTool, args map[string]any) (string, string, bool) {
+	return l.invokeMCP(ctx, row, tool, args, nil)
+}
+
+type mcpPictures struct {
+	digests []string
+	failed  bool
+}
+
+func (l *agentLoop) invokeMCP(ctx context.Context, row *erow, tool *resolvedMCPTool, args map[string]any, images *mcpPictures) (string, string, bool) {
 	args, err := l.workerArgs(ctx, row, tool.remoteName, args)
 	if err != nil {
 		return "", toolError(err.Error()), false
@@ -1156,6 +1165,9 @@ func (l *agentLoop) invokeRawMCPTool(ctx context.Context, row *erow, tool *resol
 			return "", toolError(err.Error()), false
 		}
 		secrets = cfg.Secrets
+	}
+	if tool.sandbox && tool.remoteName == "workspace_exec" && strings.Contains(fmt.Sprint(args["command"]), "SUBSTRATE_SCREENSHOT") {
+		cfg.MaxBytes = mcp.DefaultClientMaxBytes
 	}
 	if propString(row, "preset") == "sandbox" && (tool.remoteName == "workspace_publish" || tool.remoteName == "workspace_ci") {
 		// They bring whole files for this server to publish (finishWorkspace).
@@ -1211,6 +1223,16 @@ func (l *agentLoop) invokeRawMCPTool(ctx context.Context, row *erow, tool *resol
 	if err != nil {
 		return "", toolError(err.Error()), false
 	}
+	if images != nil {
+		for _, raw := range res.Images {
+			digest, err := l.storeToolImage(ctx, raw)
+			if err != nil {
+				images.failed = true
+				continue
+			}
+			images.digests = append(images.digests, digest)
+		}
+	}
 	return content, "", true
 }
 
@@ -1236,13 +1258,25 @@ func (l *agentLoop) callMCPTool(ctx context.Context, row *erow, tool *resolvedMC
 		task, _ := args["task"].(string)
 		stopped = l.stopRun(ctx, task)
 	}
-	rawContent, errOut, ok := l.invokeRawMCPTool(ctx, row, tool, wireInput)
+	var images mcpPictures
+	rawContent, errOut, ok := l.invokeMCP(ctx, row, tool, wireInput, &images)
 	answer, _, _ := decodeWorkspaceResult(rawContent)
 	stopped(ok && answer["canceled"] == true)
 	if !ok {
 		return errOut, false
 	}
-	return l.settleMCPCall(ctx, row, tool, args, rawContent, background, pendingCB)
+	out, ok := l.settleMCPCall(ctx, row, tool, args, rawContent, background, pendingCB)
+	if ok && (len(images.digests) > 0 || images.failed) {
+		var answer map[string]any
+		if json.Unmarshal([]byte(out), &answer) == nil && answer != nil {
+			stampImages(answer, images.digests)
+			if images.failed {
+				answer["imageWarning"] = "The tool ran, but a picture could not be stored."
+			}
+			out = toolJSON(answer)
+		}
+	}
+	return out, ok
 }
 
 // settleMCPCall records what a call did and makes the model's answer of it.

@@ -113,7 +113,7 @@ func (ds *dataset) queueMessage(ctx context.Context, actor substrate.Actor, ag *
 	if l.ag.Identity() != ag.Identity() {
 		return nil, fmt.Errorf("%w: thread %s belongs to agent %q — open a new thread", substrate.ErrValidation, in.Thread, l.ag.Identity())
 	}
-	if in.Message == "" {
+	if in.Message == "" && len(in.Images) == 0 {
 		return nil, fmt.Errorf("%w: a chat turn needs a message", substrate.ErrValidation)
 	}
 	turnCtx, err := ds.chatTurnContext(ctx, ag, in, nowUTC())
@@ -126,7 +126,7 @@ func (ds *dataset) queueMessage(ctx context.Context, actor substrate.Actor, ag *
 	}
 	m := &queuedMessage{
 		id:      in.MessageID,
-		message: llm.Message{Role: llm.RoleUser, Content: in.Message, Context: turnCtx.text},
+		message: llm.Message{Role: llm.RoleUser, Content: in.Message, ImageDigests: in.Images, Context: turnCtx.text},
 		persons: append([]substrate.Actor{held.onBehalfOf}, held.continuedBy...),
 		tokens:  held.tokens,
 		settled: make(chan struct{}),
@@ -184,6 +184,7 @@ func (ds *dataset) queueMessage(ctx context.Context, actor substrate.Actor, ag *
 		}
 		queued = true
 		props := map[string]any{"role": "user", "content": in.Message}
+		stampImages(props, in.Images)
 		said.stamp(props)
 		if hook := ds.agentRowWrite; hook != nil {
 			if err := hook(t.ctx, props); err != nil {
@@ -218,7 +219,7 @@ func (ds *dataset) queueMessage(ctx context.Context, actor substrate.Actor, ag *
 		// Before the loop may read it, so no client hears of a message taken
 		// that it was never told of.
 		l.hub.publish(substrate.AgentEvent{
-			Kind: substrate.AgentEventMessageQueued, ID: m.id, Turn: m.turn, Text: in.Message,
+			Kind: substrate.AgentEventMessageQueued, ID: m.id, Turn: m.turn, Text: in.Message, Images: in.Images,
 		})
 	}
 	if queued {
@@ -291,7 +292,8 @@ func (m *queuedMessage) landedAs(row *erow, thread string) bool {
 	role, _ := row.Props["role"].(string)
 	content, _ := row.Props["content"].(string)
 	turn, ok := anyFloat(row.Props["turn"])
-	return ok && int(turn) == m.turn && role == "user" && content == m.message.Content
+	return ok && int(turn) == m.turn && role == "user" && content == m.message.Content &&
+		slices.Equal(anyStrings(row.Props["images"]), m.message.ImageDigests)
 }
 
 // settleQueued records how the transaction writing m's row ended. A row that
@@ -347,7 +349,7 @@ func (l *agentLoop) resolveQueued(ctx context.Context, m *queuedMessage, load fu
 	l.turnMu.Unlock()
 	if landed {
 		l.hub.publish(substrate.AgentEvent{
-			Kind: substrate.AgentEventMessageQueued, ID: m.id, Turn: m.turn, Text: m.message.Content,
+			Kind: substrate.AgentEventMessageQueued, ID: m.id, Turn: m.turn, Text: m.message.Content, Images: m.message.ImageDigests,
 		})
 	}
 	return landed, nil

@@ -34,6 +34,7 @@ import {
   request,
 } from "./http"
 import { refId } from "@/lib/tools"
+import { isBlobDigest, restoreHeldBlobs } from "./blobs"
 import { startOverWhenRefused, walkPages } from "./compacted"
 import { sessionRequest, sessionExpired } from "./session"
 import {
@@ -583,6 +584,7 @@ export interface AgentEvent extends AllowanceLimit {
    * model's thinking, which arrives ahead of the turn's text. On a
    * `messageQueued` event, what the message says. */
   text?: string
+  images?: string[]
   /** Tool lifecycle. `id` is the tool CALL's id and rides both sides: one turn
    * may dispatch the same tool twice, so a client pairing by name settles the
    * wrong card. It is the id the transcript's tool rows carry as
@@ -657,6 +659,8 @@ export function parseAgentEvent(line: string): AgentEvent | null {
   if (typeof parsed !== "object" || parsed === null) return null
   const obj = parsed as Record<string, unknown>
   if (typeof obj.kind !== "string") return null
+  if (Array.isArray(obj.images)) obj.images = obj.images.filter(isBlobDigest)
+  else delete obj.images
   // The counts are read as numbers or not at all: a line that spells one
   // some other way must not reach a sentence that formats it.
   for (const key of ["tokensBefore", "covered", "turn", "retryAfter", "at"]) {
@@ -724,7 +728,7 @@ export class TransportError extends Error {}
  * ends until the turn settles, so `request` cannot carry it. */
 function openAgentStream(
   path: string,
-  init: { method: "GET" | "POST"; body?: unknown },
+  init: { method: "GET" | "POST"; body?: unknown; images?: string[] },
   handlers: StreamHandlers
 ): ChatHandle {
   const ctrl = new AbortController()
@@ -742,6 +746,10 @@ function openAgentStream(
       const { token, signal } = session
       if (!session.active()) return
       if (token) headers.Authorization = `Bearer ${token}`
+      if (init.images?.length) {
+        await restoreHeldBlobs({ images: init.images })
+        if (!session.active()) return
+      }
       const res = await fetch(path, {
         method: init.method,
         headers,
@@ -1035,6 +1043,7 @@ export function cancelWorkspaceWatch(watchId: string, version: number) {
 }
 
 export interface ChatRequest {
+  images?: string[]
   /** Continues an existing thread; empty or absent opens one. */
   thread?: string
   message: string
@@ -1150,6 +1159,7 @@ export function streamChat(
     /** Continues an existing thread; empty opens one. */
     thread?: string
     message: string
+    images?: string[]
     effort?: ChatRequest["effort"]
     autonomy?: ChatRequest["autonomy"]
     /** Session model, reasoning effort, environment, account allowlist, and
@@ -1175,6 +1185,7 @@ export function streamChat(
     message: opts.message,
     timezone: browserTimezone(),
   }
+  if (opts.images?.length) body.images = opts.images
   if (opts.messageId) body.messageId = opts.messageId
   if (opts.effort) body.effort = opts.effort
   if (opts.autonomy) body.autonomy = opts.autonomy
@@ -1187,7 +1198,7 @@ export function streamChat(
   if (opts.context?.length) body.context = opts.context
   return openAgentStream(
     `${corePath("agent", opts.agent)}/chat`,
-    { method: "POST", body },
+    { method: "POST", body, images: opts.images },
     opts
   )
 }

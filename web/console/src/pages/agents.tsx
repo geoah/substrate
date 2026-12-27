@@ -27,6 +27,7 @@
  * conversation would otherwise fail. */
 
 import { useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { isTransportFailure } from "@/lib/api/retry"
 import { useQuery } from "@tanstack/react-query"
 import {
   ArchiveRestoreIcon,
@@ -463,7 +464,14 @@ export function AgentsPage() {
     <ThreadList
       rows={rows}
       loading={conversations.isPending || agents.isPending}
-      error={conversations.error?.message ?? agents.error?.message}
+      error={
+        (conversations.data && isTransportFailure(conversations.error)
+          ? undefined
+          : conversations.error?.message) ??
+        (agents.data && isTransportFailure(agents.error)
+          ? undefined
+          : agents.error?.message)
+      }
       agents={allAgents}
       selected={threadId}
       agent={narrowed}

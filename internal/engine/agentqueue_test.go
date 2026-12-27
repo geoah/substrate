@@ -202,6 +202,7 @@ func TestAQueuedMessageLandedOnlyAsItsOwnRow(t *testing.T) {
 		"a deleted row":      deleted,
 		"another thread's":   row(func(p map[string]any) { p[msgRelThread] = referenceValueOf(vocabulary.RecordPath(typeThread, "th2")) }),
 		"another ordinal":    row(func(p map[string]any) { p["turn"] = float64(5) }),
+		"other pictures":     row(func(p map[string]any) { p["images"] = []any{"other"} }),
 		"another text":       row(func(p map[string]any) { p["content"] = "something else" }),
 		"not a user message": row(func(p map[string]any) { p["role"] = "assistant" }),
 	} {

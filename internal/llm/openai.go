@@ -798,6 +798,19 @@ func openaiMessages(req Request) ([]openai.ChatCompletionMessage, map[int]map[st
 // openaiUserMessage is a user turn: a plain string, or two text parts when
 // the turn carries a context, so the context stays a block of its own.
 func openaiUserMessage(m Message) openai.ChatCompletionMessage {
+	if len(m.Images) > 0 {
+		var parts []openai.ChatMessagePart
+		if m.Content != "" {
+			parts = append(parts, openai.ChatMessagePart{Type: openai.ChatMessagePartTypeText, Text: m.Content})
+		}
+		for _, im := range m.Images {
+			parts = append(parts, openai.ChatMessagePart{Type: openai.ChatMessagePartTypeImageURL, ImageURL: &openai.ChatMessageImageURL{URL: im.dataURL()}})
+		}
+		if m.Context != "" {
+			parts = append(parts, openai.ChatMessagePart{Type: openai.ChatMessagePartTypeText, Text: m.Context})
+		}
+		return openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, MultiContent: parts}
+	}
 	switch {
 	case m.Context == "":
 		return openai.ChatCompletionMessage{Role: openai.ChatMessageRoleUser, Content: m.Content}

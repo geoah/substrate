@@ -184,6 +184,7 @@ export async function request<T>(
   if (token) headers.Authorization = `Bearer ${token}`
 
   let res: Response
+  let text: string
   try {
     res = await fetch(path, {
       method,
@@ -191,6 +192,8 @@ export async function request<T>(
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: session.signal,
     })
+    session.check()
+    text = await res.text()
   } catch (cause) {
     session.check()
     throw new ApiError(
@@ -200,8 +203,6 @@ export async function request<T>(
     )
   }
 
-  session.check()
-  const text = await res.text()
   session.check()
   noteServerDate(res.headers?.get("Date") ?? null)
   let parsed: unknown

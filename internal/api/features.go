@@ -403,7 +403,8 @@ var featureTable = []feature{
 	// `model`, which the thread keeps.
 	// Revision 23: the write that declines an approval may say why, `reason`
 	// (decision 0371).
-	{name: "agents", stability: substrate.StabilityExperimental, revision: 23, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 24 adds chat image attachments.
+	{name: "agents", stability: substrate.StabilityExperimental, revision: 24, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
 		"GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",

@@ -1159,3 +1159,21 @@ func TestPreparedKeepInterrupted(t *testing.T) {
 		t.Fatalf("the draft is %+v, %v", w.checkpoint, err)
 	}
 }
+
+func TestPreparedCommandCollectsScreenshot(t *testing.T) {
+	f := newGuestFixture(t, ".", preparation{Command: preparedTools})
+	scope := strings.Repeat("a", 64)
+	cp := f.ready(scope)
+	raw, err := f.call(scope, "workspace_exec", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Command: `printf '\211PNG\r\n\032\nexample' > "$SUBSTRATE_SCREENSHOT"; echo passed`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := raw.(mcp.LargeResult)
+	if !ok || string(got.PNG) != "\x89PNG\r\n\x1a\nexample" || plainAnswer(raw)["output"] != "passed\n" {
+		t.Fatalf("screenshot: %#v", raw)
+	}
+	cp.Revision = plainAnswer(raw)["revision"].(int)
+	if got := f.must(scope, &cp, "git status --porcelain"); got != "" {
+		t.Fatalf("screenshot left in draft: %q", got)
+	}
+}

@@ -21,7 +21,7 @@ import { forgetUnitGraphs } from "@/lib/api/units"
 import { rememberKindLabels } from "@/lib/kind-names"
 import { resetUnsent } from "@/lib/unsent-messages"
 import { forgetRecoveries, restartRefusedWalks } from "@/lib/api/compacted"
-import { retryDelay, retryRead } from "@/lib/api/retry"
+import { resumeReads, retryDelay, retryRead } from "@/lib/api/retry"
 import { returnAfterExpiry } from "@/lib/return-path"
 import { applySiteBranding, loadSite } from "@/lib/site"
 import { preventPinchZoom } from "@/lib/no-zoom"
@@ -65,7 +65,7 @@ const queryClient = new QueryClient({
     queries: {
       staleTime: 30_000,
       // Definitive answers (auth, not found, validation) don't improve on
-      // retry; transport trouble and a busy server earn two more attempts.
+      // retry; a network interruption can outlast a brief server refusal.
       retry: retryRead,
       retryDelay,
     },
@@ -76,6 +76,7 @@ const queryClient = new QueryClient({
 // list over from the first page, once a minute per query, instead of
 // failing it.
 restartRefusedWalks(queryClient)
+resumeReads(queryClient)
 
 const root = createRoot(document.getElementById("root")!)
 

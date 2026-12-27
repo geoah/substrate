@@ -725,6 +725,7 @@ func (ds *dataset) reportApproval(ctx context.Context, row *erow, actor substrat
 				// The result cap replaces the entire output envelope.
 				output = parsed
 			}
+			stampImages(env, resultImages(*out))
 			env["output"] = output
 			props["output"] = output
 			if launch, ok := savedDesktop(row.Props, output); ok {
