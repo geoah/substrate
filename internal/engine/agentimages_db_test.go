@@ -16,6 +16,7 @@ const chatTestPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mN
 
 func TestChatImagesSurviveReplay(t *testing.T) {
 	ds, fake := openAgentDataset(t)
+	log := logRequests(ds)
 	ctx := context.Background()
 	fake.script("chat", fakeTurn{content: "first"}, fakeTurn{content: "second"})
 	data, err := base64.StdEncoding.DecodeString(chatTestPNG)
@@ -44,12 +45,16 @@ func TestChatImagesSurviveReplay(t *testing.T) {
 	if _, _, err = sendChat(ds, in); !errors.Is(err, substrate.ErrMessageIDTaken) {
 		t.Fatalf("reused id with different images: %v", err)
 	}
-	if _, _, err = sendChat(ds, substrate.ChatInput{Thread: res.Thread, Message: "Again"}); err != nil {
+	if _, _, err = sendChat(ds, substrate.ChatInput{Thread: res.Thread, Message: "Again", Images: []string{}}); err != nil {
 		t.Fatal(err)
 	}
 	reqs := fake.requestsOf("chat")
 	if len(reqs) != 2 {
 		t.Fatalf("got %d requests", len(reqs))
+	}
+	messages := log.all()[1].Messages
+	if last := messages[len(messages)-1]; last.Content != "Again" || last.ImageDigests != nil {
+		t.Fatal("a text-only follow-up with an empty image list must match its replay")
 	}
 	for _, req := range reqs {
 		body, _ := json.Marshal(req)

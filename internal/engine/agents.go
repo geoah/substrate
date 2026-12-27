@@ -358,6 +358,10 @@ func (ds *dataset) ChatAgent(ctx context.Context, actor substrate.Actor, name st
 	if err := ds.validateChatImages(ctx, in.Images); err != nil {
 		return nil, err
 	}
+	if len(in.Images) == 0 {
+		// stampImages omits empty lists, so replay will read nil.
+		in.Images = nil
+	}
 	var hub *turnHub
 	for attempt := 1; ; attempt++ {
 		// A message that names its id joins the chat turn running on its
