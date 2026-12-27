@@ -14,6 +14,7 @@ interface Pending {
   metadata: AuthorizationServerMetadata
   /** The scopes asked for, which the session keeps beside those given. */
   scopes?: string[]
+  route?: string
   startedAt: number
 }
 
@@ -57,6 +58,7 @@ export async function beginSignIn(opts: {
     repository: opts.repository,
     metadata,
     scopes: manifest.scopes,
+    route: window.location.hash,
     startedAt: Date.now(),
   }
   sessionStorage.setItem(pendingKey(manifest.id), JSON.stringify(pending))
@@ -249,6 +251,10 @@ export async function completeSignIn(
       `You signed in to ${session.repository}, not ${pending.repository}. Sign in to ${pending.repository}, or type ${session.repository} to connect it instead.${live}`
     )
   }
+  // The registered redirect is fixed. Restore the tab’s route only after
+  // verifying the response, without sending the fragment to the server.
+  if (!location.hash && pending.route?.startsWith("#/"))
+    window.history.replaceState(null, "", location.pathname + pending.route)
   return session
 }
 

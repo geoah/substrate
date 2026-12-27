@@ -6,6 +6,14 @@ import { AppKind } from "./package"
 import { usePackageInstalled } from "./setupState"
 import "./index.css"
 
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  void navigator.serviceWorker
+    .register(`${import.meta.env.BASE_URL}apps-worker.js`)
+    .catch(() => {
+      // Private browsing can disable workers. The app still runs in a tab.
+    })
+}
+
 // app.json's id and scope. `full` alone, with no package detail: the
 // builder declares kinds and a built app reaches whatever kinds it is
 // about, which no scoped token can, and a full request installs nothing,

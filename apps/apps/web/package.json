@@ -26,6 +26,7 @@
     "zustand": "^4.5.7"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "2.6.2",
     "@substrate/vite": "workspace:*",
     "@tailwindcss/vite": "^4",
     "@types/react": "^19",

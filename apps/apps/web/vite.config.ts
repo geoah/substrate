@@ -5,7 +5,41 @@ import { fileURLToPath } from "node:url"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { substrateSite } from "@substrate/vite"
-import { defineConfig } from "vite"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { defineConfig, type Plugin } from "vite"
+import app from "../app.json" with { type: "json" }
+
+// A home screen can fetch its icon after the tab has closed. Serve a
+// static PNG for every icon a saved app can name, without its record ID.
+function installIcons(): Plugin {
+  return {
+    name: "apps-install-icons",
+    apply: "build",
+    async generateBundle() {
+      const { Resvg } = await import("@resvg/resvg-js")
+      const { dynamicIconImports, iconNames } =
+        await import("lucide-react/dynamic")
+      for (const name of iconNames) {
+        const { default: Icon } = await dynamicIconImports[name]()
+        // Match the 24px glyph on a 44px tile in the Apps list.
+        const glyph = renderToStaticMarkup(
+          createElement(Icon, { x: 10, y: 10, size: 24, color: "white" })
+        )
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 44 44">${glyph}</svg>`
+        const image = new Resvg(svg, {
+          background: app.accent.light,
+          font: { loadSystemFonts: false },
+        }).render()
+        this.emitFile({
+          type: "asset",
+          fileName: `icons/${name}.png`,
+          source: image.asPng(),
+        })
+      }
+    },
+  }
+}
 
 function hashTree(hash: ReturnType<typeof createHash>, target: string): void {
   const st = statSync(target)
@@ -55,6 +89,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    installIcons(),
     substrateSite({
       app: new URL("../app.json", import.meta.url),
       shortName: "Apps",
