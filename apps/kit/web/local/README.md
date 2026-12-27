@@ -93,6 +93,15 @@ change the kept records lack. A record's read answered after its removal,
 a list or one of the app's writes landed is dropped, and a read never
 replaces a newer version.
 
+A record the feed names is read at once after a quiet moment. The others of
+a burst, as after time away, are gathered for up to 50 ms, each once, and
+read by `filter.ids`, at most 200 ids and 6,000 characters of them in one
+URL. A record such a list leaves out is read by itself, which says whether
+it is gone, merged into another or a computed occurrence. A list that fails
+is tried again like a single read (`readRetryDelays`), and one the server
+refuses is replaced by single reads. A list carries no `annotations`,
+`marks` or `linkedFrom`, as the first read never did.
+
 `setKinds(kinds)` changes the kinds an open `LinkedRecords` reads without
 closing it: a kind still read keeps its records shown, each the same
 object; a kind left out goes from what is shown and kept; every kind is

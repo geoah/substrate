@@ -107,6 +107,7 @@ export class SubstrateClient {
 
   list(q: ListQuery, signal?: AbortSignal): Promise<RecordPage> {
     const filter: Record<string, unknown> = { kinds: q.kinds }
+    if (q.ids) filter.ids = q.ids
     if (q.properties && Object.keys(q.properties).length)
       filter.properties = q.properties
     return this.json<RecordPage>("GET", "api/v1/records", {

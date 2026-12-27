@@ -599,11 +599,11 @@ public struct LinkedRecords: Equatable, Sendable {
                                 }
                             }
 
-                            // Catching up across dozens of changes: relist atomically once from a fresh live-head
-                            // bookmark instead of issuing hundreds of serial GETs + full-cache disk rewrites.
+                            // A batch near full has more behind it: relist atomically once from a fresh live-head
+                            // bookmark instead of reading thousands by id, the cache's file written whole per batch.
                             let canBulkRelist =
                                 lastBulkRelistAt.map { clock.now.timeIntervalSince($0) >= 30 } ?? true
-                            if fetchRefs.count >= 40, canBulkRelist {
+                            if fetchRefs.count >= Self.bulkRelistRecords, canBulkRelist {
                                 producer.cancel()
                                 var freshBookmark: WatchCursor?
                                 var listedOnInterrupt = false
@@ -737,6 +737,40 @@ public struct LinkedRecords: Equatable, Sendable {
         }
     }
 
+    /// How many records one batch of the watch names before everything is
+    /// read again instead. Fewer take a few lists by id, where reading a
+    /// large repository again takes a page per 200 records of it.
+    private static let bulkRelistRecords = 400
+    /// The most records one list names, and the most characters their ids
+    /// take in its URL: a common proxy refuses a request line past 8 KB.
+    private static let idsPerList = 200
+    private static let idsLength = 6000
+
+    /// The records in runs one list each can name: one kind, in order.
+    private static func runs(_ refs: [RecordReference]) -> [[RecordReference]] {
+        var runs: [[RecordReference]] = []
+        var open: [String: (run: Int, length: Int)] = [:]
+        for ref in refs {
+            // The quoted id and its comma, percent-encoded.
+            let own = JSONValue.string(ref.recordID).jsonText.utf8.reduce(3) { length, byte in
+                let plain = (48 ... 57).contains(byte) || (65 ... 90).contains(byte) || (97 ... 122).contains(byte) || byte == 45
+                return length + (plain ? 1 : 3)
+            }
+            if let last = open[ref.kind], runs[last.run].count < idsPerList, last.length + own <= idsLength {
+                runs[last.run].append(ref)
+                open[ref.kind] = (last.run, last.length + own)
+            } else {
+                open[ref.kind] = (runs.count, own)
+                runs.append([ref])
+            }
+        }
+        return runs
+    }
+
+    /// Reads the records again, several of one kind in one list. One a list
+    /// leaves out is read by itself, which says whether it is gone, merged
+    /// into another or a computed occurrence; and so is every one when the
+    /// server refuses the list itself.
     private static func fetchBatch(
         _ refs: [RecordReference],
         client: SubstrateClient,
@@ -751,7 +785,9 @@ public struct LinkedRecords: Equatable, Sendable {
         }
         enum ItemResult: Sendable {
             case ok(key: String, kind: String, id: String, record: Record?)
-            case failed(String)
+            case listed([Record], of: [RecordReference])
+            case refused([RecordReference])
+            case failed([String])
             case authStop(Event)
         }
         var refreshed: [(kind: String, id: String, record: Record?)] = []
@@ -761,35 +797,55 @@ public struct LinkedRecords: Equatable, Sendable {
         var authStop: Event?
 
         await withTaskGroup(of: ItemResult.self) { group in
-            var iterator = refs.makeIterator()
+            var waiting = runs(refs)[...]
             func enqueueNext() -> Bool {
-                guard let ref = iterator.next() else { return false }
-                let key = RecordFold.key(ref.kind, ref.recordID)
+                guard let run = waiting.popFirst() else { return false }
+                let keys = run.map { RecordFold.key($0.kind, $0.recordID) }
+                let ref = run[0]
                 group.addTask {
                     do {
-                        let record = try await client.record(ref.kind, ref.recordID)
-                        return .ok(key: key, kind: ref.kind, id: ref.recordID, record: record)
+                        guard run.count > 1 else {
+                            let record = try await client.record(ref.kind, ref.recordID)
+                            return .ok(key: keys[0], kind: ref.kind, id: ref.recordID, record: record)
+                        }
+                        let query = ListQuery(kinds: [ref.kind], ids: run.map(\.recordID), first: run.count)
+                        return .listed(try await client.list(query).records, of: run)
                     } catch is SessionExpired {
                         return .authStop(stopped(.signedOut, words: words))
                     } catch is InsufficientScope {
                         return .authStop(stopped(.needsApproval, words: words))
+                    } catch let error as ServerError where run.count > 1 && (400 ..< 500).contains(error.status) && error.status != 429 {
+                        return .refused(run)
                     } catch {
-                        return .failed(key)
+                        return .failed(keys)
                     }
                 }
                 return true
             }
-            for _ in 0 ..< maxConcurrent {
-                if !enqueueNext() { break }
-            }
+            var running = 0
+            while running < maxConcurrent, enqueueNext() { running += 1 }
             while let result = await group.next() {
                 switch result {
                 case let .ok(key, kind, id, record):
                     refreshed.append((kind, id, record))
                     if let record { saw[key] = record.version }
                     changes.append(RecordChange(key: key, record: record))
-                case let .failed(key):
-                    failed.append(key)
+                case let .listed(records, of: run):
+                    let found = Dictionary(records.map { ($0.id, $0) }) { first, _ in first }
+                    for ref in run {
+                        guard let record = found[ref.recordID], record.deletedAt == nil else {
+                            waiting.append([ref])
+                            continue
+                        }
+                        let key = RecordFold.key(ref.kind, ref.recordID)
+                        refreshed.append((ref.kind, ref.recordID, record))
+                        saw[key] = record.version
+                        changes.append(RecordChange(key: key, record: record))
+                    }
+                case let .refused(run):
+                    waiting.append(contentsOf: run.map { [$0] })
+                case let .failed(keys):
+                    failed.append(contentsOf: keys)
                 case let .authStop(event):
                     if authStop == nil { authStop = event }
                 }
@@ -797,7 +853,8 @@ public struct LinkedRecords: Equatable, Sendable {
                     group.cancelAll()
                     break
                 }
-                _ = enqueueNext()
+                running -= 1
+                while running < maxConcurrent, enqueueNext() { running += 1 }
             }
         }
 
