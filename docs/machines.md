@@ -362,6 +362,22 @@ Use a crop if needed. The PNG must fit 360 KiB before and after re-encoding,
 4 million pixels and 2560 pixels per side. Anything visible in it goes to
 the model provider on a read. Keep private data out of the page.
 
+### Include an image in a pull request
+
+Only do this for an image the owner wants in the repository. Inspect the
+sample page first. Run `workspace_edit` with the capture digest in
+`screenshot` and a new path such as `screenshots/phone.png` within the
+editable directory. Use letters, numbers, underscores or hyphens for the
+filename. This edits the draft, so run its check again.
+
+Include the returned `screenshotMarkdown` in the body of `workspace_publish`.
+When updating a description, pass `retitle=true`. The owner reviews that body
+and the path, dimensions, byte count and SHA-256 of the PNG. The image goes
+into the pull request branch as a regular file. Merging keeps it in Git.
+The link follows that branch and can stop working after branch deletion.
+To leave a screenshot out, delete the new file from the draft and remove
+its Markdown before requesting approval.
+
 ## What the states mean
 
 ### Machines

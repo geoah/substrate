@@ -202,6 +202,10 @@ func (s *workspaceStore) tools() []mcp.Tool {
 		diffDesc += " While resolving conflicts, previous=true reads the old patch for comparison only."
 		diffOpts += " previous"
 	}
+	if s.canCapture() && s.config.AllowPullRequests {
+		editOptional += " screenshot"
+		editDesc += " Only when asked to include an image in a pull request, pass screenshot with the captured SHA-256 and path with a new screenshots/name.png inside the editable folder. This commits the image with the code. Inspect it first, use sample data, run the check again, and include the returned screenshotMarkdown in the pull request body. To update an existing description use retitle=true."
+	}
 	add("workspace_edit", editDesc, editRequired, editOptional, false)
 	if s.config.Worktree != nil {
 		add("workspace_take", "Bring everything that a helper changed in its own draft into this one: edits, new and deleted files. Pass the thread that the helper's result names. It takes the whole draft or nothing. Files that both drafts changed are merged, and where that does not fit, the answer names them and shows the helper's changes. The helper's draft ends with it. As after an edit, this draft has to be checked again.", current+" thread", "", false)
@@ -762,6 +766,11 @@ func (s *workspaceStore) call(ctx context.Context, name string, a workspaceArgs)
 	}
 	switch name {
 	case "workspace_edit":
+		if a.Screenshot != "" {
+			if err := s.checkAttachment(w, a); err != nil {
+				return nil, err
+			}
+		}
 		if s.config.Worktree != nil {
 			if a.RefreshBase != "" {
 				return s.refreshLocked(ctx, a, w, &locked)

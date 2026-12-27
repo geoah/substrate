@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/url"
+	"path"
 	"strings"
 
 	"github.com/geoah/substrate/internal/agentgithub"
@@ -57,4 +60,20 @@ func (s *workspaceStore) readScreenshot(w *workspace, a workspaceArgs) (any, err
 		return nil, errors.New("pass the latest screenshot digest alone with the task and revision")
 	}
 	return mcp.LargeResult{Value: map[string]any{"screenshotPNG": w.Screenshot}}, nil
+}
+
+func (s *workspaceStore) checkAttachment(w *workspace, a workspaceArgs) error {
+	if !s.canCapture() || !s.config.AllowPullRequests || a.Delete || a.Content != nil || a.Replace != nil || a.Executable != nil || a.RefreshBase != "" || a.KeepBase ||
+		path.Dir(a.Path) != path.Join(s.config.editableDirectory(), "screenshots") ||
+		!agentgithub.ScreenshotPath(a.Path) || !screenshot.Check(w.Screenshot, a.Screenshot) {
+		return errors.New("attach the latest screenshot digest alone to a new screenshots/name.png in the editable folder")
+	}
+	return nil
+}
+
+// Give the caller Markdown to put in the body the owner reviews. Publishing
+// never rewrites that body or contacts another image host.
+func (s *workspaceStore) screenshotMarkdown(w *workspace, name string) string {
+	u := url.URL{Scheme: "https", Host: "github.com", Path: "/" + s.config.Repository + "/blob/substrate/" + w.Task + "/" + name, RawQuery: "raw=true"}
+	return fmt.Sprintf("![%s](%s)", strings.TrimSuffix(path.Base(name), ".png"), u.String())
 }

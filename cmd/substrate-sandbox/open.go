@@ -32,13 +32,17 @@ type openedDraft struct {
 // next part of what no answer has given yet.
 type editedDraft struct {
 	checkpoint
-	Guides []string   `json:"guides,omitempty"`
-	Guide  *guidePart `json:"guide,omitempty"`
+	ScreenshotMarkdown string     `json:"screenshotMarkdown,omitempty"`
+	Guides             []string   `json:"guides,omitempty"`
+	Guide              *guidePart `json:"guide,omitempty"`
 }
 
 // edited builds the answer to an edit.
 func (s *workspaceStore) edited(ctx context.Context, w *workspace, a workspaceArgs) any {
 	out := editedDraft{checkpoint: w.checkpoint}
+	if a.Screenshot != "" {
+		out.ScreenshotMarkdown = s.screenshotMarkdown(w, a.Path)
+	}
 	guides := s.guidesFor(ctx, w.SHA, a.Path)
 	for _, f := range guides {
 		if path.Dir(f.path) != "." {
@@ -52,7 +56,7 @@ func (s *workspaceStore) edited(ctx context.Context, w *workspace, a workspaceAr
 	switch {
 	case out.Guide != nil:
 		return mcp.LargeResult{Value: out}
-	case len(out.Guides) > 0:
+	case len(out.Guides) > 0 || out.ScreenshotMarkdown != "":
 		return out
 	}
 	return w.checkpoint

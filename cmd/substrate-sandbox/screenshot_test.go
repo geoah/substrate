@@ -93,3 +93,76 @@ func TestScreenshotFromPreparedCommand(t *testing.T) {
 		t.Fatalf("read: %v", err)
 	}
 }
+
+func TestScreenshotAttachmentNeedsANewReview(t *testing.T) {
+	t.Parallel()
+	f := newGuestFixture(t, ".", preparation{Command: preparedTools})
+	scope := strings.Repeat("b", 64)
+	cp := f.check(scope, f.ready(scope))
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewNRGBA(image.Rect(0, 0, 20, 40))); err != nil {
+		t.Fatal(err)
+	}
+	w, err := f.store.load(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Screenshot = b.Bytes()
+	if err := f.store.save(scope, w); err != nil {
+		t.Fatal(err)
+	}
+	id := digest(b.Bytes())
+	const name = "screenshots/portrait.png"
+	attach := workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: name, Screenshot: id}
+	for _, bad := range []workspaceArgs{
+		{Path: "preview.png", Screenshot: id},
+		{Path: "screenshots/../escape.png", Screenshot: id},
+		{Path: name, Screenshot: "stale"},
+		{Path: name, Screenshot: id, Executable: boolPtr(true)},
+		{Path: name, Screenshot: id, Content: strPtr("other")},
+		{Path: name, Screenshot: id, Delete: true},
+	} {
+		bad.Task, bad.Revision = cp.Task, cp.Revision
+		if _, err := f.call(scope, "workspace_edit", bad); err == nil {
+			t.Fatal("invalid attachment accepted")
+		}
+	}
+	raw, err := f.call(scope, "workspace_edit", attach)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := raw.(editedDraft)
+	if edited.Verified || edited.Revision <= cp.Revision || edited.ScreenshotMarkdown != "![portrait](https://github.com/team/project/blob/substrate/"+cp.Task+"/"+name+"?raw=true)" {
+		t.Fatalf("edit: %+v", edited)
+	}
+	cp = edited.checkpoint
+	attach.Revision = cp.Revision
+	if _, err := f.call(scope, "workspace_edit", attach); err == nil {
+		t.Fatal("overwrote an existing screenshot")
+	}
+	if !bytes.Equal(f.delta(scope).Changed[name].Data, b.Bytes()) {
+		t.Fatal("wrong screenshot in the draft")
+	}
+	raw, err = f.call(scope, "workspace_edit", workspaceArgs{Task: cp.Task, Revision: cp.Revision, Path: name, Delete: true})
+	if err != nil || len(f.delta(scope).Changed) > 0 {
+		t.Fatalf("cannot undo attachment: %v", err)
+	}
+	attach.Revision = raw.(checkpoint).Revision
+	raw, err = f.call(scope, "workspace_edit", attach)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp = f.check(scope, raw.(editedDraft).checkpoint)
+	review, _ := f.diff(scope, cp)
+	if !strings.Contains(review, "Screenshot PNG 20x40") || !strings.Contains(review, id) {
+		t.Fatal(review)
+	}
+	pub := workspaceArgs{Task: cp.Task, Revision: cp.Revision, Review: strings.Replace(review, id, "changed", 1), Title: "Preview", Body: edited.ScreenshotMarkdown}
+	if _, err := f.call(scope, "workspace_publish", pub); err == nil {
+		t.Fatal("published with different screenshot evidence")
+	}
+	pub.Review = review
+	if _, err := f.call(scope, "workspace_publish", pub); err != nil {
+		t.Fatal(err)
+	}
+}

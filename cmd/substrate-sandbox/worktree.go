@@ -948,6 +948,9 @@ func (s *workspaceStore) worktreeEdit(ctx context.Context, scope string, w *work
 		return err
 	}
 	exists := existing != nil
+	if a.Screenshot != "" && exists {
+		return errors.New("use a new screenshot path")
+	}
 	var prevData []byte
 	var mode fs.FileMode = 0o644
 	if exists {
@@ -956,7 +959,8 @@ func (s *workspaceStore) worktreeEdit(ctx context.Context, scope string, w *work
 		}
 		var rerr error
 		prevData, rerr = root.ReadFile(a.Path)
-		if rerr != nil || !agentgithub.TextFile(prevData) {
+		// Permit undoing a newly attached image but never removing a base binary.
+		if rerr != nil || !agentgithub.TextFile(prevData) && !(a.Delete && w.EditedPaths[a.Path] && agentgithub.ValidScreenshot(a.Path, prevData)) {
 			return errors.New("only UTF-8 text can be changed")
 		}
 		if existing.Mode()&0o111 != 0 {
@@ -979,10 +983,15 @@ func (s *workspaceStore) worktreeEdit(ctx context.Context, scope string, w *work
 			return errors.New("cannot remove file")
 		}
 	} else {
-		if a.Content == nil || len(*a.Content) > maxScript || !agentgithub.TextFile([]byte(*a.Content)) {
-			return errors.New("supply up to 64 KiB of text")
+		var next []byte
+		if a.Screenshot != "" {
+			next = w.Screenshot
+		} else {
+			if a.Content == nil || len(*a.Content) > maxScript || !agentgithub.TextFile([]byte(*a.Content)) {
+				return errors.New("supply up to 64 KiB of text")
+			}
+			next = []byte(*a.Content)
 		}
-		next := []byte(*a.Content)
 		if a.Replace != nil {
 			old := []byte(*a.Replace)
 			if !exists || len(old) == 0 || !bytes.Contains(prevData, old) || bytes.Index(prevData, old) != bytes.LastIndex(prevData, old) {
@@ -1369,8 +1378,8 @@ func (s *workspaceStore) worktreeDelta(ctx context.Context, scope string, w *wor
 		}
 		data, info, err := readRegularNoSymlink(wtDir, name)
 		deleted := errors.Is(err, fs.ErrNotExist)
-		if !deleted && (err != nil || !agentgithub.TextFile(data)) {
-			return agentgithub.Delta{}, errors.New("changed entry must be a regular text file within size limits")
+		if !deleted && (err != nil || !agentgithub.TextFile(data) && (had || info.Mode()&0o111 != 0 || !agentgithub.ValidScreenshot(name, data))) {
+			return agentgithub.Delta{}, errors.New("changed entry must be regular text or a new screenshot within size limits")
 		}
 		if deleted && !had {
 			continue // Added and then deleted in the same draft.
