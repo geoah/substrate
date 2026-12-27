@@ -116,3 +116,45 @@ func TestQueuedChatPicture(t *testing.T) {
 		t.Fatalf("missing queued picture: %s", body)
 	}
 }
+
+// A foreground screenshot may finish after the owner approves workspace_exec.
+// The resumed turn must see both the PNG and the digest it can show the owner.
+func TestApprovedWorkspaceScreenshot(t *testing.T) {
+	ds, fake, _ := provisionMCPAgent(t)
+	ctx := substrate.WithOnBehalfOf(t.Context(), substrate.ActorPerson)
+	data, err := base64.StdEncoding.DecodeString(chatTestPNG)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mountTestSandbox(t, ds, mcp.Tool{
+		Name: "workspace_exec", Input: map[string]any{"type": "object"},
+		Run: func(context.Context, mcp.API, json.RawMessage) (any, error) {
+			return mcp.LargeResult{Value: map[string]any{"revision": 2, "exitCode": 0, "output": "passed"}, PNG: data}, nil
+		},
+	})
+	fake.script("mcp",
+		fakeTurn{calls: []fakeCall{{"mcp_demo_workspace_exec", `{"task":"first","revision":1,"command":"node check.js $SUBSTRATE_SCREENSHOT"}`}}},
+		fakeTurn{content: "Waiting for approval."},
+		fakeTurn{content: "Here is the screenshot."},
+	)
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, mcpTestPackage+"/helper", substrate.ChatInput{Message: "Take a screenshot"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := approvalsOf(t, ds, res.Thread)
+	if len(held) != 1 {
+		t.Fatalf("expected a pending approval, got %d", len(held))
+	}
+	if err := decideApproval(t, ds, substrate.ActorPerson, held[0].ID, approvalApproved); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "resumed chat after workspace approval", func() bool {
+		_, props := threadStatusOf(t, ds, res.Thread)
+		return props[propThreadLastReply] == "Here is the screenshot."
+	})
+	reqs := fake.requestsOf("mcp")
+	last := toolJSON(reqs[len(reqs)-1]["messages"])
+	if !strings.Contains(last, chatTestPNG) || !strings.Contains(last, blobDigest(data)) || !strings.Contains(last, "passed") {
+		t.Fatalf("missing screenshot, digest or command output after approval: %s", last)
+	}
+}
