@@ -78,10 +78,9 @@
 # model under a daily cap of its own, on the provider bound to this bundle's
 # `model` input, so preparing a day never spends what the owner's chats are
 # bought with. A normal day is one run of the preparer per meeting that is
-# new or changed, one run of the checker per quarter hour while a suggested
-# task waits for a check, a few more for open tasks (thirty-six a day at
-# the very most: twelve for what moved, twenty for what no check read, four
-# for what is a week old), and one of the urgent checker per urgent mark an
+# new or changed, one checker run per pair of tasks (up to three pairs of
+# suggestions and two pairs of open tasks per quarter hour within the daily
+# limits), and one of the urgent checker per urgent mark an
 # automation sets (prepare.yaml). All read what other people wrote, so none
 # holds a write on a task, a list or a change request, and the two that
 # write what the owner's day shows (the preparer and the checker) hold no
@@ -292,7 +291,10 @@ data:
   # them (`load_tools`), and that costs a call and at most a turn.
   # 20 (2026-12-24): preparer and checker list GPT-6.2 Sol in place of GPT-5,
   # which OpenAI switched off.
-  version: 20
+  # 21: each checker run serves at most two tasks from the day's batch.
+  # Only the evidence and advice tools are available. A settled delivery
+  # with missing advice counts as a try even when it wrote nothing.
+  version: 21
 ---
 # ---- the bundle document: the install unit ------------------------------------
 # Thirteen kinds, eight functions and three agents. The triggers (triggers.yaml)

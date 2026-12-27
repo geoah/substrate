@@ -39,8 +39,8 @@ The verdict is kept only when what it rests on is in the packet `evidence` gives
   show     quotes the sentence that makes it the owner's: one contiguous passage, word for word, of the
            record `quoteFrom` names, which is a message of the source or the source itself. A source
            that is no thread (a tracker item, a pull request) is quoted by its title or by its text,
-           and is what a `quoteFrom` left out means. A refusal says which did not stand, the record
-           named or the words quoted
+           and is what a `quoteFrom` left out means. An unknown record is refused. Unverifiable
+           words on the named source yield unsure, without the unsupported claim
   unsure   needs a reason and nothing else: whose it is, or whether it was done, cannot be told
   settled  names what shows it done, which is one of: a message of the thread strictly later than the
            one the task was made from, with the line of it that answers quoted; a calendar event made
@@ -434,25 +434,34 @@ def _short(text, cap):
 
 
 def bound(host, args, path, now):
-    """Why this call is refused, or None. Every call serves one preparation `prepare` wrote: it is
+    """Why this call should stop, or None. Every call serves one preparation `prepare` wrote: it is
     there, it is a check, it is less than a day old, and this task is one of its subjects."""
     rid = args.get("preparation")
     if not isinstance(rid, str) or not rid.strip():
-        return "pass `preparation`: the id of the preparation record this run was delivered"
+        return {"refused": "pass `preparation`: the id of the preparation record this run was delivered"}
     try:
         asked = host.records.get(PREPARATION, rid.strip().rpartition("/")[2])
     except Exception:  # noqa: BLE001
         asked = None
     if asked is None:
-        return "no such preparation"
+        return {"refused": "no such preparation"}
     props = asked.get("properties") or {}
     if props.get("reason") != "check":
-        return "that preparation is not a check of suggested tasks"
+        return {"refused": "that preparation is not a check of suggested tasks"}
     made = _at(host, asked.get("createdAt"))
     if made is None or now - made > BOUND:
-        return "that preparation is more than 24 hours old"
+        return {"refused": "that preparation is more than 24 hours old"}
     if not path or path not in [_ref(subject) for subject in props.get("subjects") or []]:
-        return "the task is not one that preparation names"
+        return {"refused": "the task is not one that preparation names"}
+    # Deliveries may overlap an older preparation. A late tool call cannot
+    # replace a newer decision with a bad quote, or undo a saved verdict.
+    kind, _, task_id = path.rpartition("/")
+    if kind == TASK and task_id:
+        before = host.records.get(ADVICE, task_id)
+        previous = (before or {}).get("properties") or {}
+        checked = _at(host, previous.get("checkedAt"))
+        if checked and checked > made and previous.get("verdict") and previous["verdict"] != "unsure":
+            return {"skipped": "a decision was already saved after this preparation was requested"}
     return None
 
 
@@ -514,7 +523,7 @@ def decide(args, packet, host):
     if verdict in ("show", "drop"):
         # The quote is in the very record it names: one found in another message is not moved there.
         # A source that is no thread is one record, so a `quoteFrom` left out can only mean it.
-        # Each refusal says which of the two did not stand, the record named or the words quoted.
+        # An unknown record is a bad argument. Unverifiable words on a known record are uncertainty.
         where = args.get("quoteFrom")
         if where is None and alone:
             where = source["path"]
@@ -529,11 +538,10 @@ def decide(args, packet, host):
                           "Pass the `path` of the one message of `source.messages` that holds the quote")
         quote = _short(args.get("quote"), 300)
         if not stands(quote, words[where]):
-            if alone:
-                return None, ("`quote` is what failed (`quoteFrom` stands): the quote is not one contiguous passage of the record `quoteFrom` names, "
-                              "which is quoted by its title or by its text, never by both joined; copy it exactly, with no ellipsis, or say unsure")
-            return None, ("`quote` is what failed (`quoteFrom` stands): the quote is not one contiguous passage of the record `quoteFrom` names; "
-                          "copy it exactly from that one message, with no ellipsis, or say unsure")
+            # The record was identified but it cannot support the claim.
+            # Do not depend on the model to repair a quote or to fall back.
+            return dict(props, verdict="unsure", answer=None,
+                        reason="The quoted words could not be verified in the original record."), None
         # A MEETING'S WORDS ARE WHOSE THE RECORD SAYS THEY ARE. What it gives to a room is nobody's
         # by name, so the advice says that and no more: `unsure`, written here, never the claim.
         # A task the owner took on is theirs by their own word, and is not judged again by this.
@@ -1453,9 +1461,9 @@ def main(input, host):
     input = input.get("args") or input
     path = input.get("task") if isinstance(input.get("task"), str) else ""
     if not replay:
-        refusal = bound(host, input, path, datetime.datetime.now(datetime.timezone.utc))
-        if refusal:
-            return {"output": {"refused": refusal}}
+        stop = bound(host, input, path, datetime.datetime.now(datetime.timezone.utc))
+        if stop:
+            return {"output": stop}
     verdict = input.get("verdict")
     if not isinstance(verdict, str) or verdict not in ANSWER:
         return {"output": {"refused": "verdict must be show, unsure, merge, settled or drop"}}
@@ -1496,7 +1504,7 @@ def main(input, host):
         if was is None:
             return {"output": {"refused": why}}
         return {"output": {"refused": why, "unconfirmed": "the advice said %s before; this check did not confirm it, so it now says unsure" % was}}
-    # A verdict `decide` turned to `unsure` itself (a meeting's words that are a room's) carries
+    # A verdict `decide` turned to `unsure` itself (unverified words or a room's) carries
     # nothing beside it: no step, no question, nobody waiting. Each presumes the task is the owner's.
     corrected = props["verdict"] != verdict
     more, dropped = (dict.fromkeys(BESIDE), []) if corrected else beside(input, packet, host, verdict)
@@ -1513,8 +1521,7 @@ def main(input, host):
     host.effects.put(ADVICE, rid, properties=props)
     out = {"written": props["verdict"]}
     if corrected:
-        out["corrected"] = ("the verdict passed was %s, and it is written as unsure: %s Call advise again for this task only with a quote that is "
-                            "the owner's by name: a turn under their own name, or a step the notes give them by name" % (verdict, props["reason"]))
+        out["corrected"] = "the verdict passed was %s, and it is written as unsure: %s" % (verdict, props["reason"])
     if dropped:
         out["dropped"] = dropped
     return {"output": out}

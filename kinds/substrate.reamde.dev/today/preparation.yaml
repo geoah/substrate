@@ -25,9 +25,9 @@
 # place moved since their check read it), `unchecked` (no check ever read
 # them) or `refresh` (their check is seven days old). Each sort has its own
 # limit of batches a day, twelve, twenty and four, counted off these records
-# by `day`, `checks` and `why`. A check for none of whose tasks an advice
-# was written, an hour after it was asked, is not counted: no run of the
-# checker read it (prepare.yaml).
+# by day, checks and why. Since version 21, pairs in the same batch
+# count once. A check with neither a delivery receipt nor fresh advice
+# stops counting after an hour, while its tasks still wait to be served.
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/today/preparation
@@ -79,6 +79,10 @@ data:
       repeated: true
       description: the records it is about, such as the suggested tasks, or
         the meeting's stored event or series
+    batch:
+      type: string
+      description: the scheduling batch shared by the checks of up to two
+        tasks each, counted once against the day's limits
     checks:
       type: enum
       description: for a check, which tasks it names; none on one written
