@@ -633,23 +633,25 @@ function withProvisionalVoiceTurns(
 } {
   if (!voiceActive) return { turns: baseTurns }
   const ids = new Set(baseTurns.map((turn) => turn.key))
-  const latest = baseTurns.slice(-4)
+  const named = new Set(transcript.map((t) => t.messageId))
+  // A row can be read before the call says which one it is.
+  const unnamed = baseTurns.slice(-4).filter((turn) => !named.has(turn.key))
   const said = transcript
     .filter((t) => t.role !== "system" && t.text.trim())
-    .map((t) => ({
-      ...t,
-      stored:
-        (t.messageId !== undefined && ids.has(t.messageId)) ||
-        // A row can be read before the call says which one it is.
+    .map((t) => {
+      const known = t.messageId !== undefined && ids.has(t.messageId)
+      const stored =
+        known ||
         ((t.role === "assistant" || !t.messageId) &&
-          latest.some(
+          unnamed.some(
             (turn) =>
               turn.role === t.role && turn.content.trim() === t.text.trim()
-          )),
-    }))
-  // What came before the newest stored row is stored too, on a page that may
-  // not be read.
-  const from = said.findLastIndex((t) => t.stored)
+          ))
+      return { ...t, known, stored }
+    })
+  // What came before the newest row known by its id is stored too, on a page
+  // that may not be read. The same words alone do not say that.
+  const from = said.findLastIndex((t) => t.known)
   const open = said.filter((t, i) => !t.stored && (i > from || !t.final))
   const turns = [
     ...baseTurns,

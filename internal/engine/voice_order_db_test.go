@@ -79,6 +79,11 @@ func TestVoiceTurnsAreSavedInTheOrderTheyWereSpoken(t *testing.T) {
 			[]string{"user: Lunch?", "assistant: At one.", "user: No, two.", "assistant: Two it is."},
 		},
 		{
+			"work asked for over a reply starts from the whole question", gemini,
+			[]step{delta("Lunch?"), tool, says("At one."), sound, delta("And dinner?"), tool, says(" At eight."), sound, ends},
+			[]string{"user: Lunch?", "user: And dinner?", "assistant: At one. At eight."},
+		},
+		{
 			"a call that ends during a reply loses nothing", soniox,
 			[]step{heard("Lunch?"), says("At one."), sound, heard("And dinner?"), hears("Or"), closes{}},
 			[]string{"user: Lunch?", "assistant: At one.", "user: And dinner?", "user: Or"},
@@ -153,3 +158,15 @@ type voiceSettled struct{}
 func (voiceSettled) Error() string { return "settled" }
 
 var errVoiceSettled = voiceSettled{}
+
+// Words that wait for the reply stay on the page while more are heard.
+func TestVoiceCaptionKeepsTheTurnsThatWait(t *testing.T) {
+	vs := &voiceSession{held: []voiceTurn{{text: "And dinner?", modality: "voice"}, {text: "typed", modality: "text"}}}
+	if got := vs.captionLocked(); got != "And dinner?" {
+		t.Fatalf("with nothing more heard: %q", got)
+	}
+	vs.userTranscript.WriteString("Or")
+	if got := vs.captionLocked(); got != "And dinner? Or" {
+		t.Fatalf("with more heard: %q", got)
+	}
+}

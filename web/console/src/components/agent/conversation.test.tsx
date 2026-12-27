@@ -657,7 +657,7 @@ describe("Conversation", () => {
   )
 
   /** An agent with voice, on a server that offers it two providers. */
-  function stubVoice() {
+  function stubVoice(records: ReturnType<typeof message>[] = []) {
     const openai = {
       id: "openai",
       label: "OpenAI",
@@ -679,7 +679,7 @@ describe("Conversation", () => {
             },
           ],
           providers: [openai],
-          records: [],
+          records,
         })
       )
     )
@@ -767,6 +767,44 @@ describe("Conversation", () => {
     const box = await screen.findByRole<HTMLTextAreaElement>("textbox")
     expect(box.value).toBe("still here")
     expect(screen.queryByText("Voice call")).toBeNull()
+  })
+
+  it("keeps a question on the page when its answer repeats an earlier one", async () => {
+    voiceConnects = Promise.resolve()
+    const agent = stubVoice([
+      message("m1", 0, "user", "Is the light on?"),
+      message("m2", 1, "assistant", "Yes."),
+    ])
+    const thread = runningThread("t-voice")
+    thread.properties = { status: "ok" }
+    mount(thread.id, { agent, threadRecord: thread })
+    await screen.findByText("Yes.")
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }))
+    fireEvent.click(await voiceStart())
+    await screen.findByText("Helper is speaking")
+    const line = (role: "user" | "assistant", text: string, id?: string) => ({
+      id: `${role}-${text}-${id}`,
+      role,
+      text,
+      final: id !== undefined,
+      messageId: id,
+    })
+    act(() =>
+      voiceStarts[0].onStateChange({
+        ...INITIAL_VOICE_SNAPSHOT,
+        phase: "speaking",
+        threadId: thread.id,
+        transcript: [
+          line("user", "Is the light on?", "m1"),
+          line("assistant", "Yes.", "m2"),
+          line("user", "And the heating?", "m3"),
+          line("assistant", "Yes."),
+        ],
+      })
+    )
+    screen.getByText("And the heating?")
+    expect(screen.getAllByText("Is the light on?")).toHaveLength(1)
+    expect(screen.getAllByText("Yes.")).toHaveLength(2)
   })
 
   it("goes on in the open chat, with the model it last spoke with", async () => {

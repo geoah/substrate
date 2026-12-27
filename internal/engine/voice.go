@@ -953,7 +953,7 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 			vs.userTranscript.Reset()
 		}
 		vs.userTranscript.WriteString(ev.Text)
-		full := vs.userTranscript.String()
+		full := vs.captionLocked()
 		vs.turnStateMu.Unlock()
 		if ev.Final {
 			vs.queueUserTurn(true)
@@ -1054,6 +1054,10 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 		// The work starts from the thread, so what was asked goes there first.
 		vs.turnStateMu.Lock()
 		vs.releaseHeldLocked()
+		if !vs.finishesUserTurns() {
+			// Nothing will say later that these words were complete.
+			vs.userOver = false
+		}
 		vs.turnStateMu.Unlock()
 		saved := vs.queueUserTurn(false)
 		for _, call := range ev.Calls {
@@ -1174,6 +1178,21 @@ func (vs *voiceSession) finishesUserTurns() bool {
 // replyingLocked says that a reply has begun and is not written yet.
 func (vs *voiceSession) replyingLocked() bool {
 	return vs.modelTranscript.Len() > 0 || vs.modelAudioBytes > 0
+}
+
+// captionLocked is what the person has said and no final caption shows yet: the
+// spoken turns that wait for the reply, then the open words.
+func (vs *voiceSession) captionLocked() string {
+	var said []string
+	for _, turn := range vs.held {
+		if turn.modality == "voice" {
+			said = append(said, turn.text)
+		}
+	}
+	if len(said) == 0 {
+		return vs.userTranscript.String()
+	}
+	return strings.TrimSpace(strings.Join(append(said, vs.userTranscript.String()), " "))
 }
 
 // takeUserTurnLocked empties the open words. A forced end can fall on a
