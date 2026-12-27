@@ -990,6 +990,25 @@ describe("a burst of changes", () => {
     expect(new Set(alone())).toEqual(new Set(ids))
   })
 
+  it("reads after a reopen a record changed again while it was read", async () => {
+    await away(["a1"], false)
+    const cache = new RecordCache(storage, 0)
+    const cut = back({ cache })
+    await until(() => cut.statusSnapshot().status === "live")
+    const read = holding((_method, path) => path.endsWith("/a1"))
+    fake.change(kind, "a1", { name: "first" })
+    await until(() => read.held() === 1, 2000, "the read")
+    fake.change(kind, "a1", { name: "new" })
+    await tick(5)
+    read.open()
+    await tick(0)
+    cut.stop()
+    await cache.close()
+    vi.stubGlobal("fetch", fake.fetch)
+    const linked = back()
+    await until(() => current(linked, ["a1"]), 2000, "the second change")
+  })
+
   it("reads after a reopen what a closed app had not read yet", async () => {
     const ids = some(30)
     await away(ids)

@@ -961,6 +961,9 @@ export class LinkedRecords {
    * before its read is sent is read once. */
   private reread(key: string): void {
     this.waiting.add(key)
+    // A read on its way was asked for before this change: its answer would
+    // unmark the record in the cache, and the app may close before the next.
+    this.inflight.delete(key)
     if (this.gathering !== undefined) return
     const wait = this.gatheredAt + gatherWindow - performance.now()
     if (wait > 0) {
