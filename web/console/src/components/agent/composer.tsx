@@ -24,6 +24,7 @@ import { useEffect, useRef, useState } from "react"
 import {
   chatEfforts as EFFORTS,
   ChatOptionsHelp,
+  ChatMode,
   StopButton,
 } from "@substrate/chat"
 import type { VoicePhase } from "@substrate/client"
@@ -69,11 +70,6 @@ import {
   PopoverContent,
   PopoverTitle,
 } from "@/components/ui/popover"
-import {
-  Tooltip,
-  TooltipTrigger,
-  TooltipContent,
-} from "@/components/ui/tooltip"
 import { Spinner } from "@/components/ui/spinner"
 import { agentName } from "@/lib/agent-chat"
 import type { ChatRequest } from "@/lib/api/agents"
@@ -491,60 +487,6 @@ const PHASE_WORDS: Partial<Record<VoicePhase, string>> = {
   working: "Working",
 }
 
-function ChatMode({
-  voice,
-  disabled,
-  unavailable,
-  onSelect,
-}: {
-  voice: boolean
-  unavailable?: string
-  /** Voice cannot be chosen now; Chat always can. */
-  disabled: boolean
-  onSelect: (voice: boolean) => void
-}) {
-  return (
-    <div
-      role="group"
-      aria-label="Conversation mode"
-      title={unavailable}
-      className={PILL}
-    >
-      {[false, true].map((mode) => {
-        const selected = mode === voice
-        return (
-          <Tooltip key={String(mode)}>
-            <TooltipTrigger
-              delay={250}
-              render={
-                <button
-                  type="button"
-                  aria-pressed={selected}
-                  disabled={mode && !voice && disabled}
-                  onClick={() => {
-                    if (!selected || !mode) onSelect(mode)
-                  }}
-                  className={cn(PILL_BUTTON, selected ? PILL_ON : PILL_OFF)}
-                />
-              }
-            >
-              {mode ? (
-                <AudioLinesIcon className="size-3.5" />
-              ) : (
-                <MessageSquareIcon className="size-3.5" />
-              )}
-              {mode ? "Voice" : "Chat"}
-            </TooltipTrigger>
-            <TooltipContent>
-              {mode ? "Talk or type, and hear the answer" : "Type messages"}
-            </TooltipContent>
-          </Tooltip>
-        )
-      })}
-    </div>
-  )
-}
-
 /** The call, where the switch was: how it goes, what would cut the agent
  * off, and the microphone. */
 function CallPill({
@@ -804,15 +746,7 @@ export function Composer({
       >
         {attachments.previews}
         <textarea
-          onPaste={(e) => {
-            const files = Array.from(e.clipboardData.files).filter((f) =>
-              f.type.startsWith("image/")
-            )
-            if (onImages && !voice?.selected && files.length) {
-              e.preventDefault()
-              void attachments.add(files)
-            }
-          }}
+          onPaste={attachments.onPaste}
           ref={ref}
           value={value}
           rows={variant === "landing" ? 2 : 1}
@@ -1118,6 +1052,12 @@ export function Composer({
             ) : (
               voice && (
                 <ChatMode
+                  className={PILL}
+                  buttonClass={(selected) =>
+                    cn(PILL_BUTTON, selected ? PILL_ON : PILL_OFF)
+                  }
+                  chatIcon={<MessageSquareIcon className="size-3.5" />}
+                  voiceIcon={<AudioLinesIcon className="size-3.5" />}
                   voice={voice.selected}
                   unavailable={voice.unavailable}
                   disabled={

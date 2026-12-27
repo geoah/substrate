@@ -128,3 +128,17 @@ it("allows an image-only message and lets the sender remove it", async () => {
   expect(screen.getByRole("alert").textContent).toMatch(/four pictures/)
   expect(putBlob).toHaveBeenCalledTimes(1)
 })
+
+it("shares the picker and the four-picture limit with external chat hosts", async () => {
+  const kit = await import("@substrate/chat")
+  expect(kit.chatPictureLimit).toBe(4)
+  expect(kit.pictureType(png)).toBe("image/png")
+  expect(
+    kit.pictureType(new TextEncoder().encode("<svg/>").buffer)
+  ).toBeUndefined()
+  const file = new File([png], "photo.png", { type: "image/png" })
+  Object.defineProperty(file, "slice", {
+    value: () => ({ arrayBuffer: async () => png }),
+  })
+  expect(await kit.prepareChatPicture(file)).toBe(file)
+})

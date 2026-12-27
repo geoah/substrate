@@ -2916,7 +2916,7 @@ export function Conversation({
             {isLanding ? (
               <div
                 ref={setContent}
-                className="mx-auto flex min-h-full w-full max-w-[660px] flex-col justify-center gap-5 px-4 py-8 sm:px-6"
+                className="flex min-h-full w-full flex-col justify-center gap-5 px-4 py-8 sm:px-6"
               >
                 {agentId ? (
                   <>
@@ -3104,7 +3104,7 @@ export function Conversation({
 
         {!isLanding && (
           <footer className="shrink-0 bg-background pt-1">
-            <div className="mx-auto w-full max-w-[720px]">
+            <div className="w-full">
               {current &&
                 hasFeature(discovery.data, "agents", DESKTOP_STOP_REVISION) && (
                   <DesktopSessions thread={current} />
