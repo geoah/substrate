@@ -65,6 +65,7 @@ export default defineConfig({
     },
   },
   resolve: {
+    dedupe: ["react", "react-dom"],
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),
     },
@@ -76,6 +77,7 @@ export default defineConfig({
     fs: {
       allow: [
         searchForWorkspaceRoot(process.cwd()),
+        path.resolve(import.meta.dirname, "../../apps/kit/web/chat/src"),
         path.resolve(import.meta.dirname, "../../apps/kit/web/client/src"),
         path.resolve(import.meta.dirname, "../../kinds"),
         path.resolve(import.meta.dirname, "../../samples"),

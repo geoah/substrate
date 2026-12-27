@@ -1,3 +1,4 @@
+import { ApprovalActions } from "@substrate/chat"
 /** Approve or decline one waiting call, in the words of what it would do. A
  * decline may say what should change, which the agent reads as a message. The
  * card and the page that shows its change both offer this, so what is being
@@ -162,7 +163,11 @@ export function ApprovalDecision({
   view,
   change,
   onDecided,
+  showDetails,
+  expanded,
 }: {
+  showDetails?: () => void
+  expanded?: boolean
   view: ApprovalView
   /** What the call would publish, if that is what it does. */
   change: ProposedChange | null
@@ -225,24 +230,30 @@ export function ApprovalDecision({
         />
       ) : (
         <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            size="sm"
+          <ApprovalActions
+            details={showDetails}
+            deny={() => setDeclineOpen(true)}
+            approve={() => mutate({ approve: true })}
             disabled={sending}
-            onClick={() => mutate({ approve: true })}
-          >
-            {answer?.approve === true && <Spinner className="size-3" />}
-            {words?.button ?? "Approve"}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            autoFocus={declineOpen === false}
-            disabled={sending}
-            onClick={() => setDeclineOpen(true)}
-          >
-            {answer?.approve === false && <Spinner className="size-3" />}
-            Decline
-          </Button>
+            denyLabel="Decline"
+            approveLabel={words?.button}
+            render={({ id, label, disabled, run }) => (
+              <Button
+                size="sm"
+                variant={id === "approve" ? "default" : "ghost"}
+                className={id === "deny" ? "text-destructive" : undefined}
+                aria-expanded={id === "details" ? expanded : undefined}
+                autoFocus={id === "deny" && declineOpen === false}
+                disabled={disabled}
+                onClick={run}
+              >
+                {id !== "details" && answer?.approve === (id === "approve") && (
+                  <Spinner className="size-3" />
+                )}
+                {label}
+              </Button>
+            )}
+          />
         </div>
       )}
     </>

@@ -15,10 +15,11 @@ which a new web app copies.
 | [`@substrate/local`](local/README.md)     | what the browser keeps per repository in IndexedDB: the outbox, the record cache with the watch's cursor, and the linked records the screens read, whose kinds an app may change while they stay open (`setKinds`)                                                                                       | `SubstrateLocal` (`Outbox`, `RecordCache`, `RecordFold`, `RecordWrites`), `LinkedRecords` |
 | [`@substrate/react`](react/README.md)     | `SubstrateApp` and the headless `SubstrateProvider`, the record and write hooks, Settings' sections, the connect screen, the grouped screen pieces and `theme.css`                                                                                                                                       | `AppShell`, `SubstrateScreens`, `SubstrateUI`                                             |
 | [`@substrate/vite`](vite/README.md)       | the build: `SUBSTRATE_WEB_URL`, the client metadata document, the web manifest                                                                                                                                                                                                                           | the apps' `apple:release` stamping                                                        |
+| [`@substrate/chat`](chat/README.md)       | Console’s React message renderer, approval actions, composer controls and query summaries                                                                                                                                                                                                                | —                                                                                         |
 | [`@substrate/testing`](testing/README.md) | a fake substrate behind `fetch`, for the kit's tests                                                                                                                                                                                                                                                     | `SubstrateTesting`                                                                        |
 
 The layering holds by lint (`apps/eslint.config.js`): client is below
-everything, auth and local sit on client alone, and only react knows React.
+everything, auth and local sit on client alone. The chat components depend on React alone.
 An app imports the kit by package name, never by a path into it.
 
 ## An app, file by file
@@ -374,7 +375,7 @@ what npm would receive.
 
 Every package is still `private`, so a release packs and publishes none.
 Opening them takes: a scope of our own (`@substrate` on npm is another
-project's), so a rename of the six packages and of every import; a
+project's), so a rename of the seven packages and of every import; a
 license; and, on npmjs.com, a trusted publisher per package naming this
 repository and `release-please.yml`. Then `private` comes off.
 

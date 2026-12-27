@@ -21,6 +21,7 @@
   "packages": {
     ".": {
       "extra-files": [
+        { "type": "json", "path": "apps/kit/web/chat/package.json", "jsonpath": "$.version" },
         { "type": "json", "path": "apps/kit/web/client/package.json", "jsonpath": "$.version" },
         { "type": "json", "path": "apps/kit/web/auth/package.json", "jsonpath": "$.version" },
         { "type": "json", "path": "apps/kit/web/local/package.json", "jsonpath": "$.version" },

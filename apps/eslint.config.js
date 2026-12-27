@@ -16,9 +16,8 @@ const INTO_KIT = {
     "Import the kit by its package name (@substrate/…), not a path into it.",
 }
 const REACT = {
-  regex: "^(react|react-dom|@substrate/react)(/|$)",
-  message:
-    "Only @substrate/react knows React: keep this package framework-free.",
+  regex: "^(react|react-dom|@substrate/react|@substrate/chat)(/|$)",
+  message: "Keep this package framework-free.",
 }
 const ABOVE_CLIENT = {
   regex: "^@substrate/(auth|local|react)$",
