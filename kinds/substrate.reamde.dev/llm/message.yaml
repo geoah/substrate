@@ -27,7 +27,7 @@ data:
   # Version 26: requested effort on chat messages.
   # Version 27 adds tool review choices for chat.
   # Version 28 records a plan-only turn.
-  version: 28
+  version: 29
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -151,6 +151,12 @@ data:
       min: 0
       description: milliseconds of synthesized audio heard by the client before
         the turn completed or was interrupted by barge-in
+    images:
+      type: blobref
+      repeated: true
+      writer: system
+      description: pictures supplied with a chat message or returned by a
+        tool
     audioBlob:
       type: blobref
       description: optional stored audio recording when the agent enables

@@ -60,6 +60,7 @@ const MaxBrokerResult = 3 << 20
 // LargeResult bypasses text summarization. Other tools keep MaxLargeResult.
 type LargeResult struct {
 	Value any
+	PNG   []byte
 }
 
 // Hints are the tool's annotations, every one set: a client asks before a

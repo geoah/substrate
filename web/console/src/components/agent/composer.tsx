@@ -41,6 +41,7 @@ import {
   GaugeIcon,
 } from "lucide-react"
 
+import { useChatImages } from "./chat-images"
 import { AgentMark } from "@/components/agent/agent-mark"
 import { ReviewChoices } from "@/components/agent/review-choices"
 import { reviewOption } from "@/components/agent/review-options"
@@ -617,6 +618,8 @@ function CallPill({
 export function Composer({
   value,
   onChange,
+  images = [],
+  onImages,
   onSend,
   effort,
   onPickEffort,
@@ -657,6 +660,8 @@ export function Composer({
 }: {
   value: string
   onChange: (value: string) => void
+  images?: string[]
+  onImages?: (images: string[]) => void
   onSend: () => void
   autonomy?: ChatRequest["autonomy"]
   onPickAutonomy?: (value: ChatRequest["autonomy"]) => void
@@ -737,12 +742,17 @@ export function Composer({
   const call = voice?.call
   // Voice is chosen and no call runs: the microphone or a message starts one.
   const voiceReady = Boolean(voice?.selected) && !call
+  const attachments = useChatImages(
+    images,
+    !disabled && !voice?.selected ? onImages : undefined
+  )
   const canSend =
+    !attachments.uploading &&
     // A message into a running turn needs no call.
     (!voiceReady || queues || Boolean(voice?.model)) &&
     (call ? call.phase !== "connecting" : !busy && !blockedReason) &&
     !disabled &&
-    value.trim().length > 0
+    (value.trim().length > 0 || images.length > 0)
 
   // A call takes the chat's environment and none of the other settings, and
   // a running turn keeps what it started with. The rows stay where they are.
@@ -793,7 +803,17 @@ export function Composer({
             : "px-3.5 py-2.5 shadow-[0_1px_3px_rgba(0,0,0,0.04)]"
         )}
       >
+        {attachments.previews}
         <textarea
+          onPaste={(e) => {
+            const files = Array.from(e.clipboardData.files).filter((f) =>
+              f.type.startsWith("image/")
+            )
+            if (onImages && !voice?.selected && files.length) {
+              e.preventDefault()
+              void attachments.add(files)
+            }
+          }}
           ref={ref}
           value={value}
           rows={variant === "landing" ? 2 : 1}
@@ -1082,6 +1102,8 @@ export function Composer({
                   disabled={
                     !agentId ||
                     Boolean(blockedReason) ||
+                    images.length > 0 ||
+                    attachments.uploading ||
                     running ||
                     Boolean(voice.unavailable)
                   }
@@ -1093,6 +1115,7 @@ export function Composer({
               )
             )}
             <div className="ml-auto flex items-center gap-1.5">
+              {attachments.picker}
               {call ? (
                 <Button
                   size="icon-sm"

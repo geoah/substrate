@@ -240,12 +240,17 @@ func newFirecrawlFake(t *testing.T) (*httptest.Server, *atomic.Int32) {
 		switch r.URL.Path {
 		case "/v2/search":
 			var req struct {
-				Query string `json:"query"`
-				Limit int    `json:"limit"`
+				Query   string   `json:"query"`
+				Sources []string `json:"sources"`
+				Limit   int      `json:"limit"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Query == "" {
 				w.WriteHeader(http.StatusBadRequest)
 				fmt.Fprint(w, `{"success":false,"error":"bad request"}`)
+				return
+			}
+			if len(req.Sources) == 1 && req.Sources[0] == "images" {
+				fmt.Fprint(w, `{"success":true,"data":{"images":[{"title":"Port","url":"https://example.com/port","imageUrl":"https://example.com/port.jpg"},{"imageUrl":"http://example.com/other.jpg"}]}}`)
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -392,6 +397,15 @@ func TestFirecrawlProviderCallsTools(t *testing.T) {
 	if first["title"] != "How substrates compose" || first["url"] != firecrawlPageURL ||
 		first["snippet"] != "the primitive set, end to end" {
 		t.Fatalf("websearch first hit: %v", first)
+	}
+
+	out, applied, err = ds.CallFunction(ctx, substrate.ActorPerson, firecrawlSearchFn, map[string]any{"query": "port", "images": true})
+	if err != nil || applied != 0 {
+		t.Fatalf("image search: %v, applied %d", err, applied)
+	}
+	results, _ = out.(map[string]any)["results"].([]any)
+	if len(results) != 1 || results[0].(map[string]any)["imageUrl"] != "https://example.com/port.jpg" || results[0].(map[string]any)["url"] != "https://example.com/port" {
+		t.Fatalf("image results: %v", out)
 	}
 
 	// webscrape: the content caps at 24000, ONE webdocument lands under

@@ -313,6 +313,7 @@ func (t *txn) putThreadSystemContent(threadID, id, content string, wrote []chang
 		"role": msgRoleSystem, "content": content,
 		"turn": turn, msgRelThread: threadID,
 	}
+	stampImages(props, approvalImages(content))
 	if len(wrote) > 0 {
 		props["changes"] = changeProps(wrote)
 	}

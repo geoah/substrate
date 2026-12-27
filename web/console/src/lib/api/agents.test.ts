@@ -268,6 +268,35 @@ describe("streamChat post-200 failures", () => {
     expect(error).toBe(sentence)
   })
 
+  it("sends only the image digests and keeps them on the queued event", async () => {
+    const images = ["blob-sha256-" + "23".repeat(32)]
+    let posted: unknown
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_path: string, init: RequestInit) => {
+        posted = JSON.parse(String(init.body))
+        return ndjson([
+          JSON.stringify({ kind: "messageQueued", id: "q", images }),
+          '{"kind":"done","result":{"status":"ok"}}',
+        ])
+      })
+    )
+    const events: AgentEvent[] = []
+    await new Promise<void>((resolve, reject) => {
+      streamChat({
+        agent: "a",
+        message: "",
+        messageId: "q",
+        images,
+        onEvent: (ev) => events.push(ev),
+        onError: reject,
+        onDone: resolve,
+      })
+    })
+    expect(posted).toMatchObject({ message: "", messageId: "q", images })
+    expect(events[0]).toEqual({ kind: "messageQueued", id: "q", images })
+  })
+
   it("says delivery is unknown when the connection fails before an answer", async () => {
     vi.stubGlobal(
       "fetch",

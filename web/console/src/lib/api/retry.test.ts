@@ -68,6 +68,8 @@ describe("retryRead", () => {
 
   it("asks again after transport trouble", () => {
     expect(retryRead(0, offline)).toBe(true)
+    expect(retryRead(2, new TypeError("Load failed"))).toBe(true)
+    expect(retryRead(3, offline)).toBe(false)
     expect(retryRead(0, new TypeError("fetch failed"))).toBe(true)
   })
 })

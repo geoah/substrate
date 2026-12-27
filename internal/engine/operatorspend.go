@@ -381,7 +381,9 @@ func llmCeiling(req llm.Request, p modelPrice) operatorUsage {
 // estimatePromptTokens includes tools and prior reasoning replayed on the wire.
 func estimatePromptTokens(req llm.Request) int {
 	n := len(req.System)
+	images := 0
 	for _, m := range req.Messages {
+		images += len(m.Images)
 		n += len(m.Content) + len(m.Context) + len(m.Reasoning) + len(m.ReasoningBlocks) + len(m.ToolName) + len(m.ToolCallID)
 		for _, tc := range m.ToolCalls {
 			n += len(tc.Name) + len(tc.Arguments) + len(tc.ID)
@@ -393,7 +395,7 @@ func estimatePromptTokens(req llm.Request) int {
 			n += len(raw)
 		}
 	}
-	return int(math.Ceil(float64(n)/promptBytesPerToken*promptMargin)) + promptFraming
+	return int(math.Ceil(float64(n)/promptBytesPerToken*promptMargin)) + promptFraming + images*chatImageTokens
 }
 
 // --- the embeddings gate ------------------------------------------------------

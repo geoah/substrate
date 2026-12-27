@@ -265,11 +265,23 @@ export async function fetchBlob(
   digest: string,
   signal?: AbortSignal
 ): Promise<ArrayBuffer> {
+  return fetchBytes(rootPath("blobs", digest), signal)
+}
+
+// External images always go through the server's confined HTTPS proxy.
+export function fetchWebPicture(url: string, signal: AbortSignal) {
+  return fetchBytes(
+    rootPath("images") + "?" + new URLSearchParams({ url }).toString(),
+    signal
+  )
+}
+
+async function fetchBytes(path: string, signal?: AbortSignal) {
   const session = sessionRequest(signal)
   session.check()
   let res: Response
   try {
-    res = await fetch(rootPath("blobs", digest), {
+    res = await fetch(path, {
       headers: headers(session.token),
       signal: session.signal,
     })

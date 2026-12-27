@@ -223,6 +223,8 @@ type AgentEvent struct {
 	// Text is a streamed content delta, a reasoning piece, or on a
 	// messageQueued event what the message says.
 	Text string `json:"text,omitempty"`
+	// Images names the queued message's attachments for other open windows.
+	Images []string `json:"images,omitempty"`
 	// Tool/Args/OK shape the tool lifecycle events, and ID is the tool call
 	// they belong to: a turn may dispatch the same tool twice, so the NAME
 	// cannot pair a started event with its finished one — only the id can.
@@ -304,14 +306,18 @@ type AgentEvent struct {
 // query.
 const MaxChatContextRecords = 8
 
+// MaxChatImages limits the number of attachments on one message.
+const MaxChatImages = 4
+
 // ChatInput is one chat turn as a client sends it (decision 0196): the
 // message, the thread it continues, and the turn context the engine renders
 // after the message, the clock in the owner's zone and the records the
 // message is about.
 type ChatInput struct {
 	// Thread continues an existing thread; empty or absent opens one.
-	Thread  string `json:"thread,omitempty"`
-	Message string `json:"message"`
+	Thread  string   `json:"thread,omitempty"`
+	Message string   `json:"message"`
+	Images  []string `json:"images,omitempty"`
 	// Effort selects the work budget of a new chat run (low, medium or
 	// high). Omitted keeps the declared limits. A queued message cannot
 	// change the budget of the run it joins.

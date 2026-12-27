@@ -102,8 +102,9 @@ type DiscoverResult struct {
 	Tools      []RemoteTool
 }
 
-// CallResult is the text outcome of a `tools/call` invocation.
+// CallResult keeps base64 image blocks separate from a tool's text.
 type CallResult struct {
+	Images  []string
 	Content string
 	IsError bool
 }
@@ -743,6 +744,7 @@ func (c *Client) parseCallResult(raw json.RawMessage) (*CallResult, error) {
 			Type     string `json:"type"`
 			Text     string `json:"text"`
 			MimeType string `json:"mimeType"`
+			Data     string `json:"data"`
 			URI      string `json:"uri"`
 			Resource *struct {
 				URI  string `json:"uri"`
@@ -755,12 +757,18 @@ func (c *Client) parseCallResult(raw json.RawMessage) (*CallResult, error) {
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return nil, fmt.Errorf("mcp client: decode tools/call result: %w", err)
 	}
-	var parts []string
+	var parts, images []string
 	for _, block := range parsed.Content {
 		switch block.Type {
 		case "text", "":
 			if block.Text != "" {
 				parts = append(parts, block.Text)
+			}
+		case "image":
+			if block.Data != "" && len(images) < 4 {
+				images = append(images, block.Data)
+			} else {
+				parts = append(parts, "[image content omitted]")
 			}
 		case "resource":
 			if block.Resource != nil && block.Resource.Text != "" {
@@ -787,7 +795,7 @@ func (c *Client) parseCallResult(raw json.RawMessage) (*CallResult, error) {
 	if len(text) > c.cfg.MaxText {
 		text = text[:c.cfg.MaxText]
 	}
-	return &CallResult{Content: text, IsError: parsed.IsError}, nil
+	return &CallResult{Content: text, IsError: parsed.IsError, Images: images}, nil
 }
 
 func (c *Client) notifyStreamable(ctx context.Context, method string, params any) error {

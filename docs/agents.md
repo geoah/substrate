@@ -3617,4 +3617,30 @@ declare `budgets.spendCentsPerDay` between 0 and 1000 US cents. Your own
 override of the agent's budgets replaces it
 ([the daily spend cap](#the-daily-spend-cap)).
 
+## Chat images
+
+With revision 24 of `agents`, upload each picture with `PUT /api/v1/blobs`
+and pass its digest in the chat request's optional `images` array. You can leave the message text empty when attaching images. A
+message accepts up to four PNG, JPEG or GIF files of at most 4 MiB and 24 megapixels
+each, with neither side over 8000 pixels. Choose a model that accepts images.
+The model receives up to eight recent images per request, including tool
+results. The message keeps the files as repeated `blobref` values. The
+same `messageId` requires the same images in the same order.
+
+To show a stored photo or screenshot, put its digest after
+`substrate://substrate.reamde.dev/core/blob/` in a Markdown picture.
+For web pictures use direct HTTPS addresses. The console groups consecutive
+pictures into a gallery. The server fetches web pictures through its image
+proxy when the gallery comes into view. The URL goes to the host, so keep
+private information out of it. Firecrawl bundle version 8 adds `images: true`
+to `web_search` for finding pictures and their source pages.
+
+In a prepared sandbox, run Playwright in a foreground `workspace_exec`
+command. Save one PNG of up to 2 MiB per command with
+`await page.screenshot({ path: process.env.SUBSTRATE_SCREENSHOT })`.
+The command must name `SUBSTRATE_SCREENSHOT`. The worker reads the file
+inside the guest, removes it and returns an MCP image block. The server
+stores those bytes in the repository and includes the digest in the
+tool result's `images`. A local path alone cannot display a file in chat.
+
 Next: the [bundles catalog](bundles-catalog.md), what ships today.

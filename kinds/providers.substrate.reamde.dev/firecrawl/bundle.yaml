@@ -43,7 +43,7 @@ data:
   # 6: disable non-HTTP(S) urllib handlers in firecrawl_api opener.
   # 7: webscrape takes `maxChars`, for a caller that needs the whole page, and
   #    returns the HTTP `status` the page answered with.
-  version: 7
+  version: 8
 ---
 # ---- the bundle document: the install unit --------------------------------
 # `installs:` names EXACTLY the package's schema members (every kind but the
@@ -303,6 +303,10 @@ data:
       type: string
       required: true
       description: the search query; specific beats terse
+    - name: images
+      type: bool
+      description: search for pictures and return direct imageUrl and source
+        page url for each hit
     - name: limit
       type: float
       description: "max hits to return (default 5, capped at 20)"
@@ -324,14 +328,20 @@ data:
         if not query:
             raise ValueError("query is required")
         limit = max(1, min(int(args.get("limit") or 5), 20))
+        source = "images" if args.get("images") else "web"
         payload = post(settings(input), "/v2/search",
-                       {"query": query, "limit": limit, "sources": ["web"]})
+                       {"query": query, "limit": limit, "sources": [source]})
         if not payload.get("success"):
             raise RuntimeError("Firecrawl could not run the search: "
                                + str(payload.get("error") or "unknown error"))
         results = []
-        for hit in (payload.get("data") or {}).get("web") or []:
+        for hit in (payload.get("data") or {}).get(source) or []:
             item = {"title": hit.get("title") or "", "url": hit.get("url") or ""}
+            if source == "images":
+                image_url = hit.get("imageUrl") or ""
+                if not image_url.startswith("https://"):
+                    continue
+                item["imageUrl"] = image_url
             if hit.get("description"):
                 item["snippet"] = hit["description"]
             results.append(item)

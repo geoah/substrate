@@ -25,7 +25,8 @@ type result struct {
 	Output    string `json:"output"`
 	Truncated bool   `json:"truncated"`
 	// changes are the draft's files that a command left different in its copy.
-	changes []draftChange
+	changes    []draftChange
+	screenshot []byte
 }
 
 // killed reports whether SIGKILL ended the command, as its limits of time and

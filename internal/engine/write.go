@@ -2006,6 +2006,11 @@ func (t *txn) checkPropertyOwnership(ty *vocabulary.Kind, accepted []string) err
 	}
 	for _, name := range accepted {
 		p, ok := ty.Prop(name)
+		// The conversation writes the validated attachments under the sender's
+		// actor. A direct record write must never cause a model to read a blob.
+		if ty.Identity == typeMessage && name == "images" && t.exempt == exemptConversation && !t.recomputing {
+			continue
+		}
 		if !ok || p.Writers == nil {
 			continue
 		}

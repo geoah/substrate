@@ -10,6 +10,7 @@ export type Inline =
   | { type: "record"; kind: string; id: string; text: string }
   /** A stored picture, named by its record's address (decision record 0369). */
   | { type: "picture"; digest: string; alt: string }
+  | { type: "webPicture"; href: string; alt: string }
   /** A web page: `href` is always an `http:` or `https:` URL. */
   | { type: "link"; href: string; text: string }
 
@@ -282,6 +283,19 @@ export function inlineRuns(line: string): Inline[] {
       const close = pairs.get(i + 1)
       const link =
         close === undefined ? undefined : linkAt(line, i + 1, close, work)
+      if (link?.run.type === "link" && link.run.href.startsWith("https://")) {
+        const url = new URL(link.run.href)
+        if (!url.username && !url.password) {
+          flush(i)
+          current().push({
+            type: "webPicture",
+            href: link.run.href,
+            alt: unescape(line.slice(i + 2, close)),
+          })
+          i = plain = link.end
+          continue
+        }
+      }
       if (link?.run.type === "record" && link.run.kind === BLOB_KIND) {
         flush(i)
         const alt = unescape(line.slice(i + 2, close))

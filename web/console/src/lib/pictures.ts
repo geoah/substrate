@@ -6,7 +6,7 @@
 
 import { queryOptions } from "@tanstack/react-query"
 
-import { fetchBlob, heldBlobBytes } from "@/lib/api/blobs"
+import { fetchBlob, fetchWebPicture, heldBlobBytes } from "@/lib/api/blobs"
 import { essence } from "@/lib/media-types"
 
 export const PICTURE_TYPES = [
@@ -64,6 +64,22 @@ export function pictureQueryOptions(digest: string) {
     queryFn: ({ signal }) => pictureBytes(digest, signal),
     staleTime: Infinity,
     gcTime: 5 * 60_000,
+  })
+}
+
+export type Picture = { alt: string } & ({ digest: string } | { href: string })
+
+export function sourceQueryOptions(source: Picture) {
+  if ("digest" in source) return pictureQueryOptions(source.digest)
+  return queryOptions({
+    queryKey: ["web-picture", source.href],
+    queryFn: async ({ signal }) => {
+      const bytes = await fetchWebPicture(source.href, signal)
+      const type = pictureType(bytes)
+      return type ? new Blob([bytes], { type }) : null
+    },
+    staleTime: 5 * 60_000,
+    gcTime: 60_000,
   })
 }
 

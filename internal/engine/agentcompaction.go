@@ -287,7 +287,7 @@ func replayView(rows []threadRow, tools bool, log *slog.Logger) (msgs []llm.Mess
 		content := r.content()
 		switch r.role() {
 		case "user":
-			msgs = append(msgs, llm.Message{Role: llm.RoleUser, Content: content, Context: r.turnContext()})
+			msgs = append(msgs, llm.Message{Role: llm.RoleUser, Content: content, ImageDigests: anyStrings(r.props["images"]), Context: r.turnContext()})
 			origin = append(origin, i)
 		case "assistant":
 			if r.props["toolCalls"] == nil {
@@ -325,7 +325,7 @@ func replayView(rows []threadRow, tools bool, log *slog.Logger) (msgs []llm.Mess
 				}
 				answered[at] = true
 				msgs = append(msgs, llm.Message{
-					Role: llm.RoleTool, ToolCallID: tc.ID, ToolName: tc.Name, Content: rows[at].content(),
+					Role: llm.RoleTool, ToolCallID: tc.ID, ToolName: tc.Name, Content: rows[at].content(), ImageDigests: anyStrings(rows[at].props["images"]),
 				})
 				origin = append(origin, at)
 			}
@@ -335,7 +335,7 @@ func replayView(rows []threadRow, tools bool, log *slog.Logger) (msgs []llm.Mess
 			// array (the system slot is the agent's prompt), and the content
 			// is a self-describing JSON envelope either way.
 			if content != "" {
-				msgs = append(msgs, llm.Message{Role: llm.RoleUser, Content: content, Context: r.turnContext()})
+				msgs = append(msgs, llm.Message{Role: llm.RoleUser, Content: content, ImageDigests: anyStrings(r.props["images"]), Context: r.turnContext()})
 				origin = append(origin, i)
 			}
 		}
@@ -390,7 +390,7 @@ func (l *agentLoop) replaysTools() bool {
 // few for the wire's per-message framing. A replayed call's id, name and
 // arguments are sent too, so they count.
 func messageTokens(m llm.Message) int {
-	return (m.SentBytes()+3)/4 + 4
+	return (m.SentBytes()+3)/4 + 4 + len(m.ImageDigests)*chatImageTokens
 }
 
 func messagesTokens(msgs []llm.Message) int {

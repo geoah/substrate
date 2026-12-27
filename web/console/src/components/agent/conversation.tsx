@@ -162,6 +162,8 @@ import {
   voiceCapabilitiesQueryOptions,
 } from "@/lib/api/agents"
 import { APPROVAL_NAME, openApprovalsQueryOptions } from "@/lib/api/approvals"
+import { isTransportFailure } from "@/lib/api/retry"
+import { releaseHeldBlobs } from "@/lib/api/blobs"
 import { discoveryQueryOptions, hasFeature } from "@/lib/api/discovery"
 import { CORE_AUTHORITY, LLM_PACKAGE, LLM_PACKAGE_NAME } from "@/lib/api/http"
 import { recordsQueryOptions } from "@/lib/api/records"
@@ -1205,6 +1207,20 @@ export function Conversation({
   // The thread the in-flight run is writing to, once one is known: a new
   // chat's run that fails before its thread event has no rows to hand over to.
   const runThreadRef = useRef("")
+  // The draft as of the last render, read by a failure that restores what
+  // was sent only when nothing new has been typed since.
+  const [images, setImages] = useState<string[]>([])
+  const draftImages = useRef<string[]>([])
+  useEffect(() => {
+    draftImages.current = images
+  }, [images])
+  useEffect(
+    () => () => {
+      releaseHeldBlobs({ images: draftImages.current })
+    },
+    []
+  )
+
   // The stored transcript. Held still while the run streams: a mid-run read
   // returns rows the overlay is already showing, and the two would double.
   const messages = useQuery({
@@ -1419,6 +1435,9 @@ export function Conversation({
   // composer is released and the page says so, with a retry.
   const reloadSlow = settledAt > 0 && !handedOver && slowFor === settledAt
   const reloadFailed = reloadErrored || reloadSlow
+  const reconnecting = isTransportFailure(
+    messages.failureReason ?? messages.error
+  )
   useEffect(() => {
     if (!settledAt || handedOver || reloadErrored) return
     const timer = setTimeout(() => {
@@ -1715,7 +1734,12 @@ export function Conversation({
           update(
             pushQueued(
               liveRef.current,
-              { id: ev.id, content: ev.text ?? "", turn: ev.turn },
+              {
+                id: ev.id,
+                content: ev.text ?? "",
+                images: ev.images,
+                turn: ev.turn,
+              },
               seqRef.current++
             )
           )
@@ -1952,9 +1976,11 @@ export function Conversation({
   // neither is lost. Answers whether it went back.
   function giveBack(
     message: string,
-    sentEffort?: ChatRequest["effort"]
+    sentEffort?: ChatRequest["effort"],
+    attached?: string[]
   ): boolean {
-    if (draft.get().trim()) return false
+    if (draft.get().trim() || draftImages.current.length) return false
+    setImages(attached ?? [])
     draft.set(message)
     setEffort(sentEffort)
     return true
@@ -2006,9 +2032,14 @@ export function Conversation({
   // went out as (`again`), which cannot send it twice. Where the server
   // takes no message id, a send goes without one and is never sent again.
   function send(text = draft.get(), again?: SentRequest) {
+    const attached = again
+      ? again.images
+      : text === draft.get() && images.length
+        ? images
+        : undefined
     const message = text.trim()
     const to = again?.agent ?? agentId
-    if (!message) return
+    if (!message && !attached?.length) return
     if (voiceActive && !again) {
       if (voiceClientRef.current?.sendText(message)) {
         onSpoke?.()
@@ -2038,13 +2069,16 @@ export function Conversation({
     // turn of its own and waits like one.
     if (!again && canQueue) {
       onSpoke?.()
-      return queueSend(text)
+      return queueSend(message, attached)
     }
     // `blockedReason` says why on the composer, and the text stays there.
     if (turnBlocked) return
     if (!again) onSpoke?.()
     // A message sent again leaves what is being typed alone.
-    if (!again && text === draft.get()) draft.set("")
+    if (!again && text === draft.get()) {
+      draft.set("")
+      setImages([])
+    }
     const messageId = again?.messageId ?? (ownIds ? newMessageId() : undefined)
     // Spend the choice on one message. Every retry, even after leaving the
     // thread, uses that message's choice and leaves a new draft alone.
@@ -2116,6 +2150,7 @@ export function Conversation({
           key: `live-u${seqRef.current}`,
           role: "user",
           content: message,
+          images: attached,
           tools: [],
           ...(messageId ? { sentId: messageId } : {}),
           ...(about.length ? { contextRecords: about } : {}),
@@ -2170,6 +2205,7 @@ export function Conversation({
                 agent: to,
                 thread: sentTo,
                 messageId,
+                images: attached,
                 effort: sentEffort,
                 autonomy: sentAutonomy,
                 ...(sentModel && { model: sentModel }),
@@ -2225,6 +2261,7 @@ export function Conversation({
         thread: sentTo || undefined,
         message,
         messageId,
+        images: attached,
         effort: sentEffort,
         autonomy: sentAutonomy,
         model: sentModel,
@@ -2238,6 +2275,7 @@ export function Conversation({
           if (run !== runRef.current) return
           if (ev.kind === "thread" && ev.thread) {
             named = true
+            if (attached) releaseHeldBlobs({ images: attached })
             // Future turns inherit the stored choice, even if another
             // client changes it before the next message.
             if (sentAutonomy && !again) setReviewChange(undefined)
@@ -2291,7 +2329,7 @@ export function Conversation({
             reason: refusalWords(err),
             allowance: refusedAllowance(err, sentModel),
             message,
-            restored: giveBack(message, sentEffort),
+            restored: giveBack(message, sentEffort, attached),
           })
         },
         onDone: () => {
@@ -2316,11 +2354,11 @@ export function Conversation({
   // A refusal (an older server, a run that is no chat turn) takes the
   // message out and puts it back in the composer. An answer that was lost
   // is sent again under the same id, which cannot send it twice.
-  function queueSend(text: string) {
-    const message = text.trim()
+  function queueSend(message: string, attached?: string[]) {
     const thread = runThreadRef.current || current
     if (!agentId || !thread) return
-    if (text === draft.get()) draft.set("")
+    draft.set("")
+    setImages([])
     const to = agentId
     const messageId = newMessageId()
     const sentContext = context?.length ? context : undefined
@@ -2332,7 +2370,12 @@ export function Conversation({
     update(
       pushQueued(
         liveRef.current,
-        { id: messageId, content: message, contextRecords: about },
+        {
+          id: messageId,
+          content: message,
+          contextRecords: about,
+          images: attached,
+        },
         seqRef.current++
       )
     )
@@ -2364,6 +2407,7 @@ export function Conversation({
             agent: to,
             thread,
             messageId,
+            images: attached,
             ...(sentContext && { context: sentContext }),
             ...(sentReply && { repliesTo: sentReply }),
           },
@@ -2374,6 +2418,7 @@ export function Conversation({
         thread,
         message,
         messageId,
+        images: attached,
         context: sentContext,
         repliesTo: sentReply,
         onEvent: (ev) => {
@@ -2382,6 +2427,7 @@ export function Conversation({
           // page reads already, so this one has said all it had to.
           named = true
           handle.stop()
+          if (attached) releaseHeldBlobs({ images: attached })
           if (aliveRef.current && sentContext) onContextDone?.()
           if (aliveRef.current && sentReply) answeredInWords(sentReply)
         },
@@ -2403,7 +2449,7 @@ export function Conversation({
               reason: err.message,
               allowance: refusedAllowance(err),
               message,
-              restored: giveBack(message),
+              restored: giveBack(message, undefined, attached),
             })
             return
           }
@@ -2674,6 +2720,10 @@ export function Conversation({
       variant={isLanding ? "landing" : "docked"}
       draft={draft}
       focusOn={composerFocus}
+      images={images}
+      onImages={
+        hasFeature(discovery.data, "agents", 24) ? setImages : undefined
+      }
       onSend={() => send()}
       autonomy={review}
       onPickAutonomy={canSetAutonomy ? setReviewChange : undefined}
@@ -3005,14 +3055,15 @@ export function Conversation({
                 {sendFailureNotes}
                 {reloadFailed && (
                   <Callout
-                    tone="bad"
+                    tone={reconnecting ? "neutral" : "bad"}
                     className="flex flex-wrap items-center gap-x-3 gap-y-1"
                   >
                     <span>
-                      The conversation didn’t reload after that answer:{" "}
-                      {reloadErrored
-                        ? messages.error?.message
-                        : `the read has not come back after ${RELOAD_WAIT_MS / 1000} seconds`}
+                      {reconnecting
+                        ? "Reconnecting. Your answer is still here."
+                        : reloadErrored
+                          ? messages.error?.message
+                          : `The conversation has not come back after ${RELOAD_WAIT_MS / 1000} seconds.`}
                     </span>
                     <Button
                       size="sm"

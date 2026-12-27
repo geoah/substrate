@@ -71,8 +71,9 @@ type responsesMessage struct {
 }
 
 type responsesText struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	ImageURL string `json:"image_url,omitempty"`
 }
 
 type responsesCall struct {
@@ -127,8 +128,11 @@ func responsesInput(messages []Message) []any {
 			out = append(out, responsesCallOutput{Type: "function_call_output", CallID: m.ToolCallID, Output: m.Content})
 		default:
 			var parts []responsesText
-			if m.Content != "" || m.Context == "" {
+			if m.Content != "" || (m.Context == "" && len(m.Images) == 0) {
 				parts = append(parts, responsesText{Type: "input_text", Text: m.Content})
+			}
+			for _, im := range m.Images {
+				parts = append(parts, responsesText{Type: "input_image", ImageURL: im.dataURL()})
 			}
 			if m.Context != "" {
 				parts = append(parts, responsesText{Type: "input_text", Text: m.Context})

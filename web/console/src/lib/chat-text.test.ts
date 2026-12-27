@@ -460,10 +460,20 @@ describe("a picture in chat", () => {
     })
   })
 
-  it("never loads a picture from another address", () => {
+  it("only accepts credential-free HTTPS web pictures", () => {
+    for (const url of [
+      "http://example.com/a",
+      "https://a:b@example.com/a",
+      "file:///tmp/a",
+      "data:image/png;base64,AA",
+      "javascript:alert(1)",
+    ]) {
+      expect(
+        inlineRuns(`![x](${url})`).some((r) => r.type === "webPicture")
+      ).toBe(false)
+    }
     expect(inlineRuns("![x](https://example.com/a.png)")).toEqual([
-      { type: "text", text: "!" },
-      { type: "link", href: "https://example.com/a.png", text: "x" },
+      { type: "webPicture", href: "https://example.com/a.png", alt: "x" },
     ])
   })
 })

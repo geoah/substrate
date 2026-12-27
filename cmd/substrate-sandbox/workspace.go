@@ -1409,6 +1409,8 @@ func (s *workspaceStore) finishExec(ctx context.Context, scope string, w *worksp
 	if err != nil {
 		return nil, err
 	}
+	shot := out.screenshot
+	out.screenshot = nil
 	w.LastExec = &out
 	switch {
 	case kept:
@@ -1435,8 +1437,8 @@ func (s *workspaceStore) finishExec(ctx context.Context, scope string, w *worksp
 	if s.threadIdle(w) {
 		res["expiresAt"] = w.ExpiresAt
 	}
-	if len(out.Output) > 16<<10 {
-		return mcp.LargeResult{Value: res}, nil
+	if len(out.Output) > 16<<10 || len(shot) > 0 {
+		return mcp.LargeResult{Value: res, PNG: shot}, nil
 	}
 	return res, nil
 }

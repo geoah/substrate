@@ -27,6 +27,7 @@ import {
 import { ExternalLink } from "@/components/external-link"
 import { AgentMark } from "@/components/agent/agent-mark"
 import { ChangesList } from "@/components/agent/changes"
+import { PictureGallery } from "@/components/media/picture"
 import { MessageText } from "@/components/agent/message-text"
 import { Reasoning } from "@/components/agent/reasoning"
 import { ToolCallCard } from "@/components/agent/tool-call"
@@ -363,6 +364,16 @@ const UserTurn = memo(function UserTurn({ turn }: { turn: TurnView }) {
           "max-w-full border-dashed border-border-strong bg-transparent text-muted-foreground"
       )}
     >
+      {turn.images?.length ? (
+        <div className="mb-2 w-80 max-w-full">
+          <PictureGallery
+            pictures={turn.images.map((digest, i) => ({
+              digest,
+              alt: `Attachment ${i + 1}`,
+            }))}
+          />
+        </div>
+      ) : null}
       {turn.content}
     </div>
   )

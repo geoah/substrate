@@ -251,6 +251,9 @@ func (s *workspaceStore) tools() []mcp.Tool {
 				"Pass keep=true to take the files that the command changed into the draft if its exit code is 0, for example from a formatter or a generator. Join such steps with &&, so that nothing is kept after a failed one. Without it they are listed and gone at the next command, while build output that Git ignores stays. " +
 				long + other + "Before workspace_check, run what the repository's guide asks for before a commit, such as its formatters."
 		}
+		if s.guests != nil {
+			execDesc += " For a screenshot run in the foreground and save one PNG up to 2 MiB to $SUBSTRATE_SCREENSHOT in that command (Playwright: await page.screenshot({path:process.env.SUBSTRATE_SCREENSHOT})). The result includes the image."
+		}
 		add("workspace_exec", execDesc, current+" command", execOpts, false)
 	}
 	add("workspace_cancel", "Cancel a running background check or command on this task without discarding draft edits.", current, "", false)

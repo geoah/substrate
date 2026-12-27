@@ -614,6 +614,9 @@ func anthropicBlocks(m Message) (string, []any) {
 		if m.Content != "" {
 			blocks = append(blocks, newAnthropicText(m.Content))
 		}
+		for _, im := range m.Images {
+			blocks = append(blocks, map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": im.MediaType, "data": im.Base64}})
+		}
 		if m.Context != "" {
 			blocks = append(blocks, newAnthropicText(m.Context))
 		}

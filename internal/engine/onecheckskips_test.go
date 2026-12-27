@@ -93,6 +93,7 @@ var oneCheckSkips = map[string]string{
 	"unitseed.go:ensureShippedUnits":                "internal: the shipped units and conversions the seed fills",
 	"vocabularywrite.go:applyVocabularyBatchLocked": "internal: a vocabulary batch, an apply's or an install's (which mayWrite or behalfMayWrite hold to the one check before it opens) or a publish's or a release's (which mayPublish holds to a person holding admin): its declarations, and beside them a conversion's rewrites, a kind move's carried rows and repointed references, a bundle's shipped records, and a publish's renames and release",
 	"vocabularywrite.go:clearShippedStamp":          "internal: a package row's shipped stamp cleared",
+	"write.go:checkPropertyOwnership":               "exemptConversation: the message images validated by chat or stored from the tool response under the sender or agent",
 	"write.go:deleteWith":                           "internal as its caller says: a delete passes its caller's flag on",
 	"write.go:patchInternal":                        "internal: the engine's own patch, for the callers listed here or in systemHands",
 	"write.go:patchWith":                            "internal: the note a refused accept leaves on its change request; and, as its caller says, the flag passed on",

@@ -3,7 +3,7 @@ import { Fragment, memo } from "react"
 import { ExternalLink } from "@/components/external-link"
 import { CopyButton } from "@/components/identity/copy-button"
 import { RecordRef } from "@/components/identity/record-ref"
-import { StoredFile, StoredPicture } from "@/components/media/picture"
+import { StoredFile, PictureGallery } from "@/components/media/picture"
 import type { AgentMention } from "@/lib/api/agents"
 import { chatBlocks, type Block, type Inline } from "@/lib/chat-text"
 import { BLOB_KIND } from "@/lib/core-kinds"
@@ -55,7 +55,8 @@ function Runs({ runs, missing }: { runs: Inline[]; missing: Set<string> }) {
               return <StoredFile key={i} digest={run.id} name={run.text} />
             return <RecordRef key={i} kind={run.kind} id={run.id} />
           case "picture":
-            return <StoredPicture key={i} digest={run.digest} alt={run.alt} />
+          case "webPicture":
+            return <PictureGallery key={i} pictures={[run]} />
           case "link":
             // A page outside the console: a new tab in a browser, the system
             // browser in the Apple shell, marked as one. Nofollow, because
@@ -79,6 +80,50 @@ function Runs({ runs, missing }: { runs: Inline[]; missing: Set<string> }) {
   )
 }
 
+// A run of image-only lines is one gallery, including when a model
+// separates pictures with blank lines or spaces.
+function paragraphs(blocks: Block[]) {
+  const out: (
+    | Block
+    | {
+        type: "gallery"
+        pictures: Extract<Inline, { type: "picture" | "webPicture" }>[]
+      }
+  )[] = []
+  let gallery: Extract<Inline, { type: "picture" | "webPicture" }>[] = []
+  function flush() {
+    if (gallery.length) {
+      out.push({ type: "gallery", pictures: gallery })
+      gallery = []
+    }
+  }
+  for (const block of blocks) {
+    if (block.type !== "paragraph") {
+      flush()
+      out.push(block)
+      continue
+    }
+    let prose: Inline[][] = []
+    for (const line of block.lines) {
+      const runs = line.filter((r) => r.type !== "text" || r.text.trim())
+      if (
+        runs.length &&
+        runs.every((r) => r.type === "picture" || r.type === "webPicture")
+      ) {
+        if (prose.length) out.push({ type: "paragraph", lines: prose })
+        prose = []
+        gallery.push(...runs)
+      } else {
+        flush()
+        prose.push(line)
+      }
+    }
+    if (prose.length) out.push({ type: "paragraph", lines: prose })
+  }
+  flush()
+  return out
+}
+
 const HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const
 
 function Blocks({
@@ -88,8 +133,10 @@ function Blocks({
   blocks: Block[]
   missing: Set<string>
 }) {
-  return blocks.map((block, i) => {
+  return paragraphs(blocks).map((block, i) => {
     switch (block.type) {
+      case "gallery":
+        return <PictureGallery key={i} pictures={block.pictures} />
       case "heading": {
         const Heading = HEADINGS[block.level - 1]
         return (

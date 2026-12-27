@@ -303,6 +303,9 @@ func (s *Server) call(ctx context.Context, api API, t Tool, args json.RawMessage
 			return toolResult(fmt.Sprintf("the answer is %d KiB, past the %d KiB maximum MCP payload",
 				len(text)>>10, limit>>10), true)
 		}
+		if len(large.PNG) > 0 {
+			return map[string]any{"content": []map[string]any{{"type": "text", "text": text}, {"type": "image", "mimeType": "image/png", "data": large.PNG}}, "isError": false}
+		}
 		return toolResult(text, false)
 	}
 	text, err := encode(out)
