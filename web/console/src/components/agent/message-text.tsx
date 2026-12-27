@@ -1,4 +1,4 @@
-import { Fragment } from "react"
+import { Fragment, memo } from "react"
 
 import { ExternalLink } from "@/components/external-link"
 import { CopyButton } from "@/components/identity/copy-button"
@@ -223,7 +223,8 @@ function Blocks({
   })
 }
 
-export function MessageText({
+/** Memoized: a long reply is many texts, and only its last one grows. */
+export const MessageText = memo(function MessageText({
   text,
   mentions,
   streaming,
@@ -240,4 +241,4 @@ export function MessageText({
       />
     </div>
   )
-}
+})

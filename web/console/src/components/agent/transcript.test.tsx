@@ -537,6 +537,39 @@ describe("the transcript", () => {
     expect(screen.queryByText("Checked 2 steps")).toBeNull()
   })
 
+  it("draws a row again when any of what it was given changes", () => {
+    const reply = (over: Partial<TurnView> = {}) =>
+      turn({ key: "a1", role: "assistant", content: "Done.", ...over })
+    const said = (over: Partial<TurnView> = {}) =>
+      turn({ key: "u1", content: "Hello", ...over })
+    const view = render(<Transcript turns={[said(), reply()]} />)
+    const show = (props: Parameters<typeof Transcript>[0]) =>
+      view.rerender(<Transcript {...props} />)
+
+    show({ turns: [said(), reply({ content: "Done now." })] })
+    expect(screen.getByText("Done now.")).toBeTruthy()
+    show({ turns: [said({ queued: "waiting" }), reply()] })
+    expect(screen.getByText("Queued")).toBeTruthy()
+    show({ turns: [said(), reply()], liveKey: "a1" })
+    expect(screen.getByLabelText("Still writing")).toBeTruthy()
+    expect(screen.queryByText("Queued")).toBeNull()
+    show({ turns: [said(), reply()] })
+    expect(screen.queryByLabelText("Still writing")).toBeNull()
+
+    const call = (over = {}) => ({
+      id: "c1",
+      name: "lookup",
+      arguments: "{}",
+      ...over,
+    })
+    show({ turns: [said(), reply({ tools: [call()] })] })
+    expect(screen.queryByLabelText("Done")).toBeNull()
+    show({
+      turns: [said(), reply({ tools: [call({ ok: true, output: "{}" })] })],
+    })
+    expect(screen.getByLabelText("Done")).toBeTruthy()
+  })
+
   it("names the tools of an environment, and only of one", () => {
     const decided = (server: string, over = {}) =>
       turn({

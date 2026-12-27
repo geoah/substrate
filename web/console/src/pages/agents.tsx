@@ -86,6 +86,7 @@ import {
   THREAD_MARKS_REVISION,
 } from "@/lib/api/thread-marks"
 import { ApiError, type SubstrateRecord } from "@/lib/api/types"
+import { createDraft } from "@/lib/draft"
 
 /** A media query as state, fallback until container width is measured. */
 function useMedia(query: string): boolean {
@@ -141,7 +142,7 @@ export function AgentsPage() {
   const [creatingAgent, setCreatingAgent] = useState(false)
   // The draft outlives switching the new chat's agent, which remounts the
   // conversation; `?prompt=` seeds it once.
-  const [draft, setDraft] = useState(search.prompt)
+  const [draft] = useState(() => createDraft(search.prompt))
   // A new chat whose run minted a thread keeps its conversation mounted.
   const [adopted, setAdopted] = useState<{ from: string; to: string }>()
   // Which new chat this is. A conversation that adopted a thread holds it as
@@ -379,7 +380,7 @@ export function AgentsPage() {
 
   function openThread(id: string) {
     setChatsSheet(false)
-    setDraft("")
+    draft.set("")
     void setSearch({
       thread: id,
       agent: null,
@@ -392,7 +393,7 @@ export function AgentsPage() {
 
   function startChat(nextAgent?: string) {
     setChatsSheet(false)
-    setDraft("")
+    draft.set("")
     void setSearch({
       thread: null,
       agent:
@@ -599,7 +600,6 @@ export function AgentsPage() {
                 )
               }}
               draft={draft}
-              onDraft={setDraft}
               pickable={primaryPickable.map((a) => a.id)}
               secondaryPickable={secondaryPickable.map((a) => a.id)}
               allAgents={talkable}
@@ -617,7 +617,7 @@ export function AgentsPage() {
                 void setSearch({ handoffFrom: null }, { history: "replace" })
               }
               onHandoffToAgent={(targetAgent, fromThread) => {
-                setDraft("")
+                draft.set("")
                 void setSearch({
                   thread: null,
                   agent: targetAgent,
