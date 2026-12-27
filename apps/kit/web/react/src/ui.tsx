@@ -232,7 +232,7 @@ export function NavBar(props: {
           {props.title}
         </Title>
       )}
-      <div className="flex min-w-11 flex-1 justify-end gap-2">
+      <div className="flex min-w-max flex-1 justify-end gap-2">
         {props.actions}
       </div>
     </div>

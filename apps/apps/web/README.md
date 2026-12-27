@@ -27,6 +27,33 @@ the repository's differ from.
 | An app   | `#/app/<id>`   | the app in one column on its own surface, with its name, Edit App, a Sources inspector toggle for dashboards, and back; the library's sample while it has no program. The bar leaves its copy of the name out while the app's own heading of that name is on the screen, and shows it once that has scrolled away |
 | Settings | `#/settings`   | the kit's sections                                                                                                                                                                                                                                                                                                |
 
+## Install a saved app
+
+Open a built app or dashboard in a browser and choose **Install App** (the
+download icon). On iPhone or iPad, use Safari’s **Share** menu and choose
+**Add to Home Screen**. To install the builder itself, use the browser’s
+install command on the Apps list.
+
+Each saved app has its own install ID, name and icon. The home screen and
+browser tab use the same Lucide symbol as the Apps list. An unknown or
+missing icon name gets the window symbol. Launching the app opens
+`#/app/<id>` in a standalone window, including after sign-in. It reads the
+latest saved program from your repository and uses the same Substrate Apps
+access. You need a connection to open it. The service worker gets the
+manifest from the open tab and caches no records or credentials.
+
+Production builds include the worker. Serve the build over HTTPS or on
+loopback. From `apps/apps/web`, check the build in Chrome with three fixture
+apps and a simulated connection loss.
+
+```bash
+pnpm build
+node dev/pwa-check.mjs
+```
+
+Set `CHROME_PATH` to use a specific Chromium executable. For a build under
+a path, set the same `SUBSTRATE_WEB_URL` for both commands.
+
 ## Deploy it
 
 Use the standalone `ghcr.io/geoah/substrate-apps` image on its own HTTPS

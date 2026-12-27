@@ -6,6 +6,7 @@ import {
   useRecord,
   useSubstrate,
 } from "@substrate/react"
+import { Database, Pencil } from "lucide-react"
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { AppKind, appTitle, hasProgram } from "../package"
 import {
@@ -22,7 +23,8 @@ import {
 } from "../runtime"
 import { compatible } from "../runtime/compatibility"
 import { viewState } from "../runtime/view"
-import { AppIcon } from "./AppIcon"
+import { AppIcon, appIconName } from "./AppIcon"
+import { InstallApp } from "./InstallApp"
 
 // A new revision can reuse a variable for a different purpose. Mount once
 // per revision, after reading preferences, so queries start with the right filters.
@@ -220,6 +222,7 @@ export function AppScreen(props: {
   }
 
   const built = hasProgram(app.program)
+  const icon = appIconName(app.icon)
   const drawnWith = libraryMetaOf(app.library)
   // Data problems the renderer says itself, beside the program; a fatal
   // one it says in place of the program. These are what is wrong with the
@@ -248,16 +251,34 @@ export function AppScreen(props: {
         backLabel="Apps"
         actions={
           <div className="flex items-center gap-2">
+            {built && (
+              <InstallApp
+                key={`${icon}:${appTitle(app)}`}
+                icon={icon}
+                id={app.id}
+                name={appTitle(app)}
+              />
+            )}
             {showSources && (
               <BarButton
+                aria-label="Sources"
+                title="Sources"
                 prominent={inspectSources}
                 aria-pressed={inspectSources}
                 onClick={() => setInspectSources((open) => !open)}
               >
-                Sources
+                <Database className="size-5 sm:hidden" aria-hidden />
+                <span className="hidden sm:inline">Sources</span>
               </BarButton>
             )}
-            <BarButton onClick={props.onEdit}>Edit App</BarButton>
+            <BarButton
+              aria-label="Edit App"
+              title="Edit App"
+              onClick={props.onEdit}
+            >
+              <Pencil className="size-5 sm:hidden" aria-hidden />
+              <span className="hidden sm:inline">Edit App</span>
+            </BarButton>
           </div>
         }
       />

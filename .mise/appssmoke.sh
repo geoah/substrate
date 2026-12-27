@@ -19,5 +19,8 @@ curl -fsS "$base/client.json" | jq -e --arg site "$site" '
   .client_uri == $site and .logo_uri == ($site + "icon-512.png") and
   .token_endpoint_auth_method == "none"'
 curl -fsS -o /dev/null "$base/icon-512.png"
+curl -fsS -o /dev/null -D - "$base/icons/book-open.png" | grep -i 'content-type: image/png'
+curl -fsS -o /dev/null -D - "$base/manifest.webmanifest" | grep -i 'content-type: application/manifest+json'
+curl -fsS -o /dev/null -D - "$base/apps-worker.js" | grep -i 'content-type: .*javascript'
 test "$(curl -sS -o /dev/null -w '%{http_code}' "$base$script.map")" = 404
 echo 'apps:smoke: ok'

@@ -123,7 +123,9 @@ describe("the sign-in", () => {
   })
 
   it("exchanges the code with its verifier for a session", async () => {
+    window.history.replaceState(null, "", "/#/app/books")
     const url = await begin()
+    expect(url.searchParams.get("redirect_uri")).toBe(manifest.redirectURI)
     const challenge = url.searchParams.get("code_challenge")!
     returnTo({
       code: "the-code",
@@ -164,6 +166,7 @@ describe("the sign-in", () => {
       requestedScopes: manifest.scopes,
       revocationEndpoint: metadata.revocation_endpoint,
     })
+    expect(window.location.hash).toBe("#/app/books")
     expect(session.expiresAt).toBeGreaterThan(Date.now())
   })
 
