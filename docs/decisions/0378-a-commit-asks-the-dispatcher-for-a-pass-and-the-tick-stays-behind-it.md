@@ -46,6 +46,9 @@ writer wait, or needs the dispatcher's caps a second time.
   schedule lane first looks after 5 seconds
   ([0147](0147-a-pass-runs-its-schedule-triggers-in-a-lane-beside-its-record-triggers.md)),
   and a tick that finds an asked pass running has its own right behind it.
+- **An asked pass ends its record lane after 5 seconds**, plus the delivery in
+  hand, and leaves a backlog to the tick's pass. Scheduled actions, workspace
+  watches and retries run only there, so a backlog must not hold it back.
 - **What the engine writes by itself does not ask**: a transaction of the system
   that names no change as its cause. The causal depth cap ends every loop that
   names one. An alert about a failing `*` trigger names none, and the trigger

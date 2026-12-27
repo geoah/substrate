@@ -105,6 +105,13 @@ var pruneBatch = 100
 // a test can lower it.
 var triggerPassBudget = 30 * time.Second
 
+// askedPassBudget bounds the whole record lane of a pass a commit asked for
+// (DispatchRecordTriggers). The host's tick waits for such a pass, and what
+// the tick alone runs (the scheduled actions, the workspace watches, the
+// retries) waits with it, so a backlog is left to the tick's own pass, which
+// runs those first. It is the default tick. A var, so a test can lower it.
+var askedPassBudget = 5 * time.Second
+
 // passDeadline is the moment a trigger's share of one pass ends; the zero
 // value is no bound, which is what a wake by hand runs under.
 type passDeadline time.Time
@@ -258,6 +265,7 @@ func (ds *dataset) DispatchRecordTriggers(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	pass.until = passDeadline(time.Now().Add(askedPassBudget))
 	return ds.runLanes(ctx, pass, nil, records, true)
 }
 
@@ -368,7 +376,10 @@ func (ds *dataset) runLanes(ctx context.Context, pass *passStart, schedules, rec
 
 	total := 0
 	var errs []error
-	for _, lt := range records {
+	for i, lt := range records {
+		if i > 0 && pass.until.spent() {
+			break
+		}
 		release, err := ds.svc.takeDeliverySlot(ctx, nil)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("trigger %s: %w", lt.ID, err))
@@ -418,7 +429,11 @@ func (ds *dataset) passRecordTrigger(ctx context.Context, tr *trigger, pass *pas
 			ran, err = 0, fmt.Errorf("delivery panicked: %v", r)
 		}
 	}()
-	return ds.processRecordTrigger(ctx, tr, newPassDeadline(), pass)
+	deadline := newPassDeadline()
+	if until := time.Time(pass.until); !until.IsZero() && until.Before(time.Time(deadline)) {
+		deadline = pass.until
+	}
+	return ds.processRecordTrigger(ctx, tr, deadline, pass)
 }
 
 // passStart is what a dispatcher pass reads once, before either lane runs:
@@ -439,6 +454,9 @@ type passStart struct {
 	// and a trigger fed by another trigger's writes still receives them in
 	// the same pass.
 	delivering atomic.Bool
+	// until ends the pass's record lane (askedPassBudget); zero is no bound
+	// but each trigger's own.
+	until passDeadline
 }
 
 // readPassStart reads the pass's start: the head and the cursors through

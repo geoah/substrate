@@ -1573,7 +1573,8 @@ callable runs without waiting for the dispatcher's tick
 ([decision 0378](decisions/0378-a-commit-asks-the-dispatcher-for-a-pass-and-the-tick-stays-behind-it.md)).
 Asks coalesce: a repository has one pass at a time, and one that commits asked
 for starts at least 250 ms after the last one started, so a burst of a thousand
-writes is a few passes. Such a pass runs the record triggers alone. Schedules,
+writes is a few passes. Such a pass runs the record triggers alone, for 5
+seconds and the delivery in hand, and leaves the rest to the tick. Schedules,
 the retries of temporary failures and the resumes of webhook requests keep the
 pace of the tick, every 5 seconds by default (`SUBSTRATE_TRIGGER_INTERVAL`),
 which also delivers any change whose ask was lost. Two kinds of change wait for

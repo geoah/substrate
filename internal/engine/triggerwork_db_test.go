@@ -143,6 +143,35 @@ func TestAnAskedPassFiresNoSchedule(t *testing.T) {
 	}
 }
 
+// The tick waits for a pass a commit asked for, and the scheduled actions, the
+// watches and the retries wait with it, so such a pass leaves a backlog to the
+// tick's own. NOT PARALLEL: it lowers a package-level budget.
+func TestAnAskedPassLeavesABacklogToTheTick(t *testing.T) {
+	prev := askedPassBudget
+	askedPassBudget = time.Nanosecond
+	defer func() { askedPassBudget = prev }()
+	ds := openCursorDataset(t)
+	ctx := t.Context()
+	disableTriggers(t, ds)
+	for _, id := range []string{"ask-a", "ask-b"} {
+		putAskTrigger(t, ds, id, true, map[string]any{"kinds": []any{askWidget}})
+	}
+	if _, err := ds.DispatchTriggers(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"one", "two", "three"} {
+		if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: askWidget, Properties: map[string]any{"name": name}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := ds.DispatchRecordTriggers(ctx); err != nil || n != 1 {
+		t.Fatalf("the asked pass ran %d deliveries past its budget (%v), want the one in hand", n, err)
+	}
+	if n, err := ds.DispatchTriggers(ctx); err != nil || n != 5 {
+		t.Fatalf("the tick's pass ran %d deliveries (%v), want the 5 left", n, err)
+	}
+}
+
 // An agent's trigger that coalesces has its changes collapse until the tick:
 // a run for each save of a record that is being typed is a model paid for
 // each. One that does not coalesce runs for every change anyway, so it asks.
