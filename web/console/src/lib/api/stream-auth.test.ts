@@ -33,21 +33,24 @@ describe("a stream whose token ended", () => {
 
   it("stops both streams and discards buffered rows and auth errors after a switch", async () => {
     setToken("first")
-    const fetcher = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(
-        ndjson([
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      if (String(input).includes("watch=1"))
+        return ndjson([
           '{"seq":1,"ts":"now"}',
           '{"seq":2,"ts":"later"}',
           '{"error":{"code":"auth"}}',
         ])
-      )
-      .mockResolvedValueOnce(
-        ndjson([
-          '{"kind":"delta","text":"hello"}',
-          '{"kind":"error","code":"auth"}',
-        ])
-      )
+      // The chat's events arrive once the watch's row has switched the
+      // sign-in.
+      const { body } = ndjson([
+        '{"kind":"delta","text":"hello"}',
+        '{"kind":"error","code":"auth"}',
+      ])
+      const late = new TransformStream<Uint8Array, Uint8Array>({
+        start: () => vi.waitFor(() => expect(row).toHaveBeenCalled()),
+      })
+      return new Response(body?.pipeThrough(late))
+    })
     vi.stubGlobal("fetch", fetcher)
     const row = vi.fn(() => setToken("second"))
     const event = vi.fn()

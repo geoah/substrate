@@ -36,6 +36,7 @@ const SENDERS = [
   "fetchChangesPage",
   "fetchHistoryPage",
   "watchChanges",
+  "openWatch",
   "followChanges",
   "seekBoundary",
   "seekQueryOptions",
@@ -148,6 +149,7 @@ const READERS: Record<string, Partial<Record<Used, Use[]>>> = {
       { by: "sender", why: "fetchHistoryPage's rows from a server sans runs" },
       { by: "historyRuns", why: "a History run's own rows" },
       { by: "firstPage", why: "the time seek's head page" },
+      { by: "firstPage", why: "the head an idle stream is moved up to" },
       {
         by: "startOverWhenRefused",
         why: "the time seek's probes, under the head page's generation",
@@ -159,6 +161,9 @@ const READERS: Record<string, Partial<Record<Used, Use[]>>> = {
     getNextPageParam: [
       { by: "restartRefusedWalks", why: "the changelog table" },
       { by: "restartRefusedWalks", why: "History" },
+    ],
+    openWatch: [
+      { by: "sender", why: "one connection for the watches that share it" },
     ],
     seekBoundary: [{ by: "startOverWhenRefused", why: "the time seek" }],
     seekQueryOptions: [
@@ -462,6 +467,10 @@ function fits(use: ts.Node, names: Imports): Set<By> {
       if (name === "startOverWhenRefused") out.add("startOverWhenRefused")
       if (name === "infiniteQueryOptions") out.add("restartRefusedWalks")
     }
+    // The stream's readers come only from `watchChanges`, which requires
+    // each to register.
+    if (ts.isClassDeclaration(p) && p.name?.text === "ChangeStream")
+      out.add("sender")
     if (ts.isFunctionDeclaration(p) && p.name) {
       if (p.name.text === "runRowsQueryOptions") out.add("historyRuns")
       if (p.name.text === "followChanges") out.add("followChanges")

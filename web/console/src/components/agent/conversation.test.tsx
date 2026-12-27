@@ -3206,6 +3206,8 @@ describe("calls that wait for the owner", () => {
     const feeds: ReadableStreamDefaultController<Uint8Array>[] = []
     const line = (value: unknown) =>
       new TextEncoder().encode(JSON.stringify(value) + "\n")
+    const sent: { seq: number }[] = []
+    let seq = 1
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -3214,8 +3216,12 @@ describe("calls that wait for the owner", () => {
           return new Response(
             new ReadableStream<Uint8Array>({
               start(feed) {
+                // A stream opened again is told what it missed.
+                const from = Number(url.searchParams.get("from") ?? seq)
                 feeds.push(feed)
-                feed.enqueue(line({ bookmark: 1, generation: "g" }))
+                feed.enqueue(line({ bookmark: from, generation: "g" }))
+                for (const row of sent)
+                  if (row.seq > from) feed.enqueue(line(row))
               },
             }),
             { headers: { "content-type": "application/x-ndjson" } }
@@ -3244,19 +3250,19 @@ describe("calls that wait for the owner", () => {
         })
       })
     )
-    return (id: string) =>
-      feeds.forEach((feed) =>
-        feed.enqueue(
-          line({
-            seq: 2,
-            ts: "2026-10-17T10:00:05Z",
-            actor: "act-person",
-            op: "put",
-            kind: APPROVAL,
-            recordId: id,
-          })
-        )
-      )
+    return (id: string) => {
+      seq += 1
+      const row = {
+        seq,
+        ts: "2026-10-17T10:00:05Z",
+        actor: "act-person",
+        op: "put",
+        kind: APPROVAL,
+        recordId: id,
+      }
+      sent.push(row)
+      feeds.forEach((feed) => feed.enqueue(line(row)))
+    }
   }
 
   /** Where the first of two words stands against the second. */
