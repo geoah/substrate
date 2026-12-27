@@ -1328,6 +1328,11 @@ loop:
 		request := l.fitToolResults(messages)
 		req := l.turnRequest(request, answerOnly || lastTurn)
 		res, err := l.complete(lctx, req)
+		// A screenshot is for this inference only. A later turn can request
+		// the same digest again while the draft still holds it.
+		for i := range messages {
+			messages[i].ScreenshotPNG = nil
+		}
 		if res != nil {
 			// A failed call may carry the usage the endpoint reported beside
 			// it (a reply with no choices, a stream cut off after its input
@@ -1554,7 +1559,7 @@ loop:
 				}
 				messages = append(messages, llm.Message{
 					Role: llm.RoleTool, ToolCallID: c.call.ID, ToolName: c.call.Name, Content: c.out,
-					Failed: !c.ok,
+					Failed: !c.ok, ScreenshotPNG: c.png,
 				})
 			}
 		}

@@ -1258,8 +1258,8 @@ func (s *workspaceStore) runDraft(ctx context.Context, slot string, c guestCall)
 }
 
 // execWorktree runs a command of the agent over a draft.
-func (s *workspaceStore) execWorktree(ctx context.Context, scope string, w *workspace, command string, background, keep bool) (result, error) {
-	c := guestCall{scope: scope, command: command, background: background, keep: keep}
+func (s *workspaceStore) execWorktree(ctx context.Context, scope string, w *workspace, command string, background, keep bool, screenshot string) (result, error) {
+	c := guestCall{scope: scope, command: command, background: background, keep: keep, screenshot: screenshot}
 	if s.guests != nil {
 		var err error
 		if c.draft, err = s.worktreeDelta(ctx, scope, w); err != nil {

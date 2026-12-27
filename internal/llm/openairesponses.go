@@ -85,7 +85,7 @@ type responsesCall struct {
 type responsesCallOutput struct {
 	Type   string `json:"type"`
 	CallID string `json:"call_id"`
-	Output string `json:"output"`
+	Output any    `json:"output"`
 }
 
 // responsesBody is the request for req. Two things of req send nothing.
@@ -124,7 +124,11 @@ func responsesInput(messages []Message) []any {
 		case RoleAssistant:
 			out = append(out, responsesTurn(m)...)
 		case RoleTool:
-			out = append(out, responsesCallOutput{Type: "function_call_output", CallID: m.ToolCallID, Output: m.Content})
+			var output any = m.Content
+			if len(m.ScreenshotPNG) > 0 && !m.Failed {
+				output = []any{responsesText{Type: "input_text", Text: m.Content}, map[string]string{"type": "input_image", "image_url": m.screenshotURL()}}
+			}
+			out = append(out, responsesCallOutput{Type: "function_call_output", CallID: m.ToolCallID, Output: output})
 		default:
 			var parts []responsesText
 			if m.Content != "" || m.Context == "" {
