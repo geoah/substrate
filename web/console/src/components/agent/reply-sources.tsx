@@ -5,7 +5,7 @@
 import { useId } from "react"
 
 import { SourcePill } from "@/components/agent/tool-views"
-import { replyLinks } from "@/lib/chat-text"
+import { replyLinks } from "@substrate/chat"
 
 export function ReplySources({ text }: { text: string }) {
   const heading = useId()

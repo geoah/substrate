@@ -16,13 +16,13 @@ vi.mock("@tanstack/react-router", () => ({
 
 /** Every text the Markdown reader was handed, in order. */
 const parsed: string[] = []
-vi.mock("@/lib/chat-text", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/chat-text")>()
+vi.mock("@substrate/chat", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@substrate/chat")>()
   return {
     ...actual,
-    chatBlocks: (text: string, streaming?: boolean) => {
-      parsed.push(text)
-      return actual.chatBlocks(text, streaming)
+    ChatMessage: (props: Parameters<typeof actual.ChatMessage>[0]) => {
+      parsed.push(props.text)
+      return <actual.ChatMessage {...props} />
     },
   }
 })

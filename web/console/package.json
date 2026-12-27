@@ -26,6 +26,7 @@
     "@fontsource-variable/geist": "^5.3.1",
     "@hookform/resolvers": "^7.0.18",
     "@lezer/highlight": "^1.2.5",
+    "@substrate/chat": "link:../../apps/kit/web/chat",
     "@substrate/client": "link:../../apps/kit/web/client",
     "@tailwindcss/vite": "^4",
     "@tanstack/react-query": "^5.108.7",

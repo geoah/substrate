@@ -1,3 +1,4 @@
+import { describeQuery } from "@substrate/chat"
 /** The chat surface's words, derived from records: what an agent is called,
  * what a thread is called, when it happened, what a tool call did and what an
  * agent may see and change — all in everyday copy, and all pure, so the
@@ -741,6 +742,13 @@ export function runningToolWords(
   const input = parseJSON(args)
   switch (resolved.function) {
     case HOST_FUNCTION_QUERY: {
+      if (
+        input.id ||
+        (input.filter &&
+          typeof input.filter === "object" &&
+          "search" in input.filter)
+      )
+        return describeQuery(input) + "…"
       const q = typeof input.q === "string" ? input.q.trim() : ""
       if (q) return `Searching for “${q}”…`
       const kinds = kindsOf(input)
@@ -806,6 +814,8 @@ export function toolSummary(
   ) {
     if (opts.sandbox) return `Requested to ${lowerFirst(opts.sandbox.action)}`
     switch (opts.function) {
+      case HOST_FUNCTION_QUERY:
+        return describeQuery(args)
       case HOST_FUNCTION_WRITE:
         return args.op === "delete"
           ? "Requested a deletion"
@@ -833,6 +843,12 @@ export function toolSummary(
         return `Looked up ${named}`
       let words = "Looked things up"
       if (q) words = `Searched for “${q}”`
+      else if (
+        args.filter &&
+        typeof args.filter === "object" &&
+        "search" in args.filter
+      )
+        words = describeQuery(args).replace(/^Search /, "Searched ")
       else if (typeof args.kind === "string" && typeof args.id === "string")
         words = `Looked up ${withArticle(lowerFirst(displayName(args.kind)))}`
       else if (kinds.length)
