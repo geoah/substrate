@@ -3030,19 +3030,17 @@ asks for no review even under **Ask every time**. Each call in the sandbox
 keeps the review it has.
 The console offers these choices in **Advanced → Environment**. The same
 selection applies when starting in Voice. Choosing **Voice** in the composer
-offers the live voice models and a **Start** button, the microphone beside
-**Send**, and nothing listens until it is pressed. A message sent first starts
-the call with the microphone off, and the live model answers it aloud. The
-browser asks for the microphone at the first **Unmute**. Started in a new chat,
-a call opens a new thread. Started in an open chat, it goes on there. During the
-call **Mute** and what the call is doing stand where the Chat and Voice switch
-was, **Stop** ends the call, and a typed message is sent into it and answered
-aloud, muted or not. A muted call in which nothing is typed ends after the
+offers the live voice models and puts the microphone where **Send** is, and
+nothing listens until it is pressed. A line that says what the call is doing
+stands where the text box was. A draft waits in **Chat**. Started in a new
+chat, a call opens a new thread. Started in an open chat, it goes on there.
+During the call the row keeps its buttons in place: **Interrupt**, **Mute** and
+**End voice**. While the call's work runs, **Stop working** stands where
+**Interrupt** is. **Chat** ends the call too. A muted call ends after the
 agent's `idleTimeoutSeconds`, but not while the agent works or speaks. A message that goes
 with a record, a question or an earlier chat is sent in **Chat**, since a call
-takes none of these. Whether the agent
-speaks background updates is under **Advanced**. Returning to Chat keeps the
-thread.
+takes none of these. **Spoken updates** says whether the agent speaks up about
+background work.
 The account allowlist remains available through the API. It limits the
 connected accounts available to provider functions and workspace GitHub
 actions within the agent’s existing grants.

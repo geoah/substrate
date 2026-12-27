@@ -27,8 +27,7 @@ function voice(call?: ComposerVoice["call"]) {
   }
 }
 
-it("keeps a draft while connecting and separates stopping sound, muting, and opting in to speech", () => {
-  const onSend = vi.fn()
+it("gives a call one row of buttons, and nothing to type in", () => {
   const call = {
     muted: false,
     onStop: vi.fn(),
@@ -36,38 +35,61 @@ it("keeps a draft while connecting and separates stopping sound, muting, and opt
     onInterrupt: vi.fn(),
     speech: { on: false, onToggle: vi.fn() },
   }
-  const props = { value: "Find it", onChange: vi.fn(), busy: false, onSend }
+  const props = {
+    value: "Find it",
+    agentId: "moss",
+    onChange: vi.fn(),
+    busy: false,
+    onSend: vi.fn(),
+  }
+  const button = (name: string) =>
+    screen.getByRole<HTMLButtonElement>("button", { name })
   const { rerender } = render(
     <Composer {...props} voice={voice({ ...call, phase: "connecting" })} />
   )
-  const send = () => screen.getByRole("button", { name: "Send" })
-  fireEvent.click(send())
-  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
-  expect(onSend).not.toHaveBeenCalled()
-  rerender(
-    <Composer
-      {...props}
-      voice={voice({ ...call, phase: "speaking", muted: true })}
-    />
-  )
-  fireEvent.click(screen.getByRole("button", { name: "Interrupt" }))
-  expect(call.onInterrupt).toHaveBeenCalledOnce()
-  // One setting of the call, beside the others.
-  fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
-  const speech = screen.getByRole("button", {
-    name: /Speak background updates/,
-  })
-  expect(speech.getAttribute("aria-pressed")).toBe("false")
-  fireEvent.click(speech)
-  expect(call.speech.onToggle).toHaveBeenCalledOnce()
-  expect(call.onMuteToggle).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole("button", { name: "Unmute" }))
-  expect(call.onMuteToggle).toHaveBeenCalledOnce()
-  fireEvent.click(send())
-  expect(onSend).toHaveBeenCalledOnce()
-  expect(call.onStop).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole("button", { name: "Stop" }))
+  expect(screen.queryByRole("textbox")).toBeNull()
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull()
+  expect(button("Mute").disabled).toBe(true)
+  screen.getByText("Connecting…")
+  fireEvent.click(button("Cancel"))
   expect(call.onStop).toHaveBeenCalledOnce()
+
+  // The same buttons in the same order, whatever the call does.
+  const names = () =>
+    screen
+      .getAllByRole("button")
+      .map((el) => el.getAttribute("aria-label") ?? el.textContent)
+  const phases = ["listening", "thinking", "working", "speaking"] as const
+  for (const phase of phases) {
+    rerender(
+      <Composer
+        {...props}
+        voice={voice({ ...call, phase, muted: phase === "speaking" })}
+      />
+    )
+    expect(names()).toEqual([
+      "Chat",
+      "Voice",
+      "Voice model for this chat, GPT-Live 1.2",
+      "Spoken updates",
+      "Interrupt",
+      "Mute",
+      "End voice",
+    ])
+    expect(button("Interrupt").disabled).toBe(phase !== "speaking")
+  }
+  screen.getByText("Moss is speaking")
+  expect(button("Mute").getAttribute("aria-pressed")).toBe("true")
+  fireEvent.click(button("Interrupt"))
+  expect(call.onInterrupt).toHaveBeenCalledOnce()
+  fireEvent.click(button("Mute"))
+  expect(call.onMuteToggle).toHaveBeenCalledOnce()
+  fireEvent.click(button("Spoken updates"))
+  expect(call.speech.onToggle).toHaveBeenCalledOnce()
+  expect(call.onStop).toHaveBeenCalledOnce()
+  fireEvent.click(button("End voice"))
+  expect(call.onStop).toHaveBeenCalledTimes(2)
+  expect(props.onSend).not.toHaveBeenCalled()
 })
 
 it("keeps the model visible and puts reasoning and sandbox choices under Advanced", () => {
@@ -197,15 +219,13 @@ it.each([
   ).toBe("true")
 })
 
-it("offers voice settings, the microphone and Send without starting by itself", () => {
-  const onSend = vi.fn()
-  const onChange = vi.fn()
+it("puts the microphone in Send's place without starting by itself", () => {
   const props = {
     value: "unfinished",
     agentId: "moss",
     busy: false,
-    onChange,
-    onSend,
+    onChange: vi.fn(),
+    onSend: vi.fn(),
     models: [{ id: "m", label: "Claude", providerLabel: "Anthropic" }],
     onPickModel: vi.fn(),
     onPickEffort: vi.fn(),
@@ -214,68 +234,63 @@ it("offers voice settings, the microphone and Send without starting by itself", 
   const view = render(<Composer {...props} voice={chat} />)
   const pressed = (name: string) =>
     screen.getByRole("button", { name }).getAttribute("aria-pressed")
+  const last = () => screen.getAllByRole("button").at(-1)
   expect(pressed("Chat")).toBe("true")
+  expect(last()).toBe(screen.getByRole("button", { name: "Send" }))
   screen.getByRole("button", { name: /Model for this session/ })
+  screen.getByRole("button", { name: "Advanced settings" })
   fireEvent.click(screen.getByRole("button", { name: "Voice" }))
   expect(chat.onSelect).toHaveBeenLastCalledWith(true)
 
   const chosen = voice()
   view.rerender(<Composer {...props} voice={chosen} />)
   expect(pressed("Voice")).toBe("true")
+  expect(screen.queryByRole("textbox")).toBeNull()
   // A call takes neither the chat's model nor its effort.
   screen.getByRole("button", { name: /Voice model for this chat, GPT-Live/ })
   expect(
     screen.queryByRole("button", { name: /Model for this session/ })
   ).toBeNull()
-  // The setting stays in its place, and says it does not apply.
-  fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }))
-  expect(
-    screen
-      .getByRole("button", { name: /effort for this message/ })
-      .hasAttribute("disabled")
-  ).toBe(true)
-  screen.getByText(/These apply to typed chat/)
+  expect(screen.queryByRole("button", { name: "Advanced settings" })).toBeNull()
+  const start = screen.getByRole("button", { name: "Start talking" })
+  expect(last()).toBe(start)
   expect(chosen.onStart).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole("button", { name: "Start" }))
+  fireEvent.click(start)
   expect(chosen.onStart).toHaveBeenCalledOnce()
-  expect(onSend).not.toHaveBeenCalled()
 
   fireEvent.click(screen.getByRole("button", { name: "Chat" }))
   expect(chosen.onSelect).toHaveBeenLastCalledWith(false)
-  expect(onSend).not.toHaveBeenCalled()
-  expect(onChange).not.toHaveBeenCalled()
-  expect(document.activeElement).toBe(screen.getByRole("textbox"))
+  view.rerender(<Composer {...props} voice={chat} />)
+  // The draft waited, and the cursor is back in it.
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox")
+  expect(box.value).toBe("unfinished")
+  expect(document.activeElement).toBe(box)
+  expect(props.onSend).not.toHaveBeenCalled()
+  expect(props.onChange).not.toHaveBeenCalled()
 })
 
-it("sends what is typed in Voice before a call, once a voice model can take it", () => {
-  const onSend = vi.fn()
-  const chosen = voice()
-  const composer = (value: string, model?: typeof LIVE_MODEL) => (
-    <Composer
-      value={value}
-      onChange={vi.fn()}
-      onSend={onSend}
-      busy={false}
-      agentId="moss"
-      voice={{ ...chosen, model }}
-    />
-  )
-  const { rerender } = render(composer("Find it"))
-  const enter = () =>
-    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
-  enter()
-  expect(onSend).not.toHaveBeenCalled()
-  rerender(composer("", LIVE_MODEL))
-  enter()
-  expect(onSend).not.toHaveBeenCalled()
-  rerender(composer("Find it", LIVE_MODEL))
-  enter()
-  fireEvent.click(screen.getByRole("button", { name: "Send" }))
-  expect(onSend).toHaveBeenCalledTimes(2)
-  expect(chosen.onStart).not.toHaveBeenCalled()
+it("says why no call can start, where the text box was", () => {
+  const props = {
+    value: "",
+    agentId: "moss",
+    busy: false,
+    onChange: vi.fn(),
+    onSend: vi.fn(),
+  }
+  const start = () =>
+    screen.getByRole<HTMLButtonElement>("button", { name: "Start talking" })
+  const { rerender } = render(<Composer {...props} queues voice={voice()} />)
+  screen.getByText("Moss is still working.")
+  expect(start().disabled).toBe(true)
+  rerender(<Composer {...props} voice={{ ...voice(), model: undefined }} />)
+  screen.getByText("No voice model is set up.")
+  expect(start().disabled).toBe(true)
+  rerender(<Composer {...props} voice={voice()} />)
+  screen.getByText("Press the microphone to start.")
+  expect(start().disabled).toBe(false)
 })
 
-it("shows a call's work where Interrupt stands, and never a second Stop", () => {
+it("stops a call's work where Interrupt stands, and never the call", () => {
   const onStop = vi.fn()
   const call = {
     phase: "working" as const,
@@ -295,10 +310,10 @@ it("shows a call's work where Interrupt stands, and never a second Stop", () => 
       voice={voice(call)}
     />
   )
-  screen.getByText("Working")
+  screen.getByText("Moss is working")
   expect(screen.queryByRole("button", { name: "Interrupt" })).toBeNull()
   fireEvent.click(screen.getByRole("button", { name: "Stop working" }))
   expect(onStop).toHaveBeenCalledOnce()
   expect(call.onStop).not.toHaveBeenCalled()
-  expect(screen.getAllByRole("button", { name: "Stop" })).toHaveLength(1)
+  screen.getByRole("button", { name: "End voice" })
 })

@@ -716,6 +716,9 @@ export class VoiceClient {
     }
     // It keeps its place, unless something was finished after it.
     if (!open || list.slice(at).some((t) => t.final)) at = list.length
+    // The words that cut a reply are still open when what was heard of it comes.
+    const next = open || !final ? -1 : list.findIndex((t) => !t.final)
+    if (next >= 0) at = next
     if (!open) this.seq += 1
     list.splice(at, 0, {
       id: open?.id ?? `${role}-${this.seq}`,

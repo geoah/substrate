@@ -709,8 +709,14 @@ func (s *sonioxSession) dispatchInbound(env *sonioxInbound) (stop bool) {
 		})
 
 	case "user_input":
+		wasHearing := s.hasActiveHearing
 		s.hasActiveHearing = false
 		if env.Typed {
+			// The session stored the message when it was sent. Its echo in
+			// user_hearing would stay open and be stored again as speech.
+			if wasHearing {
+				s.emit(Event{Kind: EventInputTranscript, Replace: true})
+			}
 			return false
 		}
 		text := strings.TrimSpace(env.Text)

@@ -2707,7 +2707,12 @@ input goes over the same connection as `{"type":"text","text":"…"}`, and
 is answered aloud whether or not the client is sending audio.
 The server sends `transcript.user` and `transcript.assistant` with `text`
 and `final`. Replace partial words in place. Reconcile a final with the
-thread by its `messageId` when present. The thread keeps the history.
+thread by its `messageId` when present. The thread keeps the history. Where the
+provider marks the end of each spoken turn, as Soniox does, words spoken or
+typed during a reply are final, and stored, after what was heard of that reply.
+They come before it when the reply goes on to call a tool, or when they answer
+a request. OpenAI marks no such end, and Gemini not always, so there a turn that
+interrupts a reply can be split around it.
 A nonfatal `error` can report a missing transcript or a failed save.
 
 A binary frame carries one codec byte (1 for PCM16, 2 for ADPCM), a

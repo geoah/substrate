@@ -508,6 +508,21 @@ func TestSonioxEmptyUserHearingSuppression(t *testing.T) {
 		}
 	})
 
+	t.Run("a typed message clears its own echo", func(t *testing.T) {
+		s := newSession()
+		s.dispatchInbound(&sonioxInbound{Type: "user_hearing", Final: "nice"})
+		s.dispatchInbound(&sonioxInbound{Type: "user_input", Text: "nice", Typed: true})
+		s.dispatchInbound(&sonioxInbound{Type: "user_hearing"})
+
+		got := drain(s)
+		if len(got) != 2 {
+			t.Fatalf("expected 2 events, got %d: %+v", len(got), got)
+		}
+		if got[1].Kind != EventInputTranscript || got[1].Text != "" || got[1].Final || !got[1].Replace {
+			t.Fatalf("the echo stays open: %+v", got[1])
+		}
+	})
+
 	t.Run("idle empty user_hearing emits nothing", func(t *testing.T) {
 		s := newSession()
 		s.dispatchInbound(&sonioxInbound{Type: "user_hearing"})

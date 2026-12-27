@@ -360,6 +360,10 @@ describe("live conversations", () => {
     say("user", "Wait")
     ws.push(JSON.stringify({ type: "turn.interrupted", epoch: 2 }))
     say("assistant", "A long answer", "a3")
+    expect(lines()?.slice(4)).toEqual([
+      "assistant: A long answer",
+      "user: Wait",
+    ])
     say("user", "Wait a moment")
     expect(lines()?.slice(4)).toEqual([
       "assistant: A long answer",
