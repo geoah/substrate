@@ -23,7 +23,10 @@ import {
 import { NuqsTestingAdapter } from "nuqs/adapters/testing"
 import { useState, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { VoiceClientOptions } from "@substrate/client"
+import {
+  INITIAL_VOICE_SNAPSHOT,
+  type VoiceClientOptions,
+} from "@substrate/client"
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ to, children }: { to?: string; children: ReactNode }) => (
@@ -32,7 +35,6 @@ vi.mock("@tanstack/react-router", () => ({
 }))
 
 const voiceStarts: VoiceClientOptions[] = []
-const voiceTexts: string[] = []
 /** Connects the next calls instead of refusing them; each waits for it. */
 let voiceConnects: Promise<void> | undefined
 vi.mock("@substrate/client", async (importOriginal) => {
@@ -44,10 +46,6 @@ vi.mock("@substrate/client", async (importOriginal) => {
       constructor(options: VoiceClientOptions) {
         this.options = options
         voiceStarts.push(options)
-      }
-      sendText(text: string) {
-        voiceTexts.push(text)
-        return true
       }
       async start() {
         if (voiceConnects) {
@@ -77,6 +75,9 @@ vi.mock("@substrate/client", async (importOriginal) => {
         })
       }
       async stop() {}
+      getSnapshot() {
+        return actual.INITIAL_VOICE_SNAPSHOT
+      }
     },
   }
 })
@@ -215,7 +216,6 @@ afterEach(() => {
   agentsRevision = 5
   stops.length = 0
   voiceStarts.length = 0
-  voiceTexts.length = 0
   voiceConnects = undefined
   stopAnswer = () => new Promise(() => {})
   vi.unstubAllGlobals()
@@ -686,7 +686,9 @@ describe("Conversation", () => {
     return { ...runningThread("helper"), properties: { voice: {} } }
   }
   const voiceStart = async () => {
-    const start = await screen.findByRole("button", { name: "Start" })
+    const start = await screen.findByRole("button", {
+      name: "Start talking",
+    })
     await waitFor(() =>
       expect((start as HTMLButtonElement).disabled).toBe(false)
     )
@@ -714,34 +716,6 @@ describe("Conversation", () => {
     })
   })
 
-  it("starts a call with a typed message, the microphone off, and sends it once", async () => {
-    let connect = () => {}
-    voiceConnects = new Promise((resolve) => (connect = resolve))
-    mount("", {
-      agent: stubVoice(),
-      initialDraft: "What is due today?",
-    })
-    fireEvent.click(screen.getByRole("button", { name: "Voice" }))
-    await voiceStart()
-    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" })
-    await waitFor(() => expect(voiceStarts).toHaveLength(1))
-    expect(voiceStarts[0]).toMatchObject({ muted: true, newThread: true })
-    // Until the call can take it the message stays where it was typed.
-    await screen.findByText("Connecting…")
-    expect(voiceTexts).toEqual([])
-    // The box is drawn anew as the chat opens.
-    const box = () => screen.getByRole<HTMLTextAreaElement>("textbox")
-    expect(box().value).toBe("What is due today?")
-    expect(box().readOnly).toBe(true)
-    await act(async () => connect())
-    expect(voiceTexts).toEqual(["What is due today?"])
-    expect(box().value).toBe("")
-    expect(box().readOnly).toBe(false)
-    screen.getByRole("button", { name: "Unmute" })
-    // Nothing went to the typed chat.
-    expect(calls).toHaveLength(0)
-  })
-
   it("sends a message about a record in Chat, which a call cannot take", async () => {
     const agent = stubVoice()
     mount("", {
@@ -758,16 +732,41 @@ describe("Conversation", () => {
     expect(voiceStarts).toHaveLength(0)
   })
 
-  it("keeps a typed message whose call could not start", async () => {
+  it("shows a call's words in the order they were said, and ends it with Chat", async () => {
+    voiceConnects = Promise.resolve()
     mount("", { agent: stubVoice(), initialDraft: "still here" })
     fireEvent.click(screen.getByRole("button", { name: "Voice" }))
-    await voiceStart()
-    fireEvent.click(screen.getByRole("button", { name: "Send" }))
-    await screen.findByRole("alert")
-    expect(voiceTexts).toEqual([])
-    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe(
-      "still here"
+    fireEvent.click(await voiceStart())
+    await screen.findByText("Helper is speaking")
+    expect(screen.queryByRole("textbox")).toBeNull()
+    const line = (id: string, role: "user" | "assistant", text: string) => ({
+      id,
+      role,
+      text,
+      final: id === "u1",
+    })
+    const words = ["Lunch?", "At one.", "Make it"]
+    act(() =>
+      voiceStarts[0].onStateChange({
+        ...INITIAL_VOICE_SNAPSHOT,
+        phase: "speaking",
+        threadId: "t-minted",
+        transcript: [
+          line("u1", "user", words[0]),
+          line("a1", "assistant", words[1]),
+          line("u2", "user", words[2]),
+        ],
+      })
     )
+    const places = words.map((text) => screen.getByText(text))
+    for (const [i, el] of places.slice(1).entries())
+      expect(
+        places[i].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Chat" }))
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox")
+    expect(box.value).toBe("still here")
+    expect(screen.queryByText("Voice call")).toBeNull()
   })
 
   it("goes on in the open chat, with the model it last spoke with", async () => {
@@ -797,6 +796,7 @@ describe("Conversation", () => {
     expect(note.textContent).toContain("paused use of the shared keys")
     expect(note.textContent).toContain("Add your Gemini key")
     expect(note.textContent).not.toMatch(/midnight|raw voice error|reset/)
+    fireEvent.click(screen.getByRole("button", { name: "Chat" }))
     expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe(
       "still typing"
     )

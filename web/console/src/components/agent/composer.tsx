@@ -7,18 +7,16 @@
  * the box stays usable and Send sits beside Stop: what is sent is read by
  * the agent at its next step. On an older server Stop takes Send's place.
  *
- * An agent with live voice adds a Chat and Voice switch. Voice changes only
- * what the box offers: the voice models, and a microphone beside Send.
- * Nothing listens until it is pressed. A message sent first starts the call
- * with the microphone off, and the live model answers it aloud. During the
- * call the switch's place says how the call goes and mutes it, Stop ends it,
- * and what is typed is sent into it.
+ * An agent with live voice adds a Chat and Voice switch. In Voice a line that
+ * says how the call goes takes the place of the text box, and the microphone
+ * takes the place of Send. It starts the call and ends it. Nothing listens
+ * until it is pressed, and nothing is typed into a call.
  *
- * Typing, a running turn, Voice and a call share one layout: agent, model
- * and Advanced on the left; the switch, Stop and one main button on the
- * right. Who answers, on which model and with which settings is said here
- * and nowhere else on the page. What cannot change any more stays as plain
- * text. */
+ * Typing, a running turn, Voice and a call share one layout: the switch first,
+ * then agent, model and Advanced, and one main button last. The switch and the
+ * main button never move, whatever else changes. Who answers, on which model
+ * and with which settings is said here and nowhere else on the page. What
+ * cannot change now is dimmed, and what never can is plain text. */
 
 import { useEffect, useRef, useState } from "react"
 import {
@@ -43,6 +41,7 @@ import {
   SquareIcon,
   TerminalIcon,
   SlidersHorizontalIcon,
+  XIcon,
   MessageSquareIcon,
   GaugeIcon,
   InfoIcon,
@@ -93,15 +92,13 @@ const SETTING = cn(
   "h-9 w-full justify-start gap-2 text-[13px]"
 )
 
-/** The Chat and Voice switch, and the call that stands in its place. */
+/** The Chat and Voice switch. A narrow box has room for its icons alone. */
 const PILL =
   "inline-flex shrink-0 items-center gap-0.5 rounded-full border bg-muted/50 p-0.5"
-const PILL_PART =
-  "inline-flex h-7 items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-medium [@media(pointer:coarse)]:min-h-9"
-const PILL_BUTTON = cn(
-  PILL_PART,
-  "cursor-pointer transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50"
-)
+const PILL_BUTTON =
+  "inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50 @max-[40rem]:[&>span]:hidden [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10"
+/** Every button at the end of the row. */
+const ACTION = "rounded-xl [@media(pointer:coarse)]:size-10"
 const PILL_ON = "bg-background text-foreground shadow-sm ring-1 ring-border"
 const PILL_OFF =
   "text-muted-foreground hover:bg-primary/10 hover:text-primary-text"
@@ -211,8 +208,10 @@ function ModelMenu({
   label,
   value,
   options,
+  disabled,
   onPick,
 }: {
+  disabled?: boolean
   /** What a screen reader hears before the choice. */
   name: string
   heading: string
@@ -232,6 +231,7 @@ function ModelMenu({
       <DropdownMenuTrigger
         aria-label={`${name}, ${chosen?.label ?? "none"}`}
         title={chosen ? `${chosen.label}. ${chosen.detail}` : undefined}
+        disabled={disabled}
         className={CHOICE}
       >
         <CpuIcon />
@@ -426,9 +426,6 @@ export interface ComposerVoice {
   call?: {
     phase: VoicePhase
     muted: boolean
-    /** The text in the box started the call and goes with it, so it cannot
-     * change until the call takes it. */
-    opening?: boolean
     /** Samples how loud the call is now, 0 to 1. */
     readLevel?: () => number
     onStop: () => void
@@ -479,80 +476,145 @@ function VoiceLevel({
   )
 }
 
-const PHASE_WORDS: Partial<Record<VoicePhase, string>> = {
-  connecting: "Connecting…",
-  speaking: "Speaking",
-  thinking: "Thinking",
-  approval: "Waiting for you",
-  working: "Working",
+function callWords(name: string, call: NonNullable<ComposerVoice["call"]>) {
+  switch (call.phase) {
+    case "connecting":
+      return ["Connecting…", "Allow the microphone if asked."]
+    case "speaking":
+      return [`${name} is speaking`, "Speak to interrupt."]
+    case "thinking":
+      return [`${name} is thinking`]
+    case "approval":
+      return [`${name} needs a decision`, "Aloud or on its card."]
+    case "working":
+      return [`${name} is working`]
+    default:
+      return call.muted ? ["Muted"] : [`${name} is listening`]
+  }
 }
 
-/** The call, where the switch was: how it goes, what would cut the agent
- * off, and the microphone. */
-function CallPill({
+/** What Voice is doing, in the place of the text box and as tall as one. */
+function VoiceLine({
+  name,
   call,
+  hold,
+  className,
+}: {
+  name: string
+  call?: ComposerVoice["call"]
+  /** Why no call can start now. */
+  hold?: string
+  className?: string
+}) {
+  const [state, detail] = call
+    ? callWords(name, call)
+    : [`Talk to ${name}`, hold ?? "Press the microphone to start."]
+  return (
+    <div
+      role="group"
+      aria-label="Voice call"
+      className={cn(
+        "flex min-w-0 items-start gap-2.5 text-base leading-relaxed md:text-[14.5px]",
+        className
+      )}
+    >
+      <span className="flex h-[1lh] shrink-0 items-center">
+        {call && !(call.muted && call.phase === "listening") ? (
+          <VoiceLevel
+            active={
+              call.phase === "speaking" ||
+              (call.phase !== "connecting" && !call.muted)
+            }
+            read={call.readLevel}
+          />
+        ) : (
+          <MicOffIcon
+            className={cn(
+              "size-4 text-muted-foreground",
+              call && "text-destructive"
+            )}
+          />
+        )}
+      </span>
+      <span role="status" className="flex min-w-0 gap-2">
+        <span className="shrink-0 font-medium">{state}</span>
+        {detail && (
+          <span
+            title={detail}
+            className="min-w-0 truncate text-muted-foreground"
+          >
+            {detail}
+          </span>
+        )}
+      </span>
+    </div>
+  )
+}
+
+/** The buttons of Voice, where Chat has its own. The first stops what the
+ * agent says, or the work the call asked for, but never the call. */
+function VoiceActions({
+  voice,
   onStopWork,
   stopping,
+  hold,
 }: {
-  call: NonNullable<ComposerVoice["call"]>
-  /** Ends the work the call asked for, not the call. */
+  voice: ComposerVoice
   onStopWork?: () => void
   stopping: boolean
+  hold: boolean
 }) {
+  const { call, onStart } = voice
+  const speaking = call?.phase === "speaking"
+  const stopsWork = !speaking && onStopWork
+  const cut = stopsWork
+    ? stopping
+      ? "Stopping…"
+      : "Stop working"
+    : "Interrupt"
+  const connecting = call?.phase === "connecting"
+  const main = !call ? "Start talking" : connecting ? "Cancel" : "End voice"
   return (
-    <div role="group" aria-label="Voice call" className={PILL}>
-      <span className={cn(PILL_PART, PILL_ON)}>
-        <VoiceLevel
-          active={
-            call.phase === "speaking" ||
-            (call.phase !== "connecting" && !call.muted)
-          }
-          read={call.readLevel}
-        />
-        <span role="status">
-          {PHASE_WORDS[call.phase] ?? (call.muted ? "Muted" : "Listening")}
-        </span>
-      </span>
-      {call.phase === "speaking" ? (
-        <button
-          type="button"
-          onClick={call.onInterrupt}
-          className={cn(PILL_BUTTON, PILL_OFF)}
-        >
-          Interrupt
-        </button>
-      ) : (
-        onStopWork && (
-          <button
-            type="button"
-            disabled={stopping}
-            onClick={onStopWork}
-            className={cn(PILL_BUTTON, PILL_OFF)}
+    <>
+      {call && (
+        <>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label={cut}
+            title={cut}
+            disabled={!speaking && (!stopsWork || stopping)}
+            onClick={stopsWork || call.onInterrupt}
+            className={ACTION}
           >
-            {stopping ? "Stopping…" : "Stop working"}
-          </button>
-        )
+            <SquareIcon className="fill-current" />
+          </Button>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Mute"
+            aria-pressed={call.muted}
+            title={call.muted ? "Unmute the microphone" : "Mute the microphone"}
+            disabled={connecting}
+            onClick={call.onMuteToggle}
+            className={cn(ACTION, call.muted && "text-destructive")}
+          >
+            {call.muted ? <MicOffIcon /> : <MicIcon />}
+          </Button>
+        </>
       )}
-      <button
-        type="button"
-        aria-label={call.muted ? "Unmute" : "Mute"}
-        title={call.muted ? "Unmute the microphone" : "Mute the microphone"}
-        onClick={call.onMuteToggle}
-        className={cn(
-          PILL_BUTTON,
-          "px-2",
-          call.muted
-            ? "bg-bad-soft text-destructive hover:bg-destructive hover:text-destructive-foreground"
-            : PILL_OFF
-        )}
+      <Button
+        size="icon-sm"
+        variant={call ? "destructive" : "default"}
+        aria-label={main}
+        title={main}
+        disabled={!call && hold}
+        onClick={call ? call.onStop : onStart}
+        className={ACTION}
       >
-        {call.muted ? (
-          <MicOffIcon className="size-3.5" />
-        ) : (
-          <MicIcon className="size-3.5" />
-        )}
-      </button>
-    </div>
+        {call ? <XIcon /> : <MicIcon />}
+      </Button>
+    </>
   )
 }
 
@@ -677,51 +739,55 @@ export function Composer({
     if (!el) return
     el.style.height = "auto"
     el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT)}px`
-  }, [value])
+  }, [value, voice?.selected])
 
   const name = agentId ? agentName(agentId) : "an agent"
-  const call = voice?.call
-  // Voice is chosen and no call runs: the microphone or a message starts one.
-  const voiceReady = Boolean(voice?.selected) && !call
+  const spoken = voice?.selected ? voice : undefined
+  const call = spoken?.call
+  // The box is back a render after Chat was chosen.
+  const typesNext = useRef(false)
+  useEffect(() => {
+    if (spoken || !typesNext.current) return
+    typesNext.current = false
+    ref.current?.focus()
+  }, [spoken])
   const attachments = useChatImages(
     images,
-    !disabled && !voice?.selected ? onImages : undefined
+    !disabled && !spoken ? onImages : undefined
   )
   const canSend =
     !attachments.uploading &&
-    // A message into a running turn needs no call.
-    (!voiceReady || queues || Boolean(voice?.model)) &&
-    (call ? call.phase !== "connecting" : !busy && !blockedReason) &&
+    !busy &&
+    !blockedReason &&
     !disabled &&
     (value.trim().length > 0 || images.length > 0)
 
-  // A call takes the chat's environment and none of the other settings, and
-  // a running turn keeps what it started with. The rows stay where they are.
+  // A running turn keeps what it started with. The rows stay where they are.
   const running = busy || queues
-  const chatFixed = Boolean(voice?.selected) || running
-  const environmentFixed = Boolean(call) || running
-  const fixedNote = voice?.selected
-    ? "These apply to typed chat, not to a voice call."
+  const voiceHold = !agentId
+    ? "Choose an agent first."
     : running
-      ? "These can change when the reply is done."
-      : undefined
+      ? `${name} is still working.`
+      : (blockedReason ??
+        (voice?.model ? undefined : "No voice model is set up."))
+  // A call takes the chat's environment and none of the other settings.
+  const typed = !spoken
   const advanced =
     onPickEnvironment ||
-    settled.length > 0 ||
-    onPickReasoningEffort ||
-    onPickAutonomy ||
-    onPickEffort ||
-    call?.speech
+    (typed &&
+      (settled.length > 0 ||
+        onPickReasoningEffort ||
+        onPickAutonomy ||
+        onPickEffort))
   const customized = Boolean(
     environment ||
-    (!voice?.selected &&
+    (typed &&
       (reasoningEffort || effort || (autonomy && autonomy !== "default")))
   )
   const chosenModel = models?.find((m) => m.id === model)
   // The choice itself is folded away under Advanced settings.
   const chosenEnvironment =
     onPickEnvironment && environments?.find((e) => e.id === environment)
-  const settledModel = call ? voice?.model?.label : runsOn
   const canPickAgent = Boolean(
     agents &&
     onPickAgent &&
@@ -744,402 +810,393 @@ export function Composer({
             : "px-3.5 py-2.5 shadow-[0_1px_3px_rgba(0,0,0,0.04)]"
         )}
       >
-        {attachments.previews}
-        <textarea
-          onPaste={attachments.onPaste}
-          ref={ref}
-          value={value}
-          rows={variant === "landing" ? 2 : 1}
-          onChange={(e) => onChange(e.target.value)}
-          onKeyDown={(e) => {
-            // A composition in progress (an IME) owns its own Enter.
-            if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing)
-              return
-            e.preventDefault()
-            if (canSend) onSend()
-          }}
-          placeholder={
-            !call && queues
-              ? `Add to what ${name} is working on…`
-              : voice?.selected
-                ? `Talk to ${name}, or type a message…`
+        {typed && attachments.previews}
+        {spoken ? (
+          <VoiceLine
+            name={name}
+            call={call}
+            hold={voiceHold}
+            className={variant === "landing" ? "min-h-[2lh]" : "min-h-[1lh]"}
+          />
+        ) : (
+          <textarea
+            onPaste={attachments.onPaste}
+            ref={ref}
+            value={value}
+            rows={variant === "landing" ? 2 : 1}
+            onChange={(e) => onChange(e.target.value)}
+            onKeyDown={(e) => {
+              // A composition in progress (an IME) owns its own Enter.
+              if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing)
+                return
+              e.preventDefault()
+              if (canSend) onSend()
+            }}
+            placeholder={
+              queues
+                ? `Add to what ${name} is working on…`
                 : `Ask ${name} anything about your data…`
-          }
-          aria-label={`Message ${name}`}
-          disabled={disabled}
-          readOnly={call?.opening}
-          className={cn(
-            call?.opening && "text-muted-foreground",
-            "resize-none bg-transparent text-base leading-relaxed outline-none placeholder:text-faint disabled:cursor-not-allowed md:text-[14.5px]",
-            variant === "landing" ? "min-h-[44px]" : "min-h-[22px]"
-          )}
-        />
-        {/* Out by a choice's own padding, so its text lines up with the box's. */}
-        <div className="-ml-2 flex flex-wrap items-center gap-x-1 gap-y-2 text-xs text-muted-foreground">
-          {!call && canPickAgent && agents && onPickAgent ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger className={cn(CHOICE, "text-foreground")}>
-                {agentId && <AgentMark id={agentId} size="xs" />}
-                <span className="max-w-36 truncate">
-                  {agentId ? agentName(agentId) : "Choose an agent"}
-                </span>
-                <ChevronDownIcon className="text-faint" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" side="top">
-                {agents.map((id) => (
-                  <DropdownMenuItem key={id} onClick={() => onPickAgent(id)}>
-                    <AgentMark id={id} size="xs" />
-                    {agentName(id)}
-                  </DropdownMenuItem>
-                ))}
-                {secondaryAgents && secondaryAgents.length > 0 && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuGroup>
-                      <DropdownMenuLabel className="text-[11.5px] font-normal text-faint">
-                        Other agents
-                      </DropdownMenuLabel>
-                      {secondaryAgents.map((id) => (
-                        <DropdownMenuItem
-                          key={id}
-                          onClick={() => onPickAgent(id)}
-                        >
-                          <AgentMark id={id} size="xs" />
-                          {agentName(id)}
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuGroup>
-                  </>
-                )}
-                {onCreateAgent && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onClick={onCreateAgent}>
-                      <PlusIcon /> New agent…
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : agentId && onHandoff && !call ? (
-            <button
-              type="button"
-              aria-label={`${name}, continue with another agent`}
-              title="Continue with another agent"
-              className={cn(CHOICE, "text-foreground")}
-              onClick={onHandoff}
-            >
-              <AgentMark id={agentId} size="xs" />
-              <span className="max-w-36 truncate">{name}</span>
-              <ChevronDownIcon className="text-faint" />
-            </button>
-          ) : agentId ? (
-            <span className={cn(SETTLED, "text-foreground")}>
-              <AgentMark id={agentId} size="xs" />
-              <span className="[overflow-wrap:anywhere]">{name}</span>
-            </span>
-          ) : null}
-          {voiceReady && voice && voice.models.length > 0 ? (
-            <ModelMenu
-              name="Voice model for this chat"
-              heading="Voice model for this chat"
-              label={voice.model?.label ?? "Voice model"}
-              value={voice.model?.id ?? ""}
-              options={voice.models.map((m) => ({
-                id: m.id,
-                label: m.label,
-                detail: `${m.providerLabel}${
-                  !m.available
-                    ? " · not set up"
-                    : m.agentDefault
-                      ? " · agent’s default"
-                      : ""
-                }`,
-                available: m.available,
-              }))}
-              onPick={voice.onPickModel}
+            }
+            aria-label={`Message ${name}`}
+            disabled={disabled}
+            className={cn(
+              "resize-none bg-transparent text-base leading-relaxed outline-none placeholder:text-faint disabled:cursor-not-allowed md:text-[14.5px]",
+              variant === "landing" ? "min-h-[44px]" : "min-h-[22px]"
+            )}
+          />
+        )}
+        {typed && blockedReason && (
+          <span role="status" className="text-xs text-muted-foreground">
+            {blockedReason}
+          </span>
+        )}
+        {/* The ends of the row hold their places. Where the choices do not fit
+         * between them, they have a row of their own above. */}
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-1.5 text-xs text-muted-foreground">
+          {voice && (
+            <ChatMode
+              className={cn(PILL, "-ml-1")}
+              buttonClass={(selected) =>
+                cn(PILL_BUTTON, selected ? PILL_ON : PILL_OFF)
+              }
+              chatIcon={<MessageSquareIcon className="size-3.5" />}
+              voiceIcon={<AudioLinesIcon className="size-3.5" />}
+              voice={voice.selected}
+              unavailable={voice.unavailable}
+              disabled={Boolean(voice.unavailable)}
+              onSelect={(next) => {
+                typesNext.current = !next
+                voice.onSelect(next)
+                if (!next) ref.current?.focus()
+              }}
             />
-          ) : !call && onPickModel && models?.length && !running ? (
-            <ModelMenu
-              name="Model for this session"
-              heading="Model for this chat"
-              label={chosenModel?.label ?? runsOn ?? "Model"}
-              value={chosenModel?.id ?? (modelHasDefault ? "default" : "")}
-              options={[
-                ...(modelHasDefault
-                  ? [
-                      {
-                        id: "default",
-                        label: "Agent default",
-                        detail: "Use the agent’s configured model order",
-                        available: true,
-                      },
-                    ]
-                  : []),
-                ...models.map((m) => ({
-                  id: m.id,
-                  label: m.label,
-                  detail: `${m.providerLabel}${m.available === false ? " · no key" : ""}`,
-                  available: m.available !== false,
-                })),
-              ]}
-              onPick={(id) => onPickModel(id === "default" ? undefined : id)}
-            />
-          ) : (
-            settledModel && (
-              <span className={SETTLED}>
-                <CpuIcon />
-                <span className="[overflow-wrap:anywhere]">{settledModel}</span>
-              </span>
-            )
-          )}
-          {chosenEnvironment && (
-            <span className={SETTLED}>
-              <TerminalIcon />
-              <span className="[overflow-wrap:anywhere]">
-                {chosenEnvironment.label}
-              </span>
-            </span>
-          )}
-          {advanced && (
-            <Popover>
-              <PopoverTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label="Advanced settings"
-                    title="Advanced settings"
-                    className={CHOICE}
-                  />
-                }
-              >
-                <SlidersHorizontalIcon />
-                <span className="hidden @[28rem]:inline">Advanced</span>
-                {customized && (
-                  <span
-                    className="size-1.5 rounded-full bg-primary"
-                    aria-label="Custom settings"
-                  />
-                )}
-              </PopoverTrigger>
-              <PopoverContent
-                side="top"
-                align="start"
-                sideOffset={8}
-                className="w-80 gap-0.5 rounded-xl p-2"
-              >
-                <PopoverTitle className="px-2.5 py-1.5 text-xs text-muted-foreground">
-                  Advanced settings
-                </PopoverTitle>
-                {onPickReasoningEffort && (
-                  <ReasoningMenu
-                    disabled={chatFixed}
-                    value={reasoningEffort}
-                    onPick={onPickReasoningEffort}
-                  />
-                )}
-                {onPickEffort && (
-                  <EffortMenu
-                    disabled={chatFixed}
-                    effort={effort}
-                    onPick={onPickEffort}
-                  />
-                )}
-                {(onPickAutonomy || onPickEnvironment) &&
-                  (onPickEffort || onPickReasoningEffort) && (
-                    <div className="mx-2 my-1 border-t" />
-                  )}
-                {onPickAutonomy && (
-                  <ReviewMenu
-                    disabled={chatFixed}
-                    choice={autonomy}
-                    onPick={onPickAutonomy}
-                  />
-                )}
-                {onPickEnvironment && (
-                  <EnvironmentMenu
-                    disabled={environmentFixed}
-                    environment={environment}
-                    environments={environments ?? []}
-                    canDisableSandbox={canDisableSandbox}
-                    agentChooses={
-                      agentChoosesSandbox && Boolean(environments?.length)
-                    }
-                    onPick={onPickEnvironment}
-                  />
-                )}
-                {call?.speech && (
-                  <button
-                    type="button"
-                    aria-pressed={call.speech.on}
-                    className={SETTING}
-                    onClick={call.speech.onToggle}
-                  >
-                    {call.speech.on ? (
-                      <BellIcon className="text-muted-foreground" />
-                    ) : (
-                      <BellOffIcon className="text-muted-foreground" />
-                    )}
-                    Speak background updates
-                    <span className="ml-auto font-normal text-muted-foreground">
-                      {call.speech.on ? "On" : "Off"}
-                    </span>
-                  </button>
-                )}
-                {settled.length > 0 && (
-                  <dl
-                    aria-label="Set when this chat started"
-                    className="flex flex-col gap-1.5 px-2.5 py-1.5 text-[13px]"
-                  >
-                    {settled.map(({ label, value }) => (
-                      <div key={label} className="flex justify-between gap-3">
-                        <dt className="font-medium">{label}</dt>
-                        <dd className="min-w-0 text-right [overflow-wrap:anywhere] text-muted-foreground">
-                          {value}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                )}
-                {fixedNote &&
-                  (onPickReasoningEffort ||
-                    onPickEffort ||
-                    onPickAutonomy ||
-                    onPickEnvironment) && (
-                    <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
-                      {fixedNote}
-                    </p>
-                  )}
-              </PopoverContent>
-            </Popover>
-          )}
-          {advanced && (
-            <Popover>
-              <PopoverTrigger
-                render={
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label="About chat options"
-                  />
-                }
-              >
-                <InfoIcon />
-              </PopoverTrigger>
-              <PopoverContent
-                side="top"
-                className="max-h-[70dvh] w-80 overflow-y-auto text-sm"
-              >
-                <PopoverTitle>Chat options</PopoverTitle>
-                <ChatOptionsHelp className="[&_dd]:text-muted-foreground [&_dt]:mt-1.5 [&_h4]:mt-3 [&_h4]:font-semibold" />
-              </PopoverContent>
-            </Popover>
           )}
           <div
             className={cn(
-              "ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5",
-              voice && "@max-[28rem]:w-full @max-[28rem]:pl-2"
+              "flex min-w-0 flex-1 flex-wrap items-center gap-x-1",
+              // Out by a choice's own padding, so its text lines up.
+              voice
+                ? "@max-[34rem]:order-first @max-[34rem]:-ml-2 @max-[34rem]:basis-full"
+                : "-ml-2"
             )}
           >
-            {!call && blockedReason && (
-              <span role="status" className="text-muted-foreground">
-                {blockedReason}
+            {canPickAgent && agents && onPickAgent ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  disabled={Boolean(call)}
+                  className={cn(CHOICE, "text-foreground")}
+                >
+                  {agentId && <AgentMark id={agentId} size="xs" />}
+                  <span className="max-w-36 truncate">
+                    {agentId ? agentName(agentId) : "Choose an agent"}
+                  </span>
+                  <ChevronDownIcon className="text-faint" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" side="top">
+                  {agents.map((id) => (
+                    <DropdownMenuItem key={id} onClick={() => onPickAgent(id)}>
+                      <AgentMark id={id} size="xs" />
+                      {agentName(id)}
+                    </DropdownMenuItem>
+                  ))}
+                  {secondaryAgents && secondaryAgents.length > 0 && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuGroup>
+                        <DropdownMenuLabel className="text-[11.5px] font-normal text-faint">
+                          Other agents
+                        </DropdownMenuLabel>
+                        {secondaryAgents.map((id) => (
+                          <DropdownMenuItem
+                            key={id}
+                            onClick={() => onPickAgent(id)}
+                          >
+                            <AgentMark id={id} size="xs" />
+                            {agentName(id)}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuGroup>
+                    </>
+                  )}
+                  {onCreateAgent && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onClick={onCreateAgent}>
+                        <PlusIcon /> New agent…
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : agentId && onHandoff ? (
+              <button
+                type="button"
+                aria-label={`${name}, continue with another agent`}
+                title="Continue with another agent"
+                disabled={Boolean(call)}
+                className={cn(CHOICE, "text-foreground")}
+                onClick={onHandoff}
+              >
+                <AgentMark id={agentId} size="xs" />
+                <span className="max-w-36 truncate">{name}</span>
+                <ChevronDownIcon className="text-faint" />
+              </button>
+            ) : agentId ? (
+              <span className={cn(SETTLED, "text-foreground")}>
+                <AgentMark id={agentId} size="xs" />
+                <span className="[overflow-wrap:anywhere]">{name}</span>
               </span>
-            )}
-            {call ? (
-              <CallPill call={call} onStopWork={onStop} stopping={stopping} />
+            ) : null}
+            {spoken && spoken.models.length > 0 ? (
+              <ModelMenu
+                disabled={Boolean(call)}
+                name="Voice model for this chat"
+                heading="Voice model for this chat"
+                label={spoken.model?.label ?? "Voice model"}
+                value={spoken.model?.id ?? ""}
+                options={spoken.models.map((m) => ({
+                  id: m.id,
+                  label: m.label,
+                  detail: `${m.providerLabel}${
+                    !m.available
+                      ? " · not set up"
+                      : m.agentDefault
+                        ? " · agent’s default"
+                        : ""
+                  }`,
+                  available: m.available,
+                }))}
+                onPick={spoken.onPickModel}
+              />
+            ) : typed && onPickModel && models?.length ? (
+              <ModelMenu
+                disabled={running}
+                name="Model for this session"
+                heading="Model for this chat"
+                label={chosenModel?.label ?? runsOn ?? "Model"}
+                value={chosenModel?.id ?? (modelHasDefault ? "default" : "")}
+                options={[
+                  ...(modelHasDefault
+                    ? [
+                        {
+                          id: "default",
+                          label: "Agent default",
+                          detail: "Use the agent’s configured model order",
+                          available: true,
+                        },
+                      ]
+                    : []),
+                  ...models.map((m) => ({
+                    id: m.id,
+                    label: m.label,
+                    detail: `${m.providerLabel}${m.available === false ? " · no key" : ""}`,
+                    available: m.available !== false,
+                  })),
+                ]}
+                onPick={(id) => onPickModel(id === "default" ? undefined : id)}
+              />
             ) : (
-              voice && (
-                <ChatMode
-                  className={PILL}
-                  buttonClass={(selected) =>
-                    cn(PILL_BUTTON, selected ? PILL_ON : PILL_OFF)
-                  }
-                  chatIcon={<MessageSquareIcon className="size-3.5" />}
-                  voiceIcon={<AudioLinesIcon className="size-3.5" />}
-                  voice={voice.selected}
-                  unavailable={voice.unavailable}
-                  disabled={
-                    !agentId ||
-                    Boolean(blockedReason) ||
-                    images.length > 0 ||
-                    attachments.uploading ||
-                    running ||
-                    Boolean(voice.unavailable)
-                  }
-                  onSelect={(next) => {
-                    voice.onSelect(next)
-                    if (!next) ref.current?.focus()
-                  }}
-                />
+              typed &&
+              runsOn && (
+                <span className={SETTLED}>
+                  <CpuIcon />
+                  <span className="[overflow-wrap:anywhere]">{runsOn}</span>
+                </span>
               )
             )}
-            <div className="ml-auto flex items-center gap-1.5">
-              {attachments.picker}
-              {call ? (
-                <Button
-                  size="icon-sm"
-                  variant="destructive"
-                  aria-label="Stop"
-                  title="End the voice call"
-                  onClick={call.onStop}
-                  className="rounded-xl"
+            {chosenEnvironment && (
+              <span className={SETTLED}>
+                <TerminalIcon />
+                <span className="[overflow-wrap:anywhere]">
+                  {chosenEnvironment.label}
+                </span>
+              </span>
+            )}
+            {advanced && (
+              <Popover>
+                <PopoverTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Advanced settings"
+                      title="Advanced settings"
+                      className={CHOICE}
+                    />
+                  }
                 >
-                  <SquareIcon />
-                </Button>
-              ) : (
-                onStop && (
+                  <SlidersHorizontalIcon />
+                  <span className="hidden @[28rem]:inline">Advanced</span>
+                  {customized && (
+                    <span
+                      className="size-1.5 rounded-full bg-primary"
+                      aria-label="Custom settings"
+                    />
+                  )}
+                </PopoverTrigger>
+                <PopoverContent
+                  side="top"
+                  align="start"
+                  sideOffset={8}
+                  className="w-80 gap-0.5 rounded-xl p-2"
+                >
+                  <PopoverTitle className="px-2.5 py-1.5 text-xs text-muted-foreground">
+                    Advanced settings
+                  </PopoverTitle>
+                  {typed && onPickReasoningEffort && (
+                    <ReasoningMenu
+                      disabled={running}
+                      value={reasoningEffort}
+                      onPick={onPickReasoningEffort}
+                    />
+                  )}
+                  {typed && onPickEffort && (
+                    <EffortMenu
+                      disabled={running}
+                      effort={effort}
+                      onPick={onPickEffort}
+                    />
+                  )}
+                  {typed &&
+                    (onPickAutonomy || onPickEnvironment) &&
+                    (onPickEffort || onPickReasoningEffort) && (
+                      <div className="mx-2 my-1 border-t" />
+                    )}
+                  {typed && onPickAutonomy && (
+                    <ReviewMenu
+                      disabled={running}
+                      choice={autonomy}
+                      onPick={onPickAutonomy}
+                    />
+                  )}
+                  {onPickEnvironment && (
+                    <EnvironmentMenu
+                      disabled={Boolean(call) || running}
+                      environment={environment}
+                      environments={environments ?? []}
+                      canDisableSandbox={canDisableSandbox}
+                      agentChooses={
+                        agentChoosesSandbox && Boolean(environments?.length)
+                      }
+                      onPick={onPickEnvironment}
+                    />
+                  )}
+                  {typed && settled.length > 0 && (
+                    <dl
+                      aria-label="Set when this chat started"
+                      className="flex flex-col gap-1.5 px-2.5 py-1.5 text-[13px]"
+                    >
+                      {settled.map(({ label, value }) => (
+                        <div key={label} className="flex justify-between gap-3">
+                          <dt className="font-medium">{label}</dt>
+                          <dd className="min-w-0 text-right [overflow-wrap:anywhere] text-muted-foreground">
+                            {value}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  )}
+                  {typed &&
+                    running &&
+                    (onPickReasoningEffort ||
+                      onPickEffort ||
+                      onPickAutonomy ||
+                      onPickEnvironment) && (
+                      <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
+                        These can change when the reply is done.
+                      </p>
+                    )}
+                </PopoverContent>
+              </Popover>
+            )}
+            {typed && advanced && (
+              <Popover>
+                <PopoverTrigger
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label="About chat options"
+                    />
+                  }
+                >
+                  <InfoIcon />
+                </PopoverTrigger>
+                <PopoverContent
+                  side="top"
+                  className="max-h-[70dvh] w-80 overflow-y-auto text-sm"
+                >
+                  <PopoverTitle>Chat options</PopoverTitle>
+                  <ChatOptionsHelp className="[&_dd]:text-muted-foreground [&_dt]:mt-1.5 [&_h4]:mt-3 [&_h4]:font-semibold" />
+                </PopoverContent>
+              </Popover>
+            )}
+            {call?.speech && (
+              <button
+                type="button"
+                aria-pressed={call.speech.on}
+                title="Speak up about background work"
+                className={cn(CHOICE, call.speech.on && "text-primary-text")}
+                onClick={call.speech.onToggle}
+              >
+                {call.speech.on ? <BellIcon /> : <BellOffIcon />}
+                Spoken updates
+              </button>
+            )}
+          </div>
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            {spoken ? (
+              <VoiceActions
+                voice={spoken}
+                onStopWork={onStop}
+                stopping={stopping}
+                hold={Boolean(voiceHold)}
+              />
+            ) : (
+              <>
+                {onStop && !busy && (
                   <StopButton
                     onStop={onStop}
                     stopping={stopping}
                     className={cn(
-                      buttonVariants({
-                        size: "icon-sm",
-                        variant: busy ? "default" : "outline",
-                      }),
-                      "rounded-xl"
+                      buttonVariants({ size: "icon-sm", variant: "outline" }),
+                      ACTION
                     )}
                     busyIcon={<Spinner className="size-3.5" />}
                   >
                     <SquareIcon />
                   </StopButton>
-                )
-              )}
-              {voiceReady && voice && (
-                <Button
-                  size="icon-sm"
-                  variant={value.trim() ? "outline" : "default"}
-                  aria-label="Start"
-                  title="Start talking"
-                  disabled={
-                    !agentId ||
-                    !voice.model ||
-                    Boolean(blockedReason) ||
-                    running
-                  }
-                  onClick={voice.onStart}
-                  className="rounded-xl"
-                >
-                  <MicIcon />
-                </Button>
-              )}
-              {(!onStop || !busy || call) && (
-                <Button
-                  size="icon-sm"
-                  aria-label="Send"
-                  disabled={!canSend}
-                  onClick={onSend}
-                  className="rounded-xl"
-                >
-                  {!call && (busy || (blockedReason && !blockedForGood)) ? (
-                    <Spinner className="size-3.5" />
-                  ) : (
-                    <ArrowUpIcon />
-                  )}
-                </Button>
-              )}
-            </div>
+                )}
+                {attachments.picker}
+                {onStop && busy ? (
+                  <StopButton
+                    onStop={onStop}
+                    stopping={stopping}
+                    className={cn(
+                      buttonVariants({ size: "icon-sm", variant: "default" }),
+                      ACTION
+                    )}
+                    busyIcon={<Spinner className="size-3.5" />}
+                  >
+                    <SquareIcon />
+                  </StopButton>
+                ) : (
+                  <Button
+                    size="icon-sm"
+                    aria-label="Send"
+                    disabled={!canSend}
+                    onClick={onSend}
+                    className={ACTION}
+                  >
+                    {busy || (blockedReason && !blockedForGood) ? (
+                      <Spinner className="size-3.5" />
+                    ) : (
+                      <ArrowUpIcon />
+                    )}
+                  </Button>
+                )}
+              </>
+            )}
           </div>
         </div>
       </div>

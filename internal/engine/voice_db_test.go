@@ -1037,7 +1037,7 @@ func TestVoiceAudioBeforeTranscriptCommit(t *testing.T) {
 	defer release()
 	vs := sess.(*voiceSession)
 	vs.turnStateMu.Lock()
-	vs.userWriteDone = blocked
+	vs.lastWrite = blocked
 	vs.turnStateMu.Unlock()
 	up.push(live.Event{Kind: live.EventInputTranscript, Text: "Hi", Final: true})
 	up.push(live.Event{Kind: live.EventOutputTranscript, Text: "Hel"})
@@ -1110,7 +1110,7 @@ func TestVoiceCanceledHandoffNeverStarts(t *testing.T) {
 	release := sync.OnceFunc(func() { close(blocked) })
 	defer release()
 	vs.turnStateMu.Lock()
-	vs.userWriteDone = blocked
+	vs.lastWrite = blocked
 	vs.turnStateMu.Unlock()
 	up.push(live.Event{Kind: live.EventInputTranscript, Text: "Check my tasks", Final: true})
 	up.push(live.Event{Kind: live.EventToolCall, Calls: []live.ToolCall{{ID: "cancel", Name: "ask_moss", Args: map[string]any{"task": "Check my tasks"}}}})

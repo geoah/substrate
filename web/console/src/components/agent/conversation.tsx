@@ -620,106 +620,53 @@ function VoiceActivity({
   )
 }
 
-/** Merge unpersisted in-flight voice user/assistant items onto persisted
- * turns so voice speech renders through the standard Transcript component
- * without doubling once real llm/message rows arrive. */
+/** The words of a call that no stored row holds yet, after the rows and in the
+ * order they were said, so speech renders through the standard Transcript
+ * component without doubling once its llm/message rows arrive. */
 function withProvisionalVoiceTurns(
   baseTurns: TurnView[],
   voiceActive: boolean,
-  voiceSnap: VoiceClientSnapshot
+  { transcript, phase }: VoiceClientSnapshot
 ): {
   turns: TurnView[]
   voiceLiveKey?: string
 } {
   if (!voiceActive) return { turns: baseTurns }
-  let tailUserIdx = -1
-  for (let i = voiceSnap.transcript.length - 1; i >= 0; i--) {
-    if (voiceSnap.transcript[i]?.role === "user") {
-      tailUserIdx = i
-      break
-    }
-  }
-  const tailUser =
-    tailUserIdx >= 0 ? voiceSnap.transcript[tailUserIdx] : undefined
-  const afterUser =
-    tailUserIdx >= 0
-      ? voiceSnap.transcript.slice(tailUserIdx + 1)
-      : voiceSnap.transcript
-  const tailAssistant = [...afterUser]
-    .reverse()
-    .find((t) => t.role === "assistant")
-
-  const liveUser = tailUser?.text.trim() ?? ""
-  const liveAssistant = tailAssistant?.text.trim() ?? ""
-
-  const userMatchedByID = Boolean(
-    tailUser?.messageId && baseTurns.some((t) => t.key === tailUser.messageId)
-  )
-  const assistantMatchedByID = Boolean(
-    tailAssistant?.messageId &&
-    baseTurns.some((t) => t.key === tailAssistant.messageId)
-  )
-
-  let activeTurnUserText = ""
-  let completedTurnUserText = ""
-  let lastAssistantText = ""
-  for (let i = baseTurns.length - 1; i >= 0; i--) {
-    const turn = baseTurns[i]
-    if (!turn) continue
-    if (turn.role === "assistant") {
-      const trimmed = turn.content.trim()
-      if (trimmed && !lastAssistantText) {
-        lastAssistantText = trimmed
-      }
-    } else if (turn.role === "user") {
-      const trimmed = turn.content.trim()
-      if (!lastAssistantText) {
-        activeTurnUserText = trimmed
-      } else {
-        completedTurnUserText = trimmed
-      }
-      break
-    }
-  }
-
-  const assistantMatched =
-    assistantMatchedByID ||
-    Boolean(liveAssistant && lastAssistantText === liveAssistant)
-  const userMatchedByText = Boolean(
-    liveUser &&
-    (activeTurnUserText === liveUser ||
-      (assistantMatched && completedTurnUserText === liveUser))
-  )
-
-  const out = [...baseTurns]
-  let voiceLiveKey: string | undefined
-  if (liveUser && !userMatchedByID && !userMatchedByText) {
-    out.push({
-      key: `voice-${tailUser!.id}`,
-      role: "user",
-      content: liveUser,
+  const ids = new Set(baseTurns.map((turn) => turn.key))
+  const latest = baseTurns.slice(-4)
+  const said = transcript
+    .filter((t) => t.role !== "system" && t.text.trim())
+    .map((t) => ({
+      ...t,
+      stored:
+        (t.messageId !== undefined && ids.has(t.messageId)) ||
+        // A row can be read before the call says which one it is.
+        ((t.role === "assistant" || !t.messageId) &&
+          latest.some(
+            (turn) =>
+              turn.role === t.role && turn.content.trim() === t.text.trim()
+          )),
+    }))
+  // What came before the newest stored row is stored too, on a page that may
+  // not be read.
+  const from = said.findLastIndex((t) => t.stored)
+  const open = said.filter((t, i) => !t.stored && (i > from || !t.final))
+  const turns = [
+    ...baseTurns,
+    ...open.map((t) => ({
+      key: `voice-${t.id}`,
+      role: t.role as "user" | "assistant",
+      content: `${t.text.trim()}${t.interrupted ? " (interrupted)" : ""}`,
       tools: [],
-    })
-  }
-  if (liveAssistant && !assistantMatched) {
-    const k = `voice-${tailAssistant!.id}`
-    out.push({
-      key: k,
-      role: "assistant",
-      content: `${liveAssistant}${tailAssistant?.interrupted ? " (interrupted)" : ""}`,
-      tools: [],
-    })
-    if (!tailAssistant?.final) voiceLiveKey = k
-  } else if (voiceSnap.phase === "thinking" && !liveAssistant) {
-    voiceLiveKey = "voice-thinking"
-    out.push({
-      key: voiceLiveKey,
-      role: "assistant",
-      content: "",
-      tools: [],
-    })
-  }
-  return { turns: out, voiceLiveKey }
+    })),
+  ]
+  const last = said.at(-1)
+  if (last?.role === "assistant" && !last.stored && !last.final)
+    return { turns, voiceLiveKey: `voice-${last.id}` }
+  if (phase !== "thinking" || last?.role === "assistant") return { turns }
+  const voiceLiveKey = "voice-thinking"
+  turns.push({ key: voiceLiveKey, role: "assistant", content: "", tools: [] })
+  return { turns, voiceLiveKey }
 }
 
 /** The composer over the draft: the one part of the conversation that a
@@ -1156,9 +1103,6 @@ export function Conversation({
       : undefined
   const inVoice =
     voiceActive || (voiceChosen && voiceAvailable && !voiceUnavailable)
-  const [voiceOpening, setVoiceOpening] = useState(false)
-  // A typed message is starting a call, and stays in the box until it is sent.
-  const openingCall = voiceOpening && voiceSnap.phase === "connecting"
   const voiceClientRef = useRef<VoiceClient | null>(null)
   const voiceThreadRef = useRef("")
   const onThreadRef = useRef(onThread)
@@ -1520,18 +1464,13 @@ export function Conversation({
     setVoiceSnap(INITIAL_VOICE_SNAPSHOT)
   }
 
-  // `opening` is a message that starts the call: the microphone stays off,
-  // and the text stays in the box until the call can take it.
-  async function startVoice(opening?: string) {
+  async function startVoice() {
     if (!agentId || !voiceChoice || voiceActive) return
     const session = sessionRequest()
     await voiceClientRef.current?.stop()
     if (!session.active()) return
     voiceThreadRef.current = current
-    setVoiceOpening(Boolean(opening))
-    let unsaid = opening
     const vc = new VoiceClient({
-      muted: Boolean(opening),
       client: new SubstrateClient(
         window.location.origin,
         session.token ?? undefined
@@ -1563,13 +1502,6 @@ export function Conversation({
             onThreadRef.current(next.threadId)
           }
           void client.invalidateQueries({ queryKey: THREAD_LISTS_KEY })
-        }
-        if (unsaid && next.sessionId) {
-          const message = unsaid
-          // Sending changes the state again.
-          unsaid = undefined
-          if (vc.sendText(message) && draft.get().trim() === message)
-            draft.set("")
         }
       },
     })
@@ -2040,19 +1972,12 @@ export function Conversation({
     const message = text.trim()
     const to = again?.agent ?? agentId
     if (!message && !attached?.length) return
+    // What a card sends during a call goes into it. Nothing is typed there.
     if (voiceActive && !again) {
       if (voiceClientRef.current?.sendText(message)) {
         onSpoke?.()
         if (text === draft.get()) draft.set("")
       }
-      return
-    }
-    // The live model needs no key of the chat's model. A turn that runs is
-    // still joined where it is, as a typed one.
-    if (inVoice && !again && !canQueue) {
-      if (turnBlocked || !voiceChoice) return
-      onSpoke?.()
-      void startVoice(message)
       return
     }
     if (!to || effectiveKeylessProvider) return
@@ -2780,8 +2705,10 @@ export function Conversation({
               selected: inVoice,
               onSelect: (next) => {
                 setVoiceChosen(next)
+                if (next) return
+                if (voiceActive) void stopVoice()
                 // An error of the last call goes with the mode it was in.
-                if (!next) setVoiceSnap(INITIAL_VOICE_SNAPSHOT)
+                else setVoiceSnap(INITIAL_VOICE_SNAPSHOT)
               },
               models: voiceOptions,
               model: voiceChoice,
@@ -2792,7 +2719,6 @@ export function Conversation({
                 ? {
                     phase: voiceSnap.phase,
                     muted: voiceSnap.muted,
-                    opening: openingCall,
                     readLevel: () =>
                       voiceClientRef.current?.getSnapshot().audioLevel ?? 0,
                     onStop: () => void stopVoice(),
@@ -2937,8 +2863,9 @@ export function Conversation({
                           <button
                             key={prompt}
                             type="button"
-                            disabled={openingCall}
+                            disabled={voiceActive}
                             onClick={() => {
+                              setVoiceChosen(false)
                               draft.set(prompt)
                               setComposerFocus((n) => n + 1)
                             }}

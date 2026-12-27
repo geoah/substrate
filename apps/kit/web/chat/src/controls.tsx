@@ -188,10 +188,10 @@ export function ChatMode({
           key={String(mode)}
           type="button"
           aria-pressed={mode === voice}
+          // A narrow box can hide the word beside the icon.
+          aria-label={mode ? "Voice" : "Chat"}
           title={
-            mode
-              ? unavailable || "Talk or type, and hear the answer"
-              : "Type messages"
+            mode ? unavailable || "Talk, and hear the answer" : "Type messages"
           }
           disabled={mode && !voice && disabled}
           onClick={() => {
@@ -200,7 +200,7 @@ export function ChatMode({
           className={buttonClass?.(mode === voice)}
         >
           {mode ? voiceIcon : chatIcon}
-          {mode ? "Voice" : "Chat"}
+          <span>{mode ? "Voice" : "Chat"}</span>
         </button>
       ))}
     </div>

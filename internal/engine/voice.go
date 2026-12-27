@@ -660,11 +660,19 @@ type voiceSession struct {
 	named atomic.Bool
 	epoch atomic.Uint32
 
-	turnBoundaryMu   sync.Mutex
-	turnStateMu      sync.Mutex
-	userTarget       pendingVoiceItem
-	userTranscript   strings.Builder
-	userWriteDone    <-chan struct{}
+	turnBoundaryMu sync.Mutex
+	turnStateMu    sync.Mutex
+	userTarget     pendingVoiceItem
+	userTranscript strings.Builder
+	// userOver says that the open words began during the reply in flight, so
+	// they follow it. held are the turns that ended before that reply did.
+	userOver bool
+	held     []voiceTurn
+	// asked says that the reply in flight already has its question. A wire that
+	// transcribes late can still bring one that has not.
+	asked bool
+	// lastWrite closes when every turn written so far is stored.
+	lastWrite        <-chan struct{}
 	modelTranscript  strings.Builder
 	modelAudioBytes  int
 	modelAudioBuf    []byte
@@ -682,6 +690,12 @@ type voiceSession struct {
 
 	opRes           *operatorReservation
 	maxCeilingCents float64
+}
+
+// voiceTurn is something the person said or typed that is complete.
+type voiceTurn struct {
+	text, modality string
+	target         pendingVoiceItem
 }
 
 func (vs *voiceSession) Ready() substrate.VoiceSessionReady {
@@ -751,9 +765,7 @@ func (vs *voiceSession) SendControl(msg map[string]any) error {
 			turnComplete = tc
 		}
 		if strings.TrimSpace(text) != "" {
-			// Preserve any spoken words that arrived before this typed note.
-			vs.flushUserTurnLocked()
-			vs.saveUserTurn(strings.TrimSpace(text), "text", pendingVoiceItem{})
+			vs.typedTurn(strings.TrimSpace(text))
 		}
 		return vs.upstream.SendText(vs.sessionCtx, text, turnComplete)
 	case "tool.result":
@@ -849,8 +861,7 @@ func (vs *voiceSession) Close() error {
 			_ = vs.upstream.Close()
 		}
 		vs.wg.Wait()
-		vs.flushUserTurnLocked()
-		vs.flushAssistantTurnLocked(false, 0)
+		vs.finishTurns()
 		vs.settleOperatorUsage()
 		close(vs.events)
 	})
@@ -919,10 +930,7 @@ loop:
 		}
 	}
 	// A client can read the thread as soon as it sees session.ended.
-	vs.turnBoundaryMu.Lock()
-	vs.flushUserTurnLocked()
-	vs.flushAssistantTurnLocked(false, 0)
-	vs.turnBoundaryMu.Unlock()
+	vs.finishTurns()
 	vs.emitClientJSON(map[string]any{"type": "session.ended"})
 }
 
@@ -939,6 +947,7 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 		vs.turnStateMu.Lock()
 		if vs.userTranscript.Len() == 0 {
 			vs.userTarget, _ = vs.gate.newestAnnounced()
+			vs.userOver = vs.replyingLocked() && (vs.asked || vs.finishesUserTurns())
 		}
 		if ev.Replace {
 			vs.userTranscript.Reset()
@@ -1025,13 +1034,15 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 		// separate sockets. Only one can consume the pending assistant audio.
 		vs.turnBoundaryMu.Lock()
 		defer vs.turnBoundaryMu.Unlock()
-		vs.flushUserTurnLocked()
 		vs.turnStateMu.Lock()
 		alreadyInterrupted := vs.modelInterrupted
 		vs.modelInterrupted = false
 		emittedMs := live.PCM16DurationMs(vs.modelAudioBytes, defaultLiveOutputSampleRate)
 		vs.turnStateMu.Unlock()
+		// The end of a reply that was cut says nothing about the words that cut
+		// it. They may still go on.
 		if !alreadyInterrupted {
+			vs.flushUserTurnLocked()
 			vs.flushAssistantTurnLocked(false, emittedMs)
 		}
 		vs.emitClientJSON(map[string]any{
@@ -1040,6 +1051,10 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 		})
 
 	case live.EventToolCall:
+		// The work starts from the thread, so what was asked goes there first.
+		vs.turnStateMu.Lock()
+		vs.releaseHeldLocked()
+		vs.turnStateMu.Unlock()
 		saved := vs.queueUserTurn(false)
 		for _, call := range ev.Calls {
 			vs.dispatchLiveToolCall(call, saved)
@@ -1094,7 +1109,7 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 func (vs *voiceSession) emitAssistantPreview(text string, epoch uint32) {
 	// Keep provisional bubbles in order even when audio overtakes storage.
 	vs.turnStateMu.Lock()
-	saved := vs.userWriteDone
+	saved := vs.lastWrite
 	vs.turnStateMu.Unlock()
 	if saved != nil {
 		select {
@@ -1150,39 +1165,118 @@ func (vs *voiceSession) handleBargeIn(playedMs, expectedEpoch int, fromClient bo
 	}
 }
 
-// queueUserTurn snapshots the transcript before the next delta. Audio can
-// flow while the row commits. Tool calls and turn boundaries wait for that
-// same commit so a handoff always sees the spoken question in the thread.
+// finishesUserTurns says that the provider marks where each spoken turn ends.
+// Its open words are then never a turn, except when the session ends.
+func (vs *voiceSession) finishesUserTurns() bool {
+	return vs.vcfg.wire == substrate.VoiceWireSonioxOmnio
+}
+
+// replyingLocked says that a reply has begun and is not written yet.
+func (vs *voiceSession) replyingLocked() bool {
+	return vs.modelTranscript.Len() > 0 || vs.modelAudioBytes > 0
+}
+
+// takeUserTurnLocked empties the open words. A forced end can fall on a
+// fragment such as "yes" before the speaker finishes, so only a completed
+// utterance can decide a request.
+func (vs *voiceSession) takeUserTurnLocked(final bool) voiceTurn {
+	turn := voiceTurn{text: strings.TrimSpace(vs.userTranscript.String()), modality: "voice"}
+	if final {
+		turn.target = vs.userTarget
+	}
+	vs.userTranscript.Reset()
+	vs.userTarget = pendingVoiceItem{}
+	vs.userOver = false
+	return turn
+}
+
+// queueUserTurn takes the transcript before the next delta. Audio can flow
+// while the row commits. Tool calls and turn boundaries wait for that same
+// commit, so a handoff always sees the spoken question in the thread. Words
+// that began during a reply wait for it, or the thread would show them first.
 func (vs *voiceSession) queueUserTurn(final bool) <-chan struct{} {
 	vs.turnStateMu.Lock()
 	defer vs.turnStateMu.Unlock()
-	text := strings.TrimSpace(vs.userTranscript.String())
-	vs.userTranscript.Reset()
-	// A forced flush can end on a fragment such as "yes" before the
-	// speaker finishes. Only a completed utterance can decide a request.
-	var target pendingVoiceItem
-	if final {
-		target = vs.userTarget
+	if !final && (vs.userOver || vs.finishesUserTurns()) {
+		return vs.lastWrite
 	}
-	vs.userTarget = pendingVoiceItem{}
-	previous := vs.userWriteDone
-	if text == "" {
-		return previous
+	over := vs.userOver && vs.replyingLocked()
+	turn := vs.takeUserTurnLocked(final)
+	switch {
+	case turn.text == "":
+	case over && !turn.target.announced:
+		vs.held = append(vs.held, turn)
+	default:
+		vs.writeUserTurnLocked(turn)
 	}
-	done := make(chan struct{})
-	vs.userWriteDone = done
+	return vs.lastWrite
+}
+
+// typedTurn keeps the spoken words that came before a typed message, then the
+// message, which interrupts a reply as speech does.
+func (vs *voiceSession) typedTurn(text string) {
+	vs.queueUserTurn(false)
+	turn := voiceTurn{text: text, modality: "text"}
+	vs.turnStateMu.Lock()
+	if vs.replyingLocked() {
+		vs.held = append(vs.held, turn)
+		vs.turnStateMu.Unlock()
+		return
+	}
+	vs.writeUserTurnLocked(turn)
+	done := vs.lastWrite
+	vs.turnStateMu.Unlock()
+	<-done
+}
+
+// writeUserTurnLocked stores a turn after every one before it.
+func (vs *voiceSession) writeUserTurnLocked(turn voiceTurn) {
+	previous, done := vs.nextWriteLocked()
+	vs.asked = true
 	go func() {
 		defer close(done)
 		if previous != nil {
 			<-previous
 		}
-		vs.saveUserTurn(text, "voice", target)
+		vs.saveUserTurn(turn.text, turn.modality, turn.target)
 	}()
-	return done
+}
+
+// nextWriteLocked takes the next place in the thread. Its owner waits for
+// previous and closes done.
+func (vs *voiceSession) nextWriteLocked() (previous <-chan struct{}, done chan struct{}) {
+	previous, done = vs.lastWrite, make(chan struct{})
+	vs.lastWrite = done
+	return previous, done
+}
+
+func (vs *voiceSession) releaseHeldLocked() {
+	for _, turn := range vs.held {
+		vs.writeUserTurnLocked(turn)
+	}
+	vs.held = nil
 }
 
 func (vs *voiceSession) flushUserTurnLocked() {
 	if done := vs.queueUserTurn(false); done != nil {
+		<-done
+	}
+}
+
+// finishTurns stores everything at the end of a session, when open words have
+// no other end to wait for.
+func (vs *voiceSession) finishTurns() {
+	vs.turnBoundaryMu.Lock()
+	defer vs.turnBoundaryMu.Unlock()
+	vs.flushUserTurnLocked()
+	vs.flushAssistantTurnLocked(false, 0)
+	vs.turnStateMu.Lock()
+	if turn := vs.takeUserTurnLocked(false); turn.text != "" {
+		vs.writeUserTurnLocked(turn)
+	}
+	done := vs.lastWrite
+	vs.turnStateMu.Unlock()
+	if done != nil {
 		<-done
 	}
 }
@@ -1239,16 +1333,29 @@ func (vs *voiceSession) flushAssistantTurnLocked(interrupted bool, spokenMs int)
 	vs.modelTranscript.Reset()
 	vs.modelAudioBytes = 0
 	vs.modelAudioBuf = nil
-	vs.turnStateMu.Unlock()
-
 	if interrupted && text != "" {
 		text = live.SliceTranscriptByRatio(text, spokenMs, emittedMs)
 	}
 	if !interrupted && spokenMs == 0 {
 		spokenMs = emittedMs
 	}
-	if text == "" && len(audioBuf) == 0 && spokenMs == 0 {
+	empty := text == "" && len(audioBuf) == 0 && spokenMs == 0
+	var previous <-chan struct{}
+	if !empty {
+		var done chan struct{}
+		previous, done = vs.nextWriteLocked()
+		defer close(done)
+	}
+	// What was said during this reply comes right after it.
+	vs.userOver, vs.asked = false, false
+	vs.releaseHeldLocked()
+	vs.turnStateMu.Unlock()
+
+	if empty {
 		return
+	}
+	if previous != nil {
+		<-previous
 	}
 	var rawAudio []byte
 	if vs.vcfg.storeAudio {
