@@ -28,8 +28,8 @@
 # lately said first, then the ones whose advice is a day old, older than the
 # task's last change, or written before a check said since when its thread
 # is quiet (today 7), the oldest check first. A task asked about in the last
-# two hours waits, so one whose check fails is not asked about at every
-# fire. A suggestion is checked for as long as it is one: `fade` takes it
+# two hours waits unless its delivery has settled without a result for it.
+# A suggestion is checked for as long as it is one. `fade` takes it
 # after seven quiet days, and what the check reads is what tells it so.
 #
 # AND IT IS NOT ASKED AGAIN WHILE ITS CHECK WAITS (after its third review).
@@ -79,8 +79,8 @@
 #
 # A CHECK NOBODY ANSWERED TOOK NOTHING, AND IS NOT ASKED TWICE (the same
 # review). When the checker's cap is spent its trigger is held, and what
-# was asked waits to be read. A check for none of whose tasks an advice was
-# written since it was asked got no answer. From that:
+# was asked waits to be read. A check with no delivery receipt and no
+# new advice for any of its tasks may still be held. In that case:
 #
 #   - an hour after it was asked it is no longer counted toward the day's
 #     limits: a morning's batches that never ran must not spend the day
@@ -117,15 +117,9 @@
 # the first of them is three days old, whatever its sort: two places in
 # three days, not two a day. `fade` keeps the preparations those three days.
 #
-# NOR DOES A SUGGESTION'S (after its third review, which found the limit
-# held for open tasks alone: a suggestion whose check never wrote was asked
-# for every two hours for ever). Asked for alone, its check is one nobody
-# answered, and it waits for that check a day (above): one place a day.
-# Asked for beside others whose advice shows the checker ran, that check
-# was a try of it: two such tries within a day with no advice written for
-# it since, and it waits until the older of them is a day old. Its tries
-# are counted over one day and not three, off the checks of the last day
-# that a fire reads already.
+# For suggestions the same two-try limit covers the last day. Even a
+# check that saved nothing counts when its delivery receipt is present.
+# A check with neither advice nor receipt can still be held for its cap.
 #
 # WHAT MOVED IS ASKED PLACE BY PLACE, AND NEVER GUESSED. The read that lists
 # the open tasks carries each one's origin beside it, so the origin's own
@@ -148,18 +142,13 @@
 # of. A place neither read reaches waits for its check to be seven days
 # old.
 #
-# WHAT A DAY COSTS IN RUNS. One run of the preparer per meeting that changed
-# or was never checked, and one more for a meeting checked hours before it
-# starts. One run of the checker per fire while a suggestion waits, six
-# tasks a run, so a hundred open suggestions are about seventeen runs a day;
-# and at most thirty-six more for open tasks, four tasks a run (twelve,
-# twenty and four of the three sorts), none of them while a suggestion
-# waits: 144 checks of an open task a day at the very most, and on a day
-# when nothing is new and little moves, a few.
-# A replay over real open tasks measured about 3,000 tokens in and 3,000
-# out for one task whose packet is small, and up to 12,000 in for a long
-# mail thread: so a day at every limit is about 430,000 tokens in and as
-# many out, and up to 1.7 million in were every packet a long mail thread.
+# A BATCH IS A SCHEDULING LIMIT, NOT A SINGLE MODEL RUN. One selection
+# still covers six suggestions or four open tasks. Two per preparation
+# keeps long sources and replies from consuming the other pairs' turns.
+# The open tasks share one batch id for the daily and spacing limits.
+# A settled checker delivery can leave no advice at all. Its run record
+# distinguishes that case from work held by the spending cap. Only missing
+# results become eligible again, within the same limits and two-try rule.
 # One run of the urgent checker for each urgent mark an automation sets.
 # Each agent runs against its own daily cap, never the owner's assistant's,
 # and the checker's trigger is held when its cap is spent.
@@ -169,14 +158,14 @@
 # tasks; the mark), and each put is create-only, so a second fire for the
 # same thing writes nothing and runs nothing.
 #
-# WHAT ONE FIRE READS. At its very worst about 100 calls and 3,250 rows,
-# under a budget of 130 and 3,600 (90 and 3,000 until its second review,
+# WHAT ONE FIRE READS. At its very worst about 105 calls and 3,820 rows,
+# under a budget of 130 and 4,200 (90 and 3,000 until its second review,
 # which a fire could by then have passed): the calendar's window, its
 # calendars and the meeting preparations (two calls and 400 rows each), a
 # dossier for each of forty meetings, the suggestions and their advice (six
-# calls, 800 rows), the checks asked in the last day (one call, 150 rows;
-# twenty until its third review), the open tasks, their advice
-# and their checks of three days (four calls, 600 rows), the plan, one row
+# calls, 800 rows), the checks asked in the last day (up to 500
+# rows) and the last 20 checker deliveries, the open tasks, their advice
+# and their checks of three days (up to 800 rows), the plan, one row
 # for each of forty whole conversations, and two reads of 200 for the
 # threads and the mail. A fire for 67 open tasks of which 28 were made from
 # chat messages, 12 of those in direct conversations, measured 21 calls and
@@ -232,7 +221,7 @@ data:
         - "*"
       budgets:
         calls: 130
-        rows: 3600
+        rows: 4200
     writes:
       - substrate.reamde.dev/today/preparation
   source: |
@@ -240,10 +229,9 @@ data:
 
     A schedule fire is the quarter-hourly pass: one `preparation` for each
     meeting of the owner's in the next 24 hours that needs one (at most
-    MAX_MEETINGS), one for a batch of suggested tasks to check (at most
-    MAX_CHECK), and, where no suggestion still waits after it, one for a
-    batch of open tasks to check (at most MAX_OPEN_CHECK, of one sort,
-    within that sort's limit a day). A record delivery
+    MAX_MEETINGS), and one per pair of tasks to check. Select at most
+    MAX_CHECK suggestions, then at most MAX_OPEN_CHECK open tasks of one
+    sort within its daily limit if no suggestions remain. A record delivery
     names one calendar event that changed, which is asked for at once where
     it is such a meeting, or one task whose urgent mark nobody has checked.
     Every ask names what it is about.
@@ -284,9 +272,12 @@ data:
     SOON = datetime.timedelta(hours=2)
     STALE = datetime.timedelta(hours=6)
 
-    # How many suggested tasks one check names, so one run of the checker
-    # stays inside its own budget of turns and tool calls.
+    # The scheduling unit stays the same across upgrades. The smaller
+    # delivery unit bounds both the evidence and the work lost on a cutoff.
+    PER_RUN = 2
     MAX_CHECK = 6
+    TRIGGER_RUN = "substrate.reamde.dev/core/triggerrun"
+    CHECKER_TRIGGER = "substrate.reamde.dev/core/trigger/today-checker-on-preparation"
     # Advice is checked again when it is this old. Routine unchanged re-checks
     # below MAX_CHECK coalesce up to RECHECK_MAX_WAIT so they run in full batches.
     RECHECK = datetime.timedelta(hours=20)
@@ -300,11 +291,8 @@ data:
     MAX_SUGGESTED = 400
     # How many tasks one read of their advice names.
     ADVICE_PAGE = 100
-    # The checks of the last BOUND that are read to tell, of suggestions and
-    # of open tasks, in one read: ninety-six of suggestions a day at the very
-    # most (one a fire) and thirty-six of open tasks. (Twenty, of the last
-    # ASKED_WITHIN, until a suggestion waited for its unanswered check.)
-    MAX_LATELY = 150
+    # At most five deliveries per quarter hour over the last 24 hours.
+    MAX_LATELY = 500
 
     # Open tasks are checked in batches of their own: so many tasks a batch
     # and one batch a fire, of one sort. Each sort has its limit of batches
@@ -331,11 +319,8 @@ data:
     # over BOUND, off the checks a fire reads already: `still_asked`.)
     MAX_TRIES = 2
     TRIES_OVER = datetime.timedelta(days=3)
-    # A check nobody answered this long after it was asked has not run (the
-    # checker's cap is spent, or its provider is down): it has taken nothing
-    # of the day's limits. And while the newest checks go unanswered the next
-    # batch of open tasks waits: this long after the first, and twice as long
-    # after each further one.
+    # With no sign of delivery by this time, a held batch stops counting
+    # toward the daily quota. Double the delay for each further held batch.
     UNANSWERED = datetime.timedelta(hours=1)
     # How long an ask can be served: `evidence` and `advise` refuse a
     # preparation older than this. Until then an unanswered check may still
@@ -344,9 +329,8 @@ data:
     # suggestion is asked for once more.
     BOUND = datetime.timedelta(hours=24)
     # The checks of open tasks of the last TRIES_OVER that are read, the
-    # newest first: thirty-six a day at most that were answered, and the few
-    # that were not.
-    MAX_OPEN_ASKED = 200
+    # newest first: up to two records per batch, including held runs.
+    MAX_OPEN_ASKED = 400
     # The newest messages one read of what moved answers, the places it
     # names (a reverse read names 256 at most), and how many such reads one
     # fire makes: the second asks about what a full first one did not show.
@@ -389,11 +373,15 @@ data:
         return (record or {}).get("properties")
 
 
-    def _all(host, kinds, where=None, limit=600, order=None):
+    def _all(host, kinds, where=None, limit=600, order=None, required=False):
         out, after = [], None
         while len(out) < limit:
             page = _read(host, ", ".join(kinds), host.records.list, kinds, where=where,
                          first=min(200, limit - len(out)), after=after, order=order)
+            if required and page is None:
+                # Missing history is not an empty queue. Retry this fire
+                # rather than scheduling work that might already be done.
+                raise RuntimeError("could not read check history for " + ", ".join(kinds))
             rows = (page or {}).get("records") or []
             if not rows:
                 break
@@ -643,46 +631,70 @@ data:
         paths = ["%s/%s" % (TASK, t["id"]) for t in tasks]
         for start in range(0, len(paths), ADVICE_PAGE):
             page = paths[start:start + ADVICE_PAGE]
-            for advice in _all(host, [ADVICE], {"task": {"in": page}}, limit=len(page)):
+            for advice in _all(host, [ADVICE], {"task": {"in": page}}, limit=len(page), required=True):
                 have[advice.get("id")] = advice
         return have
 
 
+    def _ask_checks(host, day, now, asked, tasks, why=None):
+        prefix, checks, describe = ("o", "open", open_ask) if why else ("c", "suggested", check_ask)
+        quarter = "%02d:%02d" % (now.hour, now.minute - now.minute % 15)
+
+        def key(group):
+            return prefix + _digest(day.isoformat(), quarter, *sorted(t["id"] for t in group))
+
+        batch = key(tasks)
+        for start in range(0, len(tasks), PER_RUN):
+            pair = tasks[start:start + PER_RUN]
+            subjects = ["%s/%s" % (TASK, t["id"]) for t in pair]
+            asked.append(_ask(host, key(pair), day, "check", describe(pair), subjects,
+                              checks=checks, batch=batch, **({"why": why} if why else {})))
+
+
+    def _settled(host):
+        # An agent delivery settles as ok even on a turn or output limit.
+        # A parked, skipped or still queued delivery is never proof of a try.
+        # When the ledger is unavailable or pruned, keep the old waiting rule.
+        runs = _all(host, [TRIGGER_RUN], {"trigger": {"eq": CHECKER_TRIGGER}, "status": {"eq": "ok"}},
+                    limit=20, order="createdAt:desc,id")
+        settled = set()
+        for run in runs:
+            p = run.get("properties") or {}
+            if p.get("mode") == "record" and p.get("record") and _ref(p.get("thread")):
+                settled.add(p["record"])
+        return settled
+
+
     def _asked_lately(host, now):
-        """The tasks a check named within ASKED_WITHIN, suggested or open,
-        and the checks of the last BOUND, the newest first: the ones that
-        can still be served. One read answers both."""
-        out, records = set(), []
-        for record in _all(host, [PREPARATION], {"reason": {"eq": "check"}}, limit=MAX_LATELY, order="createdAt:desc,id"):
+        records = _all(host, [PREPARATION], {"reason": {"eq": "check"}}, limit=MAX_LATELY, order="createdAt:desc,id", required=True)
+        recent = []
+        for record in records:
             at = _at(host, record.get("createdAt"))
-            if at is None or now - at >= BOUND:
-                continue
-            records.append(record)
-            if now - at < ASKED_WITHIN:
-                for subject in (record.get("properties") or {}).get("subjects") or []:
-                    out.add(_ref(subject))
-        return out, records
+            if at is not None and now - at < BOUND:
+                recent.append(record)
+        return recent, _settled(host) if recent else set()
 
 
-    def still_asked(host, records, advice, now):
+    def _checked(host, advice, subject):
+        props = (advice.get((subject or "").rpartition("/")[2]) or {}).get("properties") or {}
+        return _at(host, props.get("checkedAt"))
+
+
+    def still_asked(host, records, advice, now, settled=()):
         """The suggested tasks that are not asked for at this fire, by
         what the checks of the last BOUND show. `records` are those
         checks and `advice` the suggestions' advice, by task id.
 
         ITS CHECK WAITS TO BE READ: a check of suggestions named it,
-        nobody answered that check, and it can still be served (it is
+        no receipt or new advice proves it ran, and it can still be served (it is
         less than BOUND old). Such a check is the checker's to read when
         its cap is back, so its tasks are not asked for again beside it:
         until its third review they were, every ASKED_WITHIN, and the
         held runs all fired next morning.
 
-        ITS CHECK NEVER WRITES: a check one of whose tasks got its advice
-        did run, and was a try of each task it named for which no advice
-        was written since. Its other tasks wait ASKED_WITHIN and are
-        asked for again; but one with MAX_TRIES such tries within BOUND
-        waits until the older of them is that old. So a suggestion whose
-        check never writes takes two places a day at the very most, and
-        one where it is asked for alone."""
+        Each delivery that ran counts as a try of each task for which
+        it saved nothing. MAX_TRIES such attempts within BOUND hold the
+        task back until the oldest leaves the window."""
         out, tries = set(), {}
         for record in records:
             if (record.get("properties") or {}).get("checks") == "open":
@@ -691,11 +703,11 @@ data:
             if at is None or now - at >= BOUND:
                 continue
             subjects = [_ref(subject) for subject in (record.get("properties") or {}).get("subjects") or []]
-            if not answered(host, record, advice):
+            if not ran(host, record, advice, settled):
                 out.update(subjects)
                 continue
             for subject in subjects:
-                checked = _at(host, ((advice.get((subject or "").rpartition("/")[2]) or {}).get("properties") or {}).get("checkedAt"))
+                checked = _checked(host, advice, subject)
                 if checked is None or checked <= at:
                     tries[subject] = tries.get(subject, 0) + 1
         out.update(subject for subject, count in tries.items() if count >= MAX_TRIES)
@@ -737,12 +749,24 @@ data:
         return "\n".join(lines)
 
 
-    def _lately(host, now, memo):
-        """The tasks a check named lately, read once a fire for both sorts
-        of check; the checks of the last day are kept beside them."""
-        if "lately" not in memo:
-            memo["lately"], memo["asked"] = _asked_lately(host, now)
-        return memo["lately"]
+    def _lately(host, now, memo, advice, checks):
+        if "asked" not in memo:
+            memo["asked"], memo["settled"] = _asked_lately(host, now)
+        held, missing = set(), set()
+        for record in memo["asked"]:
+            at = _at(host, record["createdAt"])
+            props = record["properties"]
+            finished = record["id"] in memo["settled"] and (props.get("checks") or "suggested") == checks
+            for subject in props.get("subjects") or []:
+                path = _ref(subject)
+                checked = _checked(host, advice, path)
+                if finished and (checked is None or checked <= at):
+                    missing.add(path)
+                elif now - at < ASKED_WITHIN:
+                    held.add(path)
+        # An unserved later request still holds the task, even if its first
+        # delivery ran out of turns. The ordinary try and daily limits follow.
+        return held, missing - held
 
 
     def _urgent_suggestion(host, task, advice, now):
@@ -769,17 +793,16 @@ data:
         if not tasks:
             return False
         memo["advice"], memo["suggested"] = _advice(host, tasks), {task["id"] for task in tasks}
-        lately = _lately(host, now, memo)
-        waiting = to_check(host, tasks, memo["advice"], lately | still_asked(host, memo["asked"], memo["advice"], now), now)
-        if len(waiting) < MAX_CHECK and not any(_urgent_suggestion(host, t, memo["advice"], now) for t in waiting):
+        lately, missing = _lately(host, now, memo, memo["advice"], "suggested")
+        held = still_asked(host, memo["asked"], memo["advice"], now, memo["settled"])
+        waiting = to_check(host, tasks, memo["advice"], lately | held, now)
+        if len(waiting) < MAX_CHECK and not any("%s/%s" % (TASK, t["id"]) in missing or
+                                                _urgent_suggestion(host, t, memo["advice"], now) for t in waiting):
             return False
         batch = waiting[:MAX_CHECK]
         if not batch:
             return False
-        ids = sorted(t["id"] for t in batch)
-        quarter = "%02d:%02d" % (now.hour, now.minute - now.minute % 15)
-        asked.append(_ask(host, "c" + _digest(day.isoformat(), quarter, *ids), day, "check", check_ask(batch),
-                          ["%s/%s" % (TASK, t["id"]) for t in batch], checks="suggested"))
+        _ask_checks(host, day, now, asked, batch)
         return len(waiting) > MAX_CHECK
 
 
@@ -1006,13 +1029,14 @@ data:
         return "\n".join(lines)
 
 
-    def answered(host, record, advice):
-        """Whether a checker run answered a check: an advice was written,
-        after the check was asked, for a task it named. `advice` is the
-        advice read at this fire, by the task's id."""
+    def ran(host, record, advice, settled):
+        """A successful delivery receipt proves a try, not a verdict.
+        After receipt pruning, a newer verdict still proves the run."""
+        if record["id"] in settled:
+            return True
         at = _at(host, record.get("createdAt"))
         for subject in (record.get("properties") or {}).get("subjects") or []:
-            checked = _at(host, ((advice.get((_ref(subject) or "").rpartition("/")[2]) or {}).get("properties") or {}).get("checkedAt"))
+            checked = _checked(host, advice, _ref(subject))
             if at is not None and checked is not None and checked > at:
                 return True
         return False
@@ -1023,7 +1047,7 @@ data:
         return {(_ref(subject) or "").rpartition("/")[2] for subject in (record.get("properties") or {}).get("subjects") or []}
 
 
-    def held_back(host, opened, lately, advice, live, now):
+    def held_back(host, opened, lately, advice, live, now, settled=()):
         """Whether this fire writes no batch of open tasks because the
         checker is not answering what it was asked. `opened` are the checks
         of open tasks, the newest first; `lately` the checks of either sort
@@ -1043,30 +1067,30 @@ data:
         for record in lately:
             at = _at(host, record.get("createdAt"))
             if ((record.get("properties") or {}).get("checks") != "open" and at is not None and now - at < UNANSWERED
-                    and _named(record) & live and not answered(host, record, advice)):
+                    and _named(record) & live and not ran(host, record, advice, settled)):
                 return True
-        run, newest = 0, None
+        silent, newest = set(), None
         for record in opened:
             at = _at(host, record.get("createdAt"))
             if at is None or not _named(record) & live:
                 continue
-            if answered(host, record, advice):
+            if ran(host, record, advice, settled):
                 break
-            run, newest = run + 1, newest or at
-        return run > 0 and now - newest < min(UNANSWERED * 2 ** (run - 1), BOUND)
+            silent.add(record["properties"].get("batch") or record["id"])
+            newest = newest or at
+        return bool(silent) and now - newest < min(UNANSWERED * 2 ** (len(silent) - 1), BOUND)
 
 
-    def spent_today(host, records, advice, day, now):
+    def spent_today(host, records, advice, day, now, settled=()):
         """What the checks of open tasks already took: how many batches of
         each sort this day, whether a sort has room for one more at this
         fire, when each task was named by a check that was a try of it, and
         the tasks whose check may still run. `records` are those checks of
         the last TRIES_OVER, as one read answered them.
 
-        A CHECK NOBODY ANSWERED TOOK NOTHING. Where no advice was written
-        for any task it named, UNANSWERED after it was asked, no run of the
-        checker has read it: its cap is spent, or its provider is down. It
-        is not counted toward the day's limits. It may still run, for as
+        With no receipt and no new advice, a check older than UNANSWERED
+        may still be held by a cap or outage. It does not count toward the
+        day's limits. It may still run, for as
         long as it can be served (BOUND), so until then its tasks are not
         asked about again (`pending`) and it is no try of them. Past that
         it is a try that wrote nothing: a task whose check never writes,
@@ -1075,14 +1099,18 @@ data:
         A check one of whose tasks got its advice did run, and was a try of
         the others at once."""
         count, named, last, pending = dict.fromkeys(SORTS, 0), {}, {}, set()
+        counted = set()
         for record in records:
             props = record.get("properties") or {}
             at = _at(host, record.get("createdAt"))
-            heard = at is None or answered(host, record, advice)
+            heard = at is None or ran(host, record, advice, settled)
             # A check written before a batch said its sort read tasks no check had read.
             why = props.get("why") if props.get("why") in SORTS else "unchecked"
             if props.get("day") == day.isoformat() and (heard or now - at < UNANSWERED):
-                count[why] += 1
+                batch = props.get("batch") or record["id"]
+                if batch not in counted:
+                    count[why] += 1
+                    counted.add(batch)
                 if at is not None and (last.get(why) is None or at > last[why]):
                     last[why] = at
             if at is None:
@@ -1109,12 +1137,13 @@ data:
         known = dict(memo.get("advice") or {})
         known.update(advice)
         live = set(memo.get("suggested") or ()) | {task["id"] for task in tasks}
-        lately = _lately(host, now, memo)
+        lately, _ = _lately(host, now, memo, advice, "open")
         since = (day - TRIES_OVER).isoformat()
-        records = _all(host, [PREPARATION], {"checks": {"eq": "open"}, "day": {"gte": since}}, limit=MAX_OPEN_ASKED, order="createdAt:desc,id")
-        if held_back(host, records, memo["asked"], known, live, now):
+        records = _all(host, [PREPARATION], {"checks": {"eq": "open"}, "day": {"gte": since}},
+                       limit=MAX_OPEN_ASKED, order="createdAt:desc,id", required=True)
+        if held_back(host, records, memo["asked"], known, live, now, memo["settled"]):
             return
-        _, room, named, pending = spent_today(host, records, advice, day, now)
+        _, room, named, pending = spent_today(host, records, advice, day, now, memo["settled"])
         if not any(room.values()):
             return
         plan = _read(host, PLAN, host.records.get, PLAN, "d" + day.strftime("%Y%m%d"))
@@ -1124,10 +1153,7 @@ data:
         if why is None:
             return
         batch = waiting[why][:MAX_OPEN_CHECK]
-        ids = sorted(t["id"] for t in batch)
-        quarter = "%02d:%02d" % (now.hour, now.minute - now.minute % 15)
-        asked.append(_ask(host, "o" + _digest(day.isoformat(), quarter, *ids), day, "check", open_ask(batch),
-                          ["%s/%s" % (TASK, t["id"]) for t in batch], checks="open", why=why))
+        _ask_checks(host, day, now, asked, batch, why)
 
 
     # ---- an urgent mark ---------------------------------------------------------

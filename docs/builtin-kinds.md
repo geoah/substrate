@@ -284,11 +284,10 @@ other meeting or task than that record names.
   due, on today's plan, said within two weeks. A task that two checks named
   within three days with nothing written waits, and one whose advice does
   not say it was checked as an open task counts as never read. A check
-  nobody answered an hour after it was asked does not count toward the
-  day's limits, its tasks are not asked about again while it can still be
-  served, and the next batch waits longer after each one that went
-  unanswered. And for each
-  urgent mark an automation sets. What moved is asked place by place: a
+  with neither a delivery receipt nor fresh advice stops counting after an
+  hour. Its tasks wait while the request can still run. The next batch waits
+  longer after each unanswered one. Each urgent mark an automation sets
+  gets its own check. What moved is asked place by place: a
   whole conversation by itself, one row each and forty a fire; the threads
   and the mail threads in one read of the newest messages that point at
   them, the origins themselves riding on the read that lists the tasks.
@@ -324,7 +323,9 @@ other meeting or task than that record names.
   packet, and writes the `advice`: a verdict to settle, merge or drop names
   or quotes what it rests on, `unsure` says it cannot be told, and a
   re-check that cannot confirm an earlier verdict to drop turns it to
-  `unsure`. An open task is the owner's already: it is shown, unsure, or
+  `unsure`. For `show` and `drop`, a quote that fails verification against
+  the named source yields `unsure` without the quote or proposed action.
+  An open task is the owner's already: it is shown, unsure, or
   settled on one of three grounds (a later message of the owner's own that
   is more than an acknowledgement, the origin itself closed and still
   closed, a review of the owner's own that approves or asks for changes on
@@ -346,6 +347,14 @@ other meeting or task than that record names.
 - `checker`, an agent the trigger `today-checker-on-preparation` runs on
   each new `preparation` for a check of suggested tasks or of open ones. Its
   only tools are `evidence` and `advise`, and it writes only `advice`.
+  Since Today 21 each preparation covers at most two tasks from the same
+  batch. They share the batch's daily slot. A completed delivery may have
+  saved only some results or none. On the next pass, only tasks still due
+  without fresh advice become eligible for another attempt, within the
+  usual limits. A task gets at most two attempts without a result in one
+  day for suggestions and three days for open tasks. When a delivery
+  receipt has expired, the scheduler keeps the longer wait for a request
+  without any results.
 - `urgentchecker`, an agent the trigger
   `today-urgentchecker-on-preparation` runs on each new `preparation` for an
   urgent mark. It reads with the query tool and writes one `urgentcheck`
