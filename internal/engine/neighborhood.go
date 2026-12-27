@@ -65,7 +65,7 @@ func (ds *dataset) Neighborhood(ctx context.Context, in substrate.NeighborhoodIn
 
 	// Hydrate hop-0 seeds first so inactive search seeds and deleted tombstones
 	// are excluded before expanding edges.
-	hydratedSeeds, err := ds.loadNeighborhoodRecords(ctx, seedRefs)
+	hydratedSeeds, err := ds.loadLiveRecords(ctx, seedRefs)
 	if err != nil {
 		return empty, err
 	}
@@ -194,7 +194,7 @@ func (ds *dataset) Neighborhood(ctx context.Context, in substrate.NeighborhoodIn
 			continue
 		}
 
-		hydrated, err := ds.loadNeighborhoodRecords(ctx, candidates)
+		hydrated, err := ds.loadLiveRecords(ctx, candidates)
 		if err != nil {
 			return empty, err
 		}
@@ -513,7 +513,9 @@ func (ds *dataset) queryNeighborhoodEdges(ctx context.Context, frontier []eref, 
 	return out, capped, nil
 }
 
-func (ds *dataset) loadNeighborhoodRecords(ctx context.Context, refs []eref) (map[eref]*substrate.Record, error) {
+// loadLiveRecords reads a page of records by reference, hydrated without
+// annotations. A reference with no live record is absent from the answer.
+func (ds *dataset) loadLiveRecords(ctx context.Context, refs []eref) (map[eref]*substrate.Record, error) {
 	if len(refs) == 0 {
 		return nil, nil
 	}
@@ -525,7 +527,7 @@ func (ds *dataset) loadNeighborhoodRecords(ctx context.Context, refs []eref) (ma
 		WHERE records.deleted_at IS NULL`,
 		kinds, ids)
 	if err != nil {
-		return nil, fmt.Errorf("substrate/engine: neighborhood records: %w", err)
+		return nil, fmt.Errorf("substrate/engine: load records: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -533,12 +535,12 @@ func (ds *dataset) loadNeighborhoodRecords(ctx context.Context, refs []eref) (ma
 	for rows.Next() {
 		r, err := scanRecord(rows)
 		if err != nil {
-			return nil, fmt.Errorf("substrate/engine: scan neighborhood record: %w", err)
+			return nil, fmt.Errorf("substrate/engine: scan record: %w", err)
 		}
 		erows = append(erows, r)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("substrate/engine: neighborhood records: %w", err)
+		return nil, fmt.Errorf("substrate/engine: load records: %w", err)
 	}
 	if len(erows) == 0 {
 		return map[eref]*substrate.Record{}, nil
