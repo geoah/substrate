@@ -20,15 +20,15 @@ import (
 )
 
 // The admin pool's cap and the maintenance pool's (engine.go Open): what a
-// process holds beside the pool its repositories share and the two budgets
+// process holds beside the pool its repositories share and the three budgets
 // dialed outside it.
 const adminConns, maintConns = 4, 5
 
 // processBound is the documented bound (docs/operations.md): the shared
-// cap, the admin and maintenance pools, and the migration and catch-up
-// budgets.
+// cap, the admin and maintenance pools, and the migration, catch-up and
+// archive budgets.
 func processBound(repositoryConns int) int {
-	return repositoryConns + adminConns + maintConns + engine.MigrationConnections + engine.CatchUpConnections
+	return repositoryConns + adminConns + maintConns + engine.MigrationConnections + engine.CatchUpConnections + engine.ArchiveConnections
 }
 
 // connectionCounter counts the backends connected to the test's own

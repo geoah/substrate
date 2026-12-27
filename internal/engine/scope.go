@@ -95,8 +95,8 @@ const (
 // DefaultRepositoryConnections is how many Postgres connections every
 // repository of one process shares when WithRepositoryConnections is not
 // given (SUBSTRATE_REPOSITORY_CONNECTIONS). With the admin pool's four and
-// the maintenance pool's five and the two budgets below, one process holds at
-// most 16 + 4 + 5 + 2 + 1 = 28.
+// the maintenance pool's five and the three budgets below, one process holds
+// at most 16 + 4 + 5 + 2 + 1 + 4 = 32.
 const DefaultRepositoryConnections = 16
 
 // MinRepositoryConnections is the smallest cap Open accepts: a repository
@@ -111,20 +111,32 @@ func repositoryConnsPerHandle(maxConns int) int { return min(8, maxConns/2) }
 
 // The connections dialed OUTSIDE the shared pool, each behind a
 // process-wide budget of its own so the documented bound holds: at most
-// MigrationConnections repository migrations run at once, and at most
-// CatchUpConnections commit-time catch-ups. A process therefore holds at
-// most SUBSTRATE_REPOSITORY_CONNECTIONS + 4 (admin) + 5 (maintenance) +
-// MigrationConnections + CatchUpConnections connections.
+// MigrationConnections repository migrations run at once, at most
+// CatchUpConnections commit-time catch-ups, and at most ArchiveConnections
+// archive passes inside their snapshot. A process therefore holds at most
+// SUBSTRATE_REPOSITORY_CONNECTIONS + 4 (admin) + 5 (maintenance) +
+// MigrationConnections + CatchUpConnections + ArchiveConnections
+// connections.
 //
-// The two budgets are separate on purpose. A migration takes its slot
+// The first two budgets are separate on purpose. A migration takes its slot
 // before it holds any connection, then its own connection, then (0001 and
 // 0002, frozen) a shared one. A catch-up already holds a shared connection
 // inside its commit when it takes its slot. One budget for both would let
 // migrations holding it wait on shared connections that commits hold while
 // they wait on it.
+//
+// An archive pass holds its snapshot for as long as the store and the byte
+// rate take, and writes a row on a shared connection for each object it puts.
+// With the snapshot on a shared connection too, as many passes as the pool
+// has connections each waited for one only another of them could release, and
+// every request of every repository waited behind them (issue #1458). So the
+// order is one way: a pass takes an archive connection first, then shared
+// ones one statement at a time, and nothing that holds a shared connection
+// ever waits for an archive one (decision 0379).
 const (
 	MigrationConnections = 2
 	CatchUpConnections   = 1
+	ArchiveConnections   = 4
 )
 
 // connBudget is a counting semaphore over connections dialed outside the
@@ -165,6 +177,13 @@ func openRepositoryPool(ctx context.Context, dsn, role string, maxConns int, tra
 	if maxConns < MinRepositoryConnections {
 		return nil, fmt.Errorf("substrate/engine: the repository pool's cap is %d: it must be at least %d, so each repository gets two connections", maxConns, MinRepositoryConnections)
 	}
+	return openPinnedPool(ctx, dsn, role, maxConns, tracer)
+}
+
+// openPinnedPool opens a pool whose connections scopedConnector pins to a
+// repository as it hands them out: the repositories' shared one, and the
+// archive snapshots' (ArchiveConnections).
+func openPinnedPool(ctx context.Context, dsn, role string, maxConns int, tracer pgx.QueryTracer) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("substrate/engine: parse dsn: %w", err)
@@ -236,6 +255,29 @@ func (s *service) scopedDB(sc Scope) (*sql.DB, error) {
 	db.SetMaxIdleConns(0)
 	db.SetMaxOpenConns(s.repoConnsPerHandle)
 	return db, nil
+}
+
+// archiveConn waits for one of the process's archive connections, pinned to
+// the scope, and returns what gives it back. The pool hands them out in the
+// order they were asked for, and a repository asks for one at a time
+// (archiveState.passing), so a repository whose pass is slow keeps one of
+// them and the others take turns on the rest. The caller holds no shared
+// connection while it waits (ArchiveConnections).
+func (s *service) archiveConn(ctx context.Context, sc Scope) (*sql.Conn, func(), error) {
+	if !sc.Valid() {
+		return nil, nil, fmt.Errorf("substrate/engine: refusing an unscoped connection: %w", errNoScope)
+	}
+	db := sql.OpenDB(scopedConnector{inner: stdlib.GetPoolConnector(s.archivePool), repository: sc.Repository})
+	db.SetMaxIdleConns(0)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		_ = db.Close()
+		return nil, nil, err
+	}
+	return conn, func() {
+		_ = conn.Close()
+		_ = db.Close()
+	}, nil
 }
 
 // scopedConnector acquires from the shared pool and pins the connection to
