@@ -37,6 +37,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -149,18 +150,27 @@ func verifyPassword(ctx context.Context, stored, password string) bool {
 
 // dummyPasswordHash keeps a login for an unknown user as expensive as one for
 // a known user: the same argon2id work against a hash no caller can produce,
-// so the response time is not an existence oracle.
-var dummyPasswordHash = func() string {
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		panic("substrate/engine: no entropy for the password timing equalizer: " + err.Error())
-	}
-	h, err := hashPassword(context.Background(), hex.EncodeToString(raw))
-	if err != nil {
-		panic("substrate/engine: no argon2id for the password timing equalizer: " + err.Error())
-	}
-	return h
-}()
+// so the response time is not an existence oracle. It is derived on first
+// call, not at package init, so a process that imports the engine and serves
+// no login (substratectl) pays nothing; a serving engine calls it in open,
+// before it answers anyone, because a login that derived it would answer
+// slower for an unknown user than for a known one. A variable so a test can
+// start from an underived one.
+var dummyPasswordHash = newDummyPasswordHash()
+
+func newDummyPasswordHash() func() (string, error) {
+	return sync.OnceValues(func() (string, error) {
+		raw := make([]byte, 32)
+		if _, err := rand.Read(raw); err != nil {
+			return "", fmt.Errorf("substrate/engine: no entropy for the password timing equalizer: %w", err)
+		}
+		h, err := hashPassword(context.Background(), hex.EncodeToString(raw))
+		if err != nil {
+			return "", fmt.Errorf("substrate/engine: no argon2id for the password timing equalizer: %w", err)
+		}
+		return h, nil
+	})
+}
 
 // --- the factors -------------------------------------------------------------
 
@@ -421,7 +431,10 @@ var errBadFactors = fmt.Errorf("%w: bad identity, password or code", substrate.E
 // nothing to spend.
 func (s *service) checkFactors(ctx context.Context, in substrate.LoginInput) (authMaterial, int64, error) {
 	row, rerr := s.identityByName(ctx, s.maint, in.Identity)
-	material := authMaterial{passwordHash: dummyPasswordHash}
+	// open derived it, so the error is nil here; an empty hash verifies
+	// nothing.
+	dummy, _ := dummyPasswordHash()
+	material := authMaterial{passwordHash: dummy}
 	key := dummyTOTPKey
 	hasFactor := false
 	if rerr == nil {
