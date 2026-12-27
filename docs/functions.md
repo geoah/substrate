@@ -1567,6 +1567,22 @@ disappeared in that window skips the delivery with its cursor standing still,
 exactly as one that was already gone when the pass loaded
 ([#576](https://github.com/geoah/substrate/issues/576)).
 
+**A matching write starts a pass.** A commit that appends a change a record
+trigger may deliver asks the dispatcher for a pass of its repository, and the
+callable runs without waiting for the dispatcher's tick
+([decision 0378](decisions/0378-a-commit-asks-the-dispatcher-for-a-pass-and-the-tick-stays-behind-it.md)).
+Asks coalesce: a repository has one pass at a time, and one that commits asked
+for starts at least 250 ms after the last one started, so a burst of a thousand
+writes is a few passes. Such a pass runs the record triggers alone, for 5
+seconds and the delivery in hand, and leaves the rest to the tick. Schedules,
+the retries of temporary failures and the resumes of webhook requests keep the
+pace of the tick, every 5 seconds by default (`SUBSTRATE_TRIGGER_INTERVAL`),
+which also delivers any change whose ask was lost. Two kinds of change wait for
+the tick: one the engine writes by itself, with no change as its cause (an
+alert, say), and one that only a trigger with `coalesce: true` matches whose
+callable is an agent or a function that may call one. Each run of a model is
+paid for, so its changes still collapse over the tick.
+
 **A pass runs schedules beside the record triggers and gives each trigger a
 budget.** One dispatcher pass over a repository has two lanes that run at the
 same time. The record lane walks the record triggers in id order. The

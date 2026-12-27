@@ -85,6 +85,7 @@ var systemHands = map[string]string{
 	"health.go:raiseFailingAlerts":               "decides: a failing trigger's alert",
 	"health.go:resolveStaleFailing":              "decides: a stale alert resolved",
 	"health.go:resolveGoneTriggerAlerts":         "decides: the alerts of a trigger that is gone",
+	"triggerwork.go:asksTriggerPass":             "names: a write the engine makes by itself, with no change as its cause, waits for the dispatcher's tick",
 	"unfinishedruns.go:settleUnfinishedAlerts":   "decides: the alert about an agent whose runs a limit keeps ending",
 	"inputs.go:BindBundleInput":                  "carries: the person's choice of the record that fills a package's input onto the bundle row; held to the owner's door and the record's live kind, into a core kind that declares no writer:",
 	"judge.go:judgeRequest":                      "carries: the policy judge's verdict as an annotation on a change request; held to an annotation being no property",

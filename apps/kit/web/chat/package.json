@@ -1,0 +1,45 @@
+{
+  "name": "@substrate/chat",
+  "private": true,
+  "version": "0.146.0",
+  "description": "Shared conversation markup, composer options, activity and approval controls for React.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/geoah/substrate.git",
+    "directory": "apps/kit/web/chat"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "types": "./src/index.ts",
+  "scripts": {
+    "build": "vite build --config ../vite.lib.ts && tsc -p tsconfig.build.json && node ../dts.mjs",
+    "typecheck": "tsc -p ."
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    },
+    "types": "./dist/index.d.ts"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "react": "^19.3.0"
+  }
+}

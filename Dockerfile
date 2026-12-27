@@ -48,9 +48,11 @@ RUN corepack enable
 
 FROM web-tools AS web
 WORKDIR /web/console
+COPY apps/kit/web/chat/package.json /apps/kit/web/chat/
 COPY apps/kit/web/client/package.json /apps/kit/web/client/
 COPY web/console/package.json web/console/pnpm-lock.yaml* web/console/pnpm-workspace.yaml* ./
 RUN corepack prepare --activate && pnpm install --frozen-lockfile
+COPY apps/kit/web/chat/src/ /apps/kit/web/chat/src/
 COPY apps/kit/web/client/src/ /apps/kit/web/client/src/
 COPY web/console/ ./
 COPY release-notes.json /release-notes.json

@@ -1315,3 +1315,30 @@ describe("the page of a proposed change", () => {
     ).toBeTruthy()
   })
 })
+
+it("distinguishes a task search from consent to run it", async () => {
+  serve(
+    approval("pending", {
+      function: {
+        ref: "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      },
+      tool: "query",
+      arguments: {
+        filter: { kinds: ["example.org/tasks/task"], search: "meeting" },
+      },
+    })
+  )
+  renderCard()
+  await screen.findByText("Search tasks")
+  const inspect = screen.getByRole("button", { name: "Details" })
+  expect(inspect.getAttribute("aria-expanded")).toBe("false")
+  fireEvent.click(inspect)
+  expect(inspect.getAttribute("aria-expanded")).toBe("true")
+  expect(patches()).toHaveLength(0)
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }))
+  await waitFor(() =>
+    expect(patches()).toEqual([
+      { ifVersion: 4, properties: { state: "approved" } },
+    ])
+  )
+})

@@ -200,6 +200,9 @@ type dataset struct {
 	// agentLanes are the turns that agent triggers take behind the passes
 	// (agentlanes.go).
 	agentLanes agentLanes
+	// triggerWork is what the last pass found commits have to ask a pass
+	// for (triggerwork.go); nil before the first.
+	triggerWork atomic.Pointer[triggerWork]
 	// scheduleCursors, under scheduleCursorsMu, is each schedule trigger's
 	// position in its RRULE, by trigger id (schedulecursor.go). Memory
 	// only: the first walk after an open starts at the rule's anchor.
@@ -1112,6 +1115,7 @@ func (ds *dataset) inTxOn(ctx context.Context, db *sql.DB, actor substrate.Actor
 	if !t.replaying {
 		ds.countChanges(t.pending)
 	}
+	ds.askTriggerPass(t)
 	for _, fn := range t.afterCommit {
 		fn()
 	}

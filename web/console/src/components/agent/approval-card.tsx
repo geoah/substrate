@@ -1,3 +1,5 @@
+import { describeQuery } from "@substrate/chat"
+import { HOST_FUNCTION_QUERY } from "@/lib/agent-grants"
 /** A call an agent wants to make that waits for the owner (decision record
  * 0254), in the conversation it was asked on: which agent asks, what would
  * run and with exactly what, and Approve or Decline while it waits. After
@@ -10,7 +12,7 @@
  *
  * The arguments are MODEL-AUTHORED and render as plain untrusted text. */
 
-import { memo } from "react"
+import { memo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { ShieldQuestionIcon } from "lucide-react"
 
@@ -95,6 +97,7 @@ export const ApprovalCard = memo(function ApprovalCard({
    * for one that has no row to go back to yet. */
   below?: "open" | "always"
 }) {
+  const [expanded, setExpanded] = useState(false)
   const shownBelow = useShownBelow(id) && !below
   const record = useQuery({
     ...recordQueryOptions(CORE_AUTHORITY, LLM_PACKAGE_NAME, APPROVAL_NAME, id),
@@ -166,6 +169,10 @@ export const ApprovalCard = memo(function ApprovalCard({
       : ""
 
   const rawArgs = view.rawArguments
+  const query =
+    !view.mcp &&
+    (view.function === HOST_FUNCTION_QUERY ||
+      (!view.function && view.tool === "query"))
   const publishedPR =
     publishes && view.state === "done"
       ? parsePublishedPullRequest(view.output)
@@ -275,7 +282,9 @@ export const ApprovalCard = memo(function ApprovalCard({
         />
       )}
       <div className="flex flex-col gap-0.5 text-[13px]">
-        {action && view.mcp ? (
+        {query ? (
+          <span>{describeQuery(rawArgs)}</span>
+        ) : action && view.mcp ? (
           <>
             <span>
               {agentWord(view.agent)} {pending ? "wants" : "asked"} to{" "}
@@ -328,7 +337,7 @@ export const ApprovalCard = memo(function ApprovalCard({
             )}
           </>
         )}
-        {description && (
+        {description && !query && (
           <span className="[overflow-wrap:anywhere] text-muted-foreground">
             {description}
           </span>
@@ -341,12 +350,21 @@ export const ApprovalCard = memo(function ApprovalCard({
           onOpen={() => void openReview(view.id)}
         />
       )}
-      {(!action || pending) && argumentsList}
+      {(!action || pending) &&
+        (!query || !pending || expanded) &&
+        argumentsList}
       {(!action || pending) && variables && (
         <p className="text-[13px] [overflow-wrap:anywhere]">{variables}</p>
       )}
       {!action && failure}
-      {pending && <ApprovalDecision view={view} change={change} />}
+      {pending && (
+        <ApprovalDecision
+          view={view}
+          change={change}
+          showDetails={query ? () => setExpanded(!expanded) : undefined}
+          expanded={expanded}
+        />
+      )}
     </div>
   )
 })

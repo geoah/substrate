@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { ChatMessage } from "@substrate/chat"
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 import { useState } from "react"
@@ -70,6 +71,23 @@ it("opens web and stored pictures as one gallery and resets zoom between picture
   fireEvent.touchMove(viewer, fingers(150))
   fireEvent.touchEnd(viewer)
   expect(screen.getByText("3×")).toBeTruthy()
+})
+
+it("keeps stored pictures and web links usable in hosts without a gallery", () => {
+  const url = "https://photos.example.org/cove.png"
+  render(
+    <ChatMessage
+      text={`![Cove](${url}) ![Screen](ref:substrate.reamde.dev/core/blob/${digest})`}
+      record={({ text }) => text}
+      link={({ href, text }) => <a href={href}>{text}</a>}
+      picture={({ digest }) => <span>{digest}</span>}
+    />
+  )
+  expect(screen.getByRole("link", { name: "Cove" }).getAttribute("href")).toBe(
+    url
+  )
+  expect(screen.getByText(digest)).toBeTruthy()
+  expect(screen.queryByRole("img")).toBeNull()
 })
 
 it("allows an image-only message and lets the sender remove it", async () => {

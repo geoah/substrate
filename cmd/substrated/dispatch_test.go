@@ -56,7 +56,7 @@ func testANewRepositoryDispatchesWhileAnotherIsBusy(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		loop(ctx, "trigger dispatch", interval, newTriggerDispatcher(svc, &wg).dispatch)
+		newTriggerDispatcher(svc, &wg).run(ctx, interval)
 	}()
 
 	select {
@@ -239,11 +239,11 @@ func TestTheDispatcherKeepsItsOrderOnAFailedListingAndStartsNothingOnShutdown(t 
 	var wg sync.WaitGroup
 	svc := &dispatchService{datasets: []*dispatchDataset{{id: "a.localhost", process: func(context.Context) {}}}}
 	d := newTriggerDispatcher(svc, &wg)
-	d.started["a.localhost"] = 7
+	d.started["a.localhost"] = passStarted{turn: 7}
 
 	svc.fail = errors.New("the control plane is down")
 	d.dispatch(context.Background())
-	if d.started["a.localhost"] != 7 {
+	if d.started["a.localhost"].turn != 7 {
 		t.Fatalf("a failed listing pruned the turn records: %v", d.started)
 	}
 
@@ -306,7 +306,7 @@ func runDispatcher(t *testing.T, svc substrate.Service, interval time.Duration) 
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		loop(ctx, "trigger dispatch", interval, newTriggerDispatcher(svc, &wg).dispatch)
+		newTriggerDispatcher(svc, &wg).run(ctx, interval)
 	}()
 	var once sync.Once
 	stop := func() {
@@ -354,6 +354,7 @@ type dispatchDataset struct {
 	process func(context.Context)
 	mu      sync.Mutex
 	n       int
+	records int
 }
 
 func (d *dispatchDataset) Repository() substrate.RepositoryInfo {
@@ -363,6 +364,14 @@ func (d *dispatchDataset) Repository() substrate.RepositoryInfo {
 func (d *dispatchDataset) DispatchTriggers(ctx context.Context) (int, error) {
 	d.mu.Lock()
 	d.n++
+	d.mu.Unlock()
+	d.process(ctx)
+	return 0, nil
+}
+
+func (d *dispatchDataset) DispatchRecordTriggers(ctx context.Context) (int, error) {
+	d.mu.Lock()
+	d.records++
 	d.mu.Unlock()
 	d.process(ctx)
 	return 0, nil
@@ -382,6 +391,12 @@ func (d *dispatchDataset) CheckWorkspaceWatch(context.Context, string) error {
 
 func (d *dispatchDataset) TriggerWorkspaceWatch(context.Context, string, string, string, []byte) error {
 	return nil
+}
+
+func (d *dispatchDataset) recordCalls() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.records
 }
 
 func (d *dispatchDataset) calls() int {

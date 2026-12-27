@@ -21,6 +21,11 @@
  * text. */
 
 import { useEffect, useRef, useState } from "react"
+import {
+  chatEfforts as EFFORTS,
+  ChatOptionsHelp,
+  StopButton,
+} from "@substrate/chat"
 import type { VoicePhase } from "@substrate/client"
 import {
   ArrowUpIcon,
@@ -39,6 +44,7 @@ import {
   SlidersHorizontalIcon,
   MessageSquareIcon,
   GaugeIcon,
+  InfoIcon,
 } from "lucide-react"
 
 import { useChatImages } from "./chat-images"
@@ -103,13 +109,6 @@ const PILL_BUTTON = cn(
 const PILL_ON = "bg-background text-foreground shadow-sm ring-1 ring-border"
 const PILL_OFF =
   "text-muted-foreground hover:bg-primary/10 hover:text-primary-text"
-
-const EFFORTS = [
-  { value: "default", label: "Default", hint: "Use the agent’s usual limits" },
-  { value: "low", label: "Low", hint: "Quick questions and lookups" },
-  { value: "medium", label: "Medium", hint: "Research across several sources" },
-  { value: "high", label: "High", hint: "Longer tasks that may cost more" },
-] as const
 
 function ReviewMenu({
   choice,
@@ -1081,6 +1080,28 @@ export function Composer({
               </PopoverContent>
             </Popover>
           )}
+          {advanced && (
+            <Popover>
+              <PopoverTrigger
+                render={
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label="About chat options"
+                  />
+                }
+              >
+                <InfoIcon />
+              </PopoverTrigger>
+              <PopoverContent
+                side="top"
+                className="max-h-[70dvh] w-80 overflow-y-auto text-sm"
+              >
+                <PopoverTitle>Chat options</PopoverTitle>
+                <ChatOptionsHelp className="[&_dd]:text-muted-foreground [&_dt]:mt-1.5 [&_h4]:mt-3 [&_h4]:font-semibold" />
+              </PopoverContent>
+            </Popover>
+          )}
           <div
             className={cn(
               "ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5",
@@ -1129,20 +1150,20 @@ export function Composer({
                 </Button>
               ) : (
                 onStop && (
-                  <Button
-                    size="icon-sm"
-                    variant={busy ? "default" : "outline"}
-                    aria-label={stopping ? "Stopping" : "Stop"}
-                    disabled={stopping}
-                    onClick={onStop}
-                    className="rounded-xl"
-                  >
-                    {stopping ? (
-                      <Spinner className="size-3.5" />
-                    ) : (
-                      <SquareIcon />
+                  <StopButton
+                    onStop={onStop}
+                    stopping={stopping}
+                    className={cn(
+                      buttonVariants({
+                        size: "icon-sm",
+                        variant: busy ? "default" : "outline",
+                      }),
+                      "rounded-xl"
                     )}
-                  </Button>
+                    busyIcon={<Spinner className="size-3.5" />}
+                  >
+                    <SquareIcon />
+                  </StopButton>
                 )
               )}
               {voiceReady && voice && (

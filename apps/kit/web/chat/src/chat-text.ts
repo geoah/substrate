@@ -1,7 +1,20 @@
 /** Chat Markdown and record references. Model-authored HTML stays text. */
 
-import { BLOB_KIND } from "@/lib/core-kinds"
-import { splitRecordPath } from "@/lib/record-path"
+const BLOB_KIND = "substrate.reamde.dev/core/blob"
+
+function splitRecordPath(path: string) {
+  const authorityEnd = path.indexOf("/")
+  if (authorityEnd <= 0) return undefined
+  const authority = path.slice(0, authorityEnd)
+  if (authority !== "~" && !authority.includes(".")) return undefined
+  const packageEnd = path.indexOf("/", authorityEnd + 1)
+  if (packageEnd <= authorityEnd + 1) return undefined
+  const nameEnd = path.indexOf("/", packageEnd + 1)
+  if (nameEnd <= packageEnd + 1) return undefined
+  const id = path.slice(nameEnd + 1)
+  if (!id) return undefined
+  return { kind: path.slice(0, nameEnd), id }
+}
 
 export type Inline =
   | { type: "text"; text: string }
@@ -616,10 +629,12 @@ function parseBlocks(
       blocks.push(block)
       i = end
     } else {
-      const table = !paragraph.length
-        ? readTable(lines, i, streaming)
-        : undefined
+      const table =
+        !paragraph.length || line.trimStart().startsWith("|")
+          ? readTable(lines, i, streaming)
+          : undefined
       if (table) {
+        flush()
         blocks.push(table.block)
         i = table.end
       } else {

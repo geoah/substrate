@@ -2,7 +2,12 @@
 
 import { describe, expect, it } from "vitest"
 
-import { chatBlocks, inlineRuns, recordPathOf, replyLinks } from "./chat-text"
+import {
+  chatBlocks,
+  inlineRuns,
+  recordPathOf,
+  replyLinks,
+} from "@substrate/chat"
 
 describe("record paths in prose", () => {
   it("lifts a path out of a sentence, leaving its full stop", () => {
@@ -475,5 +480,15 @@ describe("a picture in chat", () => {
     expect(inlineRuns("![x](https://example.com/a.png)")).toEqual([
       { type: "webPicture", href: "https://example.com/a.png", alt: "x" },
     ])
+  })
+})
+
+it("keeps the lead-in before a pipe table and links in its cells", () => {
+  const blocks = chatBlocks(
+    "**Work left**\n| Task | Notes |\n|---|---|\n| [Next](ref:example.org/tasks/task/123) | Open |"
+  )
+  expect(blocks.map((b) => b.type)).toEqual(["paragraph", "table"])
+  expect(blocks[1]).toMatchObject({
+    rows: [[[{ type: "record", id: "123" }], [{ text: "Open" }]]],
   })
 })

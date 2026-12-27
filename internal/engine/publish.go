@@ -706,6 +706,7 @@ var releaseAdmission = map[string]struct {
 	"check":              {false, "a test's end-of-transaction refusal (WithTestEndOfTransactionCheck)"},
 	"beforeSignal":       {false, "a test's hook before the commit's signal"},
 	"countChanges":       {false, "the installer's metrics, after its commit"},
+	"askTriggerPass":     {false, "asks the dispatcher for a pass, after the commit; it checks nothing"},
 	"fn":                 {false, "the after-commit work the installer's commit queued"},
 }
 
