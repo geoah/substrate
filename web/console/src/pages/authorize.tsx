@@ -92,7 +92,11 @@ import {
   webhookTriggers,
   type SetupLine,
 } from "@/lib/app-setup"
-import { appSubject, appTitle as titleOf } from "@/lib/app-publisher"
+import {
+  appSubject,
+  appTitle as titleOf,
+  localScriptLabel,
+} from "@/lib/app-publisher"
 import {
   ASSISTANT_CAN,
   ASSISTANT_CANNOT,
@@ -215,8 +219,14 @@ function followable(value: string | undefined): string {
 function AccessWarning({ request }: { request: AuthorizationRequest }) {
   const { app, redirect } = request
   if (app.local) {
+    const label = localScriptLabel(app.clientId)
     return (
       <Warning title="This app says it runs on this device">
+        {label && (
+          <>
+            The script calls itself “<bdi>{label}</bdi>”.{" "}
+          </>
+        )}
         Nothing about it can be verified, not even its name or where it runs.
         Approve only if you started it yourself.
       </Warning>
