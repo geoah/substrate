@@ -4,15 +4,14 @@
 # nobody labels a pull request by hand. type/ is already in the conventional
 # commit title, and priority/ is a judgement, so neither is guessed here.
 #
-# pull_request_target, not pull_request: a fork's token is read-only, and a
-# contributor's pull request should be labelled like anybody else's. It is
-# the safe half of that trade only because nothing here checks out the pull
-# request's code — the action reads the base branch's config and calls the
-# labels API, and never runs a line of what it is labelling.
+# `pull_request`, never `pull_request_target`: GitHub blocks that event in a
+# public repository unless an Actions policy allows it, and a blocked run fails
+# before its first job. The cost is a pull request from a fork: its token is
+# read-only under this event, so the job skips it and it goes without labels.
 name: pr-labels
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions:
@@ -20,6 +19,7 @@ permissions:
 
 jobs:
   area:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
