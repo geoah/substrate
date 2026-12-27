@@ -1,4 +1,5 @@
 import Foundation
+import SubstrateCore
 import SubstrateTesting
 import Testing
 
@@ -71,5 +72,49 @@ struct PickerTests {
         #expect(
             ChatApp.picker(nil)
                 == AgentPicker(current: nil, name: "No assistant", spoken: "Assistant: No assistant", hint: "Chooses the assistant this chat goes to."))
+    }
+}
+
+/// Who a new chat goes to where nobody was asked for. Every repository has
+/// two primary assistants, Moss and Coder, and Coder is the first by name.
+@Suite("The assistant of a new chat", .timeLimit(.minutes(10)))
+struct DefaultAssistantTests {
+    let moss = "substrate.reamde.dev/assistant/moss"
+    let coder = "substrate.reamde.dev/assistant/coder"
+
+    func offering(_ ids: String...) -> ChatAppState {
+        var state = signedInState()
+        state.agents = ids.map { Record(id: $0, kind: Kinds.agent, properties: ["purpose": "primary"]) }
+        return state
+    }
+
+    @Test func aFirstChatOpensWithMoss() async throws {
+        let agents = #"{"head":10,"generation":"g","records":[\#(agentJSON(coder)),\#(agentJSON(moss))]}"#
+        let rig = ChatRig([.init(method: "GET", path: "/api/v1/records", query: "core/agent", answer: .json(200, agents))] + baseRoutes())
+        try await rig.signIn()
+        await rig.harness.send(.newChat(agent: nil, listen: false, scene: "s"))
+        let key = try #require(await rig.harness.state.scenes["s"]?.current)
+        #expect(await rig.harness.state.offered.map(\.id) == [coder, moss])
+        #expect(await rig.conversation(key)?.picker?.name == "Moss")
+    }
+
+    @Test func theLastOneChattedWithComesBeforeMoss() {
+        var state = offering(coder, moss)
+        state.lastAgent = coder
+        #expect(state.defaultAgent?.id == coder)
+    }
+
+    @Test func theOneChosenInSettingsComesBeforeBoth() {
+        var state = offering(coder, moss, helper)
+        state.lastAgent = coder
+        state.preferences.defaultAgent = helper
+        #expect(state.defaultAgent?.id == helper)
+    }
+
+    @Test func withMossSwitchedOffItIsTheFirstByName() {
+        var state = offering(moss, helper, coder)
+        #expect(state.defaultAgent?.id == moss)
+        state.preferences.setOffered(moss, false, defaults: defaultOffered(state.agentList))
+        #expect(state.defaultAgent?.id == coder)
     }
 }

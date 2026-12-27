@@ -87,6 +87,7 @@ import {
   THREAD_MARKS_REVISION,
 } from "@/lib/api/thread-marks"
 import { ApiError, type SubstrateRecord } from "@/lib/api/types"
+import { ASSISTANT_AGENT } from "@/lib/core-kinds"
 import { createDraft } from "@/lib/draft"
 
 /** A media query as state, fallback until container width is measured. */
@@ -204,8 +205,8 @@ export function AgentsPage() {
 
   const allAgents = useMemo(() => agents.data?.records ?? [], [agents.data])
   const runs = useAgentRuns(allAgents, canConfigureSession)
-  // Primary agents first: a new chat defaults to the first of them, and the
-  // composer offers them above secondary supporting agents.
+  // Primary agents first: the composer offers them above secondary
+  // supporting agents, and a new chat with no better answer takes the first.
   const talkable = useMemo(
     () =>
       allAgents
@@ -340,7 +341,7 @@ export function AgentsPage() {
   }, [marks.known, marks.archived, archivedChats.data, view])
   const threadAgent = threadRecord ? threadAgentId(threadRecord) : undefined
   // A new chat's agent: the one asked for, else the last primary agent you
-  // chatted with, else the first primary agent.
+  // chatted with, else Moss, else the first primary agent.
   const primaryIds = useMemo(
     () => new Set(primaryPickable.map((a) => a.id)),
     [primaryPickable]
@@ -349,7 +350,10 @@ export function AgentsPage() {
     .map((t) => threadAgentId(t))
     .find((id): id is string => Boolean(id && primaryIds.has(id)))
   const defaultAgent =
-    lastPrimaryAgent ?? primaryPickable[0]?.id ?? talkable[0]?.id
+    lastPrimaryAgent ??
+    (primaryIds.has(ASSISTANT_AGENT)
+      ? ASSISTANT_AGENT
+      : (primaryPickable[0]?.id ?? talkable[0]?.id))
   const agentId = threadId ? threadAgent : search.agent || defaultAgent
   const agent = allAgents.find((a) => a.id === agentId)
 
@@ -397,10 +401,7 @@ export function AgentsPage() {
     draft.set("")
     void setSearch({
       thread: null,
-      agent:
-        nextAgent ??
-        (narrowed || agentId || primaryPickable[0]?.id || talkable[0]?.id) ??
-        null,
+      agent: nextAgent ?? (narrowed || agentId || defaultAgent) ?? null,
       prompt: null,
       handoffFrom: null,
       environment: null,
