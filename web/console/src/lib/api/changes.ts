@@ -906,12 +906,26 @@ class ChangeStream {
     if (line.bookmark !== undefined) {
       // The bookmark names the generation every later reconnect resumes
       // under; the seq is taken only when none was supplied.
+      const joined = this.generation
       if (line.generation !== undefined) this.generation = line.generation
+      // A connection opened at the head sent no generation, so the server
+      // did not check the positions of the readers that joined it since.
+      const lost =
+        conn.at === undefined &&
+        joined !== undefined &&
+        joined !== this.generation
+          ? [...this.readers].filter((r) => r.seen !== undefined)
+          : []
       if (conn.at === undefined) {
         conn.at = line.bookmark
         this.freshAt = Date.now()
       }
       for (const reader of this.readers) reader.seen ??= conn.at
+      if (lost.length)
+        this.refused(
+          new ApiError("compacted", "The server's history was replaced.", 410),
+          lost
+        )
       if (conn.outgrown) conn.ctrl.abort()
       this.rest()
     }
@@ -981,17 +995,24 @@ class ChangeStream {
     for (const reader of readers) say(reader, "off", "session expired")
   }
 
+  /** The readers at the position the connection stands at. */
+  private standing(): StreamReader[] {
+    const at = this.conn?.at
+    return [...this.readers].filter(
+      (r) => at === undefined || (r.seen !== undefined && r.seen <= at)
+    )
+  }
+
   /** The server cannot resume the position the connection stood at. The
    * readers at it are refused, each under its own RULE W; one ahead of it
    * opens again from its own. */
-  private refused(refusal: ApiError) {
-    const at = this.conn?.at
+  private refused(
+    refusal: ApiError,
+    refused: readonly StreamReader[] = this.standing()
+  ) {
     // Closed first: a reader opens its next watch from inside the refusal,
     // and must not join the connection that was refused.
     this.conn?.ctrl.abort()
-    const refused = [...this.readers].filter(
-      (r) => at === undefined || (r.seen !== undefined && r.seen <= at)
-    )
     for (const reader of refused) this.readers.delete(reader)
     for (const reader of refused) {
       if (!this.active()) return

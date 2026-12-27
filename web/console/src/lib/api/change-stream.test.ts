@@ -281,6 +281,23 @@ describe("the connection a page's watches share", () => {
     expect(tasks.heard).toEqual([4])
   })
 
+  it("refuses a watch of another history that joins before the connection answers", async () => {
+    const server = feed(60)
+    server.state.generation = "g2"
+    const tasks = watching([TASK])
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(server.watches).toHaveLength(1)
+    const mail = watching([MAIL], { from: 50, generation: "g1" })
+    await settle()
+    expect(mail.compacted).toHaveBeenCalledOnce()
+    expect(tasks.compacted).not.toHaveBeenCalled()
+    server.write(TASK)
+    await settle()
+    expect(tasks.heard).toEqual([61])
+    expect(server.watches.map((w) => w.get("from"))).not.toContain("50")
+  })
+
   it("stops asking for the kind of a watch that left at that kind's next row", async () => {
     const server = feed()
     watching([UNIT])
