@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from "react"
 import { chatBlocks, type Block, type Inline } from "./chat-text"
 
-type PictureRun = Extract<Inline, { type: "picture" | "webPicture" }>
+export type PictureRun = Extract<Inline, { type: "picture" | "webPicture" }>
 
 export interface ChatMessageProps {
   text: string

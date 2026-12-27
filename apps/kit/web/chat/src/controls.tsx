@@ -160,3 +160,49 @@ export function ApprovalActions({
     </>
   )
 }
+
+/** Choosing voice never opens the microphone. Only Start does. */
+export function ChatMode({
+  voice,
+  disabled,
+  unavailable,
+  onSelect,
+  className,
+  buttonClass,
+  chatIcon,
+  voiceIcon,
+}: {
+  voice: boolean
+  disabled?: boolean
+  unavailable?: string
+  onSelect: (voice: boolean) => void
+  className?: string
+  buttonClass?: (selected: boolean) => string
+  chatIcon?: ReactNode
+  voiceIcon?: ReactNode
+}) {
+  return (
+    <div role="group" aria-label="Conversation mode" className={className}>
+      {[false, true].map((mode) => (
+        <button
+          key={String(mode)}
+          type="button"
+          aria-pressed={mode === voice}
+          title={
+            mode
+              ? unavailable || "Talk or type, and hear the answer"
+              : "Type messages"
+          }
+          disabled={mode && !voice && disabled}
+          onClick={() => {
+            if (mode !== voice || !mode) onSelect(mode)
+          }}
+          className={buttonClass?.(mode === voice)}
+        >
+          {mode ? voiceIcon : chatIcon}
+          {mode ? "Voice" : "Chat"}
+        </button>
+      ))}
+    </div>
+  )
+}
