@@ -51,9 +51,56 @@ variable, and send it as a header. In `~/.cursor/mcp.json`:
 }}}
 ```
 
+## Limit which records an assistant can read
+
+The `mcp` scope restricts where the token works. The [roles](auth.md#roles)
+of the person it acts for limit what the assistant can do. Roles add
+permissions. The server checks them on each request, so granting that
+person another role also changes the assistant's access.
+
+A role with only a read rule prevents direct record edits. **It can still
+allow calls to functions and agents** whose access the rule covers.
+A function can contact another service. Agent chats store messages and
+can spend model budget. Review the available calls and their approvals
+before giving out a token. For a client that must have no such effects,
+use the records API with an [app grant](apps.md) for named kinds instead
+of giving it MCP access.
+
+Use a separate person with just the role below. The built-in `viewer`
+also lets the person write their own chat read positions and device
+records. An admin can use their sign-in token to create this role
+for one installed kind. Replace `~/notes/note` with a kind you want to
+expose. A wildcard also includes future eligible kinds.
+
+```http
+PUT /api/v1/substrate.reamde.dev/core/role/reader
+{"ifVersion":0,"properties":{"name":"Reader","rules":[{"verbs":["read"],"kinds":["~/notes/note"]}]}}
+```
+
+If the server allows people without a sign-in, use the admin's own token
+for both requests below. Use the returned actor's `id` as `person`.
+
+```http
+POST /api/v1/records
+{"kind":"substrate.reamde.dev/core/actor","properties":{"type":"person","name":"Assistant","roles":["reader"]}}
+
+POST /tokens
+{"person":"<actor id>","label":"Assistant","scopes":["mcp"]}
+```
+
+If the server requires a second factor, include `"identity":"<sign-in name>"`
+in the new actor's properties to add an existing identity. That person
+signs in to this repository with both factors and calls `POST /tokens`
+with `{"label":"Assistant","scopes":["mcp"]}`, omitting `person`.
+In either case give the client only the returned `secret` as its bearer
+token. Keep the token id to revoke it with `DELETE /tokens/<id>`.
+Use `viewer` instead only if the assistant should read every non-control
+kind and write its own chat read positions and device records.
+
 ## What an assistant can do
 
-Most of what the owner does in the console: read every record, the token
+An admin's assistant can do most of what the admin does in the console.
+It can read every record, the token
 records among them (their secrets are digests and redacted values); write any record but those and the protected
 `substrate.reamde.dev/core/secret` records (a secret-typed property of
 another kind, such as a provider's `apiKey`, is written like any other);

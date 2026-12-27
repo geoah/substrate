@@ -10,6 +10,8 @@
  * completion produces both and the text is what follows the calls; the
  * model's thinking, when it shows any, sits above both, folded. */
 
+import { memo } from "react"
+import { replaceEqualDeep } from "@tanstack/react-query"
 import {
   CheckCircle2Icon,
   CheckIcon,
@@ -73,6 +75,16 @@ import { cn } from "@/lib/utils"
 import { ReplySources } from "@/components/agent/reply-sources"
 import { useSandboxCall } from "@/components/agent/sandbox-calls"
 
+/** A row of the transcript is drawn again when something it was given has
+ * changed, not when the reply below it grows. The rows are folded anew by
+ * every read, so turns that are other objects are compared by what they
+ * hold; `replaceEqualDeep` answers its first argument when the two are
+ * equal. What a row reads for itself (a context, a query, the
+ * technical-details setting) draws it again on its own. */
+function sameProps<P extends object>(before: P, after: P): boolean {
+  return replaceEqualDeep(before, after) === before
+}
+
 /** What ran in the background, by the callable behind the name the model
  * saw: a sub-agent by its name, a function by its own. */
 function jobName(
@@ -129,7 +141,7 @@ function WatchTurn({ notice }: { notice: WatchNotice }) {
 /** The substrate's own turn: a decision, an answer or a background job's end
  * as one quiet line, or — for a system row this reader cannot decode — the
  * raw content, so nothing in a thread is ever silently dropped. */
-function SystemTurn({
+const SystemTurn = memo(function SystemTurn({
   turn,
   agentId,
   agent,
@@ -255,7 +267,7 @@ function SystemTurn({
       )}
     </div>
   )
-}
+}, sameProps)
 
 /** What a compaction cost and covered, in sentences, for technical mode. */
 function compactionSentences(c: CompactionView): string[] {
@@ -287,7 +299,7 @@ function compactionSentences(c: CompactionView): string[] {
  * their place opens under the line, folded until asked for. A live
  * `compacted` event has no text yet, so it shows the line alone until the
  * stored row replaces it. */
-function SummaryTurn({ turn }: { turn: TurnView }) {
+const SummaryTurn = memo(function SummaryTurn({ turn }: { turn: TurnView }) {
   const [technical] = useTechnicalDetails()
   const facts = turn.compaction ?? {}
   const sentences = technical ? compactionSentences(facts) : []
@@ -333,12 +345,12 @@ function SummaryTurn({ turn }: { turn: TurnView }) {
       )}
     </Collapsible>
   )
-}
+}, sameProps)
 
 /** A message of the person's. One sent while a turn runs waits to be read
  * (decision 0318): it is drawn lighter, with the word under it, until the
  * agent has been handed it, and then it is a message like any other. */
-function UserTurn({ turn }: { turn: TurnView }) {
+const UserTurn = memo(function UserTurn({ turn }: { turn: TurnView }) {
   const waiting = turn.queued === "waiting"
   const bubble = (
     <div
@@ -376,7 +388,7 @@ function UserTurn({ turn }: { turn: TurnView }) {
       )}
     </div>
   )
-}
+}, sameProps)
 
 /** The records a message is about, as chips above it: the turn context's
  * records, never its rendered text. */
@@ -536,7 +548,7 @@ function segmentAgentTurns(
 }
 
 /** One agent reply: the run of assistant turns between two of yours. */
-function AgentReply({
+const AgentReply = memo(function AgentReply({
   turns,
   agentId,
   agent,
@@ -545,6 +557,7 @@ function AgentReply({
   turns: TurnView[]
   agentId?: string
   agent?: SubstrateRecord
+  /** The turn still arriving, where it is one of these. */
   liveKey?: string
 }) {
   const [technical] = useTechnicalDetails()
@@ -675,7 +688,11 @@ function AgentReply({
       </div>
     </div>
   )
-}
+}, sameProps)
+
+const TriggerTurn = memo(function TriggerTurn({ turn }: { turn: TurnView }) {
+  return <TriggerContext turn={turn} notice={deliveryNoticeOf(turn)!} />
+}, sameProps)
 
 type Group =
   | { type: "user"; turn: TurnView }
@@ -713,7 +730,7 @@ function groupTurns(turns: TurnView[]): Group[] {
   return out
 }
 
-export function Transcript({
+export const Transcript = memo(function Transcript({
   turns,
   liveKey,
   agentId,
@@ -733,13 +750,7 @@ export function Transcript({
       {groupTurns(turns).map((group) => {
         switch (group.type) {
           case "trigger":
-            return (
-              <TriggerContext
-                key={group.turn.key}
-                turn={group.turn}
-                notice={deliveryNoticeOf(group.turn)!}
-              />
-            )
+            return <TriggerTurn key={group.turn.key} turn={group.turn} />
           case "user":
             return <UserTurn key={group.turn.key} turn={group.turn} />
           case "system":
@@ -760,11 +771,15 @@ export function Transcript({
                 turns={group.turns}
                 agentId={agentId}
                 agent={agent}
-                liveKey={liveKey}
+                liveKey={
+                  group.turns.some((t) => t.key === liveKey)
+                    ? liveKey
+                    : undefined
+                }
               />
             )
         }
       })}
     </>
   )
-}
+})

@@ -106,20 +106,43 @@ const continues: ThreadOpts[] = []
 const stops: string[] = []
 let stopAnswer: () => Promise<unknown> = () => new Promise(() => {})
 
+/** A streamed piece is drawn in the next frame: here that is at once.
+ * conversation-renders.test.tsx holds what waits for one. */
+function framed<T extends { onEvent: (event: AgentEvent) => void }>(
+  opts: T
+): T {
+  return {
+    ...opts,
+    onEvent: (event) => {
+      const frames = vi
+        .spyOn(window, "requestAnimationFrame")
+        .mockImplementation((run) => {
+          run(0)
+          return 0
+        })
+      try {
+        opts.onEvent(event)
+      } finally {
+        frames.mockRestore()
+      }
+    },
+  }
+}
+
 vi.mock("@/lib/api/agents", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api/agents")>()
   return {
     ...actual,
     streamChat: (opts: ChatOpts) => {
-      calls.push(opts)
+      calls.push(framed(opts))
       return { stop() {} }
     },
     attachThread: (opts: ThreadOpts) => {
-      attaches.push(opts)
+      attaches.push(framed(opts))
       return { stop() {} }
     },
     continueThread: (opts: ThreadOpts) => {
-      continues.push(opts)
+      continues.push(framed(opts))
       return { stop() {} }
     },
     stopThread: (thread: string) => {
@@ -157,6 +180,7 @@ import {
   type AgentEvent,
   type ChatRequest,
 } from "@/lib/api/agents"
+import { createDraft } from "@/lib/draft"
 import { ApiError, type SubstrateRecord } from "@/lib/api/types"
 import { envelopeError } from "@/lib/api/http"
 import { TransportError, TurnFailedError } from "@/lib/api/agents"
@@ -220,7 +244,7 @@ function Harness({
   context?: string[]
   startEnvironment?: string
 }) {
-  const [draft, setDraft] = useState(initialDraft)
+  const [draft] = useState(() => createDraft(initialDraft))
   const [thread, setThread] = useState(initialThread)
   return (
     <Conversation
@@ -230,7 +254,6 @@ function Harness({
       title="New chat"
       onThread={setThread}
       draft={draft}
-      onDraft={setDraft}
       autoSend={autoSend}
       onAutoSent={onAutoSent}
       threadRecord={threadRecord}
@@ -3086,7 +3109,7 @@ describe("a message sent while a turn runs", () => {
 
 /** A conversation the page remounts by thread, as the agents page does. */
 function Keyed({ thread }: { thread: string }) {
-  const [draft, setDraft] = useState("")
+  const [draft] = useState(() => createDraft())
   return (
     <Conversation
       key={thread}
@@ -3095,7 +3118,6 @@ function Keyed({ thread }: { thread: string }) {
       title="Chat"
       onThread={() => {}}
       draft={draft}
-      onDraft={setDraft}
     />
   )
 }
@@ -3206,6 +3228,8 @@ describe("calls that wait for the owner", () => {
     const feeds: ReadableStreamDefaultController<Uint8Array>[] = []
     const line = (value: unknown) =>
       new TextEncoder().encode(JSON.stringify(value) + "\n")
+    const sent: { seq: number }[] = []
+    let seq = 1
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -3214,8 +3238,12 @@ describe("calls that wait for the owner", () => {
           return new Response(
             new ReadableStream<Uint8Array>({
               start(feed) {
+                // A stream opened again is told what it missed.
+                const from = Number(url.searchParams.get("from") ?? seq)
                 feeds.push(feed)
-                feed.enqueue(line({ bookmark: 1, generation: "g" }))
+                feed.enqueue(line({ bookmark: from, generation: "g" }))
+                for (const row of sent)
+                  if (row.seq > from) feed.enqueue(line(row))
               },
             }),
             { headers: { "content-type": "application/x-ndjson" } }
@@ -3244,19 +3272,19 @@ describe("calls that wait for the owner", () => {
         })
       })
     )
-    return (id: string) =>
-      feeds.forEach((feed) =>
-        feed.enqueue(
-          line({
-            seq: 2,
-            ts: "2026-10-17T10:00:05Z",
-            actor: "act-person",
-            op: "put",
-            kind: APPROVAL,
-            recordId: id,
-          })
-        )
-      )
+    return (id: string) => {
+      seq += 1
+      const row = {
+        seq,
+        ts: "2026-10-17T10:00:05Z",
+        actor: "act-person",
+        op: "put",
+        kind: APPROVAL,
+        recordId: id,
+      }
+      sent.push(row)
+      feeds.forEach((feed) => feed.enqueue(line(row)))
+    }
   }
 
   /** Where the first of two words stands against the second. */
@@ -3882,7 +3910,7 @@ describe("session configuration (revision 12)", () => {
     })
     const onHandoffDone = vi.fn()
     function NewChat() {
-      const [draft, setDraft] = useState("")
+      const [draft] = useState(() => createDraft())
       return (
         <Conversation
           agentId="helper"
@@ -3890,7 +3918,6 @@ describe("session configuration (revision 12)", () => {
           title="New chat"
           onThread={() => {}}
           draft={draft}
-          onDraft={setDraft}
           keylessProvider="openai"
           handoffFrom="t-prev"
           onHandoffDone={onHandoffDone}
@@ -4005,7 +4032,7 @@ describe("session configuration (revision 12)", () => {
       properties: { status: "ok", modelRecord: "m-old" },
     }
     function OpenChat() {
-      const [draft, setDraft] = useState("")
+      const [draft] = useState(() => createDraft())
       return (
         <Conversation
           agentId="helper"
@@ -4014,7 +4041,6 @@ describe("session configuration (revision 12)", () => {
           title="Open chat"
           onThread={() => {}}
           draft={draft}
-          onDraft={setDraft}
           keylessProvider={keyless ? "openai" : undefined}
         />
       )
@@ -4174,8 +4200,7 @@ describe("session configuration (revision 12)", () => {
           threadRecord={threadRecord}
           title="Debug session"
           onThread={() => {}}
-          draft=""
-          onDraft={() => {}}
+          draft={createDraft()}
           onHandoffToAgent={onHandoffToAgent}
         />
       </QueryClientProvider>

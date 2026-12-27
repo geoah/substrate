@@ -23,9 +23,13 @@ import {
   type ConsolePreferencesContextValue,
 } from "@/hooks/use-console-preferences"
 import { useLiveRecords } from "@/hooks/use-live-records"
-import type { SubstrateRecord } from "@/lib/api/types"
+import type { SubstrateRecord, TriggerStatus } from "@/lib/api/types"
 import { DEFAULT_SETTINGS } from "@/lib/console-preferences"
-import { KIND_KIND, SCHEDULED_ACTION_KIND } from "@/lib/core-kinds"
+import {
+  KIND_KIND,
+  SCHEDULED_ACTION_KIND,
+  TRIGGER_KIND,
+} from "@/lib/core-kinds"
 
 vi.mock("@/hooks/use-live-records", () => ({ useLiveRecords: vi.fn() }))
 vi.mock("@tanstack/react-router", () => ({
@@ -133,18 +137,49 @@ const trains = () =>
     action: { followup: { agent: MOSS, prompt: "Look for trains." } },
   })
 
+const FEEDS = "samples.substrate.reamde.dev/feeds"
+/** What a package runs on a schedule. */
+const job = (id: string, properties: Record<string, unknown>) =>
+  row(TRIGGER_KIND, id, {
+    enabled: true,
+    source: { schedule: { recurrence: "FREQ=HOURLY", timezone: "UTC" } },
+    ...properties,
+  })
+const news = () =>
+  job("news", {
+    label: "Fetch the news",
+    callable: { ref: `substrate.reamde.dev/core/function/${FEEDS}/fetch` },
+    source: {
+      schedule: { recurrence: "FREQ=HOURLY;BYMINUTE=5,20,35,50" },
+    },
+    arguments: { limit: 20 },
+  })
+const digest = () =>
+  job("digest", {
+    label: "Write the garden digest",
+    callable: { ref: `substrate.reamde.dev/core/agent/${GARDENER}` },
+    enabled: false,
+  })
+const jobStatusOf = (
+  id: string,
+  more: Partial<TriggerStatus> = {}
+): TriggerStatus =>
+  ({ id, health: "ok", inFlight: 0, ...more }) as TriggerStatus
+
 interface Sent {
   id: string
   body: unknown
 }
 
 let store: SubstrateRecord[]
+let triggers: SubstrateRecord[]
+let statuses: TriggerStatus[]
 let sent: Sent[]
 let reads: URL[]
 /** The status a change is refused with. */
 let refuses: number | undefined
-/** The status the reads of either list fail with. */
-let broken: { active?: number; ended?: number }
+/** The status the reads of a list fail with. */
+let broken: { active?: number; ended?: number; jobs?: number }
 /** Every page of the list says that more follow. */
 let endless: boolean
 /** What the reads of either list, and the changes, wait for. */
@@ -158,6 +193,8 @@ let urls: string[]
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW })
   store = [due(), sensors(), ferry(), trains()]
+  triggers = []
+  statuses = []
   sent = []
   reads = []
   urls = []
@@ -235,6 +272,18 @@ async function answer(url: URL): Promise<Response> {
       },
     })
   }
+  if (url.pathname.endsWith("/trigger/status"))
+    return Response.json({ items: statuses })
+  if (/\/core\/(function|agent)\//.test(url.pathname))
+    return Response.json(
+      row("substrate.reamde.dev/core/function", "it", {
+        description: "Reads what is new.",
+      })
+    )
+  if (kind === TRIGGER_KIND)
+    return broken.jobs
+      ? new Response("no", { status: broken.jobs })
+      : Response.json({ records: triggers, head: 1 })
   if (kind === KIND_KIND)
     return Response.json({
       records: [
@@ -939,4 +988,180 @@ it("offers to read again what did not load", async () => {
   broken = {}
   fireEvent.click(said.getByRole("button", { name: "Try again" }))
   await rowOf(/Say what is due/)
+})
+
+/** The titles under each heading of the list. */
+const sections = () =>
+  screen
+    .queryAllByRole("region")
+    .filter((held) => held.tagName === "SECTION")
+    .map((held) => [
+      within(held).getByRole("heading").textContent,
+      within(held)
+        .queryAllByRole("listitem")
+        .map((li) => within(li).getAllByRole("button")[0].textContent),
+    ])
+
+it("lists what packages run in a section of its own", async () => {
+  triggers = [
+    digest(),
+    news(),
+    // It runs when a record changes, not on a schedule.
+    job("onrecord", {
+      label: "On a change",
+      callable: { ref: `substrate.reamde.dev/core/function/${FEEDS}/fetch` },
+      source: { record: { kinds: [TASK] } },
+    }),
+  ]
+  statuses = [
+    jobStatusOf("news", { lastFire: ago(0.2), nextFire: ago(-0.2) }),
+    jobStatusOf("digest"),
+  ]
+  show("?sort=name")
+  await rowOf(/Fetch the news/)
+  expect(sections()).toEqual([
+    [
+      "Agents",
+      [
+        "Check the sensorsLast run failedEvery hour, next in 9m",
+        "Close the ferry taskOnce, on Saturday at 14:30",
+        "Say what is dueEvery day at 09:00, next tomorrow",
+      ],
+    ],
+    [
+      "Packages",
+      [
+        "Fetch the newsEvery 15 minutes, next in 12m",
+        "Write the garden digestOffEvery hour",
+      ],
+    ],
+  ])
+  const held = await unfold(/Fetch the news/)
+  held.getByText("Feeds")
+  held.getByText("Last run 12m ago")
+  expect(
+    (await held.findByRole("link", { name: "Fetch" })).getAttribute("href")
+  ).toBe(`/tools/${FEEDS}/fetch`)
+  await held.findByText("Reads what is new.")
+  // Its rule and its record are for those who asked for the details.
+  expect(held.queryByText("Rule")).toBeNull()
+  const theirs = await unfold(/Write the garden digest/)
+  expect(
+    (await theirs.findByRole("link", { name: "Gardener" })).getAttribute("href")
+  ).toBe(`/agents/${GARDENER}`)
+  expect(vi.mocked(useLiveRecords)).toHaveBeenCalledWith(
+    [TRIGGER_KIND],
+    [
+      ["records", [TRIGGER_KIND]],
+      ["triggers", "status"],
+    ]
+  )
+})
+
+it("gives a job’s rule and what it hands the tool in the technical view", async () => {
+  triggers = [news()]
+  show("", true)
+  const held = await unfold(/Fetch the news/)
+  await held.findByText(/BYMINUTE=5,20,35,50/)
+  held.getByText("limit: 20")
+})
+
+it("says why a job fails, and why one waits", async () => {
+  triggers = [news(), { ...digest(), id: "held" }]
+  triggers[1].properties.enabled = true
+  statuses = [
+    jobStatusOf("news", {
+      health: "degraded",
+      lastParkedError: "the feed did not answer",
+    }),
+    jobStatusOf("held", { held: "agent" }),
+  ]
+  show()
+  const failing = await rowOf(/Fetch the news/)
+  failing.getByText("Failing")
+  failing.getByText("the feed did not answer")
+  const waiting = await rowOf(/Write the garden digest/)
+  waiting.getByText("Waiting")
+  cleanup()
+  show("?trouble=true")
+  await rowOf(/Fetch the news/)
+  expect(sections()).toEqual([
+    ["Agents", [expect.stringMatching(/^Check the sensors/)]],
+    ["Packages", [expect.stringMatching(/^Fetch the news/)]],
+  ])
+})
+
+it("narrows to what packages run, and to one package", async () => {
+  triggers = [news(), digest()]
+  show()
+  await rowOf(/Fetch the news/)
+  await pick(/^Filter/, "Packages")
+  await waitFor(() => expect(rows()).toHaveLength(2))
+  expect(urls.at(-1)).toBe("?from=packages")
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Feeds" }))
+  await waitFor(() => expect(rows()).toHaveLength(1))
+  expect(urls.at(-1)).toBe(`?from=packages&package=${FEEDS}`)
+  // The agents cannot be one of the package's.
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Agents" }))
+  await waitFor(() => expect(rows()).toHaveLength(3))
+  expect(urls.at(-1)).toBe("?from=agents")
+})
+
+it("groups by agent and by package at once", async () => {
+  triggers = [news(), digest()]
+  show("?group=agent")
+  await rowOf(/Fetch the news/)
+  expect(sections().map(([title]) => title)).toEqual([
+    "Gardener",
+    "Moss",
+    "Feeds",
+    "Garden",
+  ])
+})
+
+it("offers no package where none runs anything", async () => {
+  show()
+  await rowOf(/Say what is due/)
+  expect(sections()).toEqual([])
+  fireEvent.click(screen.getByRole("button", { name: /^Filter/ }))
+  await screen.findByRole("menuitemradio", { name: "Moss" })
+  expect(screen.queryByRole("menuitemradio", { name: "Packages" })).toBeNull()
+})
+
+it("lists the packages’ while no agent put anything off", async () => {
+  store = []
+  triggers = [news()]
+  show()
+  await rowOf(/Fetch the news/)
+  within(screen.getByRole("region", { name: /Agents/ })).getByText(
+    "Nothing is scheduled yet"
+  )
+  // A search that finds none of an agent's says nothing of them.
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "feeds" },
+  })
+  await waitFor(() =>
+    expect(screen.queryByText("Nothing is scheduled yet")).toBeNull()
+  )
+  expect(rows()).toHaveLength(1)
+})
+
+it("leaves packages out of what ended", async () => {
+  triggers = [news()]
+  show("?show=ended")
+  await rowOf(/Look for trains/)
+  expect(rows()).toHaveLength(1)
+  expect(sections()).toEqual([])
+})
+
+it("keeps the agents’ where the packages’ do not load", async () => {
+  broken = { jobs: 500 }
+  triggers = [news()]
+  show()
+  await rowOf(/Say what is due/)
+  const said = within(await screen.findByRole("alert"))
+  broken = {}
+  fireEvent.click(said.getByRole("button", { name: "Try again" }))
+  await rowOf(/Fetch the news/)
+  expect(rows()).toHaveLength(4)
 })

@@ -1286,17 +1286,9 @@ export function liveCalls(live: LiveOverlay): Map<string, ToolCallView> {
   return calls
 }
 
-/** The live turns the stored rows do not show yet. The rows are the truth
- * for whatever they hold, so a live user message whose row is stored, the
- * text of a turn whose row is stored, a tool card whose call or whose result
- * is stored and a compaction whose summary row is stored are left to them. Everything else
- * stays as it is, under the keys it had: an attach that reads the rows again
- * never empties what is still only live. */
-export function liveBeyond(
-  live: LiveOverlay,
-  rows: SubstrateRecord[]
-): TurnView[] {
-  if (!live.turns.length) return live.turns
+/** What the stored rows hold already, which the overlay is drawn past
+ * (`liveBeyond`). */
+export function heldBy(rows: SubstrateRecord[]) {
   const ids = new Set(rows.map((r) => r.id))
   const held = new Set<number>()
   const compactions = new Set<number>()
@@ -1314,6 +1306,22 @@ export function liveBeyond(
       if (before !== undefined) compactions.add(before)
     }
   }
+  return { ids, held, compactions, declared }
+}
+
+/** The live turns the stored rows do not show yet. The rows are the truth
+ * for whatever they hold, so a live user message whose row is stored, the
+ * text of a turn whose row is stored, a tool card whose call or whose result
+ * is stored and a compaction whose summary row is stored are left to them. Everything else
+ * stays as it is, under the keys it had: an attach that reads the rows again
+ * never empties what is still only live. */
+export function liveBeyond(
+  live: LiveOverlay,
+  rows: SubstrateRecord[],
+  /** `heldBy(rows)`, for a caller that keeps it while the rows stand. */
+  { ids, held, compactions, declared } = heldBy(rows)
+): TurnView[] {
+  if (!live.turns.length) return live.turns
   return live.turns.flatMap((turn) => {
     if (turn.role === "user") {
       return turn.sentId && ids.has(turn.sentId) ? [] : [turn]

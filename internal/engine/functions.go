@@ -3883,6 +3883,9 @@ func (ds *dataset) TriggerStatuses(ctx context.Context) ([]substrate.TriggerStat
 				if owedPending, owedInFlight, err = ds.owedFires(ctx, lt, *st.LastFire); err != nil {
 					return nil, err
 				}
+				if next, ok := ds.nextFire(lt.ID, ds.scheduleNow()); ok {
+					st.NextFire = &next
+				}
 			}
 		case lt.Webhook:
 			st.Kind = substrate.TriggerKindWebhook

@@ -41,6 +41,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { localScriptLabel } from "@/lib/app-publisher"
 import { bundleParams } from "@/lib/providers"
 import {
   Table,
@@ -96,6 +97,8 @@ function appHost(t: TokenInfo): string {
  * The host and the client id stay on the row as labelled facts. */
 // eslint-disable-next-line react-refresh/only-export-components -- pure words, exported for their test
 export function appName(t: TokenInfo): string {
+  const label = t.appLocal && localScriptLabel(t.clientId)
+  if (label) return `Local script “${label}”`
   return t.clientName || appHost(t)
 }
 
@@ -233,7 +236,7 @@ function useSignOut() {
     ) : isAppToken(pending) ? (
       <ConfirmDialog
         title={`Revoke ${appName(pending)}’s access?`}
-        consequence={`The app stops reaching your repository straight away. To use it again, approve it again.${also}`}
+        consequence={`${pending.appLocal ? `You are revoking token ${pending.id}. ` : ""}The app stops reaching your repository straight away. To use it again, approve it again.${also}`}
         confirm="Revoke"
         destructive
         pending={revoke.isPending}
@@ -665,6 +668,11 @@ export function AppTokenRows() {
                           </Pill>
                         )}
                       </div>
+                      {t.appLocal && (
+                        <div className="font-mono text-[12px] [overflow-wrap:anywhere] whitespace-normal text-muted-foreground">
+                          Token {t.id}
+                        </div>
+                      )}
                       {t.clientId && host !== name && (
                         <div className="text-[12px] text-faint">{host}</div>
                       )}
@@ -713,7 +721,11 @@ export function AppTokenRows() {
                           variant="outline"
                           size="sm"
                           disabled={busy}
-                          aria-label={`Revoke ${name}`}
+                          aria-label={
+                            t.appLocal
+                              ? `Revoke ${name}, token ${t.id}`
+                              : `Revoke ${name}`
+                          }
                           onClick={() => ask(t)}
                         >
                           Revoke…

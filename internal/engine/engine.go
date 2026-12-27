@@ -733,6 +733,9 @@ type service struct {
 	// repoConnsPerHandle is what one repository may take of repoPool
 	// (repositoryConnsPerHandle).
 	repoConnsPerHandle int
+	// archivePool holds the archive passes' snapshots, apart from repoPool
+	// (scope.go ArchiveConnections). It dials nothing until a pass runs.
+	archivePool *pgxpool.Pool
 	// migrationConns and catchUpConns budget the connections dialed outside
 	// repoPool (scope.go MigrationConnections, CatchUpConnections).
 	migrationConns, catchUpConns connBudget
@@ -1206,6 +1209,14 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		return nil, err
 	}
 
+	// The login timing equalizer, before the engine can answer a login: a
+	// failure stops the boot. The operator hat serves no login and skips it.
+	if !o.operator {
+		if _, err := dummyPasswordHash(); err != nil {
+			return nil, err
+		}
+	}
+
 	// The data root, before any connection: a boot that cannot hold its
 	// files must not touch the database. The repositories directory is made
 	// here so a repository's own directory is always one level below a
@@ -1654,14 +1665,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		metrics.RegisterDBStats("admin", admin),
 		metrics.RegisterDBStats("maint", maint),
 		metrics.RegisterSetAside(s.aside.count),
-		metrics.RegisterPoolStats("repositories", func() metrics.PoolStats {
-			st := repoPool.Stat()
-			return metrics.PoolStats{
-				Max: st.MaxConns(), Total: st.TotalConns(), Acquired: st.AcquiredConns(), Idle: st.IdleConns(),
-				Acquires: st.AcquireCount(), Waits: st.EmptyAcquireCount(), Canceled: st.CanceledAcquireCount(),
-				WaitDuration: st.EmptyAcquireWaitTime().Seconds(),
-			}
-		}),
+		metrics.RegisterPoolStats("repositories", pinnedPoolStats(repoPool)),
 	}
 	// Role EXISTENCE with the right attributes is one thing; that the pools
 	// ACTUALLY assume them at runtime — and that the DSN user is not itself a
@@ -1804,7 +1808,29 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		s.log.Warn("substrate: the operator defaults file's budget.repositories was not checked at the start",
 			"error", err)
 	}
+	// Last, so no refusal above has it to close: nothing before the return
+	// runs an archive pass.
+	if s.archivePool, err = openPinnedPool(ctx, dsn, s.appRole, ArchiveConnections, o.queryTracer); err != nil {
+		s.lease.close()
+		repoPool.Close()
+		_ = maint.Close()
+		_ = admin.Close()
+		return nil, err
+	}
+	s.unregisterMetrics = append(s.unregisterMetrics, metrics.RegisterPoolStats("archive", pinnedPoolStats(s.archivePool)))
 	return s, nil
+}
+
+// pinnedPoolStats reads a pool's counters for the metrics.
+func pinnedPoolStats(pool *pgxpool.Pool) func() metrics.PoolStats {
+	return func() metrics.PoolStats {
+		st := pool.Stat()
+		return metrics.PoolStats{
+			Max: st.MaxConns(), Total: st.TotalConns(), Acquired: st.AcquiredConns(), Idle: st.IdleConns(),
+			Acquires: st.AcquireCount(), Waits: st.EmptyAcquireCount(), Canceled: st.CanceledAcquireCount(),
+			WaitDuration: st.EmptyAcquireWaitTime().Seconds(),
+		}
+	}
 }
 
 // requireCredentialKeyOpens holds a configured credential key against the
@@ -1913,6 +1939,9 @@ func (s *service) Close() error {
 	}
 	// After every dataset: a dataset's handle hands its connections back
 	// here as it closes.
+	if s.archivePool != nil {
+		closeRepositoryPool(s.archivePool, repositoryPoolCloseWait, s.log)
+	}
 	if s.repoPool != nil {
 		closeRepositoryPool(s.repoPool, repositoryPoolCloseWait, s.log)
 	}

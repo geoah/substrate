@@ -1,8 +1,9 @@
-/** Scheduled (`/scheduled`): what the owner's agents put off, to do once
- * later or again and again. What the list shows, and in which order, is in
+/** Scheduled (`/scheduled`): what runs by itself. The owner's agents put it
+ * off, to do once later or again and again, or a package runs it on a
+ * schedule; each has a section of its own. What the list shows, and in which order, is in
  * the address, so a view of it can be kept or sent. */
 
-import { useMemo, useState } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import {
@@ -16,6 +17,7 @@ import { AgentRef } from "@/components/agent/agent-ref"
 import { PageHeader } from "@/components/identity/page-header"
 import { DocPage } from "@/components/identity/page-layout"
 import { SectionHead } from "@/components/identity/section-head"
+import { JobRow, PackageMark } from "@/components/scheduled/job-row"
 import { ChatLink, ScheduledRow } from "@/components/scheduled/scheduled-row"
 import { ScheduledToolbar } from "@/components/scheduled/scheduled-toolbar"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -31,8 +33,19 @@ import {
   endedScheduledQueryOptions,
   SCHEDULED_KEY,
 } from "@/lib/api/scheduled"
+import {
+  triggerRecordsQueryOptions,
+  triggerStatusesQueryOptions,
+} from "@/lib/api/sync"
 import type { SubstrateRecord } from "@/lib/api/types"
-import { SCHEDULED_ACTION_KIND } from "@/lib/core-kinds"
+import { SCHEDULED_ACTION_KIND, TRIGGER_KIND } from "@/lib/core-kinds"
+import {
+  filterJobs,
+  packageJobs,
+  packageName,
+  sortJobs,
+  type PackageJob,
+} from "@/lib/package-jobs"
 import {
   filterScheduled,
   filtersOn,
@@ -45,6 +58,7 @@ import {
   SHOWS,
   SORTS,
   sortScheduled,
+  SOURCES,
   type ScheduledAction,
   type ScheduledView,
 } from "@/lib/scheduled"
@@ -53,8 +67,10 @@ const LIST = "divide-y overflow-hidden rounded-surface border bg-background"
 
 const VIEW = {
   show: parseAsStringLiteral(SHOWS).withDefault("active"),
+  from: parseAsStringLiteral(SOURCES).withDefault("any"),
   repeats: parseAsStringLiteral(REPEATS).withDefault("any"),
   agent: parseAsString.withDefault(""),
+  package: parseAsString.withDefault(""),
   trouble: parseAsBoolean.withDefault(false),
   q: parseAsString.withDefault(""),
   group: parseAsStringLiteral(GROUPS).withDefault("none"),
@@ -114,20 +130,47 @@ function useScheduled(show: ScheduledView["show"]) {
 
 type Scheduled = ReturnType<typeof useScheduled>
 
+/** What the packages run on a schedule. Their next and last runs move with no
+ * record changing, so those are read again each minute. */
+function usePackageJobs() {
+  const triggers = useQuery(triggerRecordsQueryOptions)
+  const statuses = useQuery({
+    ...triggerStatusesQueryOptions,
+    refetchInterval: 60_000,
+  })
+  useLiveRecords(
+    [TRIGGER_KIND],
+    [
+      ["records", [TRIGGER_KIND]],
+      ["triggers", "status"],
+    ]
+  )
+  const jobs = useMemo(
+    () => packageJobs(triggers.data ?? [], statuses.data ?? []),
+    [triggers.data, statuses.data]
+  )
+  return { jobs, jobsLack: triggers.data ? undefined : triggers }
+}
+
+type Jobs = ReturnType<typeof usePackageJobs>
+
 export function ScheduledPage() {
   const [view, setView] = useQueryStates(VIEW)
   const { actions, chats, lacks, older } = useScheduled(view.show)
+  const { jobs, jobsLack } = usePackageJobs()
   return (
     <DocPage className="pb-16">
       <PageHeader
         title="Scheduled"
         stage="beta"
-        description="What your agents have put off, to do once later or again and again."
+        description="What your agents have put off, and what your packages run by themselves."
       />
-      {actions.length > 0 ? (
+      {actions.length > 0 || jobs.length > 0 || jobsLack?.isError ? (
         <ScheduledList
           actions={actions}
           chats={chats}
+          jobs={jobs}
+          jobsLack={jobsLack}
           lacks={lacks}
           view={view}
           onChange={(next) => void setView(next)}
@@ -143,7 +186,11 @@ export function ScheduledPage() {
 }
 
 /** In the list's place while it is read, and where that failed. */
-function Unread({ read }: { read: NonNullable<Scheduled["lacks"]> }) {
+function Unread({
+  read,
+}: {
+  read: { isError: boolean; refetch: () => Promise<unknown> }
+}) {
   return read.isError ? (
     <div role="alert" className="mt-6 flex flex-wrap items-center gap-2">
       <span className="text-sm">Couldn’t load what is scheduled.</span>
@@ -187,13 +234,16 @@ function ScheduledList({
   actions,
   chats,
   lacks,
+  jobs,
+  jobsLack,
   view,
   onChange,
   older,
-}: Pick<Scheduled, "actions" | "chats" | "lacks" | "older"> & {
-  view: ScheduledView
-  onChange: (next: Partial<ScheduledView>) => void
-}) {
+}: Pick<Scheduled, "actions" | "chats" | "lacks" | "older"> &
+  Jobs & {
+    view: ScheduledView
+    onChange: (next: Partial<ScheduledView>) => void
+  }) {
   const now = useNow(30_000)
   const chatOf = (action: ScheduledAction) => chats.get(action.chat ?? "")
   const chatTitle = (action: ScheduledAction) => {
@@ -204,15 +254,19 @@ function ScheduledList({
     filterScheduled(actions, view, chatTitle),
     view.sort
   )
-  // Those to choose from are the agents of the list before it is narrowed.
-  const all = filterScheduled(
-    actions,
-    { ...view, ...NO_FILTERS, q: "" },
-    chatTitle
-  )
-  const agents = [...new Set(all.map((action) => action.agent))].sort((a, b) =>
-    agentName(a).localeCompare(agentName(b))
-  )
+  const listedJobs = sortJobs(filterJobs(jobs, view), view.sort)
+  // Those to choose from are the agents and the packages of the list before
+  // it is narrowed.
+  const wide = { ...view, ...NO_FILTERS, q: "" }
+  const agents = [
+    ...new Set(
+      filterScheduled(actions, wide, chatTitle).map((action) => action.agent)
+    ),
+  ].sort((a, b) => agentName(a).localeCompare(agentName(b)))
+  const packages = [
+    ...new Set(filterJobs(jobs, wide).map((job) => job.package)),
+  ].sort((a, b) => packageName(a).localeCompare(packageName(b)))
+
   const rows = (of: ScheduledAction[], under?: "chat" | "agent") => (
     <ul className={LIST}>
       {of.map((action) => (
@@ -226,42 +280,104 @@ function ScheduledList({
       ))}
     </ul>
   )
+  const jobRows = (of: PackageJob[], named = true) => (
+    <ul className={LIST}>
+      {of.map((job) => (
+        <JobRow key={job.id} job={job} named={named} now={now} />
+      ))}
+    </ul>
+  )
+
   const by = view.group === "none" ? undefined : view.group
+  const narrowed = filtersOn(view) > 0 || view.q.trim() !== ""
+  // Where a package has a job too, the agents' part is a section of its own,
+  // and stays there while it is empty by itself.
+  const parted = packages.length > 0 || view.from === "packages"
+  const agentsAsked = view.from !== "packages" && !view.package
+  const packagesAsked =
+    view.from !== "agents" && !view.agent && view.show !== "ended"
+  const agentsRead = lacks && agentsAsked ? lacks : undefined
+  // Nothing says it waits for the jobs, unless they alone were asked for.
+  const jobsRead =
+    jobsLack && packagesAsked && (jobsLack.isError || view.from === "packages")
+      ? jobsLack
+      : undefined
+  const empty = listed.length === 0 && listedJobs.length === 0
   return (
     <>
-      <ScheduledToolbar view={view} agents={agents} onChange={onChange} />
-      {lacks ? (
-        <Unread read={lacks} />
-      ) : listed.length === 0 ? (
+      <ScheduledToolbar
+        view={view}
+        agents={agents}
+        packages={packages}
+        onChange={onChange}
+      />
+      {empty && !agentsRead && !jobsRead && (narrowed || !parted) ? (
         <NothingListed view={view} onChange={onChange} />
-      ) : by ? (
-        groupScheduled(listed, (action) =>
-          by === "agent" ? action.agent : (chatOf(action)?.id ?? "")
-        ).map(({ key, actions: held }) => (
-          <section key={key} aria-labelledby={`scheduled-${key}`}>
-            <SectionHead
-              id={`scheduled-${key}`}
-              className="mt-6"
-              title={
-                by === "agent" ? (
-                  <AgentRef id={key} size="sm" />
-                ) : key ? (
-                  <ChatLink thread={key} className="text-foreground">
-                    {chatTitle(held[0]) ?? ""}
-                  </ChatLink>
-                ) : (
-                  "Without a chat"
-                )
-              }
-              hint={held.length}
-            />
-            {rows(held, by)}
-          </section>
-        ))
       ) : (
-        <div className="mt-4">{rows(listed)}</div>
+        <>
+          {agentsRead ? (
+            <Unread read={agentsRead} />
+          ) : by && listed.length > 0 ? (
+            groupScheduled(listed, (action) =>
+              by === "agent" ? action.agent : (chatOf(action)?.id ?? "")
+            ).map(({ key, held }) => (
+              <Section
+                key={key}
+                id={key}
+                count={held.length}
+                title={
+                  by === "agent" ? (
+                    <AgentRef id={key} size="sm" />
+                  ) : key ? (
+                    <ChatLink thread={key} className="text-foreground">
+                      {chatTitle(held[0]) ?? ""}
+                    </ChatLink>
+                  ) : (
+                    "Without a chat"
+                  )
+                }
+              >
+                {rows(held, by)}
+              </Section>
+            ))
+          ) : parted && (listed.length > 0 || (agentsAsked && !narrowed)) ? (
+            <Section id="agents" title="Agents" count={listed.length}>
+              {listed.length > 0 ? (
+                rows(listed)
+              ) : actions.length > 0 ? (
+                <NothingListed view={view} onChange={onChange} />
+              ) : (
+                <NothingYet />
+              )}
+            </Section>
+          ) : (
+            listed.length > 0 && <div className="mt-4">{rows(listed)}</div>
+          )}
+          {jobsRead ? (
+            <Section id="packages" title="Packages">
+              <Unread read={jobsRead} />
+            </Section>
+          ) : listedJobs.length === 0 ? null : by === "agent" ? (
+            groupScheduled(listedJobs, (job) => job.package).map(
+              ({ key, held }) => (
+                <Section
+                  key={key}
+                  id={key}
+                  count={held.length}
+                  title={<PackageMark id={key} />}
+                >
+                  {jobRows(held, false)}
+                </Section>
+              )
+            )
+          ) : (
+            <Section id="packages" title="Packages" count={listedJobs.length}>
+              {jobRows(listedJobs)}
+            </Section>
+          )}
+        </>
       )}
-      {!lacks && older && (
+      {!agentsRead && agentsAsked && older && (
         <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
           {older.failed && <span role="alert">Couldn’t load older ones.</span>}
           {older.full ? (
@@ -280,6 +396,31 @@ function ScheduledList({
         </div>
       )}
     </>
+  )
+}
+
+/** A part of the list under a heading of its own. */
+function Section({
+  id,
+  title,
+  count,
+  children,
+}: {
+  id: string
+  title: ReactNode
+  count?: number
+  children: ReactNode
+}) {
+  return (
+    <section aria-labelledby={`scheduled-${id}`}>
+      <SectionHead
+        id={`scheduled-${id}`}
+        className="mt-6"
+        title={title}
+        hint={count || undefined}
+      />
+      {children}
+    </section>
   )
 }
 

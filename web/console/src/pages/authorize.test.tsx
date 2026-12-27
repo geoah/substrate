@@ -697,6 +697,21 @@ describe("AuthorizePage", () => {
     })
   })
 
+  it("shows the unverified local script label beside the warning", async () => {
+    answers.GET = () =>
+      jsonResponse(200, {
+        ...LOCAL_REQUEST,
+        app: {
+          ...LOCAL_REQUEST.app,
+          clientId: "http://127.0.0.1/substratectl/notes%20import",
+        },
+      })
+    renderPage({ technical: false })
+    expect(await screen.findByText("notes import")).toBeTruthy()
+    expect(
+      screen.getByText("This app says it runs on this device")
+    ).toBeTruthy()
+  })
   it.each(MODES)(
     "warns that a local app cannot be verified, $name",
     async ({ technical }) => {

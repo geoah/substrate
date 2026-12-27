@@ -29,7 +29,7 @@ var changeReads = map[string]string{
 	"query.go:Changes":                   "horizon: a stream's batch and a forward list, after the position the client holds",
 	"changetail.go:catchUpTail":          "horizon: the tail's window, filled with the horizon its streams are refused below",
 	"functions.go:triggerRead":           "floor: a record trigger reads past its own cursor, and forgetDeletions forgets nothing past the lowest",
-	"archive.go:refreshArchiveStats":     "maintenance: the archive's own stats, from where its last piece ended",
+	"archive.go:measureArchiveDelay":     "maintenance: the archive's own stats, from where its last piece ended",
 	"compact.go:applyCompactEdits":       "maintenance: the compaction's rewrite of a record's own lines",
 	"compact.go:compactBarriers":         "maintenance: the compaction's barriers inside a window it holds the lock over",
 	"compact.go:compactPlans":            "maintenance: the compaction's plans inside a window it holds the lock over",

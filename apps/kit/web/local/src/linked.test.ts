@@ -836,3 +836,191 @@ describe("the linked records", () => {
     )
   })
 })
+
+describe("a burst of changes", () => {
+  /** The ids each list by ids asked for, and the records read alone. */
+  const byIds = () =>
+    fake.requests
+      .filter((r) => r.path === "/api/v1/records")
+      .map((r) => JSON.parse(r.query.get("filter")!) as { ids?: string[] })
+      .flatMap((f) => (f.ids ? [f.ids] : []))
+  const alone = () =>
+    fake.requests
+      .filter((r) => r.method === "GET" && r.path.startsWith(`/api/v1/${kind}`))
+      .map((r) => decodeURIComponent(r.path.split("/").pop()!))
+
+  /** An app that kept `ids`, was closed, and has them changed since. */
+  async function away(ids: string[], change = true): Promise<void> {
+    for (const id of ids) fake.seed(kind, id, { name: "old" })
+    const cache = new RecordCache(storage, 0)
+    const first = link({ cache })
+    await until(() => first.statusSnapshot().status === "live")
+    first.stop()
+    await cache.close()
+    if (change) for (const id of ids) fake.change(kind, id, { name: "new" })
+    fake.requests.length = 0
+  }
+  const back = (over: Parameters<typeof link>[0] = {}) =>
+    link({ cache: new RecordCache(storage, 0), ...over })
+  const names = (linked: LinkedRecords, ids: string[]) =>
+    ids.map((id) => linked.recordSnapshot(kind, id)?.properties.name)
+  const current = (linked: LinkedRecords, ids: string[]) =>
+    names(linked, ids).every((n) => n === "new")
+  const some = (n: number, prefix = "r") =>
+    Array.from({ length: n }, (_, i) => `${prefix}${i}`)
+
+  it("is read by id in lists after time away, each record once", async () => {
+    const ids = some(450)
+    await away(ids)
+    for (const id of ids.slice(0, 50)) fake.change(kind, id, { again: true })
+    const cache = new RecordCache(storage, 0)
+    const linked = back({ cache })
+    await until(() => current(linked, ids), 4000, "every change")
+    expect(alone().length).toBeLessThanOrEqual(1)
+    expect(byIds().length).toBeLessThanOrEqual(5)
+    for (const asked of byIds()) expect(asked.length).toBeLessThanOrEqual(200)
+    expect(linked.recordSnapshot(kind, "r0")?.properties.again).toBe(true)
+    expect(cache.staleKeys).toEqual([])
+  })
+
+  it("reads a lone change by itself, with no list", async () => {
+    await away(["a1", "b2"], false)
+    const linked = back()
+    await until(() => linked.statusSnapshot().status === "live")
+    fake.change(kind, "a1", { name: "new" })
+    await until(() => current(linked, ["a1"]), 2000, "the change")
+    expect(alone()).toEqual(["a1"])
+    expect(byIds()).toEqual([])
+  })
+
+  it("keeps a list of long ids under a proxy's 8 KB request line", async () => {
+    const ids = some(120, `~ü/"${"x".repeat(100)}`)
+    await away(ids)
+    const lengths: number[] = []
+    vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
+      lengths.push(input.length)
+      return fake.fetch(input, init)
+    })
+    const linked = back()
+    await until(() => current(linked, ids), 4000, "every change")
+    expect(byIds().length).toBeGreaterThan(1)
+    expect(Math.max(...lengths)).toBeLessThan(7000)
+  })
+
+  it("reads by itself a record the list leaves out, and drops one that is gone", async () => {
+    await away(["a1", "b2", "c3"])
+    // Gone, and merged into c3, with no removal on the feed.
+    fake.records.delete(key("a1"))
+    fake.records.delete(key("b2"))
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      const res = await fake.fetch(input, init)
+      if (!new URL(input).pathname.endsWith("/b2")) return res
+      return new Response(
+        JSON.stringify({ ...fake.live(kind, "c3"), canonicalId: "c3" })
+      )
+    })
+    const linked = back()
+    await until(() => current(linked, ["b2", "c3"]), 2000, "the reads")
+    await until(() => !linked.recordSnapshot(kind, "a1"), 2000, "the drop")
+    expect(linked.isAbsent(kind, "a1")).toBe(true)
+    expect(linked.recordSnapshot(kind, "b2")?.id).toBe("c3")
+    expect(alone()).toEqual(expect.arrayContaining(["a1", "b2"]))
+  })
+
+  it("never brings back a record deleted while its list was read, nor loses the others", async () => {
+    const ids = some(10)
+    await away(ids)
+    const list = holding((_method, path) => path === "/api/v1/records")
+    const linked = back()
+    await until(() => list.held() > 0, 2000, "the list")
+    const asked = byIds()[0]
+    await client.delete(kind, asked[0])
+    await until(() => !linked.recordSnapshot(kind, asked[0]), 2000, "it gone")
+    list.open()
+    const rest = ids.filter((id) => id !== asked[0])
+    await until(() => current(linked, rest), 2000, "the others")
+    await tick(150)
+    expect(linked.recordSnapshot(kind, asked[0])).toBeUndefined()
+  })
+
+  it("never lays an older list over a write that landed, and keeps the waiting ones shown", async () => {
+    const ids = some(10)
+    await away(ids)
+    const outbox = new Outbox({
+      client,
+      storage,
+      connectivity: steadyConnectivity,
+    })
+    stops.push(() => outbox.close())
+    const list = holding((_method, path) => path === "/api/v1/records")
+    const linked = back({ outbox })
+    await until(() => list.held() > 0, 2000, "the list")
+    const [landed, waits] = byIds()[0]
+    fake.fail({ path: /changes/ }, 503, undefined, {}, 1000)
+    fake.dropWatches()
+    await outbox.write(RecordWrites.edit(kind, landed, { name: "mine" }, 2))
+    await until(() => outbox.getSnapshot().waiting === 0, 2000, "the write")
+    fake.fail({ method: "PATCH" }, 503, undefined, {}, 1000)
+    await outbox.write(RecordWrites.edit(kind, waits, { name: "typed" }, 2))
+    list.open()
+    const rest = ids.filter((id) => id !== landed && id !== waits)
+    await until(() => current(linked, rest), 2000, "the others")
+    expect(names(linked, [landed, waits])).toEqual(["mine", "typed"])
+    expect(linked.version(kind, landed)).toBe(3)
+    expect(linked.version(kind, waits)).toBe(2)
+  })
+
+  it("tries a list that failed again, and loses no record", async () => {
+    const ids = some(30)
+    await away(ids)
+    fake.fail({ path: /^\/api\/v1\/records$/ }, 503, undefined, {}, 2)
+    const linked = back({ readRetryDelays: [5, 5, 5] })
+    await until(() => current(linked, ids), 4000, "every change")
+    expect(byIds().length).toBeGreaterThanOrEqual(3)
+    expect(alone().length).toBeLessThanOrEqual(4)
+    expect(linked.readError(kind, ids[5])).toBeUndefined()
+  })
+
+  it("reads each record by itself when the server refuses the list", async () => {
+    const ids = some(30)
+    await away(ids)
+    fake.fail({ path: /^\/api\/v1\/records$/ }, 414, undefined, {}, 1000)
+    const linked = back()
+    await until(() => current(linked, ids), 4000, "every change")
+    expect(new Set(alone())).toEqual(new Set(ids))
+  })
+
+  it("reads after a reopen a record changed again while it was read", async () => {
+    await away(["a1"], false)
+    const cache = new RecordCache(storage, 0)
+    const cut = back({ cache })
+    await until(() => cut.statusSnapshot().status === "live")
+    const read = holding((_method, path) => path.endsWith("/a1"))
+    fake.change(kind, "a1", { name: "first" })
+    await until(() => read.held() === 1, 2000, "the read")
+    fake.change(kind, "a1", { name: "new" })
+    await tick(5)
+    read.open()
+    await tick(0)
+    cut.stop()
+    await cache.close()
+    vi.stubGlobal("fetch", fake.fetch)
+    const linked = back()
+    await until(() => current(linked, ["a1"]), 2000, "the second change")
+  })
+
+  it("reads after a reopen what a closed app had not read yet", async () => {
+    const ids = some(30)
+    await away(ids)
+    const list = holding((_method, path) => path === "/api/v1/records")
+    const cache = new RecordCache(storage, 0)
+    const cut = back({ cache })
+    await until(() => list.held() > 0, 2000, "the list")
+    cut.stop()
+    await cache.close()
+    vi.stubGlobal("fetch", fake.fetch)
+    const linked = back()
+    await until(() => current(linked, ids), 4000, "every change")
+    list.open()
+  })
+})

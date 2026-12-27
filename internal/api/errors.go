@@ -87,6 +87,11 @@ var errorCodes = []string{
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	// A 204 or a 304 has no body to compress.
+	if gw, ok := w.(*gzipJSONWriter); ok && status != http.StatusNoContent && status != http.StatusNotModified {
+		gw.writeJSON(status, v)
+		return
+	}
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		slog.Debug("write response", "error", err)

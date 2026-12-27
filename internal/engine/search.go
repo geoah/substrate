@@ -133,18 +133,20 @@ func (ds *dataset) Search(ctx context.Context, in substrate.SearchInput) (substr
 	if len(ranked) > k {
 		ranked = ranked[:k]
 	}
+	refs := make([]eref, len(ranked))
+	for i, r := range ranked {
+		refs[i] = r.id
+	}
+	records, err := ds.loadLiveRecords(ctx, refs)
+	if err != nil {
+		return out, err
+	}
 	out.Hits = make([]substrate.Hit, 0, len(ranked))
 	for _, r := range ranked {
-		row, err := scanRecord(ds.db.QueryRowContext(ctx,
-			`SELECT `+recordCols+` FROM records WHERE kind = $1 AND id = $2 AND deleted_at IS NULL`, r.id.Kind, r.id.ID))
-		if err != nil {
-			continue
+		// A record deleted since it was ranked is no hit.
+		if e := records[r.id]; e != nil {
+			out.Hits = append(out.Hits, substrate.Hit{Record: e, Lexical: r.lexical, Semantic: r.semantic})
 		}
-		e, err := ds.hydrate(ctx, ds.db, row, false)
-		if err != nil {
-			return out, err
-		}
-		out.Hits = append(out.Hits, substrate.Hit{Record: e, Lexical: r.lexical, Semantic: r.semantic})
 	}
 	return out, nil
 }

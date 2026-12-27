@@ -516,4 +516,6 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0373](0373-a-caller-takes-the-whole-draft-of-its-helper.md) | A caller takes the whole draft of its helper | accepted |
 | [0374](0374-a-private-repository-is-read-with-a-deploy-key-that-only-the-fetch-holds.md) | A private repository is read with a deploy key that only the fetch holds | accepted |
 | [0376](0376-a-window-counts-rows-only-when-no-kind-can-repeat.md) | A window counts rows only when no kind can repeat | accepted |
+| [0377](0377-the-indexes-of-a-kinds-lists-are-built-behind-the-listener-and-not-by-a-migration.md) | The indexes of a kind's lists are built behind the listener and not by a migration | accepted |
 | [0378](0378-a-commit-asks-the-dispatcher-for-a-pass-and-the-tick-stays-behind-it.md) | A commit asks the dispatcher for a pass, and the tick stays behind it | accepted |
+| [0379](0379-an-archive-pass-reads-its-snapshot-on-a-connection-of-its-own.md) | An archive pass reads its snapshot on a connection of its own | accepted |

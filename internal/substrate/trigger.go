@@ -45,6 +45,11 @@ type TriggerStatus struct {
 	Lag      int64  `json:"lag,omitempty"`
 	// LastFire is the newest schedule occurrence delivered (or parked past).
 	LastFire *time.Time `json:"lastFire,omitempty"`
+	// NextFire is a schedule trigger's first occurrence still to come.
+	// Absent on a trigger the dispatcher skips (disabled, or with an Error),
+	// before its first pass, once its rule has ended, and while it is more
+	// occurrences behind than a status read counts.
+	NextFire *time.Time `json:"nextFire,omitempty"`
 	// WebhookPath is a webhook trigger's public endpoint, relative to the
 	// server root: "/webhooks/{authority}/{trigger}". The key, when the
 	// trigger declares one, is on the record and never here.
