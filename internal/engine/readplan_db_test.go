@@ -545,6 +545,35 @@ func tableRowsRead(plan string) int {
 	return total
 }
 
+// byAge matches a scan that seeks rows by created_at.
+var byAge = regexp.MustCompile(`Index Cond: .*created_at`)
+
+// planWithoutPrimaryKey is the plan a logged statement gets as the
+// application where the planner may not use the records' primary key, so every
+// other index condition the statement allows shows.
+func planWithoutPrimaryKey(t *testing.T, ds *dataset, q loggedQuery) string {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := ds.svc.admin.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, stmt := range []string{
+		`UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'records_pkey'::regclass`,
+		`SET LOCAL enable_seqscan = off`,
+		`SET LOCAL ROLE ` + roleApp,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('substrate.repository', $1, true)`, ds.info.ID); err != nil {
+		t.Fatal(err)
+	}
+	return explainPlan(t, ctx, tx, `EXPLAIN (COSTS OFF) `+q.sql, q.args...)
+}
+
 // The resolution sweep reads each message of the kind at most once, never
 // once per settled thread. Under row level security no index reaches the
 // thread pointer on a message's `props`, and the probe of it per thread this
@@ -669,6 +698,17 @@ func TestReadPlanResolutionSweepReadsEachMessageOnce(t *testing.T) {
 	q, plan := sweep("read through refs", "WITH settled", "owed-ok,owed-overbudget,owed-unread")
 	if !strings.Contains(q.sql, "FROM refs r") || !strings.Contains(plan, "refs_dst_idx") {
 		t.Fatalf("the sweep does not seek the messages through refs:\n%s\n%s", q.sql, plan)
+	}
+
+	// A message is looked up by its id, whatever the planner thinks of its
+	// age: with the primary key taken away, an index on created_at may find
+	// the kind's rows and never seek the ones written after a thread settled,
+	// which walks them all again for each message of each thread.
+	if err := ds.svc.BuildListIndexes(ctx); err != nil {
+		t.Fatalf("build the list indexes: %v", err)
+	}
+	if plan := planWithoutPrimaryKey(t, ds, q); byAge.MatchString(plan) {
+		t.Fatalf("the sweep seeks messages by when they were written:\n%s", plan)
 	}
 
 	// The owed row's refs rows gone, a read through refs no longer finds it.
