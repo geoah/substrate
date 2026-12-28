@@ -42,6 +42,46 @@ func (t *txn) canonicalOf(ref eref) (eref, error) {
 	return eref{Kind: ref.Kind, ID: id}, nil
 }
 
+// canonicalOfAll is canonicalOf for many records at once, in their order: one
+// read of the trail for each kind among them and not one for each record,
+// since a repeated reference is written whole however little of it changed.
+func (t *txn) canonicalOfAll(refs []eref) ([]eref, error) {
+	byKind := map[string][]string{}
+	for _, ref := range refs {
+		byKind[ref.Kind] = append(byKind[ref.Kind], ref.ID)
+	}
+	next := map[eref]string{}
+	for _, kind := range sortedKeys(byKind) {
+		// Merge keeps the trail flat, so all but a cycle's guard is done after
+		// the first read: only an id that had a target is looked up again.
+		ids := byKind[kind]
+		for hop := 0; hop < 8 && len(ids) > 0; hop++ {
+			targets, err := t.formerTargets(kind, ids)
+			if err != nil {
+				return nil, err
+			}
+			ids = ids[:0:0]
+			for former, id := range targets {
+				next[eref{Kind: kind, ID: former}] = id
+				if _, read := next[eref{Kind: kind, ID: id}]; !read {
+					ids = append(ids, id)
+				}
+			}
+		}
+	}
+	out := make([]eref, len(refs))
+	for i, ref := range refs {
+		id, err := canonicalOf(ref.ID, func(cur string) (string, error) {
+			return next[eref{Kind: ref.Kind, ID: cur}], nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		out[i] = eref{Kind: ref.Kind, ID: id}
+	}
+	return out, nil
+}
+
 func (ds *dataset) canonicalOf(ctx context.Context, x dbx, ref eref) (eref, error) {
 	id, err := canonicalOf(ref.ID, func(cur string) (string, error) {
 		var next string
