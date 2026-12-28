@@ -810,9 +810,13 @@ func (t *txn) firstResolution(threadID string, after time.Time, consumed []strin
 // key. The message is a scalar subquery because Postgres never flattens one:
 // as a join, the created_at comparison becomes an index condition on
 // records_created_at_idx and the planner drives each thread from every record
-// written after it settled. The times are cast once per thread in the
-// CTE, and a message whose created_at fails the comparison never has its
-// properties read.
+// written after it settled. The comparison is in the subquery's select list
+// and not in its WHERE for the same reason: there it may still become an
+// index condition, on records_kind_created_idx, and the lookup of one message
+// walks every message of the kind written after its thread settled (a sweep
+// of 50k threads and 300k messages took up to an hour and a half that way).
+// The times are cast once per thread in the CTE, and a message whose
+// created_at fails the comparison never has its properties read.
 //
 // While a re-derivation of the messages' `thread` refs rows is owed, only
 // the rows' own properties say where they point: the kind's system rows are
@@ -843,9 +847,9 @@ func (ds *dataset) unconsumedResolutions(ctx context.Context) ([]string, error) 
 		  SELECT 1 FROM refs r
 		  WHERE r.dst_kind = $1 AND r.dst = s.id AND r.src_kind = $2
 		    AND r.property = $6 AND r.path = '' AND r.ord = 0
-		    AND (SELECT true FROM records m
-		         WHERE m.kind = $2 AND m.id = r.src AND m.deleted_at IS NULL
-		           AND m.created_at > s.unread_since AND m.props->>'role' = $5)
+		    AND (SELECT m.created_at > s.unread_since AND m.props->>'role' = $5
+		         FROM records m
+		         WHERE m.kind = $2 AND m.id = r.src AND m.deleted_at IS NULL)
 		)
 		ORDER BY s.id`,
 		[]any{typeThread, typeMessage, threadOK, threadOverBudget, msgRoleSystem, msgRelThread}
