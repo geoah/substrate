@@ -279,7 +279,8 @@ func emitAllows(fn *vocabulary.Function, ident string) bool {
 //     subject|<type> and reaches for x.
 //
 //   - RECORD locks, one per statically addressed record — effect ids, merge
-//     losers, and every record a written reference names — UNIONED with each
+//     losers, and every mapping source a written reference hops through; a
+//     record a reference only points at takes none — UNIONED with each
 //     address's canonical target. A former id `a`→`x` in the list would
 //     otherwise lock only `a` here and discover `x` when the effect applies,
 //     so two lists naming a former id and its canonical id in opposite
@@ -316,20 +317,19 @@ func (t *txn) lockEffectTargets(effects []effect) error {
 	for _, ef := range effects {
 		note(eref{Kind: ef.Type, ID: ef.ID})
 		note(eref{Kind: ef.Type, ID: ef.Loser})
-		// Every record the effect's own reference values name. The value is
-		// AUTHORED here (coercion runs at the write), so only a value the
-		// declaration's pin can complete is typeable; the rest are skipped, and
-		// the effect's own apply resolves and refuses them under its locks.
-		for _, ref := range effectReferenceTargets(reg, ef) {
-			note(ref)
-			// A reference naming a mapping SOURCE record takes the subject hop
-			// when it applies (references.go subjectHop), and that hop resolves
-			// the source's subject under subject|<to>. Planning the key here,
-			// ahead of every record lock, is what keeps one order: without it
-			// this list could hold a record lock and then reach for a subject
-			// lock a concurrent source write already holds while reaching for
-			// that same record.
-			for _, m := range reg.MappingsFrom(ref.Kind) {
+		// Every mapping SOURCE the effect's own reference values take the
+		// subject hop through (references.go subjectHop). Any other referent is
+		// only pointed at, and writing the value takes no lock of it. A source
+		// the recompute of a mapping hops through later is not planned: what
+		// orders two such writers is the changelog lock inTx takes first.
+		for _, ref := range effectHopTargets(reg, ef) {
+			note(ref.source)
+			// The hop resolves the source's subject under subject|<to>.
+			// Planning the key here, ahead of every record lock, is what keeps
+			// one order: without it this list could hold a record lock and
+			// then reach for a subject lock a concurrent source write already
+			// holds while reaching for that same record.
+			for _, m := range ref.mappings {
 				subjects["subject|"+m.To] = true
 			}
 		}
@@ -488,18 +488,29 @@ func (t *txn) applyEffect(ef effect) error {
 	}
 }
 
-// effectReferenceTargets lists the records an effect's own property values
-// name, so the pre-lock pass can take their record locks in the one global
-// order. It reads the AUTHORED value against the declaration: a full path
-// names its kind, a bare id needs the declaration's `kind:` pin to complete it,
-// and anything else is left to the effect's own apply, which resolves and
-// refuses it under the locks it holds.
-func effectReferenceTargets(reg *vocabulary.Registry, ef effect) []eref {
+// hopTarget is a mapping source a written reference names where its
+// declaration pins the subject, and the mappings the hop may resolve it by.
+type hopTarget struct {
+	source   eref
+	mappings []*vocabulary.Mapping
+}
+
+// effectHopTargets lists the mapping sources an effect's own property values
+// take the subject hop through, so the pre-lock pass can take the locks the
+// hop takes (mapping.go subjectOf) in the one global order. It reads the
+// AUTHORED value against the declaration (coercion runs at the write), and
+// leaves what it cannot type to the effect's own apply, which refuses it.
+//
+// A referent the declaration admits as it stands is not among them. A list of
+// references is written whole for every item added to it, so a lock for each
+// of its referents made one more item on a list of 23,000 cost 23,000 locks
+// and held every one of those records against every other writer.
+func effectHopTargets(reg *vocabulary.Registry, ef effect) []hopTarget {
 	ty, ok := reg.ByIdentity(ef.Type)
 	if !ok || len(ef.Properties) == 0 {
 		return nil
 	}
-	var out []eref
+	var out []hopTarget
 	for _, name := range sortedKeys(ef.Properties) {
 		p, declared := ty.Prop(name)
 		if !declared || p.Datatype != vocabulary.DatatypeReference {
@@ -510,16 +521,17 @@ func effectReferenceTargets(reg *vocabulary.Registry, ef effect) []eref {
 			values = []any{ef.Properties[name]}
 		}
 		for _, v := range values {
-			path := referencePathOf(v)
-			if path == "" {
+			// A bare id is completed by the pin, so it never hops.
+			kind, id, isPath := vocabulary.SplitRecordPath(referencePathOf(v))
+			if !isPath {
 				continue
 			}
-			if kind, id, isPath := vocabulary.SplitRecordPath(path); isPath {
-				out = append(out, eref{Kind: kind, ID: id})
+			rt, known := reg.ByIdentity(kind)
+			if !known || referenceAdmits(reg, p, rt) {
 				continue
 			}
-			if p.To != "" && p.To != vocabulary.ToAny {
-				out = append(out, eref{Kind: p.To, ID: path})
+			if hops := hopMappings(reg, p, rt); len(hops) > 0 {
+				out = append(out, hopTarget{source: eref{Kind: rt.Identity, ID: id}, mappings: hops})
 			}
 		}
 	}

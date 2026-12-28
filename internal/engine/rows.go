@@ -472,6 +472,26 @@ func (t *txn) formerTarget(typ, formerID string) (string, error) {
 	return id, err
 }
 
+// formerTargets reads the trail entries of many ids of one kind, by former id.
+// An id with none is absent.
+func (t *txn) formerTargets(typ string, formerIDs []string) (map[string]string, error) {
+	rows, err := t.query(`SELECT former_id, record_id FROM former_ids WHERE record_kind = $1 AND former_id = ANY($2::text[])`,
+		typ, formerIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]string{}
+	for rows.Next() {
+		var former, id string
+		if err := rows.Scan(&former, &id); err != nil {
+			return nil, err
+		}
+		out[former] = id
+	}
+	return out, rows.Err()
+}
+
 // recordFormerID writes one merge trail entry, flattened: whatever the loser
 // already carried is re-pointed at the winner by moveFormerIDs first, so this
 // row is always a single hop.

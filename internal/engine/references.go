@@ -205,9 +205,8 @@ func storedReferencePath(v any) string {
 // forbids. The path REPORTED is the one the author wrote, because that is the
 // entry they have to find and drop.
 func (t *txn) duplicateRefs(list []any, where string) ([]string, error) {
-	seen := map[eref]bool{}
-	reported := map[eref]bool{}
-	var problems []string
+	refs := make([]eref, 0, len(list))
+	paths := make([]string, 0, len(list))
 	for _, item := range list {
 		path := referencePathOf(item)
 		if path == "" {
@@ -217,10 +216,17 @@ func (t *txn) duplicateRefs(list []any, where string) ([]string, error) {
 		if !ok {
 			continue
 		}
-		canon, err := t.canonicalOf(eref{Kind: kind, ID: id})
-		if err != nil {
-			return nil, err
-		}
+		refs, paths = append(refs, eref{Kind: kind, ID: id}), append(paths, path)
+	}
+	canonical, err := t.canonicalOfAll(refs)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[eref]bool{}
+	reported := map[eref]bool{}
+	var problems []string
+	for i, path := range paths {
+		canon := canonical[i]
 		if seen[canon] && !reported[canon] {
 			reported[canon] = true
 			problems = append(problems, fmt.Sprintf("%s: names %s twice — a repeated reference holds each record once", where, path))
