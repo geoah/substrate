@@ -1327,7 +1327,12 @@ func (ds *dataset) recordPending(ctx context.Context, data []byte, epoch int64, 
 	if _, err := tx.ExecContext(ctx, `UPDATE archive_records SET pending = $1, epoch = $2, updated_at = now()`, data, epoch); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE archive_objects SET in_pending = (name = ANY($2)) WHERE archive = $1 AND state = $3`,
+	// Only the rows it changes: a pass selects nearly the objects the last one
+	// did, and rewriting every row of a large archive for each pass left the
+	// table a hundred times the size of its rows. in_pending is therefore
+	// meaningful only while the record names a pending manifest, and between
+	// two publications it still says what the last one selected.
+	if _, err := tx.ExecContext(ctx, `UPDATE archive_objects SET in_pending = (name = ANY($2)) WHERE archive = $1 AND state = $3 AND in_pending <> (name = ANY($2))`,
 		a.rec.archive, names, objectPut); err != nil {
 		return err
 	}
@@ -1382,7 +1387,7 @@ func (ds *dataset) finishPending(ctx context.Context, landed bool) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE archive_objects SET state = $3 WHERE archive = $1 AND name = $2`, a.rec.archive, name, objectPut); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE archive_objects SET in_published = in_pending, in_pending = false WHERE archive = $1 AND state = $2`, a.rec.archive, objectPut); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE archive_objects SET in_published = in_pending WHERE archive = $1 AND state = $2 AND in_published <> in_pending`, a.rec.archive, objectPut); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE archive_objects SET state = $2 WHERE archive = $1 AND state IN ($3, $4) AND NOT in_published`,
@@ -1398,7 +1403,7 @@ func (ds *dataset) finishPending(ctx context.Context, landed bool) error {
 	}
 	for _, o := range a.objects {
 		if o.state == objectPut {
-			o.published, o.pending = o.pending, false
+			o.published = o.pending
 		}
 		if (o.state == objectPutting || o.state == objectPut) && !o.published {
 			o.state = objectDropped
