@@ -2753,6 +2753,24 @@ second it reports.
   visible. Use the thread for results, approvals and background job state.
   Progress is temporary and may arrive before its saved message.
 
+### Answers by voice
+
+The voice model reads a request for approval out, and the person can answer it
+aloud ([decision 0394](decisions/0394-a-spoken-yes-approves-only-what-was-read-out-whole.md)):
+
+- Only a sentence that says yes and nothing else approves: "yes please", "okay,
+  go ahead". "Approve what?" is a question and goes to the agent. A no may
+  stand in a longer sentence.
+- A yes counts once a reply has read the request out. One that is said before
+  answers something else.
+- Arguments over 400 bytes, and scripts, are not read out. The agent points to
+  the card, and a spoken yes is refused. A spoken no still declines.
+- A question with options takes the option's `value` or `label`, with words
+  such as "the" or "please" around it.
+
+Show the card of every request in the current thread, whatever was said. A press
+on it sends `approval.decide`.
+
 ### Announcements
 
 From revision 2, `session.ready` reports whether the agent supports

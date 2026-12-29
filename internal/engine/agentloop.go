@@ -4079,7 +4079,10 @@ func (l *agentLoop) dispatchFunction(ctx context.Context, c *toolRun, fn *vocabu
 		return late, false
 	}
 	if err != nil {
-		return toolError(err.Error()), false
+		// The model reads what the body said. The traceback under it names the
+		// server's own files and stays in the server log, which carries the
+		// whole error under this call's key (callBackend.failed).
+		return toolError(failureText(err.Error())), false
 	}
 	if fn.Output != nil {
 		if err := vocabulary.CheckValue(fn.Output, output); err != nil {

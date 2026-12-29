@@ -1037,6 +1037,7 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 		vs.turnStateMu.Lock()
 		alreadyInterrupted := vs.modelInterrupted
 		vs.modelInterrupted = false
+		spoke := vs.replyingLocked()
 		emittedMs := live.PCM16DurationMs(vs.modelAudioBytes, defaultLiveOutputSampleRate)
 		vs.turnStateMu.Unlock()
 		// The end of a reply that was cut says nothing about the words that cut
@@ -1044,6 +1045,9 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 		if !alreadyInterrupted {
 			vs.flushUserTurnLocked()
 			vs.flushAssistantTurnLocked(false, emittedMs)
+			if spoke {
+				vs.gate.replyEnded()
+			}
 		}
 		vs.emitClientJSON(map[string]any{
 			"type":  "turn.complete",
@@ -1166,6 +1170,7 @@ func (vs *voiceSession) handleBargeIn(playedMs, expectedEpoch int, fromClient bo
 	if hasOutput {
 		vs.flushUserTurnLocked()
 		vs.flushAssistantTurnLocked(true, playedMs)
+		vs.gate.replyEnded()
 	}
 }
 

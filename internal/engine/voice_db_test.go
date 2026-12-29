@@ -460,11 +460,32 @@ func TestVoiceSpokenApprovalAndDenial(t *testing.T) {
 		}
 	}
 
-	// Land first pending approval -> client receives approval.pending.
+	// The assistant says something, and ends.
+	says := func(text string) {
+		t.Helper()
+		up.push(live.Event{Kind: live.EventOutputTranscript, Text: text})
+		up.push(live.Event{Kind: live.EventAudioOut, PCM: make([]byte, 480), SampleRate: 24000})
+		up.push(live.Event{Kind: live.EventTurnComplete})
+		readClientEventsUntil(t, sess.Events(), 3*time.Second, func(ev map[string]any) bool { return ev["type"] == "turn.complete" })
+	}
+
+	// A request that lands while the assistant asks something else is not what a
+	// yes answers, until a reply has read it out.
+	up.push(live.Event{Kind: live.EventOutputTranscript, Text: "Shall I look "})
+	up.push(live.Event{Kind: live.EventAudioOut, PCM: make([]byte, 480), SampleRate: 24000})
+	readClientEventsUntil(t, sess.Events(), 3*time.Second, func(ev map[string]any) bool { return ev["type"] == "transcript.assistant" })
 	landApproval("voice-appr-1", "Remember dentist at 3pm")
 	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
 		return ev["type"] == "approval.pending" && ev["id"] == "voice-appr-1"
 	})
+	waitFor(t, "the request to reach the model", func() bool { return strings.Contains(strings.Join(up.texts(), " "), "dentist at 3pm") })
+	says("it up?")
+	up.push(live.Event{Kind: live.EventInputTranscript, Text: "Yes", Final: true})
+	readClientEventsUntil(t, sess.Events(), 3*time.Second, func(ev map[string]any) bool { return ev["type"] == "transcript.user" && ev["final"] == true })
+	says("I found it. Shall I save the dentist at 3pm?")
+	if approvalRow(t, ds, "voice-appr-1").States[propApprovalState] != approvalPending {
+		t.Fatal("a yes to another question approved the request")
+	}
 
 	// A partial transcript flushed by a boundary is not consent.
 	up.push(live.Event{Kind: live.EventInputTranscript, Text: "Yes"})
@@ -504,9 +525,9 @@ func TestVoiceSpokenApprovalAndDenial(t *testing.T) {
 	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
 		return ev["type"] == "approval.pending" && ev["id"] == "voice-appr-2"
 	})
+	waitFor(t, "the second request to reach the model", func() bool { return strings.Contains(strings.Join(up.texts(), " "), "Never mind this one") })
 	up.push(live.Event{Kind: live.EventInputTranscript, Final: true})
-	up.push(live.Event{Kind: live.EventTurnComplete})
-	readClientEventsUntil(t, sess.Events(), 3*time.Second, func(ev map[string]any) bool { return ev["type"] == "turn.complete" })
+	says("Shall I save this one?")
 	if approvalRow(t, ds, "voice-appr-2").States[propApprovalState] != approvalPending {
 		t.Fatal("existing utterance approved a new request")
 	}
@@ -1531,6 +1552,10 @@ func TestVoiceScriptApprovalNeedsChat(t *testing.T) {
 		id, _ = ev["id"].(string)
 		return true
 	})
+	waitFor(t, "the note about the script", func() bool { return len(up.texts()) > 0 })
+	up.push(live.Event{Kind: live.EventOutputTranscript, Text: "Please look at the card."})
+	up.push(live.Event{Kind: live.EventAudioOut, PCM: make([]byte, 480), SampleRate: 24000})
+	up.push(live.Event{Kind: live.EventTurnComplete})
 	waitFor(t, "script review announcement", func() bool {
 		item, ok := sess.(*voiceSession).gate.newestAnnounced()
 		return ok && item.id == id

@@ -570,7 +570,7 @@ func (vs *voiceSession) reconcileResolvedGateItems(ctx context.Context, pendingI
 				"via":  "ui",
 				"to":   state,
 			})
-			if !it.announced {
+			if !it.told {
 				continue
 			}
 			_ = vs.sendUpstreamSystemNote(fmt.Sprintf(
@@ -607,8 +607,9 @@ func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, e
 		var props map[string]any
 		_ = json.Unmarshal(raw, &props)
 		tool, _ := props["tool"].(string)
-		summary := formatApprovalSummary(&substrate.Record{ID: id, Kind: kind, Version: version, Properties: props})
+		summary, card := describeApproval(props)
 		if kind == vocabulary.KindLLMInteraction {
+			card = false
 			qs := objectRows(props["questions"])
 			if len(qs) > 0 {
 				if p, _ := qs[0]["prompt"].(string); p != "" {
@@ -620,7 +621,7 @@ func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, e
 		if vs.alreadyNotified(key) {
 			continue
 		}
-		vs.gate.upsert(pendingVoiceItem{kind: kind, id: id, version: version, tool: tool, summary: summary})
+		vs.gate.upsert(pendingVoiceItem{kind: kind, id: id, version: version, tool: tool, summary: summary, card: card})
 		vs.emitClientJSON(map[string]any{
 			"type":     evType,
 			"kind":     kind,
@@ -637,14 +638,17 @@ func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, e
 		}
 		note := "[System question %s: %s. Ask the owner concisely.]"
 		if kind == vocabulary.KindLLMApproval {
-			if voiceScriptApproval(props) {
+			if card {
 				note = "[System approval request %s: %s Direct the owner to the card. Do not ask for spoken approval.]"
 			} else {
-				note = "[System approval request %s: %s. Briefly read this request aloud to the owner and ask for an explicit yes to approve or no to deny.]"
+				note = "[System approval request %s: %s. Tell the owner who or what it goes to and what it says, leave nothing out, and ask for an explicit yes to approve or no to deny.]"
 			}
 		}
+		vs.turnStateMu.Lock()
+		replying := vs.replyingLocked()
+		vs.turnStateMu.Unlock()
 		if err := vs.sendUpstreamSystemNote(fmt.Sprintf(note, id, summary)); err == nil {
-			vs.gate.markAnnounced(id)
+			vs.gate.tell(id, replying)
 		}
 	}
 	if rerr := rows.Err(); rerr != nil {

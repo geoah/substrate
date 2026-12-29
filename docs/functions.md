@@ -1341,9 +1341,10 @@ for doc in docs:
 the moment the body writes it, as `substrate: function log` with the function,
 an `invocation` id and the `delivery` key, so a body the runner kills at its
 `timeout` has still said where it was; the kill itself follows as `substrate:
-function invocation failed` under the same `invocation`. A line is truncated at
-4096 characters, and an invocation keeps 200 of them, with the rest counted in
-one last line rather than kept. The parent also enforces the line and
+function invocation failed` under the same `invocation`, with the whole error
+and its traceback. An agent that called the function reads what the body raised
+and no traceback. A line is truncated at 4096 characters, and an invocation
+keeps 200 of them, with the rest counted in one last line rather than kept. The parent also enforces the line and
 frame limits before keeping or forwarding logs. A child that exceeds
 the protocol limits is stopped and its invocation fails.
 One message between a body and the

@@ -22,8 +22,9 @@ const boundsPackage = "bounds.test.dev/bounds"
 
 // provisionBoundsAgents installs a slow function, a function whose output is
 // large, one that takes 2 s of its declared 10 s, one that never ends inside
-// its declared 1 s, and two agents on one provider row: `tight`, with a 1 s
-// tool timeout and a 4 KiB result cap, and `roomy`, on the defaults.
+// its declared 1 s, one that raises, and two agents on one provider row:
+// `tight`, with a 1 s tool timeout and a 4 KiB result cap, and `roomy`, on the
+// defaults.
 func provisionBoundsAgents(t *testing.T) (*dataset, *fakeLLM) {
 	t.Helper()
 	ctx := context.Background()
@@ -50,6 +51,7 @@ func provisionBoundsAgents(t *testing.T) (*dataset, *fakeLLM) {
 		map[string]any{"function": boundsPackage + "/bulky"},
 		map[string]any{"function": boundsPackage + "/napper"},
 		map[string]any{"function": boundsPackage + "/spinner"},
+		map[string]any{"function": boundsPackage + "/refuser"},
 		map[string]any{"function": vocabulary.HostFunctionQuery},
 	}
 	reads := map[string]any{"reads": map[string]any{"kinds": []any{boundsPackage + "/note"}}}
@@ -96,6 +98,14 @@ def main(input, host):
 def main(input, host):
     while True:
         pass
+`,
+		}),
+		vocabulary.FunctionManifest(boundsPackage, "refuser", map[string]any{
+			"description": "refuses in a sentence with one technical line under it",
+			"runtime":     vocabulary.RuntimePython,
+			"source": `
+def main(input, host):
+    raise RuntimeError("The calendar no longer accepts the token.\nHTTP 401 unauthorized")
 `,
 		}),
 		agent("tight", map[string]any{
@@ -161,6 +171,36 @@ func TestAgentToolCallTimesOutAndALargeResultIsCapped(t *testing.T) {
 	last, _ := json.Marshal(reqs[len(reqs)-1]["messages"])
 	if len(last) > 64<<10 || !strings.Contains(string(last), `\"truncated\":true`) {
 		t.Fatalf("the model's next request carried %d bytes of history: %.300s", len(last), last)
+	}
+}
+
+// A function that raises answers the model with its own words and the
+// technical lines under them. The Python traceback, which names the server's
+// files, is in neither the thread nor what the model reads.
+func TestAgentReadsAFailedFunctionWithoutItsTraceback(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds, fake := provisionBoundsAgents(t)
+	fake.script("broomy",
+		fakeTurn{calls: []fakeCall{{"refuser", "{}"}}},
+		fakeTurn{content: "done"},
+	)
+	res, err := ds.CallAgent(ctx, boundsPackage+"/roomy", "go")
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	if res.Status != threadOK || res.Reply != "done" {
+		t.Fatalf("a function that raised failed the run: %+v", res)
+	}
+	row := toolRowNamed(t, toolRowsOf(t, ds, res.Thread), "refuser")
+	want := toolError("run: runner: The calendar no longer accepts the token.\nHTTP 401 unauthorized")
+	if row["ok"] != false || row["content"] != want {
+		t.Fatalf("the failed call's row = ok %v content %v, want %s", row["ok"], row["content"], want)
+	}
+	reqs := fake.requestsOf("broomy")
+	last, _ := json.Marshal(reqs[len(reqs)-1]["messages"])
+	if strings.Contains(string(last), "Traceback") || !strings.Contains(string(last), "no longer accepts the token") {
+		t.Fatalf("the model read %s", last)
 	}
 }
 
