@@ -198,7 +198,12 @@ data:
   # 32: require http/https schemes on loopback origin checks.
   #    The adapter's stamp follows the package to `whoop@32`; what it
   #    writes is unchanged.
-  version: 32
+  # 33: an hourly or daily account is due up to five minutes early. The due
+  #    check measured from the end of the last run, so the next hourly tick
+  #    skipped it and "hourly" ran every two hours.
+  #    The adapter's stamp follows the package to `whoop@33`; what it
+  #    writes is unchanged.
+  version: 33
 ---
 # ---- the bundle document: the install unit --------------------------------
 # `installs:` names EXACTLY the package's schema members. No mapping: this
@@ -2206,6 +2211,8 @@ data:
     # `requests` times out per request, so a stream is checkpointed before the
     # runner can kill it mid-page.
     BUDGET_SECONDS = 40.0
+    # How early a scheduled tick may find an account due (see `_due`).
+    DUE_SLACK = _dt.timedelta(minutes=5)
 
     # (cursor key, account toggle, API path) — the per-account stream order.
     # `cycle` leads deliberately: a recovery and a sleep both reference a cycle, so
@@ -2417,8 +2424,12 @@ data:
         seen = _parse(props.get("lastSyncedAt"))
         if seen is None:
             return True
-        hours = 1 if freq == "hourly" else 24
-        return _dt.datetime.now(_dt.timezone.utc) - seen >= _dt.timedelta(hours=hours)
+        # The stamp lands when a run FINISHES, seconds after the tick that
+        # started it, so a tick is due once all but DUE_SLACK of the period has
+        # passed; waiting for all of it ran "hourly" every two hours.
+        period = _dt.timedelta(hours=1 if freq == "hourly" else 24)
+        return (_dt.datetime.now(_dt.timezone.utc) - seen
+                >= period - DUE_SLACK)
 
 
     def _enabled(props):
@@ -3908,7 +3919,7 @@ data:
     # what a mirror row becomes: the new package version is what offers
     # a repository the upgrade. Then replay `whoop-to-health` from 0:
     # every output is rewritten at the revision it already holds.
-    ADAPTER = "whoop@32"
+    ADAPTER = "whoop@33"
 
     OBSERVATION = "substrate.reamde.dev/observations/observation"
     SOURCE = "substrate.reamde.dev/observations/source"

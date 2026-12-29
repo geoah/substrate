@@ -114,7 +114,10 @@ data:
   #    with exact `linearsync` deterministic IDs.
   # 29: keep linearfetchurl callable by functions rather than offered to agents.
   # 30: require http/https schemes on loopback origin checks and disable non-HTTP(S) urllib handlers.
-  version: 30
+  # 31: an hourly or daily account is due up to five minutes early. The due
+  #    check measured from the end of the last run, so the next hourly tick
+  #    skipped it and "hourly" ran every two hours.
+  version: 31
 ---
 # ---- the bundle document: the install unit -----------------------------------
 # `installs:` names EXACTLY the package's schema members. No mapping: this
@@ -3692,6 +3695,8 @@ data:
     PAGES_PER_RUN = 8
     OVERLAP_SECONDS = 900             # re-read window behind the stored watermark
     REASON_MAX = 400
+    # How early a scheduled tick may find an account due (see `_due`).
+    DUE_SLACK = _dt.timedelta(minutes=5)
     PIN_REFUSAL = ("The Linear config's API base is not %s, so the API key was "
                    "not sent. Clear the API base on the Linear config record.")
     NOTE_MAX = 12
@@ -4693,8 +4698,12 @@ data:
         last = _parse(props.get("lastSyncedAt"))
         if last is None:
             return True
-        hours = 1 if freq == "hourly" else 24
-        return _dt.datetime.now(_dt.timezone.utc) - last >= _dt.timedelta(hours=hours)
+        # The stamp lands when a run FINISHES, seconds after the tick that
+        # started it, so a tick is due once all but DUE_SLACK of the period has
+        # passed; waiting for all of it ran "hourly" every two hours.
+        period = _dt.timedelta(hours=1 if freq == "hourly" else 24)
+        return (_dt.datetime.now(_dt.timezone.utc) - last
+                >= period - DUE_SLACK)
 
 
     def _stages(props):

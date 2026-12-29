@@ -127,7 +127,10 @@ data:
   # review-requested PRs merged by others) via pullsOpen before pullsFetch.
   # 44: require http/https schemes on loopback origin checks and disable non-HTTP(S) urllib handlers.
   # 45: pullsOpen keeps its 1,000 row and 64 call share per invocation, counts fallback lookups, and carries one page cursor plus the stage's queued total (80 cap) across continuations.
-  version: 45
+  # 46: an hourly or daily account is due up to five minutes early. The due
+  #    check measured from the end of the last run, so the next hourly tick
+  #    skipped it and "hourly" ran every two hours.
+  version: 46
 ---
 # ---- the bundle document: the install unit --------------------------------
 # `installs:` names EXACTLY the package's schema members. No mapping: this
@@ -2917,6 +2920,8 @@ data:
     # a page that starts late gets only what is left of it. 45 seconds of
     # headroom covers one request's 20-second timeout past the check.
     DRAIN_SECONDS = 75
+    # How early a scheduled tick may find an account due (see `_due`).
+    DUE_SLACK = _dt.timedelta(minutes=5)
     # The hydration QUEUES, in the order their stages drain them.
     QUEUES = ("repos", "licenses", "pulls", "reviews", "issues", "graph", "users")
     HYDRATION_STAGES = ("reposFetch", "licensesFetch", "pullsFetch", "reviewsFetch",
@@ -2990,8 +2995,12 @@ data:
             seen = _dt.datetime.fromisoformat(str(last).replace("Z", "+00:00"))
         except ValueError:
             return True
-        hours = 1 if freq == "hourly" else 24
-        return _dt.datetime.now(_dt.timezone.utc) - seen >= _dt.timedelta(hours=hours)
+        # The stamp lands when a run FINISHES, seconds after the tick that
+        # started it, so a tick is due once all but DUE_SLACK of the period has
+        # passed; waiting for all of it ran "hourly" every two hours.
+        period = _dt.timedelta(hours=1 if freq == "hourly" else 24)
+        return (_dt.datetime.now(_dt.timezone.utc) - seen
+                >= period - DUE_SLACK)
 
 
     def _resumable(props):

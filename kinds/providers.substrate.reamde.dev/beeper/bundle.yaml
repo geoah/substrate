@@ -205,7 +205,10 @@ data:
   #    like `sendmessage`; each waits for the owner when an agent calls it and
   #    none is offered to agents. All seven send the token through the
   #    `beeper_api` module.
-  version: 35
+  # 36: an hourly or daily account is due up to five minutes early. The due
+  #    check measured from the end of the last run, so the next hourly tick
+  #    skipped it and "hourly" ran every two hours.
+  version: 36
 ---
 # ---- the bundle document: the install unit --------------------------------
 # NO `oauth2:` block: an oauth2 block demands a client input wearing the
@@ -2290,6 +2293,8 @@ data:
     # The self-imposed drain bounds, both comfortably inside the engine's.
     DRAIN_SECONDS = 75
     DRAIN_CALLS = 300
+    # How early a scheduled tick may find an account due (see `_due`).
+    DUE_SLACK = _dt.timedelta(minutes=5)
     # What "come back later" means when Beeper does not say. It is a local server
     # and rate limits are not its habit, so this is a floor rather than a policy;
     # the cap stops a mistyped header from parking the account for a week.
@@ -2749,8 +2754,12 @@ data:
             seen = _dt.datetime.fromisoformat(str(last).replace("Z", "+00:00"))
         except ValueError:
             return True
-        hours = 1 if freq == "hourly" else 24
-        return _dt.datetime.now(_dt.timezone.utc) - seen >= _dt.timedelta(hours=hours)
+        # The stamp lands when a run FINISHES, seconds after the tick that
+        # started it, so a tick is due once all but DUE_SLACK of the period has
+        # passed; waiting for all of it ran "hourly" every two hours.
+        period = _dt.timedelta(hours=1 if freq == "hourly" else 24)
+        return (_dt.datetime.now(_dt.timezone.utc) - seen
+                >= period - DUE_SLACK)
 
 
     def _floor(props, cold):

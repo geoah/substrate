@@ -18,7 +18,9 @@ data:
   dialect: 6
   # 1: connections, financial accounts, balances, transactions, synciportal,
   # syncisync, synciwebhook, and adaptsynci into substrate.reamde.dev/banking.
-  version: 1
+  # 2: a scheduled account is due up to five minutes early, so "hourly" runs
+  #    every hour and "every6h" every six.
+  version: 2
 ---
 kind: substrate.reamde.dev/core/bundle
 metadata:
@@ -1603,6 +1605,8 @@ data:
     # How many pending rows that did not come back one account asks for by id a
     # sync.
     PENDING_CHECKS = 25
+    # How early a scheduled tick may find an account due (see `_due`).
+    DUE_SLACK_SECONDS = 300
     # A wait Synci names within this many seconds is the host's to retry: the
     # delivery resumes from its last continuation after 15s, 30s, 1m and on.
     # A longer one is stamped on the account for the schedule to honour, so a
@@ -1672,7 +1676,10 @@ data:
         last = parse_iso(props.get("lastSyncedAt"))
         if last is None:
             return True
-        return (now_dt - last).total_seconds() >= secs
+        # The stamp lands when a run FINISHES, seconds after the tick that
+        # started it, so a tick is due once all but the slack has passed;
+        # waiting for all of it ran "hourly" every two hours.
+        return (now_dt - last).total_seconds() >= secs - DUE_SLACK_SECONDS
 
 
     def _new_work(props, now_dt):

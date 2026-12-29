@@ -252,6 +252,38 @@ func TestBodyHelpersSynci(t *testing.T) {
 	runBodyCases(t, bodyPython(t, dir), "py/test_synci.py", dir)
 }
 
+// TestBodyHelpersDue runs internal/providertest/py/test_due.py over every
+// shipped body that checks its own cadence (`_due`): the tick a period after
+// the last one runs, though the last run's stamp is a little younger.
+func TestBodyHelpersDue(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	modules := filepath.Join(dir, "modules")
+	if err := os.Mkdir(modules, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	bodies := map[string][]string{
+		"beeper": {"messagessync"},
+		"github": {"githubsync"},
+		"google": {"synccontacts", "syncgmail", "synccalendar", "syncdrive"},
+		"linear": {"linearsync"},
+		"notion": {"notionsync"},
+		"slack":  {"slacksync"},
+		"synci":  {"syncisync"},
+		"whoop":  {"whoopsync"},
+	}
+	for provider, names := range bodies {
+		bundle := providersDir + "/" + provider + "/bundle.yaml"
+		writeModules(t, bundle, modules)
+		if written := writeBodies(t, bundle, dir, func(name string) bool {
+			return slices.Contains(names, name)
+		}); written != len(names) {
+			t.Fatalf("wrote %d %s bodies, want %v", written, provider, names)
+		}
+	}
+	runBodyCases(t, bodyPython(t, dir), "py/test_due.py", dir)
+}
+
 // writeModules writes every shared module the bundle document ships into dir
 // under its own file name, and returns how many.
 func writeModules(t *testing.T, bundle, dir string) int {

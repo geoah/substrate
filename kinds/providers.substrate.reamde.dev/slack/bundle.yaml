@@ -205,7 +205,10 @@ data:
   #    walked without waiting for thousands of queued replies/files.
   # 31: require http/https schemes on loopback origin checks and disable non-HTTP(S) urllib handlers.
   # 32: keep inline HLS playlists out of file URL properties.
-  version: 32
+  # 33: an hourly or daily account is due up to five minutes early. The due
+  #    check measured from the end of the last run, so the next hourly tick
+  #    skipped it and "hourly" ran every two hours.
+  version: 33
 ---
 # ---- the bundle document: the install unit --------------------------------
 # NO `oauth2:` block: an oauth2 block demands a client input wearing the
@@ -3061,6 +3064,8 @@ data:
     # The self-imposed drain bounds, both comfortably inside the engine's.
     DRAIN_SECONDS = 75
     DRAIN_CALLS = 300
+    # How early a scheduled tick may find an account due (see `_due`).
+    DUE_SLACK = _dt.timedelta(minutes=5)
     # The history-first share of a resumed run (#650). A walk past `history`
     # would otherwise leave new messages behind every queued thread, file and
     # bot; the cap keeps the pass from taking the whole run from the backlog in
@@ -3250,8 +3255,12 @@ data:
             seen = _dt.datetime.fromisoformat(str(last).replace("Z", "+00:00"))
         except ValueError:
             return True
-        hours = 1 if freq == "hourly" else 24
-        return _dt.datetime.now(_dt.timezone.utc) - seen >= _dt.timedelta(hours=hours)
+        # The stamp lands when a run FINISHES, seconds after the tick that
+        # started it, so a tick is due once all but DUE_SLACK of the period has
+        # passed; waiting for all of it ran "hourly" every two hours.
+        period = _dt.timedelta(hours=1 if freq == "hourly" else 24)
+        return (_dt.datetime.now(_dt.timezone.utc) - seen
+                >= period - DUE_SLACK)
 
 
     def _pending(cur):
