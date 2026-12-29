@@ -128,6 +128,35 @@ func TestAnAgentChangesHowItWorksOnlyThroughTheOwner(t *testing.T) {
 	}
 }
 
+// What the owner tells Moss to remember needs no accept (decision record
+// 0934): Moss's write of a memory lands, and the next thread reads it.
+func TestAnAssistantSavesAMemoryWithoutTheOwner(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds, fake, _ := openMossDataset(t)
+	const text = "Keep drafts to three lines."
+	fake.script(mossModel,
+		fakeTurn{calls: []fakeCall{{"write", writeArgs(t, "put", kindMemory, "", map[string]any{"text": text, "source": "agent"})}}},
+		fakeTurn{content: "I'll remember it."},
+		fakeTurn{content: "Hi."},
+	)
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, mossID, substrate.ChatInput{Message: "too long, three lines at most from now on"}, nil)
+	if err != nil {
+		t.Fatalf("chat: %v", err)
+	}
+	if rows := toolRows(t, ds, res.Thread); len(rows) != 1 || rows[0]["ok"] != true {
+		t.Fatalf("write of a memory: %v", rows)
+	}
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, mossID, substrate.ChatInput{Message: "hi"}, nil); err != nil {
+		t.Fatalf("second chat: %v", err)
+	}
+	reqs := fake.requestsOf(mossModel)
+	system := pinnedSystemOf(t, reqs[len(reqs)-1])
+	if pinned := system[strings.Index(system, pinnedOpen):]; !strings.Contains(pinned, text) {
+		t.Fatalf("the memory is not in the next thread's prompt:\n%s", pinned)
+	}
+}
+
 // A repository born before the assistant shipped receives it at the next
 // open: the shipped agents and the instruction kind, as the seed writes them.
 func TestBootUpgradeDeliversTheAssistant(t *testing.T) {

@@ -94,7 +94,8 @@ data:
   # Version 37 keeps what the owner says when they decline an agent's call.
   # Version 38 lets an environment read its repository with an SSH key.
   # Version 39 keeps how a tool call reads, on its message and its approval.
-  version: 39
+  # Version 40 says that an agent saves a memory without an approval.
+  version: 40
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not
