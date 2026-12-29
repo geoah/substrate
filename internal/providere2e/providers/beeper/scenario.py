@@ -331,7 +331,9 @@ def expected():
     backfill_pages, forward_pages = 0, 0
     for c in listed.values():
         pv = c.get("preview")
-        if isinstance(pv, dict) and pv.get("id"):
+        # A merged conversation's preview is a message of one of its members,
+        # which that member's history holds under the member's own id.
+        if isinstance(pv, dict) and pv.get("id") and not c.get("merge"):
             messages[(pv.get("chatID") or c["id"], pv["id"])] = pv
     for name, doc in each("GET_v1_chats_*_messages*.json"):
         if "items" not in doc:
@@ -544,8 +546,9 @@ def main() -> int:
             sum(1 for n in want_phone.values()
                 if any(c in n for c in " -()."))))
 
-    # A message is keyed (chat, id), which is what makes a per-install counter
-    # safe as an id: two chats may both hold a message called `1`.
+    # Within one Desktop a message is (chat, number), which is how the
+    # recordings and the rows are matched here. The record id is made of the
+    # chat, `sortKey` and time instead (decision 0921).
     chat_of_row = {k: props(v).get("chatId") for k, v in rows[CHAT].items()}
     mirrored = {(chat_of_row.get(ref_id(props(r).get("chat"))),
                  props(r).get("messageId")) for r in rows[MESSAGE].values()}

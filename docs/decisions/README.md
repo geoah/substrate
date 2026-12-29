@@ -520,3 +520,4 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0378](0378-a-commit-asks-the-dispatcher-for-a-pass-and-the-tick-stays-behind-it.md) | A commit asks the dispatcher for a pass, and the tick stays behind it | accepted |
 | [0379](0379-an-archive-pass-reads-its-snapshot-on-a-connection-of-its-own.md) | An archive pass reads its snapshot on a connection of its own | accepted |
 | [0920](0920-a-parked-deliveries-alert-ends-when-its-trigger-works-again.md) | A parked-deliveries alert ends when its trigger works again | accepted |
+| [0921](0921-a-beeper-message-is-named-by-its-chat-sort-key-and-time.md) | A Beeper message is named by its chat, sort key and time | accepted |

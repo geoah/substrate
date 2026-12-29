@@ -32,7 +32,7 @@ func liveStep(t *testing.T, ds substrate.Dataset, base string, props map[string]
 
 func TestBeeperLiveRefresh(t *testing.T) {
 	ds := newBeeper(t)
-	props := beeperProps(map[string]any{"liveUpdates": true})
+	props := beeperProps(map[string]any{"liveUpdates": true, "messageIdsSince": "2026-01-01T00:00:00Z"})
 	var revision atomic.Int32
 	var points atomic.Int32
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -70,6 +70,7 @@ func TestBeeperLiveRefresh(t *testing.T) {
 		case "/v1/chats/room/messages/deep":
 			points.Add(1)
 			old["id"], old["text"], old["editedTimestamp"] = "deep", "old edit", "2026-01-01T01:00:00Z"
+			old["sortKey"], old["timestamp"] = "5", "2026-01-01T00:00:30Z"
 			writeJSON(w, old)
 		default:
 			t.Errorf("unexpected request %s", r.URL.Path)
@@ -154,7 +155,7 @@ func TestBeeperLiveGuards(t *testing.T) {
 	api := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("unexpected upstream read") }))
 	defer api.Close()
 	for _, extra := range []map[string]any{{"liveUpdates": false}, {"enabledMessages": false}, {"syncPaused": true}, {"retryNotBefore": "2099-01-01T00:00:00Z"}} {
-		props := beeperProps(map[string]any{"liveUpdates": true})
+		props := beeperProps(map[string]any{"liveUpdates": true, "messageIdsSince": "2026-01-01T00:00:00Z"})
 		maps.Copy(props, extra)
 		effects, _, more := liveStep(t, ds, api.URL, props).step(nil)
 		if len(effects) != 0 || more != nil {
@@ -256,7 +257,7 @@ func TestBeeperLiveThroughWebhook(t *testing.T) {
 
 func TestBeeperMergedMemberEvent(t *testing.T) {
 	ds := newBeeper(t)
-	props := beeperProps(map[string]any{"liveUpdates": true})
+	props := beeperProps(map[string]any{"liveUpdates": true, "messageIdsSince": "2026-01-01T00:00:00Z"})
 	var deleted atomic.Bool
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		msg := map[string]any{"id": "new", "chatID": "member", "accountID": "network", "senderID": "sender", "timestamp": "2026-01-01T00:01:00Z"}
@@ -319,7 +320,7 @@ func TestBeeperMergedMemberEvent(t *testing.T) {
 
 func TestBeeperMergedRepairAfterMissedDelete(t *testing.T) {
 	ds := newBeeper(t)
-	props := beeperProps(map[string]any{"liveUpdates": true})
+	props := beeperProps(map[string]any{"liveUpdates": true, "messageIdsSince": "2026-01-01T00:00:00Z"})
 	var deleted, checked atomic.Bool
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

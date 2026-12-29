@@ -1408,8 +1408,9 @@ The optional [socket bridge](../cmd/beeper-socket/README.md) refreshes
 individual chats through a keyed webhook on `messagessync`. It runs alongside
 the history walk and uses the same chat, message and sender records.
 
-- **Functions (8)**: the history walk in `messagessync` makes at most one
-  Beeper HTTP call per invocation and pages through eight phases:
+- **Functions (8)**: the history walk in `messagessync` makes one Beeper HTTP
+  call per invocation, and in the last phase one more for each reply whose
+  original is not at hand, and pages through eight phases:
   `info`, `accounts`, `bridges`, `labels`, `contacts`, `chats`, `whole` (the
   authoritative `GET /v1/chats/{id}` read, with `maxParticipantCount=-1`, which
   is the only one that returns every participant) and `messages`. The seven
@@ -1460,10 +1461,9 @@ time to sync now, whatever the cadence says; the walk copies it to
 `syncRequestedAck` once it has run out of work. `syncPaused` stops the
 scheduled walk, and work already queued stays queued.
 
-One history invocation makes one Beeper call, and the drain stops at 75
-seconds and 300 calls, inside the engine's 512 invocations and two minutes. A
-cold walk of a large inbox therefore stops cleanly and leaves its queues on the
-account, and because an account with pending work is due whatever its cadence
+The drain stops at 75 seconds and 300 calls, inside the engine's 512
+invocations and two minutes. A cold walk of a large inbox therefore stops
+cleanly and leaves its queues on the account, and because an account with pending work is due whatever its cadence
 says, the 15-minute tick is also the continuation.
 
 The cursors live in two places. The chat-list cursor, the queue of chats still
@@ -1476,6 +1476,34 @@ authoritative chat read again only while the list says the roster is still
 truncated, and pages each chat's messages `direction=after` from its stored
 `newestCursor`, so it sees only what has arrived since. A chat whose backfill
 has not reached its floor keeps paging `direction=before` instead.
+
+**A message's `messageId` is not its name.** It is the message's number in the
+Beeper Desktop that answered, and a Desktop whose local data was rebuilt (a
+reinstall, another computer) hands the numbers out again. The record id is made
+of the chat, the message's `sortKey` and its time, which every Desktop reads from
+Beeper, so a message read again lands on its record whatever its number is now,
+an edit and a late delivery included, and `messageId` then takes the new number.
+Up to version 36 the record id was made of the chat and the number, so a new
+message could replace an old one and was never read as new. Those records keep
+their ids and references to them still resolve
+([decision 0921](decisions/0921-a-beeper-message-is-named-by-its-chat-sort-key-and-time.md)).
+The account's `messageIdsSince` says when the sync last saw the numbers start
+over. Beeper no longer having a number marks a message deleted only when its
+record was written after that.
+
+To read messages again, the ones an older version replaced among them, set
+`rereadMessagesFrom` on the account to the time to go back to:
+
+```bash
+substratectl patch 'providers.substrate.reamde.dev/beeper/account' <id> \
+  --prop rereadMessagesFrom=2026-01-01T00:00:00Z
+```
+
+The next walk reads every chat from its newest message back to that time, adds
+the messages that are missing, writes the stored ones as Beeper has them, and
+sets `rereadMessagesDone` to the same time once it has been through every chat.
+A long history takes several runs. An added message is a new record, so a trigger
+over created messages fires for it.
 
 The `account` binds the core `sync` trait beside `accountconfig`, and that is
 where failures are reported. `syncState` is `ok`, `erroring` or `throttled`
@@ -1534,7 +1562,9 @@ off the account onto `chatsync`.
 Seven functions act in Beeper as the owner, on whatever network a chat is
 bridged to. Each takes Beeper's own ids, which the mirror carries: `chat` is a
 mirrored chat's `chatId` (a Matrix room id), `message` the `messageId` of a
-mirrored message in that chat, and `reactionKey` is spelled the way the
+mirrored message in that chat (a number of the Beeper Desktop in use, so of a
+record written before the account's `messageIdsSince` it may name another
+message), and `reactionKey` is spelled the way the
 message's `reactions[].reactionKey` spells it: the emoji itself, or the
 network's own key. Beeper does not turn a name into an emoji, so a reaction of
 `thumbsup` can arrive as that text.
