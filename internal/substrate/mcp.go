@@ -51,12 +51,15 @@ type MCPServerInfo struct {
 // MCPDiscoveredTool is one sanitized tool discovered from a remote MCP server.
 type MCPDiscoveredTool struct {
 	Name            string         `json:"name"`
+	Title           string         `json:"title,omitempty"`
 	Description     string         `json:"description,omitempty"`
 	InputSchema     map[string]any `json:"inputSchema,omitempty"`
 	ReadOnlyHint    bool           `json:"readOnlyHint,omitempty"`
 	DestructiveHint bool           `json:"destructiveHint,omitempty"`
 	IdempotentHint  bool           `json:"idempotentHint,omitempty"`
 	OpenWorldHint   bool           `json:"openWorldHint,omitempty"`
+	// Line is the line its server declares, with its placeholders.
+	Line *ToolLine `json:"line,omitempty"`
 }
 
 // MCPServerRefresh is the answer of POST /api/v1/mcp/servers/{id}/refresh.

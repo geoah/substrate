@@ -1,3 +1,4 @@
+import type { ToolLineCall } from "@substrate/chat"
 import type { SubstrateClient } from "@substrate/client"
 import {
   describeProgramErrors,
@@ -22,6 +23,7 @@ import {
 import {
   canContinue,
   causeWords,
+  isEdit,
   refusalWords,
   toolWords,
   type Refusal,
@@ -209,13 +211,19 @@ export function readUserMessage(id: string, content: string): ChatItem {
 
 /** Whether a tool call is the builder replacing text in a draft. */
 function isDraftEdit(tool: string | undefined, args?: string): boolean {
-  if (!tool?.endsWith("/edit") && tool !== "edit") return false
+  if (!isEdit(tool)) return false
   try {
     const a = JSON.parse(args ?? "{}") as { op?: unknown }
     return a.op === "replace"
   } catch {
     return false
   }
+}
+
+/** A tool call on the chat, under its line's id. */
+interface StartedCall {
+  id: string
+  call: ToolLineCall
 }
 
 interface RunOutcome {
@@ -375,14 +383,22 @@ export class BuildSession {
             : []
           calls.forEach((c, n) => {
             const callId = typeof c.id === "string" ? c.id : ""
+            const failed = toolOk.get(callId) === false
             items.push({
               type: "activity",
               id: callId ? `tool:${callId}` : `${r.id}/${n}`,
               words: toolWords(
-                typeof c.name === "string" ? c.name : undefined,
-                typeof c.arguments === "string" ? c.arguments : undefined
+                {
+                  name: typeof c.name === "string" ? c.name : "",
+                  callable:
+                    typeof c.callable === "string" ? c.callable : undefined,
+                  arguments:
+                    typeof c.arguments === "string" ? c.arguments : undefined,
+                  line: c.line,
+                },
+                failed ? "action" : "done"
               ),
-              state: toolOk.get(callId) === false ? "failed" : "ok",
+              state: failed ? "failed" : "ok",
             })
           })
         }
@@ -612,6 +628,13 @@ export class BuildSession {
     await this.settle(outcome, repairs)
   }
 
+  private endCall({ id, call }: StartedCall, ok: boolean): void {
+    this.update(id, {
+      words: toolWords(call, ok ? "done" : "action"),
+      state: ok ? "ok" : "failed",
+    })
+  }
+
   /** Reads one run's stream into the chat: its replies, its tool calls,
    * and how it ended. A stream that ends with no `done` (a dropped
    * connection, a reader that lagged) is attached again, twice at most. */
@@ -624,7 +647,7 @@ export class BuildSession {
     if (!opts.attaching) this.set({ phase: "sending" })
     const texts = new Map<number, string[]>()
     const replyIds = new Map<number, string>()
-    const tools = new Map<string, string>()
+    const tools = new Map<string, StartedCall>()
     /** The calls that change the draft, whose end the preview follows. */
     const edits = new Set<string>()
     let lastTurn = -1
@@ -700,20 +723,26 @@ export class BuildSession {
           // A call's id is unique in its thread: one the chat already shows
           // (read back, or streamed before an attach) is the same call.
           const id = e.id ? `tool:${e.id}` : this.id()
-          if (e.id) tools.set(e.id, id)
+          const call = {
+            name: e.tool ?? "",
+            callable: e.callable,
+            arguments: e.args,
+            line: e.line,
+          }
+          if (e.id) tools.set(e.id, { id, call })
           if (e.id && isDraftEdit(e.tool ?? e.callable, e.args)) edits.add(e.id)
           if (this.state.items.some((i) => i.id === id)) return
           this.push({
             type: "activity",
             id,
-            words: toolWords(e.tool ?? e.callable, e.args),
+            words: toolWords(call, "doing"),
             state: "running",
           })
           return
         }
         case "toolFinished": {
-          const id = e.id ? tools.get(e.id) : undefined
-          if (id) this.update(id, { state: e.ok === false ? "failed" : "ok" })
+          const started = e.id ? tools.get(e.id) : undefined
+          if (started) this.endCall(started, e.ok !== false)
           if (e.id && edits.has(e.id) && e.ok !== false) void this.showDraft()
           return
         }
@@ -806,10 +835,10 @@ export class BuildSession {
     }
     const ended: RunOutcome = end.v ?? { status: "lost", text: "" }
     if (reasoning) this.update(reasoning, { state: "ok" })
-    for (const id of tools.values()) {
-      const item = this.state.items.find((i) => i.id === id)
+    for (const started of tools.values()) {
+      const item = this.state.items.find((i) => i.id === started.id)
       if (item?.type === "activity" && item.state === "running")
-        this.update(id, { state: ended.status === "ok" ? "ok" : "failed" })
+        this.endCall(started, ended.status === "ok")
     }
     for (const id of replyIds.values())
       this.update(id, { streaming: false, cut: ended.status !== "ok" })

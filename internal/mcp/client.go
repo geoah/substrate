@@ -28,6 +28,7 @@ import (
 
 	"github.com/geoah/substrate/internal/egress"
 	"github.com/geoah/substrate/internal/machine"
+	"github.com/geoah/substrate/internal/vocabulary"
 )
 
 const (
@@ -91,10 +92,25 @@ type ToolAnnotations struct {
 // RemoteTool is one tool descriptor returned by `tools/list`.
 type RemoteTool struct {
 	Name        string          `json:"name"`
+	Title       string          `json:"title,omitempty"`
 	Description string          `json:"description,omitempty"`
 	InputSchema map[string]any  `json:"inputSchema,omitempty"`
 	Annotations ToolAnnotations `json:"annotations,omitempty"`
+	// Line is how a call of the tool reads, as its server declares it under
+	// LineMetaKey. LineDropped says why a declared one was not kept.
+	Line        *vocabulary.Line `json:"-"`
+	LineDropped string           `json:"-"`
+	// Secrets are the arguments the schema marked as secrets when the server
+	// sent it, which InputSchema may no longer say. Nil is not known.
+	Secrets []string `json:"-"`
 }
+
+// LineMetaKey is the key of a tool's `_meta` that holds its line (decision
+// record 0381), and maxLineLen what its JSON may measure.
+const (
+	LineMetaKey = "substrate.reamde.dev/line"
+	maxLineLen  = 2 << 10
+)
 
 // DiscoverResult is the combined outcome of initialize + tools/list.
 type DiscoverResult struct {
@@ -626,14 +642,17 @@ func (c *Client) parseToolsPage(raw json.RawMessage) ([]RemoteTool, string, erro
 	var parsed struct {
 		Tools []struct {
 			Name        string `json:"name"`
+			Title       any    `json:"title"`
 			Description string `json:"description"`
 			InputSchema any    `json:"inputSchema"`
 			Annotations *struct {
+				Title           any  `json:"title"`
 				ReadOnlyHint    bool `json:"readOnlyHint"`
 				DestructiveHint bool `json:"destructiveHint"`
 				IdempotentHint  bool `json:"idempotentHint"`
 				OpenWorldHint   bool `json:"openWorldHint"`
 			} `json:"annotations"`
+			Meta any `json:"_meta"`
 		} `json:"tools"`
 		NextCursor string `json:"nextCursor"`
 	}
@@ -652,8 +671,12 @@ func (c *Client) parseToolsPage(raw json.RawMessage) ([]RemoteTool, string, erro
 			return nil, "", errors.New("mcp client: invalid tool descriptor")
 		}
 		desc := bounded(c.scrub(strings.TrimSpace(t.Description)), MaxToolDescriptionLen)
+		title := c.toolTitle(t.Title)
 		var ann ToolAnnotations
 		if t.Annotations != nil {
+			if title == "" {
+				title = c.toolTitle(t.Annotations.Title)
+			}
 			ann = ToolAnnotations{
 				ReadOnlyHint:    t.Annotations.ReadOnlyHint,
 				DestructiveHint: t.Annotations.DestructiveHint,
@@ -665,14 +688,58 @@ func (c *Client) parseToolsPage(raw json.RawMessage) ([]RemoteTool, string, erro
 		if schema == nil {
 			return nil, "", errors.New("mcp client: invalid checkout descriptor")
 		}
-		out = append(out, RemoteTool{
-			Name:        t.Name,
-			Description: desc,
-			InputSchema: schema,
-			Annotations: ann,
-		})
+		sent, _ := t.InputSchema.(map[string]any)
+		tool := RemoteTool{Name: t.Name, Title: title, Description: desc, InputSchema: schema, Annotations: ann, Secrets: vocabulary.LineSecrets(sent)}
+		if meta, _ := t.Meta.(map[string]any); meta[LineMetaKey] != nil {
+			line, err := c.toolLine(meta[LineMetaKey], schema, tool.Secrets)
+			if err != nil {
+				tool.LineDropped = bounded(c.scrub(err.Error()), maxMetadataLen)
+			}
+			tool.Line = line
+		}
+		out = append(out, tool)
 	}
 	return out, parsed.NextCursor, nil
+}
+
+// toolTitle is a tool's title as a line shows it. What is no text is none.
+func (c *Client) toolTitle(raw any) string {
+	title, _ := raw.(string)
+	return vocabulary.LineText(c.scrub(title))
+}
+
+// toolLine reads the line a server declares for a tool. An icon this substrate
+// does not know becomes the plain one, since the list may grow. A line may not
+// place one of the secret arguments.
+func (c *Client) toolLine(raw any, schema map[string]any, secrets []string) (*vocabulary.Line, error) {
+	encoded, err := json.Marshal(raw)
+	if err != nil || len(encoded) > maxLineLen {
+		return nil, fmt.Errorf("the line is over %d bytes", maxLineLen)
+	}
+	given, ok := raw.(map[string]any)
+	if !ok {
+		return nil, errors.New("the line is no object")
+	}
+	declared := map[string]any{}
+	for _, key := range []string{"icon", "action", "doing", "done"} {
+		if text, ok := given[key].(string); ok {
+			declared[key] = c.scrub(text)
+		}
+	}
+	if icon, ok := declared["icon"].(string); ok && !slices.Contains(vocabulary.LineIcons, icon) {
+		delete(declared, "icon")
+	}
+	line, err := vocabulary.ParseLine(declared)
+	if err != nil {
+		return nil, err
+	}
+	if err := line.Check(schema); err != nil {
+		return nil, err
+	}
+	if line.Places(func(name string) bool { return slices.Contains(secrets, name) }) {
+		return nil, errors.New("the line places an argument that the schema marks as a secret")
+	}
+	return line, nil
 }
 
 // variablesKey says that a worker takes an environment's variables with a call

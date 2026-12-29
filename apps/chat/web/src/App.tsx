@@ -20,22 +20,8 @@ import {
   INITIAL_VOICE_SNAPSHOT,
   VoiceClient,
   type VoiceAgentCapability,
-  type VoiceWork,
 } from "@substrate/client"
-
-function workLabel(work: VoiceWork): string {
-  if ("summary" in work) return work.summary
-  switch (work.tool) {
-    case "query":
-      return "Looking through your records…"
-    case "neighborhood":
-      return "Checking related records…"
-    case "list_pending_approvals":
-      return "Checking pending approvals…"
-    default:
-      return "Running a device action…"
-  }
-}
+import { workLabel } from "./work-label"
 
 export function App() {
   const { session, client: api, signOut } = useSubstrate()

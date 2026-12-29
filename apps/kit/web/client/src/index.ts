@@ -93,6 +93,7 @@ export type {
   VoiceClientOptions,
   VoiceClientSnapshot,
   VoicePhase,
+  VoiceToolLine,
   VoiceWork,
 } from "./voice/client"
 export type {

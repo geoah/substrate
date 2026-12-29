@@ -568,7 +568,7 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	// Version 20 lists GPT-6.2 Sol in place of GPT-5.
 	// Version 21 isolates pairs and retries missing advice on a settled delivery.
 	// Version 22 leaves a pressing suggestion and one that stands, counts the owner's own quiet days,
-	// and says on a suggestion's advice that age ended it.
+	// and says on a suggestion's advice that age ended it. Its agents' functions declare how a call reads.
 	if version != 22 {
 		t.Errorf("the today package is at version %v, want 22", version)
 	}

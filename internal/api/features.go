@@ -405,7 +405,10 @@ var featureTable = []feature{
 	// Revision 23: the write that declines an approval may say why, `reason`
 	// (decision 0371).
 	// Revision 24 adds chat image attachments.
-	{name: "agents", stability: substrate.StabilityExperimental, revision: 24, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 25: a tool call says how it reads to a person, `line`, on both
+	// tool events, on the stored message's `toolCalls` and on an approval
+	// (decision 0381).
+	{name: "agents", stability: substrate.StabilityExperimental, revision: 25, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
 		"GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",
@@ -482,7 +485,7 @@ var featureTable = []feature{
 	}},
 	// Curated remote MCP server presets, tool discovery refresh, and OAuth 2.1
 	// start beside llm/mcpserver records.
-	{name: "mcpClients", stability: substrate.StabilityExperimental, revision: 2, surfaces: []string{surfaceREST}, routes: []string{
+	{name: "mcpClients", stability: substrate.StabilityExperimental, revision: 3, surfaces: []string{surfaceREST}, routes: []string{
 		"GET /api/v1/mcp/presets",
 		"POST /api/v1/mcp/servers/{id}/refresh",
 		"POST /api/v1/mcp/servers/{id}/oauth/start",
@@ -507,7 +510,8 @@ var featureTable = []feature{
 	// Full-duplex low-latency live audio conversation with voice-enabled
 	// agents, sharing standard chat threads and async control events.
 	// Revision 4 lists each live provider's voices and adds the openailive wire.
-	{name: "voice", stability: substrate.StabilityExperimental, revision: 4, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 5: a `moss.progress` frame says how the call reads, `line`.
+	{name: "voice", stability: substrate.StabilityExperimental, revision: 5, surfaces: []string{surfaceREST}, routes: []string{
 		"GET /api/v1/voice",
 		"POST /api/v1/voice/tickets",
 		"GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice",

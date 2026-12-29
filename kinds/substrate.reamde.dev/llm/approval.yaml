@@ -32,7 +32,8 @@ data:
   # Version 18 names the environment variables that go with a sandbox call.
   # Version 19 keeps what the owner says when they decline, `reason` (decision
   # record 0371).
-  version: 19
+  # Version 20 keeps how the call reads, `line` (decision record 0381).
+  version: 20
   purpose: internal
   names:
     singular: approval
@@ -149,6 +150,27 @@ data:
     arguments:
       type: json
       description: the call's arguments, exactly as they would run
+    # Frozen with them, so that the card reads afterwards as it was read.
+    line:
+      type: object
+      description: how the call reads, as the owner read it when it was asked;
+        absent on a call asked for before the engine wrote it
+      fields:
+        icon:
+          type: string
+          description: the picture a client draws beside the line, one of
+            a closed list that may grow; a client draws a word it does not
+            know as `tool`
+        action:
+          type: string
+          description: what the call would do, shown while it waits for approval
+            and after it failed, was canceled or was declined
+        doing:
+          type: string
+          description: what the call is doing while it runs
+        done:
+          type: string
+          description: what the call did, once it ended well
     writes:
       type: string
       repeated: true

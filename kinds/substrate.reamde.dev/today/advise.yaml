@@ -455,6 +455,11 @@ data:
       type: json
       description: for holder person, a string, the `path` of that message,
         the last one in the thread
+  line:
+    icon: write
+    action: 'Give a verdict on a task: {verdict}'
+    doing: 'Giving a verdict on a task: {verdict}'
+    done: 'Gave a verdict on a task: {verdict}'
   permissions:
     reads:
       kinds:

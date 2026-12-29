@@ -43,7 +43,10 @@ data:
   # 6: disable non-HTTP(S) urllib handlers in firecrawl_api opener.
   # 7: webscrape takes `maxChars`, for a caller that needs the whole page, and
   #    returns the HTTP `status` the page answered with.
-  version: 8
+  # 9: both tools declare how a call of them reads (`line`, decision
+  #    record 0381), which needs dialect 10.
+  dialect: 10
+  version: 9
 ---
 # ---- the bundle document: the install unit --------------------------------
 # `installs:` names EXACTLY the package's schema members (every kind but the
@@ -310,6 +313,11 @@ data:
     - name: limit
       type: float
       description: "max hits to return (default 5, capped at 20)"
+  line:
+    icon: web
+    action: Search the web for “{query}”
+    doing: Searching the web for “{query}”
+    done: Searched the web for “{query}”
   returns:
     - name: results
       type: json
@@ -379,6 +387,11 @@ data:
       type: int
       description: "how many characters of the page to keep (default 24000,
         capped at 300000)"
+  line:
+    icon: web
+    action: Read {url}
+    doing: Reading {url}
+    done: Read {url}
   returns:
     - name: document
       type: string

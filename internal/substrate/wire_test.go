@@ -236,6 +236,7 @@ var wireTypes = map[string]any{
 	"WorkspaceCloseResult": WorkspaceCloseResult{},
 	"AgentMention":         AgentMention{},
 	"AgentEvent":           AgentEvent{},
+	"ToolLine":             ToolLine{},
 	// The chat body: the message, and the turn context's two fields.
 	"ChatRequest": ChatInput{},
 

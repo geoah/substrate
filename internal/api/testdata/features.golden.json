@@ -253,7 +253,7 @@
   {
     "name": "agents",
     "stability": "experimental",
-    "revision": 24,
+    "revision": 25,
     "routes": [
       "GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",
       "POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
@@ -332,7 +332,7 @@
   {
     "name": "mcpClients",
     "stability": "experimental",
-    "revision": 2,
+    "revision": 3,
     "routes": [
       "GET /api/v1/mcp/presets",
       "POST /api/v1/mcp/servers/{id}/oauth/start",
@@ -363,7 +363,7 @@
   {
     "name": "voice",
     "stability": "experimental",
-    "revision": 4,
+    "revision": 5,
     "routes": [
       "GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice",
       "GET /api/v1/voice",

@@ -28,7 +28,35 @@ export type VoicePhase =
 // transcript owns finished calls. Only active work belongs here.
 export type VoiceWork =
   | { callId: string; summary: string }
-  | { callId: string; toolCallId: string; tool: string; callable?: string }
+  | {
+      callId: string
+      toolCallId: string
+      tool: string
+      callable?: string
+      /** How the call reads, from revision 5 of `voice`. */
+      line?: VoiceToolLine
+    }
+
+/** An icon and one sentence in three forms. `@substrate/chat` calls the same
+ * shape `ToolLine`. */
+export interface VoiceToolLine {
+  icon: string
+  action: string
+  doing: string
+  done: string
+}
+
+const asStr = (v: unknown, fallback = "") =>
+  typeof v === "string" ? v : fallback
+
+function voiceToolLine(value: unknown): VoiceToolLine | undefined {
+  const line = (value ?? {}) as Partial<Record<keyof VoiceToolLine, unknown>>
+  const action = asStr(line.action)
+  const doing = asStr(line.doing)
+  const done = asStr(line.done)
+  if (!action || !doing || !done) return undefined
+  return { icon: asStr(line.icon, "tool"), action, doing, done }
+}
 
 /** An individual tool appears once, through its handoff summary, a
  * persisted card, or its temporary activity line. */
@@ -460,9 +488,6 @@ export class VoiceClient {
       return
     }
     if (typeof msg.epoch === "number" && msg.epoch < this.snapshot.epoch) return
-    const asStr = (v: unknown, fallback = "") =>
-      typeof v === "string" ? v : fallback
-
     const callId = asStr(msg.callId)
     const changed = () => {
       if (this.snapshot.threadId)
@@ -565,6 +590,7 @@ export class VoiceClient {
             toolCallId,
             tool,
             callable: asStr(msg.callable) || undefined,
+            line: voiceToolLine(msg.line),
           })
         } else if (msg.state === "finished") {
           changed()

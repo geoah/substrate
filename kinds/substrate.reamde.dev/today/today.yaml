@@ -303,6 +303,8 @@ data:
   # packet (evidence.yaml, decision record 0912), and `advise` writes
   # `unsure` for one that rests on an ask of somebody else or on a tracker
   # item nobody has changed for thirty days (decision record 0913).
+  # The four functions its agents call declare how a call reads (`line`,
+  # decision record 0381).
   version: 22
 ---
 # ---- the bundle document: the install unit ------------------------------------

@@ -1,0 +1,2023 @@
+{
+  "about": "Cases for tool lines (decision record 0381). `icons` is the closed list of icons, `plainNames` the arguments a plain line may show, in order, `limits` the bounds, and `names` the words that names of kinds and tools are split into. `render` is a declared line and a call's arguments, `plain` the line of a tool that declares none, `address` a text and what a line shows of it, `form` which form a call shows, `approval` which form a held call shows by its approval's state, `kinds` what a kind is called inside a sentence, and `engine` the engine's own tools with kinds that declare no label. In `render` and `plain`, `input` holds the properties of the tool's input schema and is absent where nobody knows them. The server's Go tests run all but `form` and `approval`. A client runs `plain`, `address`, `form` and `approval`, and `kinds` and `engine` where it words calls of the engine's tools itself.",
+  "icons": [
+    "web",
+    "records",
+    "write",
+    "command",
+    "files",
+    "agent",
+    "plan",
+    "tools",
+    "message",
+    "time",
+    "tool"
+  ],
+  "plainNames": [
+    "query",
+    "q",
+    "search",
+    "title",
+    "name",
+    "subject",
+    "goal",
+    "path",
+    "repository",
+    "url"
+  ],
+  "limits": {
+    "value": 60,
+    "line": 100,
+    "form": 100,
+    "number": 20,
+    "argumentsBytes": 65536
+  },
+  "names": {
+    "words": "account action actor address advice agent alert allergy analyte api app appointment approval artifact attachment authority balance batch blob block book bot bridge budget bundle calendar chat check client code collection comment communication condition conduct config connection console contact conversation conversion correction counterparty credential cycle data database device dictation digest dispense document dossier drive ecg email encounter environment event export file financial function gmail grant group health heart html id immunization ink institution instruction interaction issue item key kind lab label license link list llm log mapping mark markup mcp medication memory merge message metric milestone mind model note notification oauth observation occurrence of order organization override package page patch patient person plan point policy preference preparation project property provider pull rate reaction reading receipt record recording recovery referral release reminder report repository request result retention return review role routine rule run schedule scheduled scrape scratchpad search secret series server session setting share sleep source split state status store symptom sync task team thread token tool trace trait transaction transcript trigger type unit urgent url user view visit voice watch web workflow workout workspace",
+    "verbs": "archive classify count create delete export fetch find get import list make mark merge save search send set summarize sync tag update",
+    "spelling": {
+      "api": "API",
+      "ecg": "ECG",
+      "hrv": "HRV",
+      "html": "HTML",
+      "id": "ID",
+      "iq": "IQ",
+      "json": "JSON",
+      "llm": "LLM",
+      "mcp": "MCP",
+      "oauth": "OAuth",
+      "url": "URL",
+      "applehealth": "Apple Health",
+      "beeper": "Beeper",
+      "drive": "Drive",
+      "github": "GitHub",
+      "gmail": "Gmail",
+      "google": "Google",
+      "linear": "Linear",
+      "notion": "Notion",
+      "slack": "Slack",
+      "synci": "Synci",
+      "whoop": "WHOOP"
+    },
+    "plurals": {
+      "child": "children",
+      "data": "data",
+      "person": "people",
+      "series": "series"
+    }
+  },
+  "render": [
+    {
+      "name": "a required argument is placed between the author's quotes",
+      "line": {
+        "icon": "web",
+        "action": "Search the web for “{query}”",
+        "doing": "Searching the web for “{query}”",
+        "done": "Searched the web for “{query}”"
+      },
+      "tool": "web_search",
+      "arguments": "{\"query\":\"quiet robot vacuum\",\"limit\":5}",
+      "want": {
+        "icon": "web",
+        "action": "Search the web for “quiet robot vacuum”",
+        "doing": "Searching the web for “quiet robot vacuum”",
+        "done": "Searched the web for “quiet robot vacuum”"
+      }
+    },
+    {
+      "name": "an optional phrase is dropped with its argument",
+      "line": {
+        "icon": "records",
+        "action": "Search your records[ for “{q}”]",
+        "doing": "Searching your records[ for “{q}”]",
+        "done": "Searched your records[ for “{q}”]"
+      },
+      "tool": "query",
+      "arguments": "{\"first\":5}",
+      "want": {
+        "icon": "records",
+        "action": "Search your records",
+        "doing": "Searching your records",
+        "done": "Searched your records"
+      }
+    },
+    {
+      "name": "an optional phrase stays with its argument",
+      "line": {
+        "icon": "records",
+        "action": "Search your records[ for “{q}”]",
+        "doing": "Searching your records[ for “{q}”]",
+        "done": "Searched your records[ for “{q}”]"
+      },
+      "tool": "query",
+      "arguments": "{\"q\":\"invoice\"}",
+      "want": {
+        "icon": "records",
+        "action": "Search your records for “invoice”",
+        "doing": "Searching your records for “invoice”",
+        "done": "Searched your records for “invoice”"
+      }
+    },
+    {
+      "name": "the first alternative that has a value is placed",
+      "line": {
+        "icon": "files",
+        "action": "Search files[ for “{text|q}”]",
+        "doing": "Searching files[ for “{text|q}”]",
+        "done": "Searched files[ for “{text|q}”]"
+      },
+      "tool": "search_files",
+      "arguments": "{\"q\":\"name contains 'budget'\"}",
+      "want": {
+        "icon": "files",
+        "action": "Search files for “name contains 'budget'”",
+        "doing": "Searching files for “name contains 'budget'”",
+        "done": "Searched files for “name contains 'budget'”"
+      }
+    },
+    {
+      "name": "an earlier alternative wins",
+      "line": {
+        "icon": "files",
+        "action": "Search files[ for “{text|q}”]",
+        "doing": "Searching files[ for “{text|q}”]",
+        "done": "Searched files[ for “{text|q}”]"
+      },
+      "tool": "search_files",
+      "arguments": "{\"text\":\"budget\",\"q\":\"name contains 'budget'\"}",
+      "want": {
+        "icon": "files",
+        "action": "Search files for “budget”",
+        "doing": "Searching files for “budget”",
+        "done": "Searched files for “budget”"
+      }
+    },
+    {
+      "name": "a web address reads as its host",
+      "line": {
+        "icon": "web",
+        "action": "Read {url}",
+        "doing": "Reading {url}",
+        "done": "Read {url}"
+      },
+      "tool": "web_scrape",
+      "arguments": "{\"url\":\"https://www.example.com/reset?token=abc123#top\"}",
+      "want": {
+        "icon": "web",
+        "action": "Read example.com",
+        "doing": "Reading example.com",
+        "done": "Read example.com"
+      }
+    },
+    {
+      "name": "an address keeps neither its sign-in nor its port",
+      "line": {
+        "icon": "web",
+        "action": "Read {url}",
+        "doing": "Reading {url}",
+        "done": "Read {url}"
+      },
+      "tool": "web_scrape",
+      "arguments": "{\"url\":\"http://ada:secret@Example.COM:8443/a\"}",
+      "want": {
+        "icon": "web",
+        "action": "Read example.com",
+        "doing": "Reading example.com",
+        "done": "Read example.com"
+      }
+    },
+    {
+      "name": "an address by number keeps its brackets",
+      "line": {
+        "icon": "web",
+        "action": "Read {url}",
+        "doing": "Reading {url}",
+        "done": "Read {url}"
+      },
+      "tool": "web_scrape",
+      "arguments": "{\"url\":\"http://[2001:db8::1]:8080/status\"}",
+      "want": {
+        "icon": "web",
+        "action": "Read [2001:db8::1]",
+        "doing": "Reading [2001:db8::1]",
+        "done": "Read [2001:db8::1]"
+      }
+    },
+    {
+      "name": "an address inside a text reads as its host too",
+      "line": {
+        "icon": "web",
+        "action": "Search the web for “{query}”",
+        "doing": "Searching the web for “{query}”",
+        "done": "Searched the web for “{query}”"
+      },
+      "tool": "web_search",
+      "arguments": "{\"query\":\"summarize https://example.com/private/report?key=abc please\"}",
+      "want": {
+        "icon": "web",
+        "action": "Search the web for “summarize example.com please”",
+        "doing": "Searching the web for “summarize example.com please”",
+        "done": "Searched the web for “summarize example.com please”"
+      }
+    },
+    {
+      "name": "a number is placed as written",
+      "line": {
+        "icon": "tool",
+        "action": "Review {repository}#{number}: {event}",
+        "doing": "Reviewing {repository}#{number}: {event}",
+        "done": "Reviewed {repository}#{number}: {event}"
+      },
+      "tool": "github_submit_review",
+      "arguments": "{\"repository\":\"acme/widgets\",\"number\":12,\"event\":\"approve\"}",
+      "want": {
+        "icon": "tool",
+        "action": "Review acme/widgets#12: approve",
+        "doing": "Reviewing acme/widgets#12: approve",
+        "done": "Reviewed acme/widgets#12: approve"
+      }
+    },
+    {
+      "name": "a number of more than 20 characters counts as missing",
+      "line": {
+        "icon": "tool",
+        "action": "Wait[ {seconds} seconds]",
+        "doing": "Waiting[ {seconds} seconds]",
+        "done": "Waited[ {seconds} seconds]"
+      },
+      "tool": "pause",
+      "arguments": "{\"seconds\": 0.1234567890123456789012}",
+      "want": {
+        "icon": "tool",
+        "action": "Wait",
+        "doing": "Waiting",
+        "done": "Waited"
+      }
+    },
+    {
+      "name": "a decimal keeps its fraction",
+      "line": {
+        "icon": "tool",
+        "action": "Wait {seconds} seconds",
+        "doing": "Waiting {seconds} seconds",
+        "done": "Waited {seconds} seconds"
+      },
+      "tool": "pause",
+      "arguments": "{\"seconds\":1.5}",
+      "want": {
+        "icon": "tool",
+        "action": "Wait 1.5 seconds",
+        "doing": "Waiting 1.5 seconds",
+        "done": "Waited 1.5 seconds"
+      }
+    },
+    {
+      "name": "only the first line that says something is shown",
+      "line": {
+        "icon": "web",
+        "action": "Search the web for “{query}”",
+        "doing": "Searching the web for “{query}”",
+        "done": "Searched the web for “{query}”"
+      },
+      "tool": "web_search",
+      "arguments": "{\"query\":\"\\n\\n  first line  \\nsecond line\"}",
+      "want": {
+        "icon": "web",
+        "action": "Search the web for “first line”",
+        "doing": "Searching the web for “first line”",
+        "done": "Searched the web for “first line”"
+      }
+    },
+    {
+      "name": "control and format characters are removed",
+      "line": {
+        "icon": "web",
+        "action": "Search the web for “{query}”",
+        "doing": "Searching the web for “{query}”",
+        "done": "Searched the web for “{query}”"
+      },
+      "tool": "web_search",
+      "arguments": "{\"query\":\"quiet\\u0007 ‮robot​ vacuum⁩\"}",
+      "want": {
+        "icon": "web",
+        "action": "Search the web for “quiet robot vacuum”",
+        "doing": "Searching the web for “quiet robot vacuum”",
+        "done": "Searched the web for “quiet robot vacuum”"
+      }
+    },
+    {
+      "name": "runs of spaces and tabs become one space",
+      "line": {
+        "icon": "web",
+        "action": "Search the web for “{query}”",
+        "doing": "Searching the web for “{query}”",
+        "done": "Searched the web for “{query}”"
+      },
+      "tool": "web_search",
+      "arguments": "{\"query\":\"quiet \\t  robot   vacuum\"}",
+      "want": {
+        "icon": "web",
+        "action": "Search the web for “quiet robot vacuum”",
+        "doing": "Searching the web for “quiet robot vacuum”",
+        "done": "Searched the web for “quiet robot vacuum”"
+      }
+    },
+    {
+      "name": "a long value is cut at a word",
+      "line": {
+        "icon": "web",
+        "action": "Search the web for “{query}”",
+        "doing": "Searching the web for “{query}”",
+        "done": "Searched the web for “{query}”"
+      },
+      "tool": "web_search",
+      "arguments": "{\"query\":\"how to replace the battery of a first generation robot vacuum cleaner at home\"}",
+      "want": {
+        "icon": "web",
+        "action": "Search the web for “how to replace the battery of a first generation robot…”",
+        "doing": "Searching the web for “how to replace the battery of a first generation robot…”",
+        "done": "Searched the web for “how to replace the battery of a first generation robot…”"
+      }
+    },
+    {
+      "name": "a long value without spaces is cut at 60 characters",
+      "line": {
+        "icon": "web",
+        "action": "Search the web for “{query}”",
+        "doing": "Searching the web for “{query}”",
+        "done": "Searched the web for “{query}”"
+      },
+      "tool": "web_search",
+      "arguments": "{\"query\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+      "want": {
+        "icon": "web",
+        "action": "Search the web for “xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…”",
+        "doing": "Searching the web for “xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…”",
+        "done": "Searched the web for “xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…”"
+      }
+    },
+    {
+      "name": "a value cut to 60 characters still fits its line",
+      "line": {
+        "icon": "tool",
+        "action": "Open a pull request[ “{title}”]",
+        "doing": "Sending the draft to its pull request[ “{title}”]",
+        "done": "Sent the draft to its pull request[ “{title}”]"
+      },
+      "tool": "workspace_publish",
+      "arguments": "{\"title\":\"fix(engine): keep the order of tool rows when a stretch settles late\"}",
+      "want": {
+        "icon": "tool",
+        "action": "Open a pull request “fix(engine): keep the order of tool rows when a stretch…”",
+        "doing": "Sending the draft to its pull request “fix(engine): keep the order of tool rows when a stretch…”",
+        "done": "Sent the draft to its pull request “fix(engine): keep the order of tool rows when a stretch…”"
+      }
+    },
+    {
+      "name": "a line is cut at 100 characters",
+      "line": {
+        "icon": "files",
+        "action": "Copy the file `{from}` to `{to}`",
+        "doing": "Copying the file `{from}` to `{to}`",
+        "done": "Copied the file `{from}` to `{to}`"
+      },
+      "tool": "copy_file",
+      "arguments": "{\"from\":\"internal/engine/a/long/path/to/the/first/file.go\",\"to\":\"internal/engine/another/long/path/to/the/second/file.go\"}",
+      "want": {
+        "icon": "files",
+        "action": "Copy the file `internal/engine/a/long/path/to/the/first/file.go` to…",
+        "doing": "Copying the file `internal/engine/a/long/path/to/the/first/file.go` to…",
+        "done": "Copied the file `internal/engine/a/long/path/to/the/first/file.go` to…"
+      }
+    },
+    {
+      "name": "a declaration without an icon draws as tool",
+      "line": {
+        "action": "Count the words of a text",
+        "doing": "Counting the words of a text",
+        "done": "Counted the words of a text"
+      },
+      "tool": "stats",
+      "arguments": "{\"text\":\"one two three\"}",
+      "want": {
+        "icon": "tool",
+        "action": "Count the words of a text",
+        "doing": "Counting the words of a text",
+        "done": "Counted the words of a text"
+      }
+    },
+    {
+      "name": "a secret argument is never shown",
+      "line": {
+        "icon": "tool",
+        "action": "Sign in[ as {user}][ with {password}]",
+        "doing": "Signing in[ as {user}][ with {password}]",
+        "done": "Signed in[ as {user}][ with {password}]"
+      },
+      "tool": "sign_in",
+      "arguments": "{\"user\":\"ada\",\"password\":\"hunter2\"}",
+      "input": {
+        "user": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string",
+          "format": "password"
+        }
+      },
+      "want": {
+        "icon": "tool",
+        "action": "Sign in as ada",
+        "doing": "Signing in as ada",
+        "done": "Signed in as ada"
+      }
+    },
+    {
+      "name": "a value that is neither text nor a number counts as missing",
+      "line": {
+        "icon": "records",
+        "action": "Search your records[ for “{q}”]",
+        "doing": "Searching your records[ for “{q}”]",
+        "done": "Searched your records[ for “{q}”]"
+      },
+      "tool": "query",
+      "arguments": "{\"q\":{\"any\":\"thing\"}}",
+      "want": {
+        "icon": "records",
+        "action": "Search your records",
+        "doing": "Searching your records",
+        "done": "Searched your records"
+      }
+    },
+    {
+      "name": "true and false are not shown",
+      "line": {
+        "icon": "records",
+        "action": "Search your records[ for “{q}”]",
+        "doing": "Searching your records[ for “{q}”]",
+        "done": "Searched your records[ for “{q}”]"
+      },
+      "tool": "query",
+      "arguments": "{\"q\":true}",
+      "want": {
+        "icon": "records",
+        "action": "Search your records",
+        "doing": "Searching your records",
+        "done": "Searched your records"
+      }
+    },
+    {
+      "name": "an empty value counts as missing",
+      "line": {
+        "icon": "files",
+        "action": "Read [`{path}` in ]the draft",
+        "doing": "Reading [`{path}` in ]the draft",
+        "done": "Read [`{path}` in ]the draft"
+      },
+      "tool": "workspace_read",
+      "arguments": "{\"path\":\"   \"}",
+      "title": "Read files",
+      "want": {
+        "icon": "files",
+        "action": "Read the draft",
+        "doing": "Reading the draft",
+        "done": "Read the draft"
+      }
+    },
+    {
+      "name": "a path is placed between the author's backticks",
+      "line": {
+        "icon": "files",
+        "action": "Read [`{path}` in ]the draft",
+        "doing": "Reading [`{path}` in ]the draft",
+        "done": "Read [`{path}` in ]the draft"
+      },
+      "tool": "workspace_read",
+      "arguments": "{\"path\":\"internal/engine/agentloop.go\",\"task\":\"t1\",\"revision\":3}",
+      "title": "Read files",
+      "want": {
+        "icon": "files",
+        "action": "Read `internal/engine/agentloop.go` in the draft",
+        "doing": "Reading `internal/engine/agentloop.go` in the draft",
+        "done": "Read `internal/engine/agentloop.go` in the draft"
+      }
+    },
+    {
+      "name": "a missing required argument falls back to the plain line",
+      "line": {
+        "icon": "web",
+        "action": "Search the web for “{query}”",
+        "doing": "Searching the web for “{query}”",
+        "done": "Searched the web for “{query}”"
+      },
+      "tool": "web_search",
+      "arguments": "{\"limit\":5}",
+      "want": {
+        "icon": "web",
+        "action": "Web search",
+        "doing": "Web search",
+        "done": "Web search"
+      }
+    },
+    {
+      "name": "arguments that are not an object fall back to the plain line",
+      "line": {
+        "icon": "web",
+        "action": "Search the web for “{query}”",
+        "doing": "Searching the web for “{query}”",
+        "done": "Searched the web for “{query}”"
+      },
+      "tool": "web_search",
+      "arguments": "[\"quiet robot vacuum\"]",
+      "want": {
+        "icon": "web",
+        "action": "Web search",
+        "doing": "Web search",
+        "done": "Web search"
+      }
+    },
+    {
+      "name": "arguments that are not JSON keep the words that need none",
+      "line": {
+        "icon": "records",
+        "action": "Search your records[ for “{q}”]",
+        "doing": "Searching your records[ for “{q}”]",
+        "done": "Searched your records[ for “{q}”]"
+      },
+      "tool": "query",
+      "arguments": "{\"q\": \"inv",
+      "want": {
+        "icon": "records",
+        "action": "Search your records",
+        "doing": "Searching your records",
+        "done": "Searched your records"
+      }
+    },
+    {
+      "name": "text after the object makes the arguments unusable",
+      "line": {
+        "icon": "web",
+        "action": "Search the web for “{query}”",
+        "doing": "Searching the web for “{query}”",
+        "done": "Searched the web for “{query}”"
+      },
+      "tool": "web_search",
+      "arguments": "{\"query\":\"first\"} {\"query\":\"second\"}",
+      "want": {
+        "icon": "web",
+        "action": "Web search",
+        "doing": "Web search",
+        "done": "Web search"
+      }
+    },
+    {
+      "name": "null counts as missing",
+      "line": {
+        "icon": "records",
+        "action": "Search your records[ for “{q}”]",
+        "doing": "Searching your records[ for “{q}”]",
+        "done": "Searched your records[ for “{q}”]"
+      },
+      "tool": "query",
+      "arguments": "{\"q\":null}",
+      "want": {
+        "icon": "records",
+        "action": "Search your records",
+        "doing": "Searching your records",
+        "done": "Searched your records"
+      }
+    },
+    {
+      "name": "spaces around a value are dropped",
+      "line": {
+        "icon": "web",
+        "action": "Search the web for “{query}”",
+        "doing": "Searching the web for “{query}”",
+        "done": "Searched the web for “{query}”"
+      },
+      "tool": "web_search",
+      "arguments": "{\"query\":\"   quiet robot vacuum  \"}",
+      "want": {
+        "icon": "web",
+        "action": "Search the web for “quiet robot vacuum”",
+        "doing": "Searching the web for “quiet robot vacuum”",
+        "done": "Searched the web for “quiet robot vacuum”"
+      }
+    },
+    {
+      "name": "a command shows its first line between the author's backticks",
+      "line": {
+        "icon": "command",
+        "action": "Run `{command}`",
+        "doing": "Running `{command}`",
+        "done": "Ran `{command}`"
+      },
+      "tool": "workspace_exec",
+      "arguments": "{\"task\":\"t1\",\"revision\":3,\"command\":\"go test ./internal/vocabulary/ -run TestLine\\ngo vet ./...\"}",
+      "title": "Run a command",
+      "want": {
+        "icon": "command",
+        "action": "Run `go test ./internal/vocabulary/ -run TestLine`",
+        "doing": "Running `go test ./internal/vocabulary/ -run TestLine`",
+        "done": "Ran `go test ./internal/vocabulary/ -run TestLine`"
+      }
+    },
+    {
+      "name": "a missing required argument falls back to the title when there is one",
+      "line": {
+        "icon": "command",
+        "action": "Run `{command}`",
+        "doing": "Running `{command}`",
+        "done": "Ran `{command}`"
+      },
+      "tool": "workspace_exec",
+      "arguments": "{\"task\":\"t1\",\"revision\":3}",
+      "title": "Run a command",
+      "want": {
+        "icon": "command",
+        "action": "Run a command",
+        "doing": "Run a command",
+        "done": "Run a command"
+      }
+    }
+  ],
+  "plain": [
+    {
+      "name": "a name in words and the first text argument",
+      "tool": "search_meetings",
+      "arguments": "{\"query\":\"budget review\",\"limit\":3}",
+      "want": "Search meetings: “budget review”",
+      "input": {}
+    },
+    {
+      "name": "a camel case name is split",
+      "tool": "searchMeetings",
+      "arguments": "{\"q\":\"budget\"}",
+      "want": "Search meetings: “budget”",
+      "input": {}
+    },
+    {
+      "name": "a title wins over the name",
+      "tool": "issues_create",
+      "arguments": "{\"title\":\"Fix the login redirect\",\"body\":\"Long text\"}",
+      "title": "Create issue",
+      "want": "Create issue: “Fix the login redirect”",
+      "input": {}
+    },
+    {
+      "name": "a title starts with a capital",
+      "tool": "workspace_exec",
+      "arguments": "{\"command\":\"go test ./...\"}",
+      "title": "workspace exec",
+      "want": "Workspace exec"
+    },
+    {
+      "name": "the list decides the order, not the arguments",
+      "tool": "lookup",
+      "arguments": "{\"name\":\"Ada\",\"query\":\"lovelace\"}",
+      "want": "Lookup: “lovelace”",
+      "input": {}
+    },
+    {
+      "name": "an address reads as its host",
+      "tool": "fetch_page",
+      "arguments": "{\"url\":\"https://www.example.com/a/b?c=d\"}",
+      "want": "Fetch page: “example.com”",
+      "input": {}
+    },
+    {
+      "name": "a value that is not text is passed over",
+      "tool": "lookup",
+      "arguments": "{\"query\":7,\"name\":\"Ada\"}",
+      "want": "Lookup: “Ada”",
+      "input": {}
+    },
+    {
+      "name": "nothing to show leaves the name alone",
+      "tool": "sync_calendar",
+      "arguments": "{\"force\":true}",
+      "want": "Sync calendar"
+    },
+    {
+      "name": "no arguments leave the name alone",
+      "tool": "sync_calendar",
+      "arguments": "",
+      "want": "Sync calendar"
+    },
+    {
+      "name": "a remote tool is named by its own name, not by the agent's alias",
+      "tool": "github_list_repositories",
+      "arguments": "{\"repository\":\"acme/widgets\"}",
+      "callable": "mcp:01JABCDEF/list_repositories",
+      "want": "List repositories: “acme/widgets”",
+      "input": {}
+    },
+    {
+      "name": "a name with a path is named by its last part",
+      "tool": "acme/tools:sync_calendar",
+      "arguments": "{}",
+      "want": "Sync calendar"
+    },
+    {
+      "name": "a long value is cut at a word",
+      "tool": "search_notes",
+      "arguments": "{\"query\":\"how to replace the battery of a first generation robot vacuum cleaner at home\"}",
+      "want": "Search notes: “how to replace the battery of a first generation robot…”",
+      "input": {}
+    },
+    {
+      "name": "only the first line is shown",
+      "tool": "ask_helper",
+      "arguments": "{\"goal\":\"Review the change\\nThen run the tests\"}",
+      "want": "Ask helper: “Review the change”",
+      "input": {}
+    },
+    {
+      "name": "a secret argument is passed over",
+      "tool": "open_vault",
+      "arguments": "{\"title\":\"hunter2\",\"name\":\"Shared vault\"}",
+      "input": {
+        "title": {
+          "type": "string",
+          "format": "password"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "want": "Open vault: “Shared vault”"
+    },
+    {
+      "name": "arguments that are not JSON leave the name alone",
+      "tool": "search_meetings",
+      "arguments": "{\"query\": \"bud",
+      "want": "Search meetings"
+    },
+    {
+      "name": "a title of spaces alone falls back to the name",
+      "tool": "sync_calendar",
+      "arguments": "{}",
+      "title": "   ",
+      "want": "Sync calendar"
+    },
+    {
+      "name": "a title is cleaned as a value is",
+      "tool": "issues_create",
+      "arguments": "{}",
+      "title": "Create\u0007 issue\nin the tracker",
+      "want": "Create issue"
+    },
+    {
+      "name": "a tool whose schema nobody knows shows no argument",
+      "tool": "sign_in",
+      "arguments": "{\"title\":\"hunter2\"}",
+      "callable": "mcp:01JABCDEF/sign_in",
+      "want": "Sign in"
+    },
+    {
+      "name": "a function cannot mark an argument, so its call shows one",
+      "tool": "web_search",
+      "arguments": "{\"query\":\"sourdough\"}",
+      "callable": "substrate.reamde.dev/core/function/~/web/search",
+      "want": "Web search: “sourdough”"
+    },
+    {
+      "name": "an argument that may only be written is passed over",
+      "tool": "connect_database",
+      "arguments": "{\"url\":\"postgres://ada:hunter2@db.example.com/app\"}",
+      "input": {
+        "url": {
+          "type": "string",
+          "writeOnly": true
+        }
+      },
+      "want": "Connect database"
+    },
+    {
+      "name": "an optional secret is passed over",
+      "tool": "sign_in",
+      "arguments": "{\"title\":\"hunter2\",\"name\":\"Ada\"}",
+      "input": {
+        "title": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "password",
+              "writeOnly": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "want": "Sign in: “Ada”"
+    },
+    {
+      "name": "a secret under allOf is passed over",
+      "tool": "sign_in",
+      "arguments": "{\"title\":\"hunter2\"}",
+      "input": {
+        "title": {
+          "allOf": [
+            {
+              "type": "string"
+            },
+            {
+              "oneOf": [
+                {
+                  "writeOnly": true
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "want": "Sign in"
+    },
+    {
+      "name": "an argument that refers to another schema is passed over",
+      "tool": "sign_in",
+      "arguments": "{\"title\":\"hunter2\"}",
+      "input": {
+        "title": {
+          "$ref": "#/$defs/Password"
+        }
+      },
+      "want": "Sign in"
+    },
+    {
+      "name": "a name of two words written as one is split",
+      "tool": "websearch",
+      "arguments": "{\"query\":\"best sourdough\"}",
+      "input": {},
+      "want": "Web search: “best sourdough”"
+    },
+    {
+      "name": "the parts of a name are split too",
+      "tool": "firecrawl_websearch",
+      "arguments": "{\"query\":\"best sourdough\"}",
+      "input": {},
+      "want": "Firecrawl web search: “best sourdough”"
+    },
+    {
+      "name": "a verb is split off a word the list does not hold",
+      "tool": "listorders",
+      "arguments": "{}",
+      "want": "List orders"
+    },
+    {
+      "name": "a verb is split off an unknown word",
+      "tool": "listwidgets",
+      "arguments": "{}",
+      "want": "List widgets"
+    },
+    {
+      "name": "a word that only starts with a verb stays whole",
+      "tool": "listener",
+      "arguments": "{}",
+      "want": "Listener"
+    },
+    {
+      "name": "a service is spelled as it spells itself",
+      "tool": "github_list_repositories",
+      "arguments": "{}",
+      "want": "GitHub list repositories"
+    }
+  ],
+  "address": [
+    {
+      "name": "a path and a query",
+      "text": "https://example.com/reset?token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "a sign-in",
+      "text": "https://ada:secret@example.com/reset?token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "a parameter after a semicolon",
+      "text": "https://example.com;token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "no scheme, a path and a query",
+      "text": "example.com/reset?token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "no scheme and www",
+      "text": "www.example.com/reset?token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "www alone",
+      "text": "www.example.com",
+      "want": "example.com"
+    },
+    {
+      "name": "no scheme and a query alone",
+      "text": "example.com?token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "no scheme and a fragment",
+      "text": "example.com#token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "no scheme and a parameter",
+      "text": "example.com;token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "no scheme, a sign-in and a port",
+      "text": "ada:secret@example.com:8443/reset",
+      "want": "example.com"
+    },
+    {
+      "name": "two slashes and no scheme",
+      "text": "//example.com/reset?token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "two slashes and a sign-in",
+      "text": "//ada:secret@example.com",
+      "want": "example.com"
+    },
+    {
+      "name": "a database",
+      "text": "postgres://ada:hunter2@db.example.com/app",
+      "want": "db.example.com"
+    },
+    {
+      "name": "a socket",
+      "text": "wss://example.com/live?token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "a file server",
+      "text": "ftp://ada:secret@files.example.com/a",
+      "want": "files.example.com"
+    },
+    {
+      "name": "a backslash ends a host too",
+      "text": "https://example.com\\reset",
+      "want": "example.com"
+    },
+    {
+      "name": "a host on this machine",
+      "text": "localhost:8080/admin?token=abc123",
+      "want": "localhost"
+    },
+    {
+      "name": "a host by number",
+      "text": "10.0.0.7/admin?token=abc123",
+      "want": "10.0.0.7"
+    },
+    {
+      "name": "a host in another alphabet",
+      "text": "https://münchen.example/a?b",
+      "want": "münchen.example"
+    },
+    {
+      "name": "an address in the middle of a text",
+      "text": "compare example.com/a?token=1 and https://example.org/b?token=2 please",
+      "want": "compare example.com and example.org please"
+    },
+    {
+      "name": "an address in brackets",
+      "text": "(see example.com/a?token=1)",
+      "want": "(see example.com"
+    },
+    {
+      "name": "an address after a word and a sign",
+      "text": "site:example.com/private?token=1 invoice",
+      "want": "site:example.com invoice"
+    },
+    {
+      "name": "an address inside a path keeps nothing after its host",
+      "text": "mirror/https://example.com/a?token=1",
+      "want": "mirror/example.com"
+    },
+    {
+      "name": "a host alone stays",
+      "text": "example.com",
+      "want": "example.com"
+    },
+    {
+      "name": "a question about a name with a dot stays",
+      "text": "what is Node.js?",
+      "want": "what is Node.js?"
+    },
+    {
+      "name": "an e-mail address stays",
+      "text": "from:ada@example.com invoice",
+      "want": "from:ada@example.com invoice"
+    },
+    {
+      "name": "a path stays",
+      "text": "internal/engine/tool.go",
+      "want": "internal/engine/tool.go"
+    },
+    {
+      "name": "a folder that looks like a host stays in its path",
+      "text": "kinds/providers.example.com/google/bundle.yaml",
+      "want": "kinds/providers.example.com/google/bundle.yaml"
+    },
+    {
+      "name": "a repository stays",
+      "text": "acme/widgets",
+      "want": "acme/widgets"
+    },
+    {
+      "name": "a version and a date stay",
+      "text": "v1.2/notes of 2026-12-29",
+      "want": "v1.2/notes of 2026-12-29"
+    },
+    {
+      "name": "an address without a host shows nothing",
+      "text": "file:///etc/passwd",
+      "want": ""
+    }
+  ],
+  "form": [
+    {
+      "name": "no result yet",
+      "state": {},
+      "want": "doing"
+    },
+    {
+      "name": "a background job that still works",
+      "state": {
+        "ok": true,
+        "job": "working"
+      },
+      "want": "doing"
+    },
+    {
+      "name": "it ended well",
+      "state": {
+        "ok": true
+      },
+      "want": "done"
+    },
+    {
+      "name": "a background job that completed",
+      "state": {
+        "ok": true,
+        "job": "completed"
+      },
+      "want": "done"
+    },
+    {
+      "name": "it failed",
+      "state": {
+        "ok": false
+      },
+      "want": "action"
+    },
+    {
+      "name": "a background job that failed",
+      "state": {
+        "ok": true,
+        "job": "failed"
+      },
+      "want": "action"
+    },
+    {
+      "name": "a background job that was canceled",
+      "state": {
+        "ok": true,
+        "job": "canceled"
+      },
+      "want": "action"
+    },
+    {
+      "name": "it waits for the owner's approval",
+      "state": {
+        "ok": true,
+        "held": true
+      },
+      "want": "action"
+    }
+  ],
+  "approval": [
+    {
+      "state": "pending",
+      "want": "action"
+    },
+    {
+      "state": "approved",
+      "want": "doing"
+    },
+    {
+      "state": "running",
+      "want": "doing"
+    },
+    {
+      "state": "done",
+      "want": "done"
+    },
+    {
+      "state": "denied",
+      "want": "action"
+    },
+    {
+      "state": "failed",
+      "want": "action"
+    }
+  ],
+  "kinds": [
+    {
+      "name": "task",
+      "singular": "task",
+      "plural": "tasks"
+    },
+    {
+      "name": "calendarevent",
+      "singular": "calendar event",
+      "plural": "calendar events"
+    },
+    {
+      "name": "person",
+      "singular": "person",
+      "plural": "people"
+    },
+    {
+      "name": "calendareventseries",
+      "singular": "calendar event series",
+      "plural": "calendar event series"
+    },
+    {
+      "name": "gmailmessage",
+      "singular": "Gmail message",
+      "plural": "Gmail messages"
+    },
+    {
+      "name": "drivefile",
+      "singular": "Drive file",
+      "plural": "Drive files"
+    },
+    {
+      "name": "emailaddress",
+      "singular": "email address",
+      "plural": "email addresses"
+    },
+    {
+      "name": "apikey",
+      "singular": "API key",
+      "plural": "API keys"
+    },
+    {
+      "name": "llmprovider",
+      "singular": "LLM provider",
+      "plural": "LLM providers"
+    },
+    {
+      "name": "codeofconduct",
+      "singular": "code of conduct",
+      "plural": "codes of conduct"
+    },
+    {
+      "name": "recordpatchpolicy",
+      "singular": "record patch policy",
+      "plural": "record patch policies"
+    },
+    {
+      "name": "codebase",
+      "singular": "codebase",
+      "plural": "codebases"
+    }
+  ],
+  "engine": [
+    {
+      "name": "a search of one kind",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"q\":\"invoice\",\"filter\":{\"kinds\":[\"task\"]}}",
+      "want": {
+        "icon": "records",
+        "action": "Search tasks for “invoice”",
+        "doing": "Searching tasks for “invoice”",
+        "done": "Searched tasks for “invoice”"
+      }
+    },
+    {
+      "name": "a search by the filter's words",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"filter\":{\"kinds\":[\"task\",\"note\"],\"search\":\"tax return\"}}",
+      "want": {
+        "icon": "records",
+        "action": "Search tasks and notes for “tax return”",
+        "doing": "Searching tasks and notes for “tax return”",
+        "done": "Searched tasks and notes for “tax return”"
+      }
+    },
+    {
+      "name": "a search of no named kind",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"filter\":{\"search\":\"tax return\"}}",
+      "want": {
+        "icon": "records",
+        "action": "Search your records for “tax return”",
+        "doing": "Searching your records for “tax return”",
+        "done": "Searched your records for “tax return”"
+      }
+    },
+    {
+      "name": "a list of one kind",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"kind\":\"task\",\"first\":20}",
+      "want": {
+        "icon": "records",
+        "action": "Look through tasks",
+        "doing": "Looking through tasks",
+        "done": "Looked through tasks"
+      }
+    },
+    {
+      "name": "a list with a status the fixed list holds",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"filter\":{\"kinds\":[\"task\"],\"properties\":{\"status\":\"open\"}}}",
+      "want": {
+        "icon": "records",
+        "action": "Look through open tasks",
+        "doing": "Looking through open tasks",
+        "done": "Looked through open tasks"
+      }
+    },
+    {
+      "name": "a status given as a condition",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"filter\":{\"kinds\":[\"task\"],\"properties\":{\"status\":{\"eq\":\"in_progress\"}}}}",
+      "want": {
+        "icon": "records",
+        "action": "Look through in progress tasks",
+        "doing": "Looking through in progress tasks",
+        "done": "Looked through in progress tasks"
+      }
+    },
+    {
+      "name": "a status outside the fixed list is not shown",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"filter\":{\"kinds\":[\"task\"],\"properties\":{\"status\":\"waiting for Ada\"}}}",
+      "want": {
+        "icon": "records",
+        "action": "Look through tasks",
+        "doing": "Looking through tasks",
+        "done": "Looked through tasks"
+      }
+    },
+    {
+      "name": "three kinds are named",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"filter\":{\"kinds\":[\"task\",\"note\",\"author\"]}}",
+      "want": {
+        "icon": "records",
+        "action": "Look through tasks, notes and authors",
+        "doing": "Looking through tasks, notes and authors",
+        "done": "Looked through tasks, notes and authors"
+      }
+    },
+    {
+      "name": "four kinds are your records",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"filter\":{\"kinds\":[\"task\",\"note\",\"author\",\"book\"]}}",
+      "want": {
+        "icon": "records",
+        "action": "Look through your records",
+        "doing": "Looking through your records",
+        "done": "Looked through your records"
+      }
+    },
+    {
+      "name": "a full kind reference reads as its last word",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"filter\":{\"kinds\":[\"~/tasks/task\"]},\"q\":\"milk\"}",
+      "want": {
+        "icon": "records",
+        "action": "Search tasks for “milk”",
+        "doing": "Searching tasks for “milk”",
+        "done": "Searched tasks for “milk”"
+      }
+    },
+    {
+      "name": "one record",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"kind\":\"task\",\"id\":\"01J0000000000000000000000A\"}",
+      "want": {
+        "icon": "records",
+        "action": "Read a task",
+        "doing": "Reading a task",
+        "done": "Read a task"
+      }
+    },
+    {
+      "name": "one record of a kind said with an",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"kind\":\"author\",\"id\":\"01J0000000000000000000000A\"}",
+      "want": {
+        "icon": "records",
+        "action": "Read an author",
+        "doing": "Reading an author",
+        "done": "Read an author"
+      }
+    },
+    {
+      "name": "one record of a kind said with a",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"kind\":\"unit\",\"id\":\"01J0000000000000000000000A\"}",
+      "want": {
+        "icon": "records",
+        "action": "Read a unit",
+        "doing": "Reading a unit",
+        "done": "Read a unit"
+      }
+    },
+    {
+      "name": "a count",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"kind\":\"task\",\"count\":true,\"first\":1}",
+      "want": {
+        "icon": "records",
+        "action": "Count tasks",
+        "doing": "Counting tasks",
+        "done": "Counted tasks"
+      }
+    },
+    {
+      "name": "an aggregate",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"kind\":\"reading\",\"aggregate\":{\"property\":{\"name\":\"value\"}}}",
+      "want": {
+        "icon": "records",
+        "action": "Summarize readings",
+        "doing": "Summarizing readings",
+        "done": "Summarized readings"
+      }
+    },
+    {
+      "name": "a zero stands for an argument left out",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"kind\":\"task\",\"aggregate\":0}",
+      "want": {
+        "icon": "records",
+        "action": "Look through tasks",
+        "doing": "Looking through tasks",
+        "done": "Looked through tasks"
+      }
+    },
+    {
+      "name": "no arguments at all",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{}",
+      "want": {
+        "icon": "records",
+        "action": "Look through your records",
+        "doing": "Looking through your records",
+        "done": "Looked through your records"
+      }
+    },
+    {
+      "name": "a search phrase that is not text is not shown",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"kind\":\"task\",\"q\":7}",
+      "want": {
+        "icon": "records",
+        "action": "Look through tasks",
+        "doing": "Looking through tasks",
+        "done": "Looked through tasks"
+      }
+    },
+    {
+      "name": "a new record with its title",
+      "tool": "write",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/write",
+      "arguments": "{\"op\":\"put\",\"kind\":\"task\",\"input\":{\"properties\":{\"title\":\"Buy milk\",\"status\":\"open\"}}}",
+      "want": {
+        "icon": "write",
+        "action": "Add a task “Buy milk”",
+        "doing": "Adding a task “Buy milk”",
+        "done": "Added a task “Buy milk”"
+      }
+    },
+    {
+      "name": "a new record named by its name",
+      "tool": "write",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/write",
+      "arguments": "{\"op\":\"put\",\"kind\":\"author\",\"input\":{\"properties\":{\"name\":\"Ada Lovelace\"}}}",
+      "want": {
+        "icon": "write",
+        "action": "Add an author “Ada Lovelace”",
+        "doing": "Adding an author “Ada Lovelace”",
+        "done": "Added an author “Ada Lovelace”"
+      }
+    },
+    {
+      "name": "a saved record never shows a value",
+      "tool": "write",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/write",
+      "arguments": "{\"op\":\"put\",\"kind\":\"task\",\"id\":\"01J0000000000000000000000A\",\"input\":{\"properties\":{\"title\":\"Buy milk\"}}}",
+      "want": {
+        "icon": "write",
+        "action": "Save a task",
+        "doing": "Saving a task",
+        "done": "Saved a task"
+      }
+    },
+    {
+      "name": "a change names the property",
+      "tool": "write",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/write",
+      "arguments": "{\"op\":\"patch\",\"kind\":\"task\",\"id\":\"01J0000000000000000000000A\",\"input\":{\"properties\":{\"status\":\"done\"}}}",
+      "want": {
+        "icon": "write",
+        "action": "Change the status of a task",
+        "doing": "Changing the status of a task",
+        "done": "Changed the status of a task"
+      }
+    },
+    {
+      "name": "a change names two properties",
+      "tool": "write",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/write",
+      "arguments": "{\"op\":\"patch\",\"kind\":\"task\",\"id\":\"01J0000000000000000000000A\",\"input\":{\"properties\":{\"status\":\"done\",\"dueDate\":\"2026-01-01\"}}}",
+      "want": {
+        "icon": "write",
+        "action": "Change the status and due date of a task",
+        "doing": "Changing the status and due date of a task",
+        "done": "Changed the status and due date of a task"
+      }
+    },
+    {
+      "name": "a change counts three properties",
+      "tool": "write",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/write",
+      "arguments": "{\"op\":\"patch\",\"kind\":\"task\",\"id\":\"01J0000000000000000000000A\",\"input\":{\"properties\":{\"status\":\"done\",\"dueDate\":\"2026-01-01\",\"notes\":\"x\"}}}",
+      "want": {
+        "icon": "write",
+        "action": "Change 3 fields of a task",
+        "doing": "Changing 3 fields of a task",
+        "done": "Changed 3 fields of a task"
+      }
+    },
+    {
+      "name": "a property name that is no plain word is counted",
+      "tool": "write",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/write",
+      "arguments": "{\"op\":\"patch\",\"kind\":\"task\",\"id\":\"01J0000000000000000000000A\",\"input\":{\"properties\":{\"x y; drop\":1}}}",
+      "want": {
+        "icon": "write",
+        "action": "Change 1 field of a task",
+        "doing": "Changing 1 field of a task",
+        "done": "Changed 1 field of a task"
+      }
+    },
+    {
+      "name": "a change of labels alone",
+      "tool": "write",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/write",
+      "arguments": "{\"op\":\"patch\",\"kind\":\"task\",\"id\":\"01J0000000000000000000000A\",\"input\":{\"labels\":[\"later\"]}}",
+      "want": {
+        "icon": "write",
+        "action": "Change a task",
+        "doing": "Changing a task",
+        "done": "Changed a task"
+      }
+    },
+    {
+      "name": "a deletion",
+      "tool": "write",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/write",
+      "arguments": "{\"op\":\"delete\",\"kind\":\"note\",\"id\":\"01J0000000000000000000000A\"}",
+      "want": {
+        "icon": "write",
+        "action": "Delete a note",
+        "doing": "Deleting a note",
+        "done": "Deleted a note"
+      }
+    },
+    {
+      "name": "an operation nobody knows keeps the declared words",
+      "tool": "write",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/write",
+      "arguments": "{\"op\":\"merge\",\"kind\":\"note\"}",
+      "want": {
+        "icon": "write",
+        "action": "Change a record",
+        "doing": "Changing a record",
+        "done": "Changed a record"
+      }
+    },
+    {
+      "name": "a read of part of a text",
+      "tool": "edit",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/edit",
+      "arguments": "{\"op\":\"view\",\"kind\":\"agent\",\"id\":\"helper\",\"property\":\"prompt\",\"start\":1,\"end\":40}",
+      "want": {
+        "icon": "records",
+        "action": "Read part of the prompt of an agent",
+        "doing": "Reading part of the prompt of an agent",
+        "done": "Read part of the prompt of an agent"
+      }
+    },
+    {
+      "name": "an edit of a text",
+      "tool": "edit",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/edit",
+      "arguments": "{\"op\":\"replace\",\"kind\":\"function\",\"id\":\"stats\",\"property\":\"source\",\"edits\":[{\"old\":\"a\",\"new\":\"b\"}],\"ifVersion\":3}",
+      "want": {
+        "icon": "write",
+        "action": "Edit the source of a function",
+        "doing": "Editing the source of a function",
+        "done": "Edited the source of a function"
+      }
+    },
+    {
+      "name": "an edit in several places",
+      "tool": "edit",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/edit",
+      "arguments": "{\"op\":\"replace\",\"kind\":\"note\",\"id\":\"01J0000000000000000000000A\",\"property\":\"body\",\"edits\":[{\"old\":\"a\",\"new\":\"b\"},{\"old\":\"c\",\"new\":\"d\"},{\"old\":\"e\",\"new\":\"f\"}]}",
+      "want": {
+        "icon": "write",
+        "action": "Edit the body of a note in 3 places",
+        "doing": "Editing the body of a note in 3 places",
+        "done": "Edited the body of a note in 3 places"
+      }
+    },
+    {
+      "name": "a suggested change",
+      "tool": "propose",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/propose",
+      "arguments": "{\"target\":\"01J0000000000000000000000A\",\"kind\":\"task\",\"diff\":{\"properties\":{\"status\":\"done\"}},\"rationale\":\"It is finished\"}",
+      "want": {
+        "icon": "write",
+        "action": "Suggest a change to a task",
+        "doing": "Suggesting a change to a task",
+        "done": "Suggested a change to a task"
+      }
+    },
+    {
+      "name": "a suggested new record",
+      "tool": "propose",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/propose",
+      "arguments": "{\"op\":\"create\",\"kind\":\"note\",\"diff\":{\"properties\":{\"title\":\"Ideas\"}}}",
+      "want": {
+        "icon": "write",
+        "action": "Suggest a new note",
+        "doing": "Suggesting a new note",
+        "done": "Suggested a new note"
+      }
+    },
+    {
+      "name": "a suggested deletion",
+      "tool": "propose",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/propose",
+      "arguments": "{\"op\":\"delete\",\"kind\":\"note\",\"target\":\"01J0000000000000000000000A\"}",
+      "want": {
+        "icon": "write",
+        "action": "Suggest the deletion of a note",
+        "doing": "Suggesting the deletion of a note",
+        "done": "Suggested the deletion of a note"
+      }
+    },
+    {
+      "name": "a suggestion that names no kind",
+      "tool": "propose",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/propose",
+      "arguments": "{\"diff\":{}}",
+      "want": {
+        "icon": "write",
+        "action": "Suggest a change",
+        "doing": "Suggesting a change",
+        "done": "Suggested a change"
+      }
+    },
+    {
+      "name": "some questions",
+      "tool": "ask",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/ask",
+      "arguments": "{\"questions\":[{\"id\":\"a\",\"prompt\":\"Ship it?\"}]}",
+      "want": {
+        "icon": "message",
+        "action": "Ask you some questions",
+        "doing": "Asking you some questions",
+        "done": "Asked you some questions"
+      }
+    },
+    {
+      "name": "a wait",
+      "tool": "wait",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/wait",
+      "arguments": "{\"jobs\":[\"job1\"],\"timeoutSeconds\":30}",
+      "want": {
+        "icon": "time",
+        "action": "Wait for background work",
+        "doing": "Waiting for background work",
+        "done": "Waited for background work"
+      }
+    },
+    {
+      "name": "a change of collections names the kinds",
+      "tool": "vocabulary",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/vocabulary",
+      "arguments": "{\"documents\":[{\"kind\":\"substrate.reamde.dev/core/package\",\"metadata\":{\"id\":\"~/library\"},\"data\":{}},{\"kind\":\"substrate.reamde.dev/core/kind\",\"metadata\":{\"id\":\"~/library/book\"},\"data\":{}},{\"kind\":\"substrate.reamde.dev/core/kind\",\"metadata\":{\"id\":\"~/library/author\"},\"data\":{}}]}",
+      "want": {
+        "icon": "write",
+        "action": "Change your collections (book, author)",
+        "doing": "Changing your collections (book, author)",
+        "done": "Changed your collections (book, author)"
+      }
+    },
+    {
+      "name": "documents sent as a string read the same",
+      "tool": "vocabulary",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/vocabulary",
+      "arguments": "{\"documents\":\"[{\\\"kind\\\":\\\"substrate.reamde.dev/core/kind\\\",\\\"metadata\\\":{\\\"id\\\":\\\"~/library/shelf\\\"},\\\"data\\\":{}}]\"}",
+      "want": {
+        "icon": "write",
+        "action": "Change your collections (shelf)",
+        "doing": "Changing your collections (shelf)",
+        "done": "Changed your collections (shelf)"
+      }
+    },
+    {
+      "name": "a preview of a change of collections",
+      "tool": "vocabulary",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/vocabulary",
+      "arguments": "{\"plan\":true,\"documents\":[{\"kind\":\"substrate.reamde.dev/core/kind\",\"metadata\":{\"id\":\"~/library/book\"},\"data\":{}}]}",
+      "want": {
+        "icon": "write",
+        "action": "Check a change to your collections (book)",
+        "doing": "Checking a change to your collections (book)",
+        "done": "Checked a change to your collections (book)"
+      }
+    },
+    {
+      "name": "related records",
+      "tool": "neighborhood",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/neighborhood",
+      "arguments": "{\"q\":\"boiler service\",\"hops\":2}",
+      "want": {
+        "icon": "records",
+        "action": "Check related records for “boiler service”",
+        "doing": "Checking related records for “boiler service”",
+        "done": "Checked related records for “boiler service”"
+      }
+    },
+    {
+      "name": "related records of given seeds",
+      "tool": "neighborhood",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/neighborhood",
+      "arguments": "{\"seeds\":[\"~/tasks/task/01J0000000000000000000000A\"]}",
+      "want": {
+        "icon": "records",
+        "action": "Check related records",
+        "doing": "Checking related records",
+        "done": "Checked related records"
+      }
+    },
+    {
+      "name": "something scheduled with its label",
+      "tool": "schedule",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/schedule",
+      "arguments": "{\"op\":\"create\",\"label\":\"Remind about the boiler service\",\"runAt\":\"2027-01-10T09:00:00Z\",\"followup\":{\"prompt\":\"Remind\"}}",
+      "want": {
+        "icon": "time",
+        "action": "Schedule “Remind about the boiler service”",
+        "doing": "Scheduling “Remind about the boiler service”",
+        "done": "Scheduled “Remind about the boiler service”"
+      }
+    },
+    {
+      "name": "something scheduled without a label",
+      "tool": "schedule",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/schedule",
+      "arguments": "{\"op\":\"create\",\"runAt\":\"2027-01-10T09:00:00Z\",\"followup\":{\"prompt\":\"Remind\"}}",
+      "want": {
+        "icon": "time",
+        "action": "Schedule something",
+        "doing": "Scheduling something",
+        "done": "Scheduled something"
+      }
+    },
+    {
+      "name": "a stop of something scheduled",
+      "tool": "schedule",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/schedule",
+      "arguments": "{\"op\":\"cancel\",\"actionId\":\"01J0000000000000000000000A\"}",
+      "want": {
+        "icon": "time",
+        "action": "Stop something scheduled",
+        "doing": "Stopping something scheduled",
+        "done": "Stopped something scheduled"
+      }
+    },
+    {
+      "name": "a look at what is scheduled",
+      "tool": "schedule",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/schedule",
+      "arguments": "{\"op\":\"list\"}",
+      "want": {
+        "icon": "time",
+        "action": "Check what is scheduled",
+        "doing": "Checking what is scheduled",
+        "done": "Checked what is scheduled"
+      }
+    },
+    {
+      "name": "a schedule call without its operation",
+      "tool": "schedule",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/schedule",
+      "arguments": "{\"label\":\"x\"}",
+      "want": {
+        "icon": "time",
+        "action": "Use the schedule",
+        "doing": "Using the schedule",
+        "done": "Used the schedule"
+      }
+    },
+    {
+      "name": "a plan",
+      "tool": "threadtask",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/threadtask",
+      "arguments": "{\"op\":\"plan\",\"name\":\"Move the docs\",\"goal\":\"All docs in one place\",\"steps\":[{\"label\":\"List them\",\"status\":\"working\"}]}",
+      "want": {
+        "icon": "plan",
+        "action": "Update the plan “Move the docs”",
+        "doing": "Updating the plan “Move the docs”",
+        "done": "Updated the plan “Move the docs”"
+      }
+    },
+    {
+      "name": "saved progress",
+      "tool": "threadtask",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/threadtask",
+      "arguments": "{\"op\":\"save\",\"name\":\"Move the docs\",\"completed\":\"Listed 12 files\"}",
+      "want": {
+        "icon": "plan",
+        "action": "Save progress on “Move the docs”",
+        "doing": "Saving progress on “Move the docs”",
+        "done": "Saved progress on “Move the docs”"
+      }
+    },
+    {
+      "name": "a look at the plan",
+      "tool": "threadtask",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/threadtask",
+      "arguments": "{\"op\":\"list\"}",
+      "want": {
+        "icon": "plan",
+        "action": "Check the plan",
+        "doing": "Checking the plan",
+        "done": "Checked the plan"
+      }
+    },
+    {
+      "name": "a skill",
+      "tool": "threadtask",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/threadtask",
+      "arguments": "{\"op\":\"skill\",\"name\":\"01J0000000000000000000000A\"}",
+      "want": {
+        "icon": "plan",
+        "action": "Read a skill",
+        "doing": "Reading a skill",
+        "done": "Read a skill"
+      }
+    },
+    {
+      "name": "tools loaded by name",
+      "tool": "load_tools",
+      "arguments": "{\"names\":[\"web_search\",\"web_scrape\"]}",
+      "want": {
+        "icon": "tools",
+        "action": "Load tools: web search, web scrape",
+        "doing": "Loading tools: web search, web scrape",
+        "done": "Loaded tools: web search, web scrape"
+      }
+    },
+    {
+      "name": "more than three tools",
+      "tool": "load_tools",
+      "arguments": "{\"names\":[\"web_search\",\"web_scrape\",\"gmail_search\",\"gmail_send\",\"drive_search\"]}",
+      "want": {
+        "icon": "tools",
+        "action": "Load tools: web search, web scrape, Gmail search and 2 more",
+        "doing": "Loading tools: web search, web scrape, Gmail search and 2 more",
+        "done": "Loaded tools: web search, web scrape, Gmail search and 2 more"
+      }
+    },
+    {
+      "name": "tools looked for by what they do",
+      "tool": "load_tools",
+      "arguments": "{\"query\":\"calendar\"}",
+      "want": {
+        "icon": "tools",
+        "action": "Look for tools for “calendar”",
+        "doing": "Looking for tools for “calendar”",
+        "done": "Looked for tools for “calendar”"
+      }
+    },
+    {
+      "name": "an environment by its label",
+      "tool": "choose_sandbox",
+      "arguments": "{\"sandbox\":\"01JENV\"}",
+      "want": {
+        "icon": "tools",
+        "action": "Choose the environment “Widgets”",
+        "doing": "Choosing the environment “Widgets”",
+        "done": "Chose the environment “Widgets”"
+      },
+      "environments": {
+        "01JENV": "Widgets"
+      }
+    },
+    {
+      "name": "an environment nobody offered",
+      "tool": "choose_sandbox",
+      "arguments": "{\"sandbox\":\"nope\"}",
+      "want": {
+        "icon": "tools",
+        "action": "Choose an environment",
+        "doing": "Choosing an environment",
+        "done": "Chose an environment"
+      },
+      "environments": {
+        "01JENV": "Widgets"
+      }
+    },
+    {
+      "name": "the approvals that wait, in a voice session",
+      "tool": "list_pending_approvals",
+      "arguments": "{}",
+      "want": {
+        "icon": "records",
+        "action": "Check what waits for your approval",
+        "doing": "Checking what waits for your approval",
+        "done": "Checked what waits for your approval"
+      }
+    },
+    {
+      "name": "a page of an oversized result",
+      "tool": "read_mcp_result",
+      "arguments": "{\"handle\":\"h1\"}",
+      "want": {
+        "icon": "tool",
+        "action": "Read more of a result",
+        "doing": "Reading more of a result",
+        "done": "Read more of a result"
+      }
+    },
+    {
+      "name": "another agent, with what it is asked",
+      "tool": "helper",
+      "arguments": "{\"input\":\"Review the change in internal/engine\\nThen run its tests\"}",
+      "want": {
+        "icon": "agent",
+        "action": "Ask Helper: Review the change in internal/engine",
+        "doing": "Asking Helper: Review the change in internal/engine",
+        "done": "Asked Helper: Review the change in internal/engine"
+      },
+      "callable": "substrate.reamde.dev/core/agent/substrate.reamde.dev/assistant/helper"
+    },
+    {
+      "name": "another agent with a name of two words",
+      "tool": "code_reviewer",
+      "arguments": "{\"input\":\"Look at the diff\"}",
+      "want": {
+        "icon": "agent",
+        "action": "Ask Code reviewer: Look at the diff",
+        "doing": "Asking Code reviewer: Look at the diff",
+        "done": "Asked Code reviewer: Look at the diff"
+      },
+      "callable": "substrate.reamde.dev/core/agent/~/team/codeReviewer"
+    },
+    {
+      "name": "a name the agent carries no tool for",
+      "tool": "delete_everything",
+      "arguments": "{\"path\":\"/\"}",
+      "want": {
+        "icon": "tool",
+        "action": "Delete everything",
+        "doing": "Delete everything",
+        "done": "Delete everything"
+      }
+    },
+    {
+      "name": "a tool of a device, whose schema this client does not have",
+      "tool": "set_timer",
+      "arguments": "{\"minutes\":10,\"name\":\"Tea\"}",
+      "want": {
+        "icon": "tool",
+        "action": "Set timer",
+        "doing": "Set timer",
+        "done": "Set timer"
+      }
+    },
+    {
+      "name": "a kind named by two words",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"q\":\"dentist\",\"filter\":{\"kinds\":[\"providers.example.com/google/calendarevent\"]}}",
+      "want": {
+        "icon": "records",
+        "action": "Search calendar events for “dentist”",
+        "doing": "Searching calendar events for “dentist”",
+        "done": "Searched calendar events for “dentist”"
+      }
+    },
+    {
+      "name": "a kind with a plural of its own",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"kind\":\"~/people/person\"}",
+      "want": {
+        "icon": "records",
+        "action": "Look through people",
+        "doing": "Looking through people",
+        "done": "Looked through people"
+      }
+    },
+    {
+      "name": "a kind named after a service",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"filter\":{\"kinds\":[\"providers.example.com/google/gmailmessage\"]}}",
+      "want": {
+        "icon": "records",
+        "action": "Look through Gmail messages",
+        "doing": "Looking through Gmail messages",
+        "done": "Looked through Gmail messages"
+      }
+    },
+    {
+      "name": "one record of a kind that starts with letters",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"kind\":\"x.example.com/llm/llmprovider\",\"id\":\"a\"}",
+      "want": {
+        "icon": "records",
+        "action": "Read an LLM provider",
+        "doing": "Reading an LLM provider",
+        "done": "Read an LLM provider"
+      }
+    },
+    {
+      "name": "a new record of a kind named by two words",
+      "tool": "write",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/write",
+      "arguments": "{\"op\":\"put\",\"kind\":\"providers.example.com/google/calendarevent\",\"input\":{\"properties\":{\"title\":\"Dentist\"}}}",
+      "want": {
+        "icon": "write",
+        "action": "Add a calendar event “Dentist”",
+        "doing": "Adding a calendar event “Dentist”",
+        "done": "Added a calendar event “Dentist”"
+      }
+    },
+    {
+      "name": "a change of collections names a kind in words",
+      "tool": "vocabulary",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/vocabulary",
+      "arguments": "{\"documents\":[{\"kind\":\"substrate.reamde.dev/core/kind\",\"metadata\":{\"id\":\"~/home/reminderlist\"},\"data\":{}}]}",
+      "want": {
+        "icon": "write",
+        "action": "Change your collections (reminder list)",
+        "doing": "Changing your collections (reminder list)",
+        "done": "Changed your collections (reminder list)"
+      }
+    },
+    {
+      "name": "a loaded tool named by two words",
+      "tool": "load_tools",
+      "arguments": "{\"names\":[\"firecrawl_websearch\"]}",
+      "want": {
+        "icon": "tools",
+        "action": "Load tools: firecrawl web search",
+        "doing": "Loading tools: firecrawl web search",
+        "done": "Loaded tools: firecrawl web search"
+      }
+    }
+  ]
+}

@@ -95,6 +95,8 @@ trigger, a host call and the call API all address it with.
   code writes under the account's `syncStreams`, so `sync status` marks that
   stream `erroring` when a delivery of the function parks
   ([the sync trait](bundles.md#the-sync-trait)).
+- Optional **`line:`** says how a call of the function reads to a person, as
+  one sentence in three forms ([how a call reads](#how-a-call-reads)).
 - Optional **`execution`** (`foreground`, the default, or `background`) says
   how an agent's call runs: `background` answers the agent with a handle at
   once and delivers the result to its thread when the body ends
@@ -238,6 +240,69 @@ when the trigger is written and again at each fire ([Triggers](#triggers)). A
 record or webhook delivery checks neither side, because its payload is the
 envelope below rather than `args`, and no delivery checks `returns:`, because a
 delivery applies the effects and discards the output.
+
+### How a call reads
+
+A chat shows each call of a tool as one line, and the function says what it
+is
+([0381](decisions/0381-a-tool-declares-how-a-call-of-it-reads-and-the-engine-writes-the-line.md)):
+
+```yaml
+arguments:
+  - name: query
+    type: string
+    required: true
+line:
+  icon: web
+  action: Search the web for “{query}”
+  doing: Searching the web for “{query}”
+  done: Searched the web for “{query}”
+```
+
+The engine places the call's arguments when the call is made, and every
+client shows the same words ([what a client reads](agents.md#how-a-call-reads)). The three forms are one sentence, because a call
+is stored before it ends:
+
+- **`action`** is what a call would do. It is shown while a call waits for
+  approval and after one failed, was declined or was canceled, so it does not
+  claim that anything happened. It also reads after "wants to".
+- **`doing`** is what a running call is doing.
+- **`done`** is what a call that ended well did.
+- **`icon`** is optional, one of `web`, `records`, `write`, `command`,
+  `files`, `agent`, `plan`, `tools`, `message`, `time` and `tool`. Absent
+  means `tool`.
+
+In a form:
+
+- `{query}` places the argument `query`, and `{text|q}` the first of the two
+  that has a value.
+- `[ for “{q}”]` is a phrase that appears only when every placeholder in it
+  has a value. Brackets do not nest.
+- Everything else is text. Write your own quotes around a placeholder. A form
+  cannot hold a brace or a square bracket of its own.
+
+The loader refuses a form that is not one line of 1 to 100 characters, that
+says nothing outside its placeholders and brackets, or that places anything
+but a declared top-level argument of type `string`, `int`, `float` or `enum`
+that is not `repeated`. A placeholder outside brackets names a `required`
+argument: an optional one goes in a bracketed phrase, so a line never has a
+hole.
+
+A placed value is text or a number: its first line, without control
+characters, at most 60 characters. An address in it shows its host alone. A
+rendered form is at most 100 characters.
+
+**An argument has no secret mark**, so do not place one that can hold a
+secret, and do not place the words of a message somebody sends: say "Send a
+message" instead.
+
+A package that declares a `line` needs vocabulary dialect 10. State it in the
+header (`dialect: 10`), so an older server answers with the dialect it lacks
+([the dialect](vocabulary.md#vocabulary-evolution-and-the-dialect-contract)).
+A function without a `line` reads as its tool name in words and its first
+text argument: `Search meetings: “budget review”`. An agent that others call
+may declare a `line` too, over its one argument `{input}`
+([agents](agents.md#the-manifest)).
 
 ## Host functions
 

@@ -561,7 +561,7 @@ describe("MCPServerDetailPage", () => {
         preset,
         policy: { mode: "readwrite" },
         discoveredTools: [
-          { name: tool },
+          { name: tool, title: "Run one script" },
           { name: "workspace_publish" },
           ...(sandbox ? [{ name: "workspace_source" }] : []),
         ],
@@ -663,11 +663,11 @@ describe("MCPServerDetailPage", () => {
         return
       }
       fireEvent.click(
-        within(field).getByLabelText(sandbox ? "Run a script" : tool)
+        within(field).getByLabelText(sandbox ? "Run one script" : tool)
       )
       if (sandbox)
         fireEvent.click(
-          within(field).getByLabelText("Allow in Auto – Run a script")
+          within(field).getByLabelText("Allow in Auto – Run one script")
         )
       expect(
         within(field).queryByLabelText("Allow in Auto – Open a pull request")

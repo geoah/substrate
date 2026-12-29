@@ -77,7 +77,7 @@ metadata:
 data:
   authority: providers.substrate.reamde.dev
   package: github
-  dialect: 6
+  dialect: 10
   # 25, #644: the `submitreview` function, the bundle's first write to GitHub.
   # 26, #710: the `pullsReviewed` search, `type:pr reviewed-by:<login>`.
   #
@@ -136,6 +136,8 @@ data:
   #    refreshed (`refusedSince`). `ignoredOrganizations` names the ones to
   #    leave out (decision record 0922).
   #    `account` says when its newest item is from (`newestItemAt`, 0923).
+  #    `submitreview` declares how a call of it reads (`line`, decision record
+  #    0381), which needs dialect 10.
   version: 47
 ---
 # ---- the bundle document: the install unit --------------------------------
@@ -6647,6 +6649,11 @@ data:
       description: >-
         the id of the github/account whose token to use; leave it out when
         one account is connected
+  line:
+    icon: tool
+    action: 'Review {repository}#{number}: {event}'
+    doing: 'Reviewing {repository}#{number}: {event}'
+    done: 'Reviewed {repository}#{number}: {event}'
   returns:
     - name: id
       type: int

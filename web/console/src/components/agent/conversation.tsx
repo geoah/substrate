@@ -99,6 +99,7 @@ import {
 } from "@/lib/allowance"
 import {
   agentName,
+  callToolLine,
   chatCapable,
   examplePrompts,
   isReplayed,
@@ -106,7 +107,6 @@ import {
   persistedTurns,
   providerName,
   resolveTool,
-  runningToolWords,
   threadSubject,
 } from "@/lib/agent-chat"
 import {
@@ -592,10 +592,13 @@ function VoiceActivity({
     const label =
       "summary" in w
         ? w.summary
-        : runningToolWords(w.tool, {
-            ...resolveTool(agent, w.tool, w.callable),
-            sandbox: sandboxCall(w.callable, sandboxIds),
-          })
+        : callToolLine(
+            { ...w, name: w.tool },
+            {
+              ...resolveTool(agent, w.tool, w.callable),
+              sandbox: sandboxCall(w.callable, sandboxIds),
+            }
+          ).doing
     labels.set(label, (labels.get(label) ?? 0) + 1)
   }
   if (!labels.size) return null
@@ -1628,6 +1631,7 @@ export function Conversation({
               name: ev.tool ?? "tool",
               ...(ev.callable ? { callable: ev.callable } : {}),
               arguments: ev.args ?? "",
+              ...(ev.line ? { line: ev.line } : {}),
               ...(positions && ev.turn !== undefined ? { turn: ev.turn } : {}),
             },
             seqRef.current++
@@ -1643,6 +1647,7 @@ export function Conversation({
               name: ev.tool ?? "tool",
               ...(ev.callable ? { callable: ev.callable } : {}),
               arguments: ev.args ?? "",
+              ...(ev.line ? { line: ev.line } : {}),
               ...(positions && ev.turn !== undefined ? { turn: ev.turn } : {}),
             },
             ev.output ?? "",

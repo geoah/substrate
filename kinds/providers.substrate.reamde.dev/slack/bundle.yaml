@@ -98,7 +98,7 @@ metadata:
 data:
   authority: providers.substrate.reamde.dev
   package: slack
-  dialect: 6
+  dialect: 10
   # 3 — T-021, hydration and coverage: `files.info` and `bots.info` are read
   # for every file and bot the walk names, the file kind declares the whole
   # measured inventory (media, canvas, external, access, shares) instead of
@@ -209,6 +209,8 @@ data:
   #    check measured from the end of the last run, so the next hourly tick
   #    skipped it and "hourly" ran every two hours.
   #    `account` says when its newest item is from (`newestItemAt`, 0923).
+  #    `readmessages` and `postmessage` declare how a call of them reads (`line`,
+  #    decision record 0381), which needs dialect 10.
   version: 33
 ---
 # ---- the bundle document: the install unit --------------------------------
@@ -6471,6 +6473,11 @@ data:
       description: >-
         the ts of the thread's parent message, to reply in its thread; leave
         it out to post at the top level
+  line:
+    icon: message
+    action: Post a message on Slack
+    doing: Posting a message on Slack
+    done: Posted a message on Slack
   returns:
     - name: channel
       type: string
@@ -6867,6 +6874,11 @@ data:
       type: int
       description: how many messages to answer, the newest ones (default 30,
         at most 100)
+  line:
+    icon: message
+    action: Read messages on Slack
+    doing: Reading messages on Slack
+    done: Read messages on Slack
   returns:
     - name: messages
       type: json

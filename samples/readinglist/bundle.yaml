@@ -32,7 +32,10 @@ data:
   # proposal's target is a read (decision record 0276).
   # version 16: the agents run on GPT-6.2 Sol and GPT-6.1 Terra at `low`;
   # OpenAI switched GPT-5 off.
-  version: 16
+  # version 17: `setclass` and `stampdigest` declare how a call of them reads
+  # (`line`, decision record 0381), which needs dialect 10.
+  dialect: 10
+  version: 17
 ---
 # ---- the bundle document: the install unit --------------------------------
 # `installs:` names EXACTLY the package's schema members (every kind but the
@@ -246,6 +249,11 @@ data:
       type: string
       required: true
       description: article | tool | video
+  line:
+    icon: write
+    action: Mark a page as {class}
+    doing: Marking a page as {class}
+    done: Marked a page as {class}
   permissions:
     writes: [samples.substrate.reamde.dev/readinglist/page]
   source: |
@@ -276,6 +284,11 @@ data:
       type: string
       required: true
       description: the digest record id
+  line:
+    icon: write
+    action: Write over a digest
+    doing: Writing over a digest
+    done: Wrote over a digest
   permissions:
     writes: [samples.substrate.reamde.dev/readinglist/digest]
   source: |

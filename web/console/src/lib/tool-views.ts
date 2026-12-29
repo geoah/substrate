@@ -85,7 +85,9 @@ const SHAPES: ((output: Record<string, unknown>) => ToolResult | undefined)[] =
 /** A function tool's settled result in a known shape, read from the
  * `{output, effects}` its function answered; undefined while it runs, when
  * it failed, or for an output of no known shape. */
-export function toolResult(call: ToolCallView): ToolResult | undefined {
+export function toolResult(
+  call: Pick<ToolCallView, "ok" | "output">
+): ToolResult | undefined {
   if (call.ok !== true) return undefined
   const output = object(object(parse(call.output)).output)
   for (const read of SHAPES) {
@@ -93,21 +95,6 @@ export function toolResult(call: ToolCallView): ToolResult | undefined {
     if (result) return result
   }
   return undefined
-}
-
-/** A function tool's call in words from the shape of what it returned and
- * what it was asked: "Searched for “…”, 5 results", "Read bbc.co.uk".
- * Undefined when neither says anything a reader needs. */
-export function toolResultSummary(call: ToolCallView): string | undefined {
-  const query = text(object(parse(call.arguments)).query)
-  const result = toolResult(call)
-  if (result?.type === "web-page") return `Read ${webHost(result.page.url)}`
-  if (result?.type === "web-hits") {
-    const n = result.hits.length
-    const found = n === 1 ? "1 result" : `${n} results`
-    return query ? `Searched for “${query}”, ${found}` : `Found ${found}`
-  }
-  return query && call.ok !== false ? `Searched for “${query}”` : undefined
 }
 
 /** The address a link shows: its host, without a leading `www.`. */

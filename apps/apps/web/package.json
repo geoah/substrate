@@ -17,6 +17,7 @@
     "@openuidev/lang-core": "1.3.1",
     "@openuidev/react-components": "0.0.8",
     "@openuidev/react-lang": "1.3.1",
+    "@substrate/chat": "workspace:*",
     "@substrate/client": "workspace:*",
     "@substrate/react": "workspace:*",
     "lucide-react": "^1.49.0",

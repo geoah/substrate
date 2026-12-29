@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/geoah/substrate/internal/llm"
+	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
@@ -16,6 +17,8 @@ import (
 // loop, so the calls of one concurrent run never share a field.
 type toolRun struct {
 	call llm.ToolCall
+	// line is how the call reads, as its assistant row stores it.
+	line substrate.ToolLine
 	// turn is the tool row's ordinal, reserved in call order.
 	turn int
 	// seq is the call's place in the tool-call budget: the ordinal its

@@ -23,6 +23,8 @@ export interface ChatEvent {
   id?: string
   tool?: string
   callable?: string
+  /** How the call reads, absent from an older server. */
+  line?: unknown
   args?: string
   ok?: boolean
   output?: string

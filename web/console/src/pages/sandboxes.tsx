@@ -366,7 +366,9 @@ function Requests({ names }: { names: Map<string, string> }) {
           <div className="min-w-0 flex-1 basis-48">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-medium">
-                {sandboxAction(view.mcp.tool) ?? "Use a sandbox"}
+                {view.line?.action ??
+                  sandboxAction(view.mcp.tool) ??
+                  "Use a sandbox"}
               </span>
               <Pill tone={pending ? "warn" : "neutral"}>
                 {pending

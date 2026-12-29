@@ -647,6 +647,10 @@ function GrantForm({
           const tool = server.discoveredTools.find(
             (entry) => entry.name === name
           )
+          const words =
+            server.preset === "sandbox"
+              ? (tool?.title ?? sandboxAction(name))
+              : undefined
           const blocked =
             server.preset === "sandbox" &&
             (!tool ||
@@ -668,8 +672,10 @@ function GrantForm({
                       setAutomatic(toggle(automatic, name, false))
                   }}
                 />
-                {server.preset === "sandbox" && sandboxAction(name) ? (
-                  <span>{sandboxAction(name)}</span>
+                {words ? (
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    {words}
+                  </span>
                 ) : (
                   <code className="[overflow-wrap:anywhere]">{name}</code>
                 )}
@@ -686,7 +692,7 @@ function GrantForm({
                   <label className="flex items-center gap-2">
                     <input
                       type="checkbox"
-                      aria-label={`Allow in Auto – ${sandboxAction(name) ?? name}`}
+                      aria-label={`Allow in Auto – ${words ?? name}`}
                       checked={automatic.includes(name)}
                       onChange={(event) =>
                         setAutomatic(

@@ -83,7 +83,7 @@ metadata:
 data:
   authority: providers.substrate.reamde.dev
   package: google
-  dialect: 6
+  dialect: 10
   # 25 (T-023, the failure matrix): `retryNotBefore` on the account — a 429
   # SAYS WHEN, Google's quota is the ACCOUNT's, so the wall one stream meets
   # stops the other two walking into it and a "sync now" does not move it.
@@ -368,6 +368,8 @@ data:
   #    handlers across Google tools and sync bodies.
   # 63: `account` says when its newest item is from (`newestItemAt`, decision
   #    record 0923).
+  #    Every function offered to agents declares how a call of it reads (`line`,
+  #    decision record 0381), which needs dialect 10.
   version: 63
 ---
 kind: substrate.reamde.dev/core/bundle
@@ -20373,6 +20375,11 @@ data:
       type: string
       description: the connected Google account's address to search; leave
         it out when only one account can read Gmail
+  line:
+    icon: message
+    action: Search mail for “{query}”
+    doing: Searching mail for “{query}”
+    done: Searched mail for “{query}”
   returns:
     - name: account
       type: string
@@ -20467,6 +20474,11 @@ data:
       type: string
       description: the connected Google account's address; leave it out when
         only one account can read Gmail
+  line:
+    icon: message
+    action: Read a mail thread
+    doing: Reading a mail thread
+    done: Read a mail thread
   returns:
     - name: account
       type: string
@@ -20602,6 +20614,11 @@ data:
       type: string
       description: the connected Google account's address to write as; leave
         it out when only one account has Gmail sending on
+  line:
+    icon: message
+    action: Draft a mail[ “{subject}”]
+    doing: Drafting a mail[ “{subject}”]
+    done: Drafted a mail[ “{subject}”]
   returns:
     - name: account
       type: string
@@ -20727,6 +20744,11 @@ data:
       type: string
       description: the connected Google account's address to send as; leave
         it out when only one account has Gmail sending on
+  line:
+    icon: message
+    action: Send a mail[ “{subject}”]
+    doing: Sending a mail[ “{subject}”]
+    done: Sent a mail[ “{subject}”]
   returns:
     - name: account
       type: string
@@ -20823,6 +20845,11 @@ data:
       type: string
       description: the connected Google account's address; leave it out when
         only one account has Gmail sending on
+  line:
+    icon: message
+    action: Label a mail thread
+    doing: Labeling a mail thread
+    done: Labeled a mail thread
   returns:
     - name: account
       type: string
@@ -20966,6 +20993,11 @@ data:
       type: string
       description: the connected Google account's address; leave it out when
         only one account has Calendar editing on
+  line:
+    icon: time
+    action: Add the event “{summary}” to the calendar
+    doing: Adding the event “{summary}” to the calendar
+    done: Added the event “{summary}” to the calendar
   returns:
     - name: account
       type: string
@@ -21126,6 +21158,11 @@ data:
       type: string
       description: the connected Google account's address; leave it out when
         only one account has Calendar editing on
+  line:
+    icon: time
+    action: Change a calendar event
+    doing: Changing a calendar event
+    done: Changed a calendar event
   returns:
     - name: account
       type: string
@@ -21262,6 +21299,11 @@ data:
       type: string
       description: the connected Google account's address; leave it out when
         only one account has Calendar editing on
+  line:
+    icon: time
+    action: Delete a calendar event
+    doing: Deleting a calendar event
+    done: Deleted a calendar event
   returns:
     - name: account
       type: string
@@ -21352,6 +21394,11 @@ data:
       type: string
       description: the connected Google account's address; leave it out when
         only one account has Calendar editing on
+  line:
+    icon: time
+    action: 'Answer an invitation: {response}'
+    doing: 'Answering an invitation: {response}'
+    done: 'Answered an invitation: {response}'
   returns:
     - name: account
       type: string
@@ -21446,6 +21493,11 @@ data:
       type: string
       description: the connected Google account's address; leave it out when
         only one account has Calendar on
+  line:
+    icon: time
+    action: Check free time in the calendar
+    doing: Checking free time in the calendar
+    done: Checked free time in the calendar
   returns:
     - name: account
       type: string
@@ -21537,6 +21589,11 @@ data:
       type: string
       description: the connected Google account's address; leave it out when
         only one account has Drive on
+  line:
+    icon: files
+    action: Search Drive[ for “{text|q}”]
+    doing: Searching Drive[ for “{text|q}”]
+    done: Searched Drive[ for “{text|q}”]
   returns:
     - name: account
       type: string
@@ -21635,6 +21692,11 @@ data:
       type: string
       description: the connected Google account's address; leave it out when
         only one account has Drive on
+  line:
+    icon: files
+    action: Read a Drive file
+    doing: Reading a Drive file
+    done: Read a Drive file
   returns:
     - name: account
       type: string

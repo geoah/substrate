@@ -1,5 +1,5 @@
 {
-  "dialect": 9,
+  "dialect": 10,
   "keys": {
     "agentBudgetKeys": [
       "deadlineSeconds",
@@ -30,6 +30,7 @@
       "context",
       "description",
       "hiddenFromChat",
+      "line",
       "model",
       "models",
       "package",
@@ -164,6 +165,7 @@
       "description",
       "effect",
       "execution",
+      "line",
       "offer",
       "package",
       "permissions",
@@ -203,6 +205,12 @@
     "labelKeys": [
       "plural",
       "singular"
+    ],
+    "lineKeys": [
+      "action",
+      "doing",
+      "done",
+      "icon"
     ],
     "linkPropKeys": [
       "comparator",
@@ -399,6 +407,7 @@
       "highEffortMaxTurns": 9
     },
     "agentDataKeys": {
+      "line": 10,
       "voice": 8
     },
     "agentToolsFromKeys": {
@@ -416,6 +425,15 @@
       "provider": 8,
       "storeAudio": 8,
       "voice": 8
+    },
+    "functionDataKeys": {
+      "line": 10
+    },
+    "lineKeys": {
+      "action": 10,
+      "doing": 10,
+      "done": 10,
+      "icon": 10
     },
     "objectPropKeys": {
       "writer": 5

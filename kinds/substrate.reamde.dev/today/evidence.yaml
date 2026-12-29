@@ -295,6 +295,11 @@ data:
       required: true
       description: the task's path, "<kind>/<id>", as the preparation's `subjects`
         gives it
+  line:
+    icon: records
+    action: Read what a task rests on
+    doing: Reading what a task rests on
+    done: Read what a task rests on
   permissions:
     reads:
       kinds:

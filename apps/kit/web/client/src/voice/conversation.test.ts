@@ -282,11 +282,24 @@ describe("live conversations", () => {
     progress("parent", "a", "started")
     progress("parent", "b", "started")
     progress("parent", "b", "started")
-    progress("direct", "direct", "started")
+    const line = {
+      icon: "records",
+      action: "Search tasks",
+      doing: "Searching tasks",
+      done: "Searched tasks",
+    }
+    event("moss.progress", {
+      callId: "direct",
+      toolCallId: "direct",
+      tool: "query",
+      state: "started",
+      line,
+    })
     expect(snap?.work).toHaveLength(4)
+    expect(snap?.work.at(-1)).toMatchObject({ toolCallId: "direct", line })
     progress("parent", "b", "finished")
     expect(snap?.work).toContainEqual(
-      expect.objectContaining({ toolCallId: "a" })
+      expect.objectContaining({ toolCallId: "a", line: undefined })
     )
     event("tool.cancel", { callIds: ["parent"] })
     expect(snap?.work).toHaveLength(1)

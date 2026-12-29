@@ -10,7 +10,8 @@ import { describe, expect, it } from "vitest"
 import { everydayDescription, firstSentence, plainSentence } from "./kind-copy"
 import type { KindInfo, KindLabel } from "@/lib/api/types"
 
-import { displayName, displayPlural, splitWords } from "./kind-names"
+import { splitWords } from "@substrate/chat"
+import { displayName, displayPlural } from "./kind-names"
 
 const files = import.meta.glob<string>(
   ["../../../../kinds/**/*.yaml", "../../../../samples/**/*.yaml"],

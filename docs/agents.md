@@ -207,6 +207,12 @@ data:
   works for another agent or a trigger, `internal` machinery such as a
   policy's judge. Nothing on the server acts on it: the console lists the
   primary agents first and keeps the rest behind **Show more agents**.
+- optional **`line:`**, how a call of the agent by another one reads
+  ([how a call reads](#how-a-call-reads)): a function's `line`
+  ([functions](functions.md#how-a-call-reads)) over one argument, `{input}`,
+  what the agent is asked. Without it a call of `~/notes/titler` reads "Ask
+  Titler: " and the first line of what it is asked. It needs vocabulary
+  dialect 10.
 - optional **`resume:`**, `always` or `never`; absent means `always`. It says
   whether a resolution reported into this agent's thread (a decided proposal,
   an answered interaction) also resumes the thread. The `system` row lands
@@ -607,6 +613,68 @@ the server says it (`agents` revision 8), by its own clock, in RFC 3339:
 A failed call's result goes back flagged as a failure on a wire that has
 the flag (Anthropic's `is_error`), as well as carrying its `error` key.
 
+### How a call reads
+
+Every tool call carries one line that says what it does. The engine writes
+it when the call is made (`agents` revision 25):
+
+```json
+{"icon":"web","action":"Search the web for “quiet robot vacuum”","doing":"Searching the web for “quiet robot vacuum”","done":"Searched the web for “quiet robot vacuum”"}
+```
+
+It is the same object, `line`, on `toolStarted`, on `toolFinished`, on the
+call's `toolCalls` entry of the stored message and on an approval that
+holds the call. A client shows one form by the call's state and adds no
+word of its own:
+
+| The call | Form |
+| --- | --- |
+| has no result yet, or its background job still works | `doing` |
+| ended well | `done` |
+| failed, was canceled, or waits for approval | `action` |
+
+A call that is held follows its approval: `action` while it is `pending`,
+`doing` once `approved` or `running`, `done` when `done`, `action` when
+`denied` or `failed`. Read the approval for its state: the stored call is not
+written again. The line never says that a call failed or waits. Show that
+beside it.
+
+The words come from the tool. A function and an agent declare them as `line`
+([functions](functions.md#how-a-call-reads)), a remote MCP tool under
+`_meta` ([remote MCP tools](#remote-mcp-tools)), and the engine words its
+own tools and a sub-agent that declares none. A tool that declares nothing
+reads as its title, or its name in words, and its first text argument:
+`Search meetings: “budget review”`. A kind reads by its declared label, or by
+its name in words: `calendarevent` is "calendar events".
+
+A line is made from the call's arguments alone, never from its result. A
+declared line shows only the arguments its tool placed. A tool that declares
+nothing shows one: its first text argument named `query`, `q`, `search`,
+`title`, `name`, `subject`, `goal`, `path`, `repository` or `url`. A value is
+text or a number: its first line, without control characters, at most 60
+characters. An address of any scheme, or of none, shows its host alone. A line
+is at most 100 characters.
+
+An argument that its tool's schema marks as a secret is never shown:
+`format: password` or `writeOnly`, on the argument or in one of its choices
+(`anyOf`, `oneOf`, `allOf`), or a `$ref`, which is not followed. A remote tool
+whose schema was read before `mcpClients` revision 3 shows its name alone until
+its connection is refreshed, because the marks were not kept.
+
+`icon` is one of `web`, `records`, `write`, `command`, `files`, `agent`,
+`plan`, `tools`, `message`, `time` and `tool`. Draw a word you do not know
+as `tool`: the list may grow.
+
+A message written before revision 25 has no `line`, and a server before it
+sends none. A client then words the call itself. The chat package's
+`toolLine` does: the engine's own tools by the engine's rules, every other
+tool by its name. `apps/kit/web/chat/cases/tool-lines.json` holds what each
+rule gives, for a client in any language to run.
+
+The line is for people, so no call is replayed to a model with it. It is
+stored on the message and on the approval, and an agent that may read those
+kinds reads it there, beside the arguments it was made from.
+
 ### Remote MCP tools
 
 In **Providers → MCP servers**, connect a server and refresh its tools.
@@ -629,6 +697,32 @@ to land on a listed address, whatever the name resolves to. OAuth sign-in
 and token endpoints need HTTPS, or a listed address written out.
 An address is checked when you enter it. A connection saved earlier with an
 address that is no longer allowed cannot connect, and you can still edit it.
+
+A server can say how a call of a tool reads: the tool's `title`, and a
+[line](functions.md#how-a-call-reads) under `_meta` in `tools/list`. It places
+top-level properties of the `inputSchema`.
+
+```json
+{
+  "name": "find_notes",
+  "title": "Find notes",
+  "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+  "_meta": {
+    "substrate.reamde.dev/line": {
+      "icon": "records",
+      "action": "Search notes for “{text}”",
+      "doing": "Searching notes for “{text}”",
+      "done": "Searched notes for “{text}”"
+    }
+  }
+}
+```
+
+A refresh keeps both. It drops a line over 2 KiB, one that breaks the rules of
+a function's line, and one that places a property marked `writeOnly` or
+`format: password`. The server's log then says why, the tool stays, and it
+reads as its title. An unknown icon becomes `tool`. A server that changes its
+words needs no new grant or approval.
 
 Discovery and credential requests do not follow redirects. If you supply an
 OAuth client secret, enter the client ID and token URL too. A partial
@@ -1389,9 +1483,11 @@ and an agent's call of it, from any agent and in any thread, lands an
 is the conversation the owner is in: the root of a sub-agent chain, with the
 sub-agent's own thread in `requestedIn`. For a sandbox call, `mcp.variables` and
 `mcp.secretVariables` name the environment variables that go with it, those with
-a plain value and those with a secret one, never a value. The tool answers the model at once
-with `{approval, status: "waiting for the owner's approval"}`, and the turn
-goes on or ends.
+a plain value and those with a secret one, never a value. `line` is
+[how the call reads](#how-a-call-reads), kept as the owner read it. The
+tool answers the model at once with
+`{approval, status: "waiting for the owner's approval"}`, and the turn goes on
+or ends.
 
 The owner approves or declines it by moving `state` from `pending` to
 `approved` or `denied`, with `ifVersion` the version they read. A decline may

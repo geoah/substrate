@@ -25,7 +25,8 @@ data:
   # 34: `toolsFrom` adds `mcp`, `tools`, and `effect` alongside `functions`.
   # 35: `voice`, optional live bidirectional audio configuration.
   # 36: optional ceilings for high-effort chat runs.
-  version: 36
+  # 37: `line`, how a call of it by another agent reads (decision record 0381).
+  version: 37
   purpose: internal
   names:
     singular: agent
@@ -440,6 +441,43 @@ data:
       description: why this agent exists; primary (someone chats with it),
         supporting (it works for another agent or a trigger) or internal (machinery);
         absent reads as primary
+    # A function's `line` (function.yaml), over the one argument that says
+    # something: `{input}`, what the agent is asked. Absent, a call reads "Ask
+    # <name>" and the first line of it.
+    line:
+      type: object
+      description: how a call of this agent by another one reads to a person,
+        as one line in three forms
+      fields:
+        icon:
+          type: enum
+          values:
+            - web
+            - records
+            - write
+            - command
+            - files
+            - agent
+            - plan
+            - tools
+            - message
+            - time
+            - tool
+          description: the picture a client draws beside the line; absent
+            means `tool`
+        action:
+          type: string
+          required: true
+          description: what a call would do, shown while it waits for approval
+            or after it failed
+        doing:
+          type: string
+          required: true
+          description: what a running call is doing
+        done:
+          type: string
+          required: true
+          description: what a call that ended well did
     # A resolution on this agent's thread-borne records (a decided proposal,
     # an answered interaction) writes the system row either way; `resume` says
     # whether it also CONTINUES the thread. A resume is a paid agent turn, so

@@ -1,3 +1,5 @@
+import type { ToolLine } from "@substrate/chat"
+
 import { durationWords } from "@/lib/agent-runs"
 import type { SubstrateRecord } from "@/lib/api/types"
 import { lowerFirst } from "@/lib/kind-names"
@@ -11,7 +13,11 @@ export interface SandboxAction {
   done: string
 }
 
-/** Only use these descriptions for a sandbox preset or a call the engine
+/** Frozen: these word a call that carries no line, made before the server
+ * wrote one (`agents` revision 25) or on an older server. A later tool of the
+ * worker brings its own line, so none is added here.
+ *
+ * Only use these descriptions for a sandbox preset or a call the engine
  * has identified as one. A custom server can use the same tool names. */
 const actions = new Map<string, [action: string, doing: string, done: string]>([
   [
@@ -134,18 +140,25 @@ export function sandboxAction(tool: string): string | undefined {
   return actions.get(tool)?.[0]
 }
 
-/** What a call did in an environment, from the identity its row carries
+/** Whether a call went to an environment, from the identity its row carries
  * (`mcp:<connection>/<tool>`). `sandboxes` holds the connections that are
  * environments: the name of a tool alone says nothing about its server. */
+export function isSandboxCall(
+  callable: string | undefined,
+  sandboxes: ReadonlySet<string>
+): callable is string {
+  if (!callable?.startsWith("mcp:")) return false
+  const cut = callable.lastIndexOf("/")
+  return cut >= 0 && sandboxes.has(callable.slice("mcp:".length, cut))
+}
+
+/** What a call without a line did in an environment. */
 export function sandboxCall(
   callable: string | undefined,
   sandboxes: ReadonlySet<string>
 ): SandboxAction | undefined {
-  if (!callable?.startsWith("mcp:")) return undefined
-  const cut = callable.lastIndexOf("/")
-  if (cut < 0 || !sandboxes.has(callable.slice("mcp:".length, cut)))
-    return undefined
-  const words = actions.get(callable.slice(cut + 1))
+  if (!isSandboxCall(callable, sandboxes)) return undefined
+  const words = actions.get(callable.slice(callable.lastIndexOf("/") + 1))
   return words && { action: words[0], doing: words[1], done: words[2] }
 }
 
@@ -312,17 +325,14 @@ export function backgroundRun(
   }
 }
 
-/** The words of a call that goes on in the background. */
-export function inBackground(
-  call: SandboxAction,
-  waits: boolean
-): SandboxAction {
-  const action = lowerFirst(call.action)
+/** The line of a call that goes on in the background. */
+export function inBackground(line: ToolLine, waits: boolean): ToolLine {
+  const action = lowerFirst(line.action)
   return {
-    ...call,
+    ...line,
     doing: waits
       ? `Waiting in line to ${action}`
-      : `${call.doing} in the background`,
+      : `${line.doing} in the background`,
     done: `Asked to ${action} in the background`,
   }
 }

@@ -13,6 +13,8 @@
  * This is pure: no queries, no components. It is where the transcript's rules
  * are tested. */
 
+import { serverToolLine, type ToolLine } from "@substrate/chat"
+
 import {
   APPROVAL_KIND,
   CORE_PACKAGE,
@@ -62,6 +64,9 @@ export interface ToolCallView {
   callable?: string
   /** The arguments the model emitted, verbatim — a JSON string, usually. */
   arguments: string
+  /** How the call reads, as the server wrote it on the call. Absent on a row
+   * from before `agents` revision 25 and from an older server. */
+  line?: ToolLine
   /** The dispatch's result payload; absent while the call is still running. */
   output?: string
   /** Whether the dispatch succeeded; absent while it is still running. */
@@ -424,11 +429,13 @@ function callsOf(record: SubstrateRecord): ToolCallView[] {
     const name = str(call.name)
     if (!id && !name) continue
     const callable = str(call.callable)
+    const line = serverToolLine(call.line)
     out.push({
       id,
       name,
       arguments: str(call.arguments),
       ...(callable ? { callable } : {}),
+      ...(line ? { line } : {}),
     })
   }
   return out
