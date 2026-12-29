@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/geoah/substrate/internal/runner"
 	"github.com/geoah/substrate/internal/substrate"
@@ -40,6 +41,9 @@ type numberedDesktop struct {
 	messages []*said
 	next     int
 	merged   []string
+	// openEnded says there is more on every page: the Desktop has not read the
+	// whole history of the chat back.
+	openEnded bool
 }
 
 func newNumberedDesktop(t *testing.T, messages ...*said) *numberedDesktop {
@@ -143,8 +147,8 @@ func (f *numberedDesktop) handle(w http.ResponseWriter, r *http.Request) {
 		} else if more {
 			page = page[:2]
 		}
-		var items []any
-		out := map[string]any{"hasMore": more}
+		items := []any{}
+		out := map[string]any{"hasMore": more || f.openEnded}
 		for _, m := range page {
 			items = append(items, f.wire(m))
 		}
@@ -352,11 +356,7 @@ func TestBeeperRereadBringsReplacedMessagesBack(t *testing.T) {
 // After a rebuild the reconcile does not ask for old messages by their old
 // numbers: the 404 it got for them marked them deleted and wiped their text.
 func TestBeeperANewDesktopDeletesNothing(t *testing.T) {
-	ds := newBeeper(t)
-	mustPut(t, ds, substrate.PutInput{
-		Kind: beeperAccountKind, ID: beeperAccount,
-		Properties: map[string]any{"liveUpdates": true},
-	})
+	ds := newBeeperLive(t)
 	f := newNumberedDesktop(t, club()...)
 	f.sync(t, ds)
 	f.requireStored(t, ds)
@@ -367,10 +367,8 @@ func TestBeeperANewDesktopDeletesNothing(t *testing.T) {
 	f.rebuild(0)
 	f.hint(t, ds, `{"version":1,"chatID":"room"}`)
 	f.hint(t, ds, `{"version":1,"chatID":"room","event":true,"ids":["`+stale+`"]}`)
-	for _, row := range listLive(t, ds, messageKind) {
-		if row.Properties["isDeleted"] == true || row.Properties["text"] == nil {
-			t.Fatalf("message %v was marked deleted", row.Properties["sortKey"])
-		}
+	if lost := deletedMessages(t, ds); len(lost) > 0 {
+		t.Fatalf("messages %v were marked deleted", lost)
 	}
 
 	// Once its message has been read again the number is one of this Desktop's,
@@ -380,14 +378,243 @@ func TestBeeperANewDesktopDeletesNothing(t *testing.T) {
 	f.requireStored(t, ds)
 	f.messages = f.messages[1:]
 	f.hint(t, ds, `{"version":1,"chatID":"room"}`)
-	deleted := 0
+	if lost := deletedMessages(t, ds); !slices.Equal(lost, []string{"101"}) {
+		t.Fatalf("messages %v are deleted, want the one Beeper no longer has", lost)
+	}
+}
+
+func newBeeperLive(t *testing.T) substrate.Dataset {
+	t.Helper()
+	ds := newBeeper(t)
+	mustPut(t, ds, substrate.PutInput{
+		Kind: beeperAccountKind, ID: beeperAccount,
+		Properties: map[string]any{"liveUpdates": true},
+	})
+	return ds
+}
+
+// deletedMessages is the sort keys of the messages marked deleted or without
+// their text.
+func deletedMessages(t *testing.T, ds substrate.Dataset) (lost []string) {
+	t.Helper()
 	for _, row := range listLive(t, ds, messageKind) {
-		if row.Properties["isDeleted"] == true {
-			deleted++
+		if row.Properties["isDeleted"] == true || row.Properties["text"] == nil {
+			lost = append(lost, fmt.Sprint(row.Properties["sortKey"]))
 		}
 	}
-	if deleted != 1 {
-		t.Fatalf("%d messages are deleted, want the one Beeper no longer has", deleted)
+	slices.Sort(lost)
+	return lost
+}
+
+// rebuiltEmpty is a repository with the club's messages, and a rebuilt Desktop
+// that has read none of them back and numbers after last.
+func rebuiltEmpty(t *testing.T, last int) (*numberedDesktop, substrate.Dataset) {
+	t.Helper()
+	ds := newBeeperLive(t)
+	f := newNumberedDesktop(t, club()...) // 103 is number 501, 102 is 502, 101 is 503
+	f.sync(t, ds)
+	f.requireStored(t, ds)
+	f.messages = nil
+	f.rebuild(last)
+	return f, ds
+}
+
+const liveHint = `{"version":1,"chatID":"room"}`
+
+func deletedHint(m *said) string {
+	return `{"version":1,"chatID":"room","event":true,"ids":["` + strconv.Itoa(m.numbers) + `"]}`
+}
+
+// The rebuilt Desktop holds no message that is stored, so nothing shows that its
+// numbers are new ones. Its 404 for the old numbers is not believed.
+func TestBeeperANewDesktopThatHoldsNoOldMessageDeletesNothing(t *testing.T) {
+	for name, tc := range map[string]struct{ new, openEnded bool }{
+		"no message":                            {},
+		"no message, more to come":              {openEnded: true},
+		"only a new message":                    {new: true},
+		"only a new message, with more to come": {new: true, openEnded: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, ds := rebuiltEmpty(t, 0)
+			f.openEnded = tc.openEnded
+			if tc.new {
+				f.say(&said{chat: "room", order: 104, at: "2026-03-05T08:00:00Z", text: "the seeds are up"})
+			}
+			f.hint(t, ds, liveHint)
+			f.hint(t, ds, liveHint)
+			if lost := deletedMessages(t, ds); len(lost) > 0 {
+				t.Fatalf("messages %v were marked deleted, though Beeper still has them", lost)
+			}
+		})
+	}
+}
+
+// Someone deletes a message whose number an old message is stored under: the
+// old one stays, whether the new one was ever stored or not.
+func TestBeeperADeletedNumberIsItsLastHolders(t *testing.T) {
+	for name, tc := range map[string]struct {
+		before func(*numberedDesktop, substrate.Dataset, *said)
+		want   []string
+	}{
+		"never stored": {before: func(*numberedDesktop, substrate.Dataset, *said) {}},
+		"stored by an event": {
+			before: func(f *numberedDesktop, ds substrate.Dataset, m *said) { f.hint(t, ds, deletedHint(m)) },
+			want:   []string{"105"},
+		},
+		"stored by a walk": {
+			// The walk writes it first, as the chat's preview. Nothing written
+			// no later vouches for its number, so it stays too.
+			before: func(f *numberedDesktop, ds substrate.Dataset, _ *said) { f.sync(t, ds) },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, ds := rebuiltEmpty(t, 500)
+			f.say(&said{chat: "room", order: 104, at: "2026-03-05T08:00:00Z", text: "the seeds are up"})
+			gone := &said{chat: "room", order: 105, at: "2026-03-05T08:01:00Z", text: "wrong chat, sorry"}
+			f.say(gone) // number 502, as 102 was
+			tc.before(f, ds, gone)
+			f.messages = f.messages[1:]
+			f.hint(t, ds, deletedHint(gone))
+			if lost := deletedMessages(t, ds); !slices.Equal(lost, tc.want) {
+				t.Fatalf("messages %v are deleted, want %v", lost, tc.want)
+			}
+		})
+	}
+}
+
+// A deletion no row beside it vouches for is believed after one more read: here
+// every message of the chat is gone, and the witness is in another.
+func TestBeeperAWholeChatThatWasClearedIsDeleted(t *testing.T) {
+	ds := newBeeperLive(t)
+	f := newNumberedDesktop(t, append(club(), &said{
+		chat: "other", order: 90, at: "2026-02-01T10:00:00Z", text: "see you there",
+	})...)
+	legacyRow(t, ds, f.messages[3], f.messages[3].numbers)
+	f.sync(t, ds)
+	f.messages = f.messages[3:]
+	f.hint(t, ds, liveHint)
+	if lost := deletedMessages(t, ds); !slices.Equal(lost, []string{"101", "102", "103"}) {
+		t.Fatalf("messages %v are deleted, want the three of the chat", lost)
+	}
+}
+
+// A reply names a number an old message is stored under too. It links to the
+// message the number names now, stored or not.
+func TestBeeperAReplyLinksToTheMessageOfTheNewNumber(t *testing.T) {
+	for name, stored := range map[string]bool{"stored": true, "not stored yet": false} {
+		for _, live := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, live %t", name, live), func(t *testing.T) {
+				f, ds := rebuiltEmpty(t, 501)
+				read := func() {
+					if live {
+						f.hint(t, ds, liveHint)
+					} else {
+						f.sync(t, ds)
+					}
+				}
+				f.say(&said{chat: "room", order: 104, at: "2026-03-05T08:00:00Z", text: "the seeds are up"}) // 502, as 102 was
+				if stored {
+					read()
+				}
+				f.say(&said{chat: "room", order: 105, at: "2026-03-05T08:30:00Z", text: "how nice"})
+				f.say(&said{chat: "room", order: 106, at: "2026-03-05T09:00:00Z", text: "lovely", answers: 104})
+				read()
+				f.sync(t, ds)
+				rows := map[string]*substrate.Record{}
+				for _, row := range listLive(t, ds, messageKind) {
+					rows[fmt.Sprint(row.Properties["sortKey"])] = row
+				}
+				if got := refIDs(rows["106"], "linkedMessage"); !slices.Equal(got, []string{rows["104"].ID}) {
+					t.Fatalf("the reply to 104 links to %v, want %s and not 102, %s", got, rows["104"].ID, rows["102"].ID)
+				}
+			})
+		}
+	}
+}
+
+// The owner's own message gets the network's time and place when it is
+// confirmed, however late and on whatever attempt. It stays one message.
+func TestBeeperAnOwnMessageConfirmedLateIsOneMessage(t *testing.T) {
+	for name, tc := range map[string]struct{ first, at string }{
+		"confirmed in a minute":            {"PENDING", "2026-03-05T08:01:00Z"},
+		"failed and sent again":            {"FAIL_RETRIABLE", "2026-03-05T08:01:00Z"},
+		"given up on and sent again later": {"FAIL_PERMANENT", "2026-03-06T10:00:00Z"},
+		"offline for two hours":            {"PENDING", "2026-03-05T10:00:00Z"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ds := newBeeperLive(t)
+			f := newNumberedDesktop(t, club()...)
+			f.sync(t, ds)
+			sent := func(status string) map[string]any {
+				return map[string]any{"isSender": true, "sendStatus": map[string]any{"status": status}}
+			}
+			own := &said{chat: "room", order: 104, at: "2026-03-05T08:00:00Z", text: "I bring the pots", extra: sent(tc.first)}
+			f.say(own)
+			f.hint(t, ds, liveHint)
+			own.order, own.at, own.extra = 110, tc.at, sent("SUCCESS")
+			f.hint(t, ds, liveHint)
+			f.sync(t, ds)
+			f.requireStored(t, ds)
+		})
+	}
+}
+
+// A failed message's number, handed out again by a rebuilt Desktop, makes a new
+// message all the same.
+func TestBeeperAnotherOwnMessageOnAFailedOnesNumberIsNew(t *testing.T) {
+	ds := newBeeperLive(t)
+	f := newNumberedDesktop(t, club()...)
+	f.sync(t, ds)
+	failed := &said{chat: "room", order: 104, at: "2026-03-05T08:00:00Z", text: "I bring the pots", extra: map[string]any{
+		"isSender": true, "sendStatus": map[string]any{"status": "FAIL_PERMANENT"},
+	}}
+	f.say(failed)
+	f.hint(t, ds, liveHint)
+	f.messages = nil
+	f.rebuild(failed.numbers - 1)
+	f.say(&said{chat: "room", order: 120, at: "2026-04-01T08:00:00Z", text: "who has a spade", extra: map[string]any{"isSender": true}})
+	f.hint(t, ds, liveHint)
+	texts := []string{}
+	for _, row := range listLive(t, ds, messageKind) {
+		texts = append(texts, fmt.Sprint(row.Properties["text"]))
+	}
+	if len(texts) != 5 || !slices.Contains(texts, failed.text) || !slices.Contains(texts, "who has a spade") {
+		t.Fatalf("stored %q, want the failed message and the new one", texts)
+	}
+}
+
+// A re-read brings back what was stored once. What the chat's first walk left
+// out, because the account's backfill depth ended before it, stays out.
+func TestBeeperRereadStopsWhereTheChatWasReadTo(t *testing.T) {
+	ds := newBeeper(t)
+	mustPut(t, ds, substrate.PutInput{
+		Kind: beeperAccountKind, ID: beeperAccount,
+		Properties: map[string]any{"backfillDepth": "last30d"},
+	})
+	day := func(n int) string {
+		return time.Now().UTC().AddDate(0, 0, -n).Truncate(time.Second).Format(time.RFC3339)
+	}
+	// A page holds two, so the walk stops at the page that reaches the depth.
+	f := newNumberedDesktop(t,
+		&said{chat: "room", order: 101, at: day(200), text: "one"},
+		&said{chat: "room", order: 102, at: day(190), text: "two"},
+		&said{chat: "room", order: 103, at: day(180), text: "three"},
+		&said{chat: "room", order: 104, at: day(170), text: "four"},
+		&said{chat: "room", order: 105, at: day(2), text: "five"},
+		&said{chat: "room", order: 106, at: day(1), text: "six"},
+	)
+	f.sync(t, ds)
+	before := len(listLive(t, ds, messageKind))
+	mustPut(t, ds, substrate.PutInput{
+		Kind: beeperAccountKind, ID: beeperAccount,
+		Properties: map[string]any{"rereadMessagesFrom": day(300)},
+	})
+	f.sync(t, ds)
+	if after := len(listLive(t, ds, messageKind)); before != 4 || after != before {
+		t.Fatalf("%d messages before the re-read and %d after, want 4 and 4", before, after)
+	}
+	if st := beeperStored(t, ds); st["rereadMessagesDone"] != st["rereadMessagesFrom"] {
+		t.Fatalf("the re-read is answered %v, want %v", st["rereadMessagesDone"], st["rereadMessagesFrom"])
 	}
 }
 

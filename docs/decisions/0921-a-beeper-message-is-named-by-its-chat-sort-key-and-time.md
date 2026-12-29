@@ -38,10 +38,14 @@ the fault if Beeper ever renumbered it. A hash of the text changes with an edit.
   the id of before, and then by `sortKey` (and, for the owner's own message still
   on its way out, by number) in its chat. No record moves, so a reference and a
   citation still resolve.
-- A 404 for a number is believed only for a record written since the numbers last
-  started over (`messageIdsSince` on the account).
-- `linkedMessageID` is a number too, so it is resolved through a record whose
-  number is in use, or with one read of that message.
+- Nothing announces a rebuilt Desktop, so a 404 for a number proves nothing by
+  itself. It is believed for a record only when a record written no later still
+  answers to its number, in the same answer or in one more read. Of several
+  records that hold one number, the last written is meant.
+- `linkedMessageID` is a number too, so it is resolved through the message beside
+  it in the answer, or with one read of that message.
+- The owner's own message that is not confirmed yet keeps its record when the
+  network gives it another time and place: same number, same text.
 - A merged conversation's preview is stored under the member chat the message was
   sent in, where its history has it.
 
@@ -50,14 +54,17 @@ the fault if Beeper ever renumbered it. A hash of the text changes with an edit.
 - Good, because nothing Beeper Desktop does to its local data can make one message
   of two.
 - Good, because `rereadMessagesFrom` on the account fetches replaced messages
-  again without importing the others twice.
+  again without importing the others twice. It reads a chat no further back than
+  its first walk did.
 - Bad, because a page of history now costs one to three record reads, and a reply
-  to an older message may cost one more Beeper call.
+  to an older message costs one more Beeper call.
 - Bad, because a replaced message that something cited cannot be told apart: the
   record holds the newer message, and the older one comes back under a new id.
+- Bad, because the newer message keeps the creation time of the record it
+  replaced. A reader that goes by creation time has to read it once by its `at`.
 - Bad, because the messages an earlier version stored twice stay stored twice.
-- Bad, because the deletion of a message stored before the upgrade is not
-  mirrored until the message has been written again.
+- Bad, because the deletion of the first message stored from a new or rebuilt
+  Desktop is not mirrored: no earlier record vouches for its number.
 
 ### Confirmation
 

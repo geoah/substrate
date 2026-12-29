@@ -32,7 +32,7 @@ func liveStep(t *testing.T, ds substrate.Dataset, base string, props map[string]
 
 func TestBeeperLiveRefresh(t *testing.T) {
 	ds := newBeeper(t)
-	props := beeperProps(map[string]any{"liveUpdates": true, "messageIdsSince": "2026-01-01T00:00:00Z"})
+	props := beeperProps(map[string]any{"liveUpdates": true})
 	var revision atomic.Int32
 	var points atomic.Int32
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -155,7 +155,7 @@ func TestBeeperLiveGuards(t *testing.T) {
 	api := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("unexpected upstream read") }))
 	defer api.Close()
 	for _, extra := range []map[string]any{{"liveUpdates": false}, {"enabledMessages": false}, {"syncPaused": true}, {"retryNotBefore": "2099-01-01T00:00:00Z"}} {
-		props := beeperProps(map[string]any{"liveUpdates": true, "messageIdsSince": "2026-01-01T00:00:00Z"})
+		props := beeperProps(map[string]any{"liveUpdates": true})
 		maps.Copy(props, extra)
 		effects, _, more := liveStep(t, ds, api.URL, props).step(nil)
 		if len(effects) != 0 || more != nil {
@@ -257,7 +257,7 @@ func TestBeeperLiveThroughWebhook(t *testing.T) {
 
 func TestBeeperMergedMemberEvent(t *testing.T) {
 	ds := newBeeper(t)
-	props := beeperProps(map[string]any{"liveUpdates": true, "messageIdsSince": "2026-01-01T00:00:00Z"})
+	props := beeperProps(map[string]any{"liveUpdates": true})
 	var deleted atomic.Bool
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		msg := map[string]any{"id": "new", "chatID": "member", "accountID": "network", "senderID": "sender", "timestamp": "2026-01-01T00:01:00Z"}
@@ -274,7 +274,7 @@ func TestBeeperMergedMemberEvent(t *testing.T) {
 			writeJSON(w, map[string]any{"items": items})
 		case "/v1/chats/member/messages/new":
 			w.WriteHeader(http.StatusNotFound)
-		case "/v1/chats/room/messages/deep":
+		case "/v1/chats/room/messages/deep", "/v1/chats/member/messages/deep":
 			msg["id"] = "deep"
 			writeJSON(w, msg)
 		default:
@@ -289,6 +289,10 @@ func TestBeeperMergedMemberEvent(t *testing.T) {
 		s.step(nil)
 		s.apply()
 	}
+	// The message whose number later vouches for the deleted one's.
+	repair := liveStep(t, ds, api.URL, props, "deep")
+	repair.step(nil)
+	repair.apply()
 	refresh()
 	var parent, member *substrate.Record
 	for _, c := range listLive(t, ds, chatKind) {
@@ -305,9 +309,6 @@ func TestBeeperMergedMemberEvent(t *testing.T) {
 	if !slices.Equal(refIDs(message, "chat"), []string{member.ID}) || len(refIDs(message, "chatAccount")) != 1 {
 		t.Fatal("the preview lost its source")
 	}
-	repair := liveStep(t, ds, api.URL, props, "deep")
-	repair.step(nil)
-	repair.apply()
 	if len(listLive(t, ds, messageKind)) != 2 {
 		t.Fatal("point read from the parent did not preserve member identity")
 	}
@@ -320,7 +321,7 @@ func TestBeeperMergedMemberEvent(t *testing.T) {
 
 func TestBeeperMergedRepairAfterMissedDelete(t *testing.T) {
 	ds := newBeeper(t)
-	props := beeperProps(map[string]any{"liveUpdates": true, "messageIdsSince": "2026-01-01T00:00:00Z"})
+	props := beeperProps(map[string]any{"liveUpdates": true})
 	var deleted, checked atomic.Bool
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

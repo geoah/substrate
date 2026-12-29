@@ -1498,9 +1498,9 @@ Up to version 36 the record id was made of the chat and the number, so a new
 message could replace an old one and was never read as new. Those records keep
 their ids and references to them still resolve
 ([decision 0921](decisions/0921-a-beeper-message-is-named-by-its-chat-sort-key-and-time.md)).
-The account's `messageIdsSince` says when the sync last saw the numbers start
-over. Beeper no longer having a number marks a message deleted only when its
-record was written after that.
+Nothing announces the new numbers. So when Beeper no longer has a number, the
+live refresh marks a message deleted only if a record written no later still
+answers to its own number.
 
 To read messages again, the ones an older version replaced among them, set
 `rereadMessagesFrom` on the account to the time to go back to:
@@ -1510,11 +1510,20 @@ substratectl patch 'providers.substrate.reamde.dev/beeper/account' <id> \
   --prop rereadMessagesFrom=2026-01-01T00:00:00Z
 ```
 
-The next walk reads every chat from its newest message back to that time, adds
-the messages that are missing, writes the stored ones as Beeper has them, and
-sets `rereadMessagesDone` to the same time once it has been through every chat.
+The next walk reads every chat from its newest message back to that time, or to
+where the chat's first walk ended if that is later. It adds the messages that are
+missing, writes the stored ones as Beeper has them, and sets `rereadMessagesDone`
+to the same time once it has been through every chat.
 A long history takes several runs. An added message is a new record, so a trigger
-over created messages fires for it.
+over created messages fires for it. To spare that, set `enabled: false` on such a
+trigger first; when the re-read is done, move its cursor to the head
+`substratectl trigger status` prints with `substratectl trigger replay <id>
+--from <head>`, and enable it again.
+
+The re-read cannot make the newer messages new: one that replaced another has kept
+its record and that record's creation time. Whatever finds messages by when their
+record was made has never seen it, and has to read the affected chats once by the
+message's own time, `at`.
 
 The `account` binds the core `sync` trait beside `accountconfig`, and that is
 where failures are reported. `syncState` is `ok`, `erroring` or `throttled`
@@ -1574,7 +1583,7 @@ Seven functions act in Beeper as the owner, on whatever network a chat is
 bridged to. Each takes Beeper's own ids, which the mirror carries: `chat` is a
 mirrored chat's `chatId` (a Matrix room id), `message` the `messageId` of a
 mirrored message in that chat (a number of the Beeper Desktop in use, so of a
-record written before the account's `messageIdsSince` it may name another
+record the sync has not read since that Desktop was rebuilt it may name another
 message), and `reactionKey` is spelled the way the
 message's `reactions[].reactionKey` spells it: the emoji itself, or the
 network's own key. Beeper does not turn a name into an emoji, so a reaction of
