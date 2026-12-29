@@ -3564,11 +3564,16 @@ data:
                 payload["start_cursor"] = cursor
             resp = _call(base, token, "POST", "/v1/search", payload=payload)
             if not cursor and not resp.get("results") and not resp.get("has_more"):
-                read = props.get("lastCompletedAt")
+                newest = props.get("newestItemAt")
                 raise _Refusal("Nothing in Notion is shared with the integration, "
                                "so nothing can be synced. " + UNSHARED + (
-                                   " What is stored is from %s or before."
-                                   % _when(read) if read else ""))
+                                   " The newest item stored is from %s."
+                                   % _when(newest) if newest else ""))
+            newest = str(((resp.get("results") or [{}])[0] or {}).get("last_edited_time") or "")
+            if not cursor and _when(newest) > _when(props.get("newestItemAt") or ""):
+                # The first of a descending walk, said even where the window lets
+                # nothing in: an account that stores nothing would never go quiet.
+                host.effects.patch(_acct_kind(acct), aid, properties={"newestItemAt": newest})
             floor = cur.get("floor") or ""
             stop = False
             walked = 0
@@ -3617,12 +3622,11 @@ data:
             if stop and not walked and not cursor and (resp.get("results") or []):
                 # The FIRST page of the walk stopped on its FIRST item: every
                 # object this account can see is older than its window.
-                newest = str((resp["results"][0] or {}).get(
-                    "last_edited_time") or "?")
                 note = ("backfill window admitted nothing: everything the "
                         "integration can see was last edited before %s (the "
-                        "newest on %s); widen the backfill depth to bring it in"
-                        % (_when(floor), _when(newest)))
+                        "newest on %s). Share the pages you use now with the "
+                        "integration, or widen the backfill depth to bring in "
+                        "the older ones" % (_when(floor), _when(newest or "?")))
                 if note not in (cur.get("notes") or []):
                     cur["notes"] = list(cur.get("notes") or []) + [note]
             nxt = resp.get("next_cursor") or ""

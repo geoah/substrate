@@ -38,19 +38,21 @@ class _Host:
         self.records = types.SimpleNamespace(list=self._list)
         self.effects = types.SimpleNamespace(patch=self._patch)
 
-    def _list(self, kind, where=None, first=None, **_):
+    def _list(self, kind, where=None, first=None, order=None):
         def holds(row):
             p = row["properties"]
             for name, cond in where.items():
                 (op, want), = cond.items()
                 have = p.get(name)
-                if not {"eq": have == want,
+                if not {"eq": have == want, "in": isinstance(want, list) and have in want,
                         "prefix": str(have or "").startswith(str(want)),
                         "exists": (have is not None) == want}[op]:
                     return False
             return True
 
         rows = [dict(r) for r in self.rows if r["kind"] == kind and holds(r)]
+        if order:
+            rows.sort(key=lambda r: r["written"], reverse=True)
         return {"records": rows[:first], "cursor": None}
 
     def _patch(self, kind, rid, properties=None):
@@ -107,9 +109,26 @@ class RefusedTest(unittest.TestCase):
         row = held["restricted"]["acme"]
         self.assertEqual((row["since"], row["at"], row["items"]), (FIRST, NOW, 3))
         self.assertIn("2026-03-01 10:00 UTC", BODY["_refused_text"](props, held))
+        # Version 46 moved `at` every run, so the newest thing stored is the date.
+        cur = dict(self._refused_by("saml enforcement"), heldSince={"acme": "2026-02-14T09:00:00Z"})
+        dated = BODY["_skipped_after"](props, cur, NOW)["restricted"]["acme"]
+        self.assertEqual((dated["since"], dated["at"]), ("2026-02-14T09:00:00Z", NOW))
         again = BODY["_skipped_after"]({"syncSkipped": held}, self._refused_by("saml enforcement"),
                                        "2026-03-05T10:00:00Z")
         self.assertEqual(again["restricted"]["acme"]["since"], FIRST)
+
+    def test_the_newest_thing_stored_of_an_organization(self):
+        def item(kind, rid, repo, written, updated):
+            return dict(_row(kind, rid, repository=repo, updatedAt=updated), written=written)
+
+        host = _Host([_row(REPO, "r1", fullName="acme/app"), _row(REPO, "r2", fullName="acme-two/app"),
+                      item(PULL, "p1", "r1", 1, "2026-02-10T09:00:00Z"),
+                      # Written later by an upgrade, and older all the same.
+                      item(PULL, "p2", "r1", 9, "2025-02-10T09:00:00Z"),
+                      item(ISSUE, "i1", "r1", 2, "2026-02-14T09:00:00Z"),
+                      item(PULL, "p3", "r2", 3, "2026-03-03T09:00:00Z")])
+        self.assertEqual(BODY["_newest_of"](host, "a", "acme"), "2026-02-14T09:00:00Z")
+        self.assertIsNone(BODY["_newest_of"](host, "a", "elsewhere"))
 
     def test_an_organization_left_out_is_no_fault(self):
         props = {"ignoredOrganizations": ["Acme"]}

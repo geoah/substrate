@@ -675,8 +675,8 @@ that organization and when it was last refused. The organization is asked once
 per run, so a search page full of its items costs one refused request rather
 than one per item. The rest of the account is read, and the run then ends
 `erroring`: `syncError` names the organization, what to do (authorize single
-sign-on, or have an owner approve the app) and since when nothing of it was
-read. The organization's repositories, and their open pull requests and issues,
+sign-on, or have an owner approve the app) and from when the stored records of
+it are. The organization's repositories, and their open pull requests and issues,
 carry the same instant as `refusedSince`, "Not refreshed since". To leave an
 organization out for good, name it in the account's `ignoredOrganizations`: its
 refusal is no fault then
@@ -1345,8 +1345,11 @@ runs no search: it is hydration until the queue is clear.
 `last_edited_time` and breaks at the first object below the floor, so a narrow
 `backfillDepth` never scans the whole workspace; where the first page of the
 walk stops on its first item the status says
-`ok (backfill window admitted nothing: floor …, newest object …)` rather than a
-bare zero. A page's block tree is skipped when its `pagesync.blocksEditedTime`
+`ok (backfill window admitted nothing: …)` with the newest object's time and what
+to do, rather than a bare zero. That time also goes to the account's
+`newestItemAt`, so a workspace whose shared pages nobody edits any more has a
+[quiet warning](traits.md#the-newest-item). A page's block tree is skipped when
+its `pagesync.blocksEditedTime`
 is at or past the page's `last_edited_time`, its `blocksCursor` is absent and
 its `blocksStatus` is `ok`: Notion bumps a page's instant for any edit anywhere
 in it, so nothing has changed to re-read. The sync never calls

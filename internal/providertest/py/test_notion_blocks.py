@@ -65,19 +65,39 @@ class DecimalTest(unittest.TestCase):
 
 
 class NothingSharedTest(unittest.TestCase):
-    def _search(self, answer, **props):
-        cur = {"stage": "search", "stages": ["search"], "floor": ""}
+    def _search(self, answer, floor="", **props):
+        """What the account says after a search answered this."""
+        said = {}
+        host = types.SimpleNamespace(
+            effects=types.SimpleNamespace(patch=lambda _, __, properties: said.update(properties)),
+            page=types.SimpleNamespace(more=lambda cursor: cursor), log=lambda *_: None)
+        cur = {"stage": "search", "stages": ["search"], "floor": floor}
         BODY["_call"] = lambda *_, **__: answer
-        BODY["_sync_account"](types.SimpleNamespace(), "", "t", {}, "a", props, cur, ["a"])
+        BODY["_sync_account"](host, "", "t", {}, "a", props, cur, ["a"])
+        return said
 
     def test_an_integration_nothing_is_shared_with_is_a_fault(self):
         empty = {"results": [], "has_more": False}
         with self.assertRaises(BODY["_Refusal"]) as said:
-            self._search(empty, lastCompletedAt="2026-03-01T10:00:00Z")
+            self._search(empty, newestItemAt="2026-03-01T10:00:00Z",
+                         lastCompletedAt="2026-06-01T10:00:00Z")
         words = BODY["_err_msg"](said.exception)
         self.assertIn("Share the pages and databases", words)
         self.assertIn("2026-03-01 10:00 UTC", words)
         self.assertLessEqual(len(words), BODY["MAX_TEXT"])
+
+    def test_pages_older_than_the_window_still_date_the_account(self):
+        # A workspace somebody left: its pages are still shared, and nobody has
+        # edited one for months. Nothing is stored, so only this says so.
+        answer = {"has_more": False, "results": [{
+            "object": "page", "id": "0" * 32, "last_edited_time": "2026-01-14T20:53:00.000Z"}]}
+        said = self._search(answer, floor="2026-02-01T00:00:00Z")
+        self.assertEqual(said["newestItemAt"], "2026-01-14T20:53:00.000Z")
+        self.assertIn("Share the pages you use now", said["syncStatus"])
+        self.assertLess(len(said["syncStatus"]), BODY["MAX_TEXT"])
+        said = self._search(answer, floor="2026-02-01T00:00:00Z",
+                            newestItemAt="2026-01-14T20:53:00Z")
+        self.assertNotIn("newestItemAt", said)
 
 
 if __name__ == "__main__":

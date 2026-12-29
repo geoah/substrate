@@ -3463,9 +3463,9 @@ data:
         refusal lifted, plus what this run skipped per org, and the lifted orgs
         whose records still say `refusedSince`."""
         held = _restricted_held(props)
-        for row in held.values():
-            # Version 46 kept the last refusal alone.
-            row.setdefault("since", row.get("at") or now)
+        for org, row in held.items():
+            # Version 46 kept the last refusal alone, and moved it every run.
+            row.setdefault("since", (cur.get("heldSince") or {}).get(org) or row.get("at") or now)
         lifted = set((props.get("syncSkipped") or {}).get("lifted") or [])
         lifted.update(cur.get("lifted") or [])
         for org in cur.get("lifted") or []:
@@ -3482,6 +3482,23 @@ data:
         lifted -= set(held) | set(cur.get("marked") or [])
         out = {"restricted": held, "lifted": sorted(lifted)}
         return {k: v for k, v in out.items() if v} or None
+
+
+    def _newest_of(host, aid, org):
+        """When GitHub last changed the newest pull request or issue the mirror
+        holds of an organization, or None: a refusal is no older than that."""
+        repos = (host.records.list(REPO_TYPE, first=50, where={
+            "account": {"eq": aid}, "fullName": {"prefix": org + "/"},
+        }) or {}).get("records") or []
+        if not repos:
+            return None
+        where = {"repository": {"in": [r["id"] for r in repos]}}
+        rows = []
+        for kind in (PULL_TYPE, ISSUE_TYPE):
+            rows += (host.records.list(kind, where=where, order="updatedAt:desc", first=20)
+                     or {}).get("records") or []
+        return max((str((r.get("properties") or {}).get("updatedAt") or "") for r in rows),
+                   default="") or None
 
 
     def _mark_org(host, aid, org, since):
@@ -5454,6 +5471,9 @@ data:
             # a fresh update would surface them again.
             lifted = []
             for org, row in sorted(_restricted_held(props).items())[:MAX_RESTRICTED_PROBES]:
+                if not row.get("since"):
+                    cur["heldSince"] = {**(cur.get("heldSince") or {}),
+                                        org: _newest_of(host, aid, org)}
                 full = str(row.get("repo") or "")
                 if not full or "/" not in full:
                     continue

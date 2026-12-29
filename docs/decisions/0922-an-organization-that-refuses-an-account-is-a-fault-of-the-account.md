@@ -28,10 +28,15 @@ every one of them.
 
 - The run reads everything else first and keeps its positions.
 - `syncError` opens with what the owner has to do, and says from when the stored
-  records are.
+  records are: the first refusal, or, for one from before this version, which kept
+  only the last, the newest change stored of that organization.
 - A record that can no longer be refreshed says since when: `refusedSince` on the
   organization's repositories and on their open pull requests and issues. Closed
   ones rarely change and are left alone.
+- Notion pages that are shared and older than the window are no refusal. The
+  sync writes the newest one's time to `newestItemAt`, so the account's quiet
+  warning opens
+  ([0923](0923-an-account-says-when-its-newest-item-is-from.md)).
 - `ignoredOrganizations` on the account names the ones whose refusal is no fault,
   since a member often cannot get an organization to approve an app.
 
@@ -41,6 +46,9 @@ every one of them.
   what to do, wherever they show any other failure.
 - Bad, because the account reads as failing while everything outside that
   organization still syncs. The sentence names the organization.
+- Bad, because the first run after a refusal, and the first after it ends, each
+  write every open pull request and issue of the organization, and a reader of the
+  latest changes sees them all.
 - Bad, because GitHub's search leaves out an organization whose single sign-on
   session ended without a refusal. The sync notices when it next reads one of its
   open pull requests or repositories.
