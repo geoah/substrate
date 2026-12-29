@@ -137,9 +137,31 @@ func (t *txn) applyMark(ref eref, property string, m mark) (bool, error) {
 	if t.queueMark(ref, property, m) {
 		return true, nil
 	}
-	moved, err := t.upsertMarks(ref, []string{property}, map[string]mark{property: m})
-	return moved[property], err
+	derived, err := jsonList(m.DerivedFrom)
+	if err != nil {
+		return false, err
+	}
+	res, err := t.exec(`
+		INSERT INTO property_marks (record_kind, record_id, property, pinned, set_by, on_behalf_of, derived_from, set_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)`+markUpsertSQL,
+		ref.Kind, ref.ID, property, m.Pinned, m.SetBy, m.OnBehalfOf, derived, m.SetAt)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
+
+// markUpsertSQL moves a mark that stands, only where one of its facts moved.
+const markUpsertSQL = `
+		ON CONFLICT (repository, record_kind, record_id, property) DO UPDATE SET
+			pinned = EXCLUDED.pinned, set_by = EXCLUDED.set_by, on_behalf_of = EXCLUDED.on_behalf_of,
+			derived_from = EXCLUDED.derived_from, set_at = EXCLUDED.set_at
+		WHERE property_marks.pinned       IS DISTINCT FROM EXCLUDED.pinned
+		   OR property_marks.set_by       IS DISTINCT FROM EXCLUDED.set_by
+		   OR property_marks.on_behalf_of IS DISTINCT FROM EXCLUDED.on_behalf_of
+		   OR property_marks.derived_from IS DISTINCT FROM EXCLUDED.derived_from
+		   OR property_marks.set_at       IS DISTINCT FROM EXCLUDED.set_at`
 
 // upsertMarks writes the named marks of one record and answers those of which
 // a fact moved.
@@ -163,15 +185,7 @@ func (t *txn) upsertMarks(ref eref, names []string, marks map[string]mark) (map[
 		INSERT INTO property_marks (record_kind, record_id, property, pinned, set_by, on_behalf_of, derived_from, set_at)
 		SELECT $1, $2, u.property, u.pinned, u.set_by, u.on_behalf_of, u.derived_from::jsonb, u.set_at
 		FROM unnest($3::text[], $4::boolean[], $5::text[], $6::text[], $7::text[], $8::timestamptz[])
-			AS u(property, pinned, set_by, on_behalf_of, derived_from, set_at)
-		ON CONFLICT (repository, record_kind, record_id, property) DO UPDATE SET
-			pinned = EXCLUDED.pinned, set_by = EXCLUDED.set_by, on_behalf_of = EXCLUDED.on_behalf_of,
-			derived_from = EXCLUDED.derived_from, set_at = EXCLUDED.set_at
-		WHERE property_marks.pinned       IS DISTINCT FROM EXCLUDED.pinned
-		   OR property_marks.set_by       IS DISTINCT FROM EXCLUDED.set_by
-		   OR property_marks.on_behalf_of IS DISTINCT FROM EXCLUDED.on_behalf_of
-		   OR property_marks.derived_from IS DISTINCT FROM EXCLUDED.derived_from
-		   OR property_marks.set_at       IS DISTINCT FROM EXCLUDED.set_at
+			AS u(property, pinned, set_by, on_behalf_of, derived_from, set_at)`+markUpsertSQL+`
 		RETURNING property`,
 		ref.Kind, ref.ID, names, pinned, setBy, onBehalfOf, derivedFrom, setAt)
 	if err != nil {

@@ -244,5 +244,12 @@ func TestAWriteSendsItsIndexRowsAndItsMarksTogether(t *testing.T) {
 			t.Errorf("%s carries no mark", name)
 		}
 	}
+	log.take()
 	rebuildsIntoTheLiveFold(t, ds, "a write of several marks wrote")
+	// A replayed line writes its marks one by one, for which a statement over
+	// arrays is the slower one.
+	replayed := log.take()
+	if all, arrays := count(replayed, "INSERT INTO property_marks"), count(replayed, "AS u(property, pinned"); all == 0 || arrays > 0 {
+		t.Errorf("the rebuild wrote its marks in %d statements, %d of them over arrays", all, arrays)
+	}
 }
