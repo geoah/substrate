@@ -20,6 +20,10 @@
 # with `quoteFrom`), and a later check that cannot confirm it turns it to
 # `unsure` (advise.yaml).
 #
+# `unsureWhy` (today 22) is code's, not the checker's: an `unsure` about a
+# pull request that is still open, or on a read that was not whole, says
+# nothing against the suggestion, and `fade` does not end it by age.
+#
 # AN OPEN TASK IS CHECKED TOO (today 8), within limits `prepare` holds. The
 # owner already took it on, so its verdict is `show`, `unsure`, or `settled`
 # on one of three grounds, never `merge` or `drop`, and it carries no
@@ -69,6 +73,13 @@
 # the owner took on may still carry the advice it got as a suggestion: only
 # advice that says `checkedAs: open` is a check of the open task, and
 # `prepare` asks for one where it says anything else, or nothing.
+#
+# `fadedAt` AND `fadedAfterDays` ARE `fade`'S (today 22): when age ended the
+# suggestion, and how many days nothing had been said about it. A suggestion
+# no check reached has advice for them alone, with neither a verdict nor a
+# reason. They stay when it is put back, so that age does not end it twice:
+# age is why a task is closed while it is abandoned and `fadedAt` is later
+# than its `putBackAt`.
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/today/advice
@@ -131,6 +142,15 @@ data:
           label: A record shows it done
         - value: drop
           label: The source shows it is not yours, or asks nothing
+    unsureWhy:
+      type: enum
+      description: for unsure, why the check could not tell, where that says
+        nothing against the suggestion; age then leaves it
+      values:
+        - value: openpull
+          label: The pull request it was made from is still open
+        - value: incomplete
+          label: Not all of what was said about it could be read
     mergeInto:
       type: reference
       trait: substrate.reamde.dev/core/lifecycle
@@ -158,7 +178,17 @@ data:
       type: datetime
       description: when anything was last said where the task was made, its
         thread's newest message or else when it was said; an unanswered suggestion
-        leaves the list seven days later
+        leaves the list so many days later (the preference's quietDays)
+    fadedAt:
+      type: datetime
+      description: when age ended the suggestion, because nobody answered
+        it and nothing new was said; it stays where the suggestion is put
+        back
+    fadedAfterDays:
+      type: int
+      min: 0
+      description: how many whole days nothing had been said when age ended
+        it
     objectedAt:
       type: datetime
       description: when the assistant objected to your dismissing it; it objects

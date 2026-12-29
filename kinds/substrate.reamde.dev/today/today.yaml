@@ -38,6 +38,7 @@
 #                meeting. Its only tools are gather and admit.
 #   evidence     reads what one task rests on, suggested or open: the
 #                whole of what it was made from, with what was said after,
+#                there and in later meetings and mails,
 #                and for a meeting who speaks in it and which of its
 #                speakers are rooms. Reads only.
 #   advise       checks the checker's verdict on a task in code and writes
@@ -294,7 +295,15 @@ data:
   # 21: each checker run serves at most two tasks from the day's batch.
   # Only the evidence and advice tools are available. A settled delivery
   # with missing advice counts as a try even when it wrote nothing.
-  version: 21
+  # 22: age ends no suggestion that is high or urgent, that its check says
+  # still stands, or that age ended before and somebody put back; the number
+  # of quiet days is the owner's (`quietDays` on `preference`), and what age
+  # ends says so on its advice (`fadedAt`, `fadedAfterDays`). The check reads
+  # what was said after a suggestion wherever it was said, `later` in the
+  # packet (evidence.yaml, decision record 0912), and `advise` writes
+  # `unsure` for one that rests on an ask of somebody else or on a tracker
+  # item nobody has changed for thirty days (decision record 0913).
+  version: 22
 ---
 # ---- the bundle document: the install unit ------------------------------------
 # Thirteen kinds, eight functions and three agents. The triggers (triggers.yaml)

@@ -869,7 +869,7 @@ long press and mark as bad suggestion/done/won't do or something".
   suggestions and a project's updates hold only the ones that wait for an answer (`Row.asked`).
 - **Unchanged.** Next holds a suggested task only where someone waits for it, three at most; the
   suggested tasks' page answers them in groups under its one Save; and one nobody answers fades after
-  seven quiet days.
+  seven quiet days, or as many as the owner set, unless it is one `fade` leaves (records.md).
 
 A context menu is the system's own and is not drawn in a picture: the gallery draws the row
 (`start-suggested-row-…`, `start-suggested-open-tasks-…`), with a choice of the menu waiting and counted.

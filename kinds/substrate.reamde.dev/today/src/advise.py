@@ -43,7 +43,8 @@ The verdict is kept only when what it rests on is in the packet `evidence` gives
            words on the named source yield unsure, without the unsupported claim
   unsure   needs a reason and nothing else: whose it is, or whether it was done, cannot be told
   settled  names what shows it done, which is one of: a message of the thread strictly later than the
-           one the task was made from, with the line of it that answers quoted; a calendar event made
+           one the task was made from, with the line of it that answers quoted; an entry of `later`,
+           said strictly after the task was, with its line quoted; a calendar event made
            strictly after the task was said; the source itself, where it is a tracker item closed
            since AND STILL CLOSED (its state says closed, merged, done, completed or cancelled: one
            opened again keeps its old closing time); a similar task done at or after the time the
@@ -58,6 +59,13 @@ What fails is refused with the reason, and the verdict is not written. An earlie
 merge or drop that this check could not confirm does not stand either: a refusal turns it to `unsure`,
 and the answer says so. It writes one `today/advice`, the id the task's own, and on it `quietSince`
 as the packet gives it: when anything was last said where the task was made, which `fade` counts from.
+
+AN ASK OF SOMEBODY ELSE IS NOT THE OWNER'S (today 22, decision record 0913). A show whose quote
+speaks to another person by tag or name, or is a step the notes give to others, is WRITTEN AS `unsure`
+with whom it asks (`to_another`). So is one that rests on an open tracker item nobody has changed for
+thirty days (`untouched`). A drop is refused where it quotes an `alert`, or where the origin is a pull
+request that is still open. And a suggestion the owner put back (`putBackAt`, decision record 0911) is
+settled only by something newer than that, and never merged or dropped.
 
 A ROOM IS NOT A PERSON, AND "SOMEONE IN A ROOM" IS NOT THE OWNER (today 9). A meeting's transcript
 labels some speakers as rooms, and its notes give steps to "Someone in" a room; the packet says
@@ -77,8 +85,8 @@ stands on one of three grounds and no other, each strictly after the task was sa
 the owner's own, with the line quoted; the source itself closed since, and still closed; a review of
 the owner's own that approves or asks for changes (one that only comments is a remark), on a pull
 request the task is about, and never on one the owner wrote, whose reviews the packet does not
-list. Someone else's message, a meeting made since and a similar task settle a suggestion and never
-a task the owner took on. Its advice carries no `answer`.
+list. Someone else's message, a meeting made since, an entry of `later` and a similar task settle a
+suggestion and never a task the owner took on. Its advice carries no `answer`.
 
 A REVIEW SETTLES ONLY A TASK ABOUT THAT PULL REQUEST, and for a task the owner took on that is told
 here (`about`), where it was the prompt's rule alone: the task was made from that pull request; or
@@ -167,6 +175,7 @@ argument) skips the preparation.
 """
 
 import datetime
+import json
 import re
 
 try:
@@ -205,9 +214,11 @@ CLOSED = ("closed", "merged", "done", "completed", "cancelled", "canceled")
 # remark, and may be the owner's question.
 GIVEN = ("approved", "changesrequested")
 STRINGS = ("reason", "quote", "quoteFrom", "evidence", "mergeInto", "waiting")
+PATHS = ("quoteFrom", "evidence", "mergeInto", "holderFrom")
 STEPS = ("answer", "check", "open", "none")
 QUESTION, FACTS = 140, 3
 REASON = 200   # characters of the one sentence of why
+QUOTE = 300    # characters of a quote that are kept; the whole of it is what is checked
 # What a verdict carries beside itself. A put merges, so each is cleared by name where it is not kept.
 # `brief` is among them for that alone: it is never kept, and one an earlier check wrote goes.
 BESIDE = ("step", "question", "brief", "facts", "asker", "askedAt", "holder", "holderName", "holderSince", "holderQuote", "holderFrom", "holderWhy")
@@ -244,6 +255,20 @@ REPORTS = re.compile(r"(?<![\w'])(?:done|sent|can't|cannot|can not)(?![\w'])")
 # What stands inside quotation marks: someone else's words, or a title. Never the author's own.
 SPOKEN = re.compile(r"\"[^\"]*(?:\"|$)|\u00ab[^\u00bb]*(?:\u00bb|$)|(?<![\w'])'(?=\S)(?:[^']|'(?=\w))*'(?!\w)")
 BOUND = datetime.timedelta(hours=24)   # how long a preparation may be acted on
+UNTOUCHED = datetime.timedelta(days=30)   # an open tracker item nobody changed for so long shows nothing
+DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+# Before the name a line opens with, what greets or thanks; after it, what makes the line an ask of them.
+GREETS = r"(?:(?:hi|hey|hello|dear|morning|good morning|thanks|thank you|ok|okay|so|and|also)[,!]? )*"
+SPEAKS_TO = r"(?:[,:!]| (?:can|could|would|will) you(?![\w'])| please(?![\w']))"
+# What a line of a list starts with: a dash, a dot, a number, a box to tick.
+MARKS = re.compile(r"^\s*(?:(?:[-*+>\u2022\u25e6\u25aa\u2023]|\d+[.)]|\[[ x]?\]|[\u2610\u2611\u2705])\s+)+")
+# After a tag, what says something of that person and asks them nothing: "@Ben Ortiz requested your review".
+TELLS_OF = re.compile(r" (?:(?:is|was|has|had|will)(?! (?:you|this|that|it|the|there|your|any|a)(?![\w']))|and (?:i|we)|requested|asked|mentioned|assigned|"
+                      r"approved|merged|commented|pushed|closed|opened|added|left|said|wrote|sent|shared|invited|removed|replied)(?![\w'])")
+# Before a tag, what only points at that person: "send it to @Ben Ortiz", "cc @Ben Ortiz", "can you ask @Ben Ortiz".
+POINTS_AT = re.compile(r"(?:(?<![\w'])(?:to|with|from|for|by|and|or|of|at|in|on|cc|via|as|than|like|about|after|because|that|if|when|while|but|see|fyi|"
+                       r"thanks|ask|asked|tell|told|ping|pinged|blocks|blocking|(?:can|could|would|will) you(?: (?:please|also|just))* \w+|please \w+)|[+&/])$")
 UNCONFIRMED = "The earlier advice could not be confirmed on re-check."
 # What only acknowledges: that something was seen, is welcome, or will be done. None of it gives
 # what was asked for. "+1" is written apart, since it is no word.
@@ -269,6 +294,15 @@ def _flat(text):
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
+def _spoken(text):
+    """A flat text as speech is compared: without the sounds a speaker makes ("um", "uh"), a comma,
+    and a word said twice over ("I, I can check"), which a transcript writes and a quote of it
+    often leaves out. A line's end that a model wrote as a backslash and an n is a space."""
+    text = re.sub(r"(?<![\w'-])(?:u+m+|u+h+m*|erm?|h+m+|m+h*m+)(?![\w'-])", " ", text.replace("\\n", " "))
+    text = re.sub(r"\s+", " ", re.sub(r",(?=\s|$)", " ", text)).strip()
+    return re.sub(r"(?<![\w'-])([^\W\d][\w']*)(?: \1(?![\w'-]))+", r"\1", text)
+
+
 def _inside(text, at):
     """Whether the character at `at` is inside a word: a letter or a digit, or an apostrophe or a
     hyphen with one on both sides, so "can't" and "non-blocking" are each one word."""
@@ -281,16 +315,16 @@ def _inside(text, at):
 
 def stands(quote, source):
     """Whether a quote stands in a source: one contiguous passage of it, word for word once marks,
-    spacing and case are set aside, that begins and ends where words do. It holds at least three
+    spacing, case and a speaker's fillers are set aside, that begins and ends where words do. It holds at least three
     letters or digits, two of them together. Nothing joins two parts: an ellipsis stands only where
     the source has one, and never across the mark a packet puts between two parts of a record."""
-    needle = _flat(quote if isinstance(quote, str) else "")
+    needle = _spoken(_flat(quote if isinstance(quote, str) else ""))
     if len(re.findall(r"[^\W_]", needle)) < 3 or not re.search(r"[^\W_]{2}", needle):
         return False
     # What a packet shows of a long record is parts of it, with BREAK between two that are not next
     # to each other there. A quote stands in one part: across a break it would join two places.
     for part in (source if isinstance(source, str) else "").split(BREAK):
-        hay = _flat(part)
+        hay = _spoken(_flat(part))
         at = hay.find(needle)
         while at >= 0:
             end = at + len(needle)
@@ -366,12 +400,15 @@ def room_of(label, rooms):
 
 
 def _level(text):
-    """A text as a quote is compared with it: marks, spacing and case set aside, as `stands` does."""
+    """A text as a quote is compared with it: marks, spacing, case, a speaker's fillers, a comma and
+    a word said twice over set aside, as `stands` does."""
     text = (text or "").replace("\u2019", "'").replace("\u2018", "'").replace("\u201c", '"').replace("\u201d", '"')
     text = re.sub(r"\\([\[\]\-._*#])", r"\1", text)
     text = re.sub(r"<(?:[^|>]*\|)?([^>]*)>", r"\1", text)
     text = re.sub(r"[*_~`]", "", text)
-    return re.sub(r"\s+", " ", text).strip().lower()
+    text = re.sub(r"(?<![\w'-])(?:u+m+|u+h+m*|erm?|h+m+|m+h*m+)(?![\w'-])|,(?=\s|$)", " ", text.lower().replace("\\n", " "))
+    text = re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"(?<![\w'-])([^\W\d][\w']*)(?: \1(?![\w'-]))+", r"\1", text)
 
 
 def _edge(text, at):
@@ -469,6 +506,19 @@ def change_numbers(text):
     return set(re.findall(r"(?i)(?:#|/pull/|\b(?:pr|pull request)\s+)([0-9]+)\b", text or ""))
 
 
+def changes_in(text):
+    """The numbered changes a text names, without the numbers of what was paid or ordered."""
+    return change_numbers(re.sub(r"(?i)(?:\b(?:invoice|receipt|order|payment|booking|ticket)s?\s+#\d+|#\d+-\d)", "", text or ""))
+
+
+def asks_of(packet):
+    """The numbered changes a suggestion is about: the ones its own name gives, else the ones in the
+    title, or in the mail's subject, of what it was made from."""
+    source = packet.get("source") or {}
+    first = next((m for m in source.get("messages") or [] if m["path"] == source.get("path")), {})
+    return changes_in((packet.get("task") or {}).get("name")) or changes_in(source.get("title") or first.get("subject") or (first.get("text") or "").split("\n")[0])
+
+
 def rollout_confirmed(numbers, quote, message):
     # A message may report an apply for one change and a preview of the next.
     # Require one unambiguous past-tense result for the named change. Other
@@ -488,6 +538,18 @@ def rollout_confirmed(numbers, quote, message):
     if re.search(r"\b(?:not|never|no|pending|preview|plan|failed|reverted|rollback|if|once|when|until|will|should|could|would|might|may|unless)\b|n't\b", line):
         return False
     return True
+
+
+def named_paths(args, packet):
+    """The arguments with each record they name as the packet writes its path. A model copies the
+    long id right and sometimes misspells the kind before it: a path the packet does not hold
+    stands for the one that ends in the same id, where there is exactly one."""
+    known, out = set(re.findall(r'"path": "([^"]+)"', json.dumps(packet))), dict(args)
+    for name in PATHS:
+        if isinstance(args.get(name), str) and args[name] not in known:
+            same = [path for path in known if path.rpartition("/")[2] == args[name].rpartition("/")[2]]
+            out[name] = same[0] if len(same) == 1 else args[name]
+    return out
 
 
 def decide(args, packet, host):
@@ -519,6 +581,9 @@ def decide(args, packet, host):
         if parts:
             words[source["path"]] = ("\n%s\n" % BREAK).join(parts)
     said = _at(host, task.get("said"))
+    # The owner put this suggestion back after it was closed: what was there before that does not end it again.
+    returned = None if taken else task.get("putBackAt")
+    back = ("the owner put this suggestion back (%s), so only something said or done after that ends it again: say show or unsure" % returned) if returned else None
     similar = {t["path"]: t for t in packet.get("similar") or []}
     if verdict in ("show", "drop"):
         # The quote is in the very record it names: one found in another message is not moved there.
@@ -536,7 +601,7 @@ def decide(args, packet, host):
                               "This task was made from one record that is no thread, %s: pass that, or leave `quoteFrom` out" % source["path"])
             return None, ("`quoteFrom` is what failed: it names the message of the source the quote is from, or the source itself, by its `path`. "
                           "Pass the `path` of the one message of `source.messages` that holds the quote")
-        quote = _short(args.get("quote"), 300)
+        quote = _short(args.get("quote"), 10 ** 6)
         if not stands(quote, words[where]):
             # The record was identified but it cannot support the claim.
             # Do not depend on the model to repair a quote or to fall back.
@@ -548,7 +613,21 @@ def decide(args, packet, host):
         nobodys = None if taken else a_rooms(packet, verdict, quote)
         if nobodys is not None:
             return dict(props, verdict="unsure", answer=ANSWER["unsure"], reason=_short(nobodys, REASON)), None
-        props.update({"quote": quote, "quoteFrom": {"ref": where}})
+        if verdict == "drop":
+            # Neither an alert nor an open pull request asks anything in its words, and that makes neither nobody's.
+            if any(pull.get("origin") and pull.get("state") == "open" for pull in packet.get("pulls") or []):
+                return None, "that is an open pull request: that its words ask for nothing does not make its review nobody's; say show or unsure"
+            if any(m["path"] == where and m.get("alert") for m in messages):
+                return None, ("that mail is an alert: that it asks for nothing does not make it nobody's. Judge it by its latest state: settled by the "
+                              "later mail that says it is over, else show or unsure")
+            if back is not None:
+                return None, back
+        else:
+            # Whose a task the owner took on is, is not judged again. Whether its item still moves is.
+            why = (None if taken else to_another(packet, where, quote)) or untouched(packet, host)
+            if why is not None:
+                return dict(props, verdict="unsure", answer=ANSWER["unsure"], reason=_short(why, REASON)), None
+        props.update({"quote": _short(quote, QUOTE), "quoteFrom": {"ref": where}})
         if verdict == "show" and args.get("waiting"):
             props["waiting"] = _short(args["waiting"], 120)
         return props, None
@@ -564,6 +643,7 @@ def decide(args, packet, host):
         if rollout and evidence not in at:
             return None, "a review or closure cannot confirm deployment of the named change; quote the result or say unsure"
         calendar = {e["path"]: e for e in packet.get("calendar") or []}
+        later = {e["path"]: e for e in packet.get("later") or []}
         # The packet lists a pull request's reviews only where they are the owner's own.
         reviews = {r["path"]: r for pull in packet.get("pulls") or [] for r in pull.get("reviews") or []}
         if evidence is not None and evidence in at and evidence != origin:
@@ -575,7 +655,7 @@ def decide(args, packet, host):
                 return None, "a time is missing, so it cannot be told that the message came after what the task was made from"
             if then <= first:
                 return None, "that message is not later than what the task was made from, so it cannot settle it"
-            quote = _short(args.get("quote"), 300)
+            quote = _short(args.get("quote"), 10 ** 6)
             if not stands(quote, words.get(evidence)):
                 return None, "a message settles it by a line: quote the line of that message that answers or accepts, one contiguous passage, copied exactly"
             if rollout and not rollout_confirmed(numbers, quote, words[evidence]):
@@ -585,7 +665,7 @@ def decide(args, packet, host):
                 return None, ("that line of the owner's only acknowledges (a thanks, an FYI, a word that it was seen or will be done), or is too "
                               "short to say what was done: it does not give what was asked for. Quote the line in which the owner gives it, "
                               "three words of it or more beside any thanks, or say show or unsure")
-            props.update({"quote": quote, "quoteFrom": {"ref": evidence}})
+            props.update({"quote": _short(quote, QUOTE), "quoteFrom": {"ref": evidence}})
             rests = then
         elif evidence is not None and evidence in reviews:
             then = _at(host, reviews[evidence].get("at"))
@@ -605,14 +685,30 @@ def decide(args, packet, host):
             if numbers and (len(numbers) != 1 or change_numbers(reviewed.get("url")) != numbers):
                 return None, "one review must match the single change named by the task, or say unsure"
             rests = then
-        elif taken and evidence is not None and (evidence in calendar or evidence in similar):
-            return None, "a meeting made since and a similar task settle a suggestion only: " + THREE
+        elif taken and evidence is not None and (evidence in calendar or evidence in similar or evidence in later):
+            return None, "a meeting made or held since, a later mail of another thread and a similar task settle a suggestion only: " + THREE
+        elif evidence is not None and evidence in later:
+            # Said since in another place: a later meeting, or a later mail of the same sender.
+            then = _at(host, later[evidence].get("at"))
+            if said is None or then is None:
+                return None, "a time is missing, so it cannot be told that it was said after the task was"
+            if then <= said:
+                return None, "that was said before the task was, so it cannot settle it"
+            quote = _short(args.get("quote"), 10 ** 6)
+            if not stands(quote, later[evidence].get("text")):
+                return None, "a later meeting or mail settles it by a line: quote the line of its `text` that shows it, one contiguous passage, copied exactly"
+            told = changes_in(quote) or changes_in(later[evidence].get("subject"))
+            if told and asks_of(packet) and told.isdisjoint(asks_of(packet)):
+                return None, "that line is about #%s, and the task is about #%s: it settles another matter" % (sorted(told)[0], sorted(asks_of(packet))[0])
+            props.update({"quote": _short(quote, QUOTE), "quoteFrom": {"ref": evidence}})
+            rests = then
         elif evidence is not None and evidence in calendar:
             made = _at(host, calendar[evidence].get("made"))
             if said is None or made is None:
                 return None, "a time is missing, so it cannot be told that the event was made after the task was said"
             if made <= said:
                 return None, "that event was made before the task was said, so it cannot settle it"
+            rests = made
         elif evidence is not None and evidence == origin:
             # What the task was made from settles it only as a tracker item that was closed since.
             if not source.get("closedAt"):
@@ -638,16 +734,21 @@ def decide(args, packet, host):
                 return None, "a time is missing, so it cannot be told that the similar task was done after this one was said"
             if done < said:
                 return None, "that task was done before this one was said, so it cannot settle it"
+            rests = done
         elif taken:
             return None, "a settled verdict names a record of the packet: " + THREE
         else:
-            return None, ("a settled verdict names a record of the packet: a later message of the thread, a calendar event made since, "
-                          "the source itself where it was closed since, a similar task that is done, or a review of the owner's own")
+            return None, ("a settled verdict names a record of the packet: a later message of the thread, a later meeting or mail of `later`, "
+                          "a calendar event made since, the source itself where it was closed since, a similar task that is done, or a review of the owner's own")
         # THE OWNER'S "STILL OPEN" STANDS AGAINST EVERYTHING OLDER THAN IT, for a task they took on.
         if taken and still_open(packet, rests, host) is not None:
             return None, still_open(packet, rests, host)
+        if back is not None and (rests is None or _at(host, returned) is None or rests <= _at(host, returned)):
+            return None, back
         props["evidence"] = {"ref": evidence}
         return props, None
+    if back is not None:
+        return None, back
     # merge: an open task, or a suggestion made before this one, so two suggestions cannot name each other.
     target = similar.get(args.get("mergeInto"))
     earlier = False
@@ -673,6 +774,119 @@ def _by_name(text, packet):
     if not isinstance(name, str) or name.strip().lower() in NOBODY or not _words(name):
         return False
     return _named(name, text) or _named(_words(name)[0], text)
+
+
+def _day(at):
+    return "%s %d %s" % (DAYS[at.weekday()], at.day, MONTHS[at.month - 1])
+
+
+def untouched(packet, host):
+    """Why an open tracker item does not show that its task still matters, or None: nobody changed
+    the item for UNTOUCHED or longer, and the owner said nothing of the task since. A pull request
+    is none: its review is waited for."""
+    source = packet.get("source") or {}
+    changed, now = _at(host, source.get("changedAt")), _at(host, packet.get("now"))
+    if source.get("messages") or any(pull.get("origin") for pull in packet.get("pulls") or []):
+        return None
+    words = [word.get("at") for word in packet.get("ownCorrections") or [] if isinstance(word, dict)] + [(packet.get("task") or {}).get("putBackAt")]
+    since = max((at for at in [changed] + [_at(host, word) for word in words] if at is not None), default=None)
+    if changed is None or now is None or now - since < UNTOUCHED:
+        return None
+    return "Nobody has changed this item since %s, so it cannot be told whether it still matters." % _day(changed)
+
+
+def others(packet, message):
+    """The names of the people the packet knows apart from the owner and whoever wrote the message:
+    who it tags, sends to or answers, who wrote in the thread, who speaks in the meeting, and the
+    task's people. A mail that opens with its sender's name ("Acme: your card was declined") speaks
+    to nobody by it."""
+    source, author = packet.get("source") or {}, (message or {}).get("by")
+    names = [t for t in (message or {}).get("tagged") or []] + [n for key in ("to", "cc") for n in (message or {}).get(key) or [] if n != "you"]
+    names += [_whose(m) for m in source.get("messages") or [] if not m.get("mine")] + (spoke(packet) or [])
+    names += [p.get("name") for p in (packet.get("task") or {}).get("people") or [] if isinstance(p, dict)]
+    return [n for n in dict.fromkeys(names) if isinstance(n, str) and _words(n) and n.strip().lower() not in NOBODY
+            and not _owners(n, packet) and not (isinstance(author, str) and _same(n, author))]
+
+
+def _called(line, names, tags_only):
+    """Every place a flat line calls one of the names, whole or by its first word: (name, whether
+    it is a tag, what stands before it, what stands after). A tag nobody could be found for is
+    someone else's too."""
+    for name, words in [(name, _words(name)) for name in names] + [("someone else", ["someone"])]:
+        whole = re.escape(words[0]) + ("(?:%s)?" % "".join(r"[^\w@]+" + re.escape(word) for word in words[1:]))
+        for found in re.finditer(r"(?<![\w'@])(@?)%s(?![\w'])" % whole, line):
+            if found.group(1) or not (tags_only or name == "someone else"):
+                yield name, bool(found.group(1)), line[:found.start()].rstrip(), line[found.end():]
+
+
+def opens_to(line, names, tags_only=False):
+    """Who a line speaks to by the name it opens with, or None: "@Ben Ortiz could you", "- @Ben
+    Ortiz to send the dates", "Hi Ben, can you". A tag alone is enough, unless what follows tells of
+    that person; a name without one is followed by a comma, or by what asks."""
+    line = MARKS.sub("", _flat(line))
+    for name, tag, before, after in _called(line, names, tags_only):
+        if re.fullmatch(GREETS, before + " " if before else "") and (not TELLS_OF.match(after) if tag else re.match(SPEAKS_TO, after)):
+            return name
+    return None
+
+
+def speaks_to(line, names, tags_only=False):
+    """Who a sentence speaks to by name wherever the name stands in it, or None. Beside the one it
+    opens with, that is a name set off by a comma at its end ("can you send it, Ben?"), a tag there
+    that nothing points at ("I need this by Friday @Ben Ortiz"), a tag asked whether they can
+    ("could @Ben Ortiz review it"), and a name right before the ask ("folks: Ben can you send it").
+    "Can you send it to Ben?" and "I spoke to Ben, can you send it?" ask someone else than Ben."""
+    opened = opens_to(line, names, tags_only)
+    if opened:
+        return opened
+    line = MARKS.sub("", _flat(line))
+    for name, tag, before, after in _called(line, names, tags_only):
+        # "Please invite Cleo, Ben" and "with Cleo, Ben" are lists of names.
+        listed = before.endswith(",") and any(re.search(r"(?<![\w'])%s,$" % re.escape(" ".join(called)), before) for n in names for called in (_words(n), _words(n)[:1]))
+        apart = bool(re.search(r"[,:;.!?]$", before)) and not listed
+        pointed = listed or bool(POINTS_AT.search(before))
+        if re.fullmatch(r"[\s.?!:)]*", after) and before and ((before.endswith(",") and not listed) or (tag and not pointed)):
+            return name
+        if re.match(r",? (?:(?:can|could|would|will) you|please)(?![\w'])", after) and (apart or (tag and not pointed)):
+            return name
+        if tag and re.search(r"(?:^|[,:;.!?] )%s(?:can|could|would|will)$" % GREETS, before):
+            return name
+    return None
+
+
+def to_another(packet, where, quote):
+    """Why a suggestion's quoted ask is somebody else's, or None. It is where the sentence it stands
+    in speaks to another person by name, or the whole message opens so, and names the owner nowhere,
+    or where the notes of a meeting give the step to others by name. Words of the owner's own and a
+    direct message, where "you" is the owner, are left to the checker. A mail to the owner alone is
+    as good as one: in it only a tag speaks to somebody else."""
+    source = packet.get("source") or {}
+    message = next((m for m in source.get("messages") or [] if m["path"] == where), None)
+    alone = False
+    if isinstance(source.get("speakers"), list) and message is None:
+        places = where_stands(quote, source.get("text"))
+        steps = [labels for place in places for how, labels in place[:1] if how == "step"]
+        if steps and len(steps) == len(places) and not _by_name(quote, packet) and not any(_owners(label, packet) for labels in steps for label in labels):
+            return "The notes give this step to %s, not to you." % ", ".join(steps[0])
+        text = next((line for line in unmarked(source.get("text")).split("\n") if stands(quote, line)), "")
+        text = text[UNDER_TURN.match(text).end():] if under(text)[0] == "turn" else text
+        if any(_owners(label, packet) for place in places for _, labels in place for label in labels):
+            return None
+    else:
+        text = (message or {}).get("text") or ""
+        if message is None or message.get("mine") or source.get("where") == "a direct message":
+            return None
+        alone = "to" in message and (message.get("to") or []) + (message.get("cc") or []) == ["you"]
+    names = others(packet, message)
+    lines = [line for line in re.split(r"(?<=[.?!])\s+|\n+", text) if stands(quote, line)] or [quote]
+
+    def owners(passage):
+        return "@you" in _flat(passage) or _by_name(passage, packet)
+    named = None if any(owners(line) for line in lines) else next((who for who in (speaks_to(line, names, alone) for line in lines) if who), None)
+    if named is None and message is not None and not owners(text):
+        # A mail's own subject stands before its greeting.
+        named = next((who for who in (opens_to(line, names, alone) for line in text.split("\n")[:2]) if who), None)
+    return "This is asked of %s, not of you by name." % named if named else None
 
 
 def a_rooms(packet, verdict, quote):
@@ -918,6 +1132,8 @@ def quotable(packet):
         add(t.get("path"), t.get("description"))
     for e in packet.get("calendar") or []:
         add(e.get("path"), e.get("title"))
+    for said in packet.get("later") or []:
+        add(said.get("path"), said.get("text"))
     for pull in packet.get("pulls") or []:
         add(pull.get("path"), pull.get("title"))
         for review in pull.get("reviews") or []:
@@ -1433,6 +1649,15 @@ def beside(args, packet, host, verdict="show"):
     return kept, dropped
 
 
+def unsure_why(packet):
+    """Why a check that is `unsure` says nothing against its suggestion, or None: what it was made
+    from is a pull request that is still open, or not all of what was said about it could be read.
+    `fade` ends neither by age."""
+    if any(pull.get("origin") and pull.get("state") == "open" for pull in packet.get("pulls") or []):
+        return "openpull"
+    return "incomplete" if packet.get("incomplete") else None
+
+
 def unconfirm(host, rid, path, stamps):
     """A re-check that could not confirm an earlier verdict to settle, merge or drop turns it to
     `unsure`, so the suggestion is not left among the ones to drop on advice nothing stands behind.
@@ -1482,6 +1707,7 @@ def main(input, host):
         return {"output": {"refused": packet.get("refused") or packet["error"]}}
     if packet["task"].get("status") not in CHECKED:
         return {"output": {"skipped": "the task is closed: it is neither a suggestion nor open"}}
+    input = named_paths(input, packet)
     # Nothing shaped like a secret is written to the owner's day. A verdict needs its reason, so
     # the part of it that is so shaped is cut out and the rest is written; the answer says so.
     cut = []
@@ -1500,7 +1726,7 @@ def main(input, host):
     stamps.update(asked_by(packet, host))
     props, why = decide(input, packet, host)
     if why is not None:
-        was = unconfirm(host, rid, path, stamps)
+        was = unconfirm(host, rid, path, dict(stamps, unsureWhy=unsure_why(packet)))
         if was is None:
             return {"output": {"refused": why}}
         return {"output": {"refused": why, "unconfirmed": "the advice said %s before; this check did not confirm it, so it now says unsure" % was}}
@@ -1517,7 +1743,7 @@ def main(input, host):
     props.update(more)
     if not corrected:
         props["reason"] = by_app(answered(props["reason"], packet), packet, props, more)
-    props.update(stamps)
+    props.update(stamps, unsureWhy=unsure_why(packet) if props["verdict"] == "unsure" else None)
     host.effects.put(ADVICE, rid, properties=props)
     out = {"written": props["verdict"]}
     if corrected:

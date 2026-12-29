@@ -29,8 +29,10 @@
 # task's last change, or written before a check said since when its thread
 # is quiet (today 7), the oldest check first. A task asked about in the last
 # two hours waits unless its delivery has settled without a result for it.
-# A suggestion is checked for as long as it is one. `fade` takes it
-# after seven quiet days, and what the check reads is what tells it so.
+# A suggestion is checked for as long as it is one, however old (today 22:
+# past the newest 400 none was). `fade` takes it after seven quiet days (or
+# the owner's `quietDays`) unless its check says it stands, and what the
+# check reads is what tells it so.
 #
 # AND IT IS NOT ASKED AGAIN WHILE ITS CHECK WAITS (after its third review).
 # Those two hours were all that held a suggestion back, so while the
@@ -103,11 +105,10 @@
 # ADVICE FROM BEFORE IS NO CHECK OF AN OPEN TASK. A task the owner took on
 # may still carry the advice it got as a suggestion: `settled`, `merge` or
 # `drop` on grounds an open task does not take, with the `answer` a
-# suggestion's advice carries, read ten days on from the ask and no
-# further; or an `unsure`, which carries no answer and a verdict an open
-# task may have too. Every check writes as what it checked the task
-# (`checkedAs`, advise.yaml), so an open task counts as one no check ever
-# read while its advice does not say `checkedAs: open`. Until its second
+# suggestion's advice carries; or an `unsure`, which carries no answer and
+# a verdict an open task may have too. Every check writes as what it
+# checked the task (`checkedAs`, advise.yaml), so an open task counts as one
+# no check ever read while its advice does not say `checkedAs: open`. Until its second
 # review this was told by an answer, a foreign verdict, or a missing step
 # from before this version came to the repository; an `unsure` this version
 # wrote for a suggestion was none of those and counted as a check for ever.
@@ -158,12 +159,12 @@
 # tasks; the mark), and each put is create-only, so a second fire for the
 # same thing writes nothing and runs nothing.
 #
-# WHAT ONE FIRE READS. At its very worst about 105 calls and 3,820 rows,
-# under a budget of 130 and 4,200 (90 and 3,000 until its second review,
-# which a fire could by then have passed): the calendar's window, its
+# WHAT ONE FIRE READS. At its very worst about 115 calls and 5,020 rows,
+# under a budget of 130 and 5,400 (4,200 rows until today 22, which reads
+# past the newest 400 suggestions): the calendar's window, its
 # calendars and the meeting preparations (two calls and 400 rows each), a
-# dossier for each of forty meetings, the suggestions and their advice (six
-# calls, 800 rows), the checks asked in the last day (up to 500
+# dossier for each of forty meetings, the suggestions and their advice
+# (fifteen calls, 2,000 rows), the checks asked in the last day (up to 500
 # rows) and the last 20 checker deliveries, the open tasks, their advice
 # and their checks of three days (up to 800 rows), the plan, one row
 # for each of forty whole conversations, and two reads of 200 for the
@@ -221,7 +222,7 @@ data:
         - "*"
       budgets:
         calls: 130
-        rows: 4200
+        rows: 5400
     writes:
       - substrate.reamde.dev/today/preparation
   source: |
@@ -286,9 +287,10 @@ data:
     # check failed, or whose verdict was refused, is not asked at every fire.
     # (One whose check nobody answered waits longer: BOUND, below.)
     ASKED_WITHIN = datetime.timedelta(hours=2)
-    # The newest suggestions looked at. The ones past it are the oldest,
-    # which `fade` takes first.
-    MAX_SUGGESTED = 400
+    # The suggestions looked at, the newest first. One its check calls
+    # standing never ends by age, so all of them are read, however old: this
+    # is only what the budget of rows holds.
+    MAX_SUGGESTED = 1000
     # How many tasks one read of their advice names.
     ADVICE_PAGE = 100
     # At most five deliveries per quarter hour over the last 24 hours.
