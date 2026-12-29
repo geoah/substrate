@@ -4248,7 +4248,7 @@ func (l *agentLoop) dispatchSubAgent(ctx context.Context, c *toolRun, sub *vocab
 	mark := l.in.tally.changesMark()
 	// ctx carries this loop's deadline. The child takes it as its own minus
 	// the parent's final-turn reserve instead of running up to the parent's
-	// exact deadline: a slow child (for instance an index build) then leaves
+	// exact deadline: a slow child then leaves
 	// the caller time to synthesize what happened instead of settling with no
 	// reply. A cancellation still reaches the child through the run's own
 	// context, which the deadline never ends (decision 0169).
