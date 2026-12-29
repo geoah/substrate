@@ -127,9 +127,7 @@ func TestAListOfOneKindReadsItsOwnRows(t *testing.T) {
 			t.Fatalf("%s reads %s before it was built:\n%s", r.name, r.index, plan)
 		}
 	}
-	if err := ds.svc.buildListIndexes(ctx); err != nil {
-		t.Fatalf("build the list indexes: %v", err)
-	}
+	buildListIndexes(t, ds)
 	analyzeTables(t, ds)
 	for i, r := range reads {
 		ids, plan := read(i)
@@ -147,6 +145,16 @@ func TestAListOfOneKindReadsItsOwnRows(t *testing.T) {
 		if n := mostRows(t, plan); !strings.Contains(plan, r.index) || n > want || strings.Contains(plan, "Sort") {
 			t.Errorf("%s handled %d rows, want at most %d, read in order from %s:\n%s", r.name, n, want, r.index, plan)
 		}
+	}
+}
+
+// buildListIndexes builds the list indexes the database lacks, as a pass
+// begins.
+func buildListIndexes(t *testing.T, ds *dataset) {
+	t.Helper()
+	ds.svc.buildIndexes(context.Background(), listIndexStatements())
+	if failed := ds.svc.indexWork.resting(); len(failed) > 0 {
+		t.Fatalf("the list indexes %v were not built", failed)
 	}
 }
 
@@ -183,8 +191,12 @@ func TestAListIndexBuildThatDiedIsFinishedByTheNextServer(t *testing.T) {
 	db := rawDB(t, ds)
 
 	release := holdRecords(t, db, false)
-	built := make(chan error, 1)
-	go func() { built <- ds.svc.buildListIndexes(ctx) }()
+	server, die := context.WithCancel(ctx)
+	built := make(chan struct{})
+	go func() {
+		defer close(built)
+		ds.svc.buildIndexes(server, listIndexStatements())
+	}()
 	waitFor(t, "the build to wait on the held reader", func() bool {
 		_, leftover := listIndexes(t, ds)
 		return leftover && sessionsWaiting(t, db, "CREATE INDEX CONCURRENTLY records_kind_%") > 0
@@ -194,9 +206,8 @@ func TestAListIndexBuildThatDiedIsFinishedByTheNextServer(t *testing.T) {
 		WHERE datname = current_database() AND query ILIKE 'CREATE INDEX CONCURRENTLY records_kind_%'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := receive(t, "the build whose session died", built); err == nil {
-		t.Fatal("the build whose session died succeeded")
-	}
+	die()
+	<-built
 	closeSvc()
 
 	// The reader is still held, so a boot that dropped the leftover would
@@ -206,16 +217,12 @@ func TestAListIndexBuildThatDiedIsFinishedByTheNextServer(t *testing.T) {
 		t.Fatalf("after the boot: indexes %v, leftover %v, want none and the one the dead build left", oids, leftover)
 	}
 	release()
-	if err := ds.svc.buildListIndexes(ctx); err != nil {
-		t.Fatalf("the next build: %v", err)
-	}
+	buildListIndexes(t, ds)
 	first, leftover := listIndexes(t, ds)
 	if leftover || slices.Min(first) == 0 {
 		t.Fatalf("after the next build: indexes %v, leftover %v, want them all and none left over", first, leftover)
 	}
-	if err := ds.svc.buildListIndexes(ctx); err != nil {
-		t.Fatalf("a build with nothing to do: %v", err)
-	}
+	buildListIndexes(t, ds)
 	if again, _ := listIndexes(t, ds); !slices.Equal(again, first) {
 		t.Fatalf("a build with nothing to do replaced the indexes: %v, then %v", first, again)
 	}

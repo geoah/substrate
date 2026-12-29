@@ -704,9 +704,7 @@ func TestReadPlanResolutionSweepReadsEachMessageOnce(t *testing.T) {
 	// age: with the primary key taken away, an index on created_at may find
 	// the kind's rows and never seek the ones written after a thread settled,
 	// which walks them all again for each message of each thread.
-	if err := ds.svc.buildListIndexes(ctx); err != nil {
-		t.Fatalf("build the list indexes: %v", err)
-	}
+	buildListIndexes(t, ds)
 	if plan := planWithoutPrimaryKey(t, ds, q); byAge.MatchString(plan) {
 		t.Fatalf("the sweep seeks messages by when they were written:\n%s", plan)
 	}

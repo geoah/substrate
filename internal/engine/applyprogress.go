@@ -97,34 +97,50 @@ func (ds *dataset) DeclarationProgress(ctx context.Context) (substrate.Declarati
 		apply.WaitingFor = wait
 		out.Apply = apply
 	}
-	own := func(kind string) bool {
-		_, ok := ds.registry().ByIdentity(kind)
-		return ok
+	ix, err := ds.indexProgress(ctx)
+	out.Indexes = ix
+	return out, err
+}
+
+// indexProgress is nil where nothing is to be built.
+func (ds *dataset) indexProgress(ctx context.Context) (*substrate.IndexProgress, error) {
+	declared, refused, _ := ds.declaredIndexes()
+	missing, err := ds.missingIndexes(ctx, declared)
+	if err != nil {
+		return nil, err
 	}
-	step, owed := ds.svc.indexWork.now()
 	ix := &substrate.IndexProgress{}
-	for _, stmt := range owed {
-		if own(stmt.kind) {
-			ix.Pending++
-			if !slices.Contains(ix.Kinds, stmt.kind) {
-				ix.Kinds = append(ix.Kinds, stmt.kind)
-			}
+	for _, stmt := range missing {
+		if f, failed := ds.svc.indexWork.failure(stmt.name); failed {
+			at := f.until.UTC()
+			ix.Failed = append(ix.Failed, substrate.IndexFailure{Kind: stmt.kind, Properties: stmt.properties, Reason: f.reason, RetryAt: &at})
+			continue
+		}
+		ix.Pending++
+		if !slices.Contains(ix.Kinds, stmt.kind) {
+			ix.Kinds = append(ix.Kinds, stmt.kind)
 		}
 	}
+	for _, r := range refused {
+		ix.Failed = append(ix.Failed, substrate.IndexFailure{Kind: r.kind, Properties: r.properties, Reason: r.err.Error()})
+	}
+	step := ds.svc.indexWork.now()
 	if step != nil && !step.drop {
 		b := &substrate.IndexBuild{Number: step.number, Of: step.of, StartedAt: step.since.UTC()}
-		if own(step.kind) {
+		if slices.ContainsFunc(declared, func(stmt indexStmt) bool { return stmt.name == step.index }) {
 			b.Kind = step.kind
 		}
-		wait, err := ds.svc.sessionWait(ctx, step.pid)
-		if err != nil {
-			return out, err
+		if b.WaitingFor, err = ds.svc.sessionWait(ctx, step.pid); err != nil {
+			return nil, err
 		}
-		b.WaitingFor = wait
 		ix.Building = b
 	}
-	if ix.Pending > 0 || ix.Building != nil {
-		out.Indexes = ix
+	if step == nil && ix.Pending > 0 {
+		// Nobody who waits for an index waits for the next pass as well.
+		ds.svc.askForIndexes()
 	}
-	return out, nil
+	if ix.Pending == 0 && ix.Building == nil && len(ix.Failed) == 0 {
+		return nil, nil
+	}
+	return ix, nil
 }

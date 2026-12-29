@@ -7,8 +7,12 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -183,6 +187,180 @@ func TestADropGivesUpOnAnOlderReader(t *testing.T) {
 	}
 	release()
 	keepIndexes(t, ds, db, "the reader gone", 0)
+}
+
+// An index that cannot be built, or not even rendered, keeps no other from
+// being built and nothing from being dropped. Whoever asks is told why it is
+// not there, and it is tried again after a pause.
+func TestAnIndexThatCannotBeBuiltKeepsNoOtherBack(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	open, closeSvc := reopenableWidgetDataset(t, WithTestIndexLimits(1, 1))
+	ds := open()
+	db := rawDB(t, ds)
+	docs := meterVocabulary("name")
+	declared := docs[1]["data"].(map[string]any)
+	declared["indices"] = append(declared["indices"].([]any), map[string]any{"properties": []any{"email"}})
+	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, docs); err != nil {
+		t.Fatal(err)
+	}
+	// Random, since a btree compresses what it holds.
+	long := make([]byte, 3000)
+	_, _ = rand.Read(long)
+	write := func(name string) {
+		t.Helper()
+		if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
+			Kind: meterKind, ID: fid("m"), Properties: map[string]any{"name": name, "email": "m@example.com"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(hex.EncodeToString(long))
+	const surplus = "idx_aaaaaaaaaaaa"
+	if _, err := db.Exec(`CREATE INDEX ` + surplus + ` ON records (repository) WHERE kind = 'example.com/garden/plant'`); err != nil {
+		t.Fatal(err)
+	}
+	// A declaration stored by an earlier release, which this one refuses.
+	kind, _ := ds.registry().ByIdentity(meterKind)
+	kind.Indices = append(kind.Indices, []string{"meta.color"})
+	stands := func(name string) (there bool) {
+		t.Helper()
+		if err := db.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, name).Scan(&there); err != nil {
+			t.Fatal(err)
+		}
+		return there
+	}
+
+	ds.svc.indexLimits.retry = time.Hour
+	keepIndexes(t, ds, db, "beside a value too long for an index", 1)
+	if !stands(meterIndex("email")) || stands(surplus) {
+		t.Fatalf("the index on email stands: %v, and the one nobody declares: %v", stands(meterIndex("email")), stands(surplus))
+	}
+	p, err := ds.DeclarationProgress(ctx)
+	if err != nil || p.Indexes == nil || p.Indexes.Pending != 0 || len(p.Indexes.Failed) != 2 {
+		t.Fatalf("after the pass: %+v, %v", p.Indexes, err)
+	}
+	if f := p.Indexes.Failed[0]; f.Kind != meterKind || f.Properties != "name" || f.RetryAt == nil || !strings.Contains(f.Reason, "exceeds btree") {
+		t.Errorf("the index on name failed as %+v", f)
+	}
+	if f := p.Indexes.Failed[1]; f.Properties != "meta.color" || f.RetryAt != nil || !strings.Contains(f.Reason, "not an indexable column") {
+		t.Errorf("the index nobody can build failed as %+v", f)
+	}
+	write("short")
+	keepIndexes(t, ds, db, "before the next try is due", 1)
+	closeSvc()
+	ds = open()
+	keepIndexes(t, ds, db, "the next try, the value shorter", 2)
+	if p, err := ds.DeclarationProgress(ctx); err != nil || p.Indexes != nil {
+		t.Fatalf("with both built: %+v, %v", p.Indexes, err)
+	}
+}
+
+// An apply refuses an index over more properties than one takes, since no
+// pass could ever build it.
+func TestAnApplyRefusesAnIndexOverTooManyProperties(t *testing.T) {
+	t.Parallel()
+	ds := openCoreDataset(t)
+	docs := meterVocabulary("name")
+	declared := docs[1]["data"].(map[string]any)
+	properties := declared["properties"].(map[string]any)
+	var over []any
+	for i := range maxIndexProperties + 1 {
+		name := fmt.Sprintf("p%d", i)
+		properties[name], over = map[string]any{"type": "string"}, append(over, name)
+	}
+	apply := func(over []any) error {
+		declared["indices"] = []any{map[string]any{"properties": over}}
+		_, err := ds.ApplyVocabularyDocuments(context.Background(), substrate.ActorPerson, docs)
+		return err
+	}
+	if err := apply(over); !errors.Is(err, substrate.ErrValidation) || !strings.Contains(err.Error(), "names 32 properties") {
+		t.Fatalf("an index over %d properties: %v", len(over), err)
+	}
+	if err := apply(over[1:]); err != nil {
+		t.Fatalf("an index over %d properties: %v", len(over)-1, err)
+	}
+	ds.svc.indexLimits = indexLimits{}
+	if err := ds.svc.KeepIndexes(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := declaredIndexCount(t, rawDB(t, ds), meterKind); n != 1 {
+		t.Fatalf("the index over %d properties was not built", len(over)-1)
+	}
+}
+
+// A drop that gave up leaves the index INVALID under its own name. Where the
+// kind is worth it again by the next pass, that pass builds it and does not
+// drop what it built.
+func TestAnIndexWhoseDropGaveUpIsBuiltOnce(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds := openCoreDataset(t, WithTestIndexLimits(1, 1))
+	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, meterVocabulary("name")); err != nil {
+		t.Fatal(err)
+	}
+	db := rawDB(t, ds)
+	putMeters(t, ds, 1)
+	keepIndexes(t, ds, db, "one record", 1)
+	if _, err := db.Exec(`UPDATE pg_index SET indisvalid = false WHERE indexrelid = to_regclass($1)`, meterIndex("name")); err != nil {
+		t.Fatal(err)
+	}
+	keepIndexes(t, ds, db, "over the invalid one", 1)
+	requireCurrentIndex(t, db, "name")
+}
+
+// The indexes a kind has use for are counted when somebody asks, not when the
+// last pass looked, and asking brings the next pass.
+func TestAKindThatGrewSaysAtOnceThatItLacksAnIndex(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds := openCoreDataset(t, WithTestIndexLimits(3, 2))
+	if err := declareMeter(ctx, ds, "name"); err != nil {
+		t.Fatal(err)
+	}
+	putMeters(t, ds, 2)
+	if p, err := ds.DeclarationProgress(ctx); err != nil || p.Indexes != nil {
+		t.Fatalf("a kind of two records: %+v, %v", p.Indexes, err)
+	}
+	putMeters(t, ds, 3)
+	p, err := ds.DeclarationProgress(ctx)
+	if err != nil || p.Indexes == nil || p.Indexes.Pending != 1 || !slices.Equal(p.Indexes.Kinds, []string{meterKind}) {
+		t.Fatalf("a kind of three records: %+v, %v", p.Indexes, err)
+	}
+	select {
+	case <-ds.svc.IndexesAsked():
+	default:
+		t.Fatal("whoever asked waits for the next pass")
+	}
+	keepIndexes(t, ds, rawDB(t, ds), "the pass it asked for", 1)
+	if p, err := ds.DeclarationProgress(ctx); err != nil || p.Indexes != nil {
+		t.Fatalf("with the index built: %+v, %v", p.Indexes, err)
+	}
+}
+
+// Two repositories may each declare a kind of one name in their own way. The
+// records of one are no reason for the other's index.
+func TestAnIndexIsForTheRecordsOfTheRepositoriesThatDeclareIt(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds := openCoreDataset(t, WithTestIndexLimits(3, 2))
+	other := secondRepository(t, ds)
+	db := rawDB(t, ds)
+	if err := declareMeter(ctx, ds, "name"); err != nil {
+		t.Fatal(err)
+	}
+	if err := declareMeter(ctx, other, "email"); err != nil {
+		t.Fatal(err)
+	}
+	putMeters(t, ds, 5)
+	for who, d := range map[string]*dataset{"ada": ds, "ben": other} {
+		p, err := d.DeclarationProgress(ctx)
+		if pending := p.Indexes != nil; err != nil || pending != (d == ds) {
+			t.Fatalf("%s reads %+v, %v", who, p.Indexes, err)
+		}
+	}
+	keepIndexes(t, ds, db, "five records of one repository", 1)
+	requireCurrentIndex(t, db, "name")
 }
 
 // A property without an index is filtered over its own kind's records, not

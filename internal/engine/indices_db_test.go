@@ -164,9 +164,9 @@ func buildDeclaredIndexes(t *testing.T, ds *dataset, kinds ...string) {
 		}
 		ks = append(ks, k)
 	}
-	stmts, err := indexStatements(ks)
-	if err != nil {
-		t.Fatal(err)
+	stmts, refused := indexStatements(ks)
+	if len(refused) > 0 {
+		t.Fatal(refused)
 	}
 	for _, stmt := range stmts {
 		if err := ensureIndex(context.Background(), ds.svc.admin, stmt, func(*sql.Conn) {}); err != nil {
@@ -297,8 +297,9 @@ func failTheBuild(t *testing.T, ds *dataset, db *sql.DB, fn string) (<-chan erro
 }
 
 // A build that fails leaves an INVALID index under the scratch name, which
-// writes still maintain, and the failing pass drops it before it returns. Its drop waits for the held reader like the build did, which is
-// how the test sees it run.
+// writes still maintain, and the failing pass drops it before it goes on. Its
+// drop waits for the held reader like the build did, which is how the test
+// sees it run. Whoever asks is told why the index is not there.
 func TestAFailedIndexBuildDropsItsScratchIndex(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -313,11 +314,16 @@ func TestAFailedIndexBuildDropsItsScratchIndex(t *testing.T) {
 		return sessionsWaiting(t, db, "DROP INDEX CONCURRENTLY%_new") > 0
 	})
 	release()
-	if err := receive(t, "the canceled pass", applied); err == nil {
-		t.Fatal("the pass whose build was canceled succeeded")
+	if err := receive(t, "the pass whose build was canceled", applied); err != nil {
+		t.Fatal(err)
 	}
-	if n := declaredIndexCount(t, db, meterKind); n != 1 {
-		t.Fatalf("the canceled build left the kind %d indexes, want the one on name", n)
+	if n := declaredIndexCount(t, db, meterKind); n != 0 {
+		t.Fatalf("the canceled build left the kind %d indexes, want none: nobody declares the one on name", n)
+	}
+	p, err := ds.DeclarationProgress(ctx)
+	if err != nil || p.Indexes == nil || p.Indexes.Pending != 0 || len(p.Indexes.Failed) != 1 ||
+		p.Indexes.Failed[0].Properties != "email" || !strings.Contains(p.Indexes.Failed[0].Reason, "canceling statement") {
+		t.Fatalf("after the canceled build: %+v, %v", p.Indexes, err)
 	}
 	if err := ds.svc.KeepIndexes(ctx); err != nil {
 		t.Fatalf("the next pass: %v", err)
@@ -337,8 +343,8 @@ func TestAScratchIndexADeadBuildLeftIsDroppedByTheNextPass(t *testing.T) {
 	}
 	db := rawDB(t, ds)
 	built, release := failTheBuild(t, ds, db, "pg_terminate_backend")
-	if err := receive(t, "the pass whose build died", built); err == nil {
-		t.Fatal("the pass whose build's session died succeeded")
+	if err := receive(t, "the pass whose build died", built); err != nil {
+		t.Fatal(err)
 	}
 	closeSvc()
 

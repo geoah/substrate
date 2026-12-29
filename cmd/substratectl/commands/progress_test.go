@@ -81,6 +81,30 @@ func TestAnApplySaysWhichIndexesAreLeft(t *testing.T) {
 	}
 }
 
+// An index the server could not build is named with the reason, by an apply
+// too, and ends the wait for the others with an error.
+func TestAnIndexThatCouldNotBeBuiltIsSaid(t *testing.T) {
+	h := newHarness(t)
+	h.writeConfig()
+	at := testNow.Add(time.Hour)
+	failed := substrate.DeclarationProgress{Indexes: &substrate.IndexProgress{Failed: []substrate.IndexFailure{
+		{Kind: personKind, Properties: "name", Reason: "a value is too long", RetryAt: &at},
+	}}}
+	line := "the index on name of " + personKind + " could not be built: a value is too long (next try at " + at.Format(time.RFC3339) + ")\n"
+	h.fake.say(failed)
+	if out, _ := h.mustRun("indexes"); out != line {
+		t.Fatalf("indexes printed %q, want %q", out, line)
+	}
+	if _, stderr := h.mustRun("apply", "-f", writeProgressBatch(t)); stderr != line {
+		t.Fatalf("the apply printed %q, want %q", stderr, line)
+	}
+	h.fake.say(building(14, 14), failed)
+	out, err := h.runProgress(time.Millisecond, &lockedBuffer{}, "indexes", "--wait")
+	if err == nil || !strings.Contains(err.Error(), "1 index could not be built") || !strings.HasSuffix(out, line) || strings.Count(out, "\n") != 2 {
+		t.Fatalf("indexes --wait ended with %v and printed %q", err, out)
+	}
+}
+
 func TestIndexesSaysWhereTheBuildsStand(t *testing.T) {
 	h := newHarness(t)
 	h.writeConfig()

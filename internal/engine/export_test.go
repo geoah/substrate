@@ -396,7 +396,8 @@ func WithTestSweepReadLimit(limit time.Duration) Option {
 // WithTestIndexLimits sets how many records of a kind have its declared
 // indexes built and below how many they are dropped (indexkeep.go), in place of
 // the thousands a server waits for. Zero and zero is every declared index,
-// always. A drop waits a second for an older transaction.
+// always. A drop waits a second for an older transaction, and a build that
+// failed is tried again by the next pass.
 func WithTestIndexLimits(build, drop int) Option {
 	return func(o *options) {
 		o.indexLimits = indexLimits{build: build, drop: drop, dropWait: time.Second}

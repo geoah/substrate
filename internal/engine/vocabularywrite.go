@@ -1030,7 +1030,7 @@ func (ds *dataset) applyVocabularyBatchLocked(ctx context.Context, actor substra
 	ds.reconcileRunner(ctx)
 	// The declared indexes are no part of an apply: a pass builds the ones
 	// worth having behind it (indexkeep.go).
-	ds.svc.oweIndexes(ctx, touchedKinds(candidate, touched))
+	ds.svc.askForIndexes()
 	return written, nil
 }
 
@@ -1062,8 +1062,8 @@ func (ds *dataset) compileCandidate(current *vocabulary.Registry, docs []vocabul
 	if err := quantityIndexRefusal(touchedKinds(candidate, touched)); err != nil {
 		return nil, err
 	}
-	if _, err := indexStatements(touchedKinds(candidate, touched)); err != nil {
-		return nil, fmt.Errorf("%w: %w", substrate.ErrValidation, err)
+	if _, refused := indexStatements(touchedKinds(candidate, touched)); len(refused) > 0 {
+		return nil, fmt.Errorf("%w: %w", substrate.ErrValidation, refused[0].err)
 	}
 	return candidate, nil
 }
@@ -1779,7 +1779,7 @@ func (t *txn) projectPackages(reg *vocabulary.Registry, authorities map[string]b
 	for i, p := range passes {
 		if opts.logPackages {
 			t.ds.logApply("writing the declarations of one package",
-				"package", logSafeID(p.g.Identity), "declarations", len(p.decls), "index", i+1, "packages", len(passes))
+				"package", logSafeID(p.g.Identity), "declarations", len(p.decls), "number", i+1, "of", len(passes))
 		}
 		if err := t.projectPackage(reg, projecting, p.decls, live, opts, out); err != nil {
 			return nil, err

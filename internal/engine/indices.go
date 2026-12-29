@@ -63,7 +63,19 @@ type indexStmt struct {
 	// the index's comment. on is its tail from ` ON records`, which the
 	// concurrent build runs under the scratch name.
 	kind, name, stmt, on string
+	// properties is what the index is on as the declaration spells it.
+	properties string
 }
+
+// refusedIndex is an entry of `indices:` the engine cannot build an index for.
+type refusedIndex struct {
+	kind, properties string
+	err              error
+}
+
+// maxIndexProperties is how many properties one index may name: Postgres
+// takes 32 columns, and the first is the repository.
+const maxIndexProperties = 31
 
 // The scratch names a rebuild uses beside an index's own name: the new
 // definition is built under buildName, and the index it replaces waits under
@@ -259,26 +271,25 @@ func lockAdvisory(ctx context.Context, conn *sql.Conn, keySQL string, args []any
 }
 
 // indexStatements renders the index of every declaration of types, without
-// running any, each definition once. It is pure, so the apply's staging step
-// runs it too (compileCandidate): an index the engine cannot build is an
-// admission failure the upgrade preview reports and the install refuses alike.
-func indexStatements(types []*vocabulary.Kind) ([]indexStmt, error) {
-	var stmts []indexStmt
+// running any, each definition once, and answers the entries it cannot render
+// beside them. It is pure, so the apply's staging step runs it too
+// (compileCandidate): an index the engine cannot build is an admission failure
+// the upgrade preview reports and the install refuses alike. A declaration
+// stored before that was refused costs its own index alone (indexkeep.go).
+func indexStatements(types []*vocabulary.Kind) (stmts []indexStmt, refused []refusedIndex) {
 	seen := map[string]bool{}
 	for _, t := range types {
 		for _, cols := range t.Indices {
-			exprs := make([]string, 0, len(cols))
-			for _, c := range cols {
-				expr, err := indexExpr(t, c)
-				if err != nil {
-					return nil, fmt.Errorf("substrate/engine: %s indices: %w", t.Identity, err)
-				}
-				exprs = append(exprs, expr)
-			}
-			if len(exprs) == 0 {
+			if len(cols) == 0 {
 				continue
 			}
-			stmts = append(stmts, indexStatement(t, exprs))
+			properties := strings.Join(cols, ", ")
+			exprs, err := indexExprs(t, cols)
+			if err != nil {
+				refused = append(refused, refusedIndex{t.Identity, properties, fmt.Errorf("substrate/engine: %s indices: %w", t.Identity, err)})
+				continue
+			}
+			stmts = append(stmts, indexStatement(t, properties, exprs))
 		}
 		stmts = append(stmts, referenceIndexStatements(t)...)
 	}
@@ -286,7 +297,22 @@ func indexStatements(types []*vocabulary.Kind) ([]indexStmt, error) {
 		dup := seen[s.name]
 		seen[s.name] = true
 		return dup
-	}), nil
+	}), refused
+}
+
+func indexExprs(t *vocabulary.Kind, cols []string) ([]string, error) {
+	if len(cols) > maxIndexProperties {
+		return nil, fmt.Errorf("%w: an index names %d properties, and one takes at most %d", substrate.ErrValidation, len(cols), maxIndexProperties)
+	}
+	exprs := make([]string, 0, len(cols))
+	for _, c := range cols {
+		expr, err := indexExpr(t, c)
+		if err != nil {
+			return nil, err
+		}
+		exprs = append(exprs, expr)
+	}
+	return exprs, nil
 }
 
 // indexStatement renders one partial index on the records table for a kind:
@@ -298,11 +324,11 @@ func indexStatements(types []*vocabulary.Kind) ([]indexStmt, error) {
 // kind of one name differently (`~/tasks/task` is every repository's own)
 // each have theirs. Older releases named an index by its place in the
 // declaration; those are known by their definition alone (indexkeep.go).
-func indexStatement(t *vocabulary.Kind, exprs []string) indexStmt {
+func indexStatement(t *vocabulary.Kind, properties string, exprs []string) indexStmt {
 	columns := strings.Join(exprs, ", ")
 	name := "idx_" + derivedID(t.Identity, columns)
 	on := ` ON records (repository, ` + columns + `) WHERE kind = ` + sqlLiteral(t.Identity)
-	return indexStmt{kind: t.Identity, name: name, stmt: `CREATE INDEX IF NOT EXISTS ` + name + on, on: on}
+	return indexStmt{kind: t.Identity, name: name, stmt: `CREATE INDEX IF NOT EXISTS ` + name + on, on: on, properties: properties}
 }
 
 // referenceIndexStatements renders the index every SCALAR reference property
@@ -333,7 +359,7 @@ func referenceIndexStatements(t *vocabulary.Kind) []indexStmt {
 		if !scalarReference(p) {
 			continue
 		}
-		stmts = append(stmts, indexStatement(t, []string{`(` + referencePathSQL("props", name) + `)`}))
+		stmts = append(stmts, indexStatement(t, name, []string{`(` + referencePathSQL("props", name) + `)`}))
 	}
 	return stmts
 }

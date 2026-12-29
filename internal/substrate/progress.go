@@ -11,7 +11,7 @@ type DeclarationProgress struct {
 	// does. One runs at a time: a batch that waits its turn reads the one
 	// ahead of it here.
 	Apply *ApplyProgress `json:"apply,omitempty"`
-	// Indexes is absent when nothing is to be built.
+	// Indexes is absent when nothing is to be built and nothing failed.
 	Indexes *IndexProgress `json:"indexes,omitempty"`
 }
 
@@ -28,12 +28,27 @@ type ApplyProgress struct {
 // IndexProgress is the indexes the server still builds for a repository's
 // declarations. A read answers the same without them, slower.
 type IndexProgress struct {
-	// Pending is how many indexes this repository's kinds lack, and Kinds
-	// which kinds those are.
+	// Pending is how many indexes this repository's records are worth and
+	// the database lacks, counted when asked and without those in Failed, and
+	// Kinds which kinds those are for.
 	Pending int      `json:"pending"`
 	Kinds   []string `json:"kinds,omitempty"`
 	// Building is the index the server builds now, absent between two.
 	Building *IndexBuild `json:"building,omitempty"`
+	// Failed is the indexes of this repository's kinds the server could not
+	// build. Reads go on without them, and so do the other indexes.
+	Failed []IndexFailure `json:"failed,omitempty"`
+}
+
+// IndexFailure is an index the server could not build.
+type IndexFailure struct {
+	Kind string `json:"kind"`
+	// Properties is what the index is on, as the declaration spells it.
+	Properties string `json:"properties"`
+	Reason     string `json:"reason"`
+	// RetryAt is when the server tries again, absent for a declaration it
+	// can never build.
+	RetryAt *time.Time `json:"retryAt,omitempty"`
 }
 
 // IndexBuild is one index being built. The server builds for all its

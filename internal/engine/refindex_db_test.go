@@ -565,17 +565,17 @@ func TestADeclaredReferenceIndexIsNotDoubled(t *testing.T) {
 		},
 		Indices: [][]string{{"owner"}},
 	}
-	stmts, err := indexStatements([]*vocabulary.Kind{kind})
-	if err != nil {
-		t.Fatal(err)
+	stmts, refused := indexStatements([]*vocabulary.Kind{kind})
+	if len(refused) > 0 {
+		t.Fatal(refused)
 	}
 	if len(stmts) != 1 || stmts[0].name != "idx_"+derivedID(kind.Identity, "("+referencePathSQL("props", "owner")+")") {
 		t.Fatalf("a declared [owner] index was doubled by the reference index: %+v", stmts)
 	}
 	// Declared on something else, the reference gets its own.
 	kind.Indices = [][]string{{"owner", "seen"}}
-	if stmts, err = indexStatements([]*vocabulary.Kind{kind}); err != nil {
-		t.Fatal(err)
+	if stmts, refused = indexStatements([]*vocabulary.Kind{kind}); len(refused) > 0 {
+		t.Fatal(refused)
 	}
 	if len(stmts) != 2 || stmts[1].name != "idx_"+derivedID(kind.Identity, "("+referencePathSQL("props", "owner")+")") {
 		t.Fatalf("the reference index is missing beside a compound declaration: %+v", stmts)

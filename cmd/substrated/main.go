@@ -72,10 +72,9 @@ const (
 	// goes without its own. A look with nothing to do reads a few thousand
 	// index entries.
 	indexKeepInterval = 5 * time.Minute
-	// indexKeepRetry is the pause after an index build that failed. It
-	// doubles up to indexKeepRetryMax: each try scans the records table, and
-	// what fails one (a full disk, a statement_timeout) seldom ends in a
-	// minute.
+	// indexKeepRetry is the pause after a pass that failed, which doubles up
+	// to indexKeepRetryMax. An index that cannot be built fails no pass: it
+	// has a pause of its own (engine indexRetry).
 	indexKeepRetry    = time.Minute
 	indexKeepRetryMax = time.Hour
 	// triggerDispatchPasses caps the repository passes the dispatcher runs at
@@ -667,7 +666,7 @@ func keepIndexes(ctx context.Context, svc substrate.Service, every, retry time.D
 		if err != nil {
 			wait = next
 			next = min(2*next, indexKeepRetryMax)
-			slog.Error("a pass over the indexes failed: reads that would use a missing one stay slower until it works",
+			slog.Error("a pass over the indexes failed: a missing one stays missing, and one no read needs stays, until it works",
 				"error", err, "retry_in", wait.String())
 		} else {
 			next = retry

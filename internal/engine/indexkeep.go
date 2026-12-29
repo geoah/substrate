@@ -32,7 +32,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/geoah/substrate/internal/substrate"
-	"github.com/geoah/substrate/internal/vocabulary"
 )
 
 const (
@@ -45,6 +44,12 @@ const (
 	// indexes to go again. Far enough below, so that a kind around one limit
 	// has nothing built and dropped in turn.
 	indexDropRows = 1000
+	// indexRetry is the pause before a build that failed is tried again. It
+	// doubles up to indexRetryMax: what fails one (a value too long for an
+	// index, a full disk) seldom ends by itself, and each try reads the whole
+	// table.
+	indexRetry    = 5 * time.Minute
+	indexRetryMax = 6 * time.Hour
 	// indexDropWait is how long a drop waits for the transactions that may
 	// still use the index. A pass that meets a longer one leaves the drops to
 	// the next: they gain speed alone, and waiting holds a lock that keeps
@@ -61,7 +66,9 @@ const declaredIndexPattern = `^idx_[a-z2-7]{12}(_new|_old)?$`
 
 // KeepIndexes is one pass over the indexes on records: it builds the list
 // indexes the database lacks (listindexes.go) and the declared indexes that
-// are worth it, and drops the declared ones that are not.
+// are worth it, and drops the declared ones that are not. An index that cannot
+// be built holds up no other and no drop: it is noted, for whoever asks
+// (DeclarationProgress), and tried again after a pause of its own.
 func (s *service) KeepIndexes(ctx context.Context) error {
 	if s.readOnly {
 		return ErrDirectoryReadOnly
@@ -73,28 +80,59 @@ func (s *service) KeepIndexes(ctx context.Context) error {
 	}
 	defer s.indexWork.done()
 	defer s.sayIndexWaits(ctx)()
-	if err := s.buildListIndexes(ctx); err != nil {
-		return err
-	}
-	kinds, whole, err := s.everyDeclaredKind(ctx)
+	s.buildIndexes(ctx, listIndexStatements())
+	plan, err := s.planIndexes(ctx)
 	if err != nil {
 		return err
 	}
-	plan, err := s.planIndexes(ctx, kinds, whole)
-	if err != nil {
-		return err
-	}
-	s.indexWork.owe(plan.build, true)
-	for i, stmt := range plan.build {
-		if err := s.buildIndex(ctx, stmt, i+1, len(plan.build)); err != nil {
-			return err
-		}
-	}
+	s.buildIndexes(ctx, plan.build)
 	return s.dropIndexes(ctx, plan.drop)
 }
 
 // IndexesAsked receives when an apply committed and a pass may have work.
 func (s *service) IndexesAsked() <-chan struct{} { return s.indexWork.asked }
+
+// askForIndexes asks for a pass over the indexes, once however often it is
+// asked before one begins.
+func (s *service) askForIndexes() {
+	select {
+	case s.indexWork.asked <- struct{}{}:
+	default:
+	}
+}
+
+// buildIndexes builds the indexes the database lacks, one after the other.
+func (s *service) buildIndexes(ctx context.Context, stmts []indexStmt) {
+	for i, stmt := range stmts {
+		if s.indexWork.resting()[stmt.name] {
+			continue
+		}
+		err := s.buildIndex(ctx, stmt, i+1, len(stmts))
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			f := s.indexWork.fail(stmt.name, buildFault(err), s.indexLimits.retry)
+			s.log.Error("substrate: an index could not be built; reads that would use it stay slower until it is",
+				"kind", logSafeID(stmt.kind), "properties", logSafeID(stmt.properties), "index", stmt.name,
+				"error", err, "retryIn", f.pause.String())
+		}
+	}
+}
+
+// buildFault says why a build failed to whoever may read the kind's
+// declaration: what Postgres said of the index, and not what the connection
+// to it did, which is in the log.
+func buildFault(err error) string {
+	var pgErr *pgconn.PgError
+	switch {
+	case !errors.As(err, &pgErr):
+		return "the build did not end; the server's log says why"
+	case pgErr.Code == sqlstateLimitExceeded:
+		return "a record holds a longer value there than an index takes: " + pgErr.Message
+	}
+	return pgErr.Message
+}
 
 // buildIndex builds one index, numbered in the work it is a part of.
 func (s *service) buildIndex(ctx context.Context, stmt indexStmt, number, of int) error {
@@ -105,11 +143,11 @@ func (s *service) buildIndex(ctx context.Context, stmt indexStmt, number, of int
 		began = time.Now()
 		s.log.Info("substrate: building an index behind the listener; reads that would use it are slower until it is done",
 			"kind", logSafeID(stmt.kind), "index", stmt.name, "number", number, "of", of)
-		s.indexWork.begin(indexStep{kind: stmt.kind, number: number, of: of, since: began, pid: sessionPID(conn)})
+		s.indexWork.begin(indexStep{index: stmt.name, kind: stmt.kind, number: number, of: of, since: began, pid: sessionPID(conn)})
 	}); err != nil {
 		return err
 	}
-	s.indexWork.built(stmt)
+	s.indexWork.built(stmt.name)
 	if !began.IsZero() {
 		s.log.Info("substrate: built an index", "kind", logSafeID(stmt.kind), "index", stmt.name,
 			"took", time.Since(began).Round(time.Millisecond))
@@ -118,32 +156,42 @@ func (s *service) buildIndex(ctx context.Context, stmt indexStmt, number, of int
 }
 
 // dropIndexes drops the indexes one at a time. A concurrent drop takes no
-// lock a read or a write waits for; it waits for them.
+// lock a read or a write waits for; it waits for them. One that fails holds up
+// no other.
 func (s *service) dropIndexes(ctx context.Context, drops []standingIndex) error {
+	var errs []error
 	for i, ix := range drops {
 		// An index somebody waits for is not built behind hundreds of drops:
 		// the pass ends, and the next one starts at once and builds first.
 		if len(s.indexWork.asked) > 0 {
-			return nil
+			return errors.Join(errs...)
 		}
 		err := s.dropIndex(ctx, ix, i+1, len(drops))
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == sqlstateLockNotAvailable {
 			s.log.Info("substrate: an older transaction still holds the records table; the next pass goes on dropping indexes",
-				"dropped", i, "left", len(drops)-i)
-			return nil
+				"dropped", i-len(errs), "left", len(drops)-i+len(errs))
+			return errors.Join(errs...)
 		}
 		if err != nil {
-			return err
+			errs = append(errs, err)
+		}
+		if ctx.Err() != nil {
+			return errors.Join(errs...)
 		}
 	}
-	if len(drops) > 0 {
-		s.log.Info("substrate: dropped the declared indexes no read needs", "indexes", len(drops))
+	if dropped := len(drops) - len(errs); dropped > 0 {
+		s.log.Info("substrate: dropped the declared indexes no read needs", "indexes", dropped)
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
-const sqlstateLockNotAvailable = "55P03"
+const (
+	sqlstateLockNotAvailable = "55P03"
+	// sqlstateLimitExceeded is what a value too long for an index is refused
+	// with.
+	sqlstateLimitExceeded = "54000"
+)
 
 // dropIndex drops one index under the build lock. A drop that gave up leaves
 // it INVALID: no read uses it, writes still keep it up, and the next pass
@@ -156,7 +204,7 @@ func (s *service) dropIndex(ctx context.Context, ix standingIndex, number, of in
 	defer unlockIndexBuilds(ctx, conn)
 	s.indexBuildStarted()
 	defer s.indexBuildEnded()
-	s.indexWork.begin(indexStep{drop: true, kind: ix.kind, number: number, of: of, since: time.Now(), pid: sessionPID(conn)})
+	s.indexWork.begin(indexStep{drop: true, index: ix.name, kind: ix.kind, number: number, of: of, since: time.Now(), pid: sessionPID(conn)})
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf(`SET lock_timeout = %d`, s.indexLimits.dropWait.Milliseconds())); err != nil {
 		return err
 	}
@@ -185,7 +233,7 @@ func (s *service) sayIndexWaits(ctx context.Context) func() {
 				return
 			case <-tick.C:
 			}
-			step, _ := s.indexWork.now()
+			step := s.indexWork.now()
 			if step == nil {
 				continue
 			}
@@ -208,35 +256,68 @@ func (s *service) sayIndexWaits(ctx context.Context) func() {
 	}
 }
 
-// everyDeclaredKind is every kind a repository of this server declares, the
-// kinds of its parked packages among them, one entry per repository and kind.
-// whole says that this is all of them: a repository that does not open, or a
-// package that does not parse, declares kinds nobody can name here.
-func (s *service) everyDeclaredKind(ctx context.Context) (kinds []*vocabulary.Kind, whole bool, err error) {
+// wantedIndex is a declared index and the repositories that declare it. A
+// kind of one name (`~/tasks/task` is every repository's own) may be declared
+// differently in each, so whose records count is a matter of the definition.
+type wantedIndex struct {
+	indexStmt
+	by []string
+}
+
+// declaredIndexes is every index the repository's declarations ask for, those
+// of its parked packages among them, and the entries no index can be built
+// for. whole says that this is all of them: a package that does not parse
+// declares kinds nobody can name here.
+func (ds *dataset) declaredIndexes() (stmts []indexStmt, refused []refusedIndex, whole bool) {
+	kinds, whole := ds.registry().Kinds(), true
+	if parked := ds.parkedSet(); parked != nil {
+		whole = len(parked.unparsed) == 0
+		for _, name := range slices.Sorted(maps.Keys(parked.kinds)) {
+			kinds = append(kinds, parked.kinds[name])
+		}
+	}
+	stmts, refused = indexStatements(kinds)
+	return stmts, refused, whole
+}
+
+// wantedIndexes is every index a repository of this server declares, each
+// definition once, and the repositories read. whole is false where one does
+// not open, or does not say all it declares.
+func (s *service) wantedIndexes(ctx context.Context) (wanted []wantedIndex, repositories []string, whole bool, err error) {
 	repos, err := s.listRepositories(ctx)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	whole = true
+	at := map[string]int{}
 	for _, repo := range repos {
+		repositories = append(repositories, repo.ID)
 		ds, err := s.open(ctx, repo)
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, false, ctx.Err()
+				return nil, nil, false, ctx.Err()
 			}
 			s.log.Debug("substrate: the indexes of a repository that does not open are left as they are", "repository", repo.ID, "error", err)
 			whole = false
 			continue
 		}
-		kinds = append(kinds, ds.registry().Kinds()...)
-		if parked := ds.parkedSet(); parked != nil {
-			whole = whole && len(parked.unparsed) == 0
-			for _, name := range slices.Sorted(maps.Keys(parked.kinds)) {
-				kinds = append(kinds, parked.kinds[name])
+		stmts, refused, all := ds.declaredIndexes()
+		whole = whole && all
+		for _, r := range refused {
+			s.log.Debug("substrate: a stored declaration asks for an index the server cannot build",
+				"repository", repo.ID, "kind", logSafeID(r.kind), "properties", logSafeID(r.properties), "error", r.err)
+		}
+		for _, stmt := range stmts {
+			i, seen := at[stmt.name]
+			if !seen {
+				i = len(wanted)
+				at[stmt.name] = i
+				wanted = append(wanted, wantedIndex{indexStmt: stmt})
 			}
+			wanted[i].by = append(wanted[i].by, repo.ID)
 		}
 	}
-	return kinds, whole, nil
+	return wanted, repositories, whole, nil
 }
 
 // indexPlan is what brings the declared indexes to what they should be.
@@ -245,9 +326,10 @@ type indexPlan struct {
 	drop  []standingIndex
 }
 
-// planIndexes reads what stands and how much each kind holds, and decides.
-func (s *service) planIndexes(ctx context.Context, kinds []*vocabulary.Kind, whole bool) (indexPlan, error) {
-	stmts, err := indexStatements(kinds)
+// planIndexes reads what is declared, what stands and how much each kind
+// holds, and decides.
+func (s *service) planIndexes(ctx context.Context) (indexPlan, error) {
+	wanted, repositories, whole, err := s.wantedIndexes(ctx)
 	if err != nil {
 		return indexPlan{}, err
 	}
@@ -255,65 +337,69 @@ func (s *service) planIndexes(ctx context.Context, kinds []*vocabulary.Kind, who
 	if err != nil {
 		return indexPlan{}, err
 	}
-	names := map[string]bool{}
-	for _, stmt := range stmts {
-		names[stmt.kind] = true
+	kinds := map[string]bool{}
+	for _, ix := range wanted {
+		kinds[ix.kind] = true
 	}
 	for _, ix := range standing {
-		if ix.kind != "" {
-			names[ix.kind] = true
-		}
+		kinds[ix.kind] = true
 	}
-	rows, err := s.largestHolding(ctx, slices.Sorted(maps.Keys(names)))
+	held, err := s.countHeld(ctx, repositories, slices.Sorted(maps.Keys(kinds)))
 	if err != nil {
 		return indexPlan{}, err
 	}
-	shipped := map[string]bool{}
-	for kind := range names {
-		_, shipped[kind] = s.base.ByIdentity(kind)
-	}
-	return s.indexLimits.decide(stmts, standing, rows, shipped, whole), nil
+	return s.indexLimits.decide(wanted, standing, held, s.indexWork.resting(), whole), nil
 }
 
 // indexLimits are the constants above, which a test sets smaller.
 type indexLimits struct {
-	build, drop int
-	dropWait    time.Duration
+	build, drop     int
+	dropWait, retry time.Duration
 }
 
-var defaultIndexLimits = indexLimits{build: indexBuildRows, drop: indexDropRows, dropWait: indexDropWait}
+var defaultIndexLimits = indexLimits{build: indexBuildRows, drop: indexDropRows, dropWait: indexDropWait, retry: indexRetry}
 
 // decide says which of the declared indexes to build and which of the
-// standing ones to drop, where rows is the most records of a kind that one
-// repository holds. With whole false, declarations are missing from stmts, so
-// an index none of them asks for stays for as long as its kind is large.
+// standing ones to drop, by the most records of its kind one repository that
+// declares it holds. An index in resting failed lately and is not built. With
+// whole false, declarations are missing from wanted, so an index none of them
+// asks for stays while any repository holds enough of its kind.
 //
-// An index of a shipped kind stands however few records there are: a release
-// before decision 0930 builds each one it misses at its start, before it
-// answers anything, so a rollback to it would wait for a hundred builds. None
-// is built for the sake of that.
-func (l indexLimits) decide(stmts []indexStmt, standing []standingIndex, rows map[string]int, shipped map[string]bool, whole bool) indexPlan {
-	declared := map[string]bool{}
-	for _, stmt := range stmts {
-		declared[stmt.on] = true
+// What stands under the name of an index to build is not dropped: it is
+// invalid, a drop that gave up left it, and the build replaces it.
+func (l indexLimits) decide(wanted []wantedIndex, standing []standingIndex, held map[holding]int, resting map[string]bool, whole bool) indexPlan {
+	declared, anywhere := map[string]int{}, map[string]int{}
+	for _, ix := range wanted {
+		most := 0
+		for _, repository := range ix.by {
+			most = max(most, held[holding{repository, ix.kind}])
+		}
+		declared[ix.on] = most
+	}
+	for h, n := range held {
+		anywhere[h.kind] = max(anywhere[h.kind], n)
 	}
 	var plan indexPlan
 	kept := map[string]bool{}
 	for _, ix := range standing {
-		switch {
-		case ix.on == "" || !ix.valid || kept[ix.on],
-			rows[ix.kind] < l.drop && !shipped[ix.kind],
-			whole && !declared[ix.on]:
-			plan.drop = append(plan.drop, ix)
-		default:
+		most, known := declared[ix.on]
+		if !known && !whole && ix.on != "" {
+			most, known = anywhere[ix.kind], true
+		}
+		if known && ix.valid && !kept[ix.on] && most >= l.drop {
 			kept[ix.on] = true
+			continue
+		}
+		plan.drop = append(plan.drop, ix)
+	}
+	for _, ix := range wanted {
+		if !kept[ix.on] && !resting[ix.name] && declared[ix.on] >= l.build {
+			plan.build = append(plan.build, ix.indexStmt)
 		}
 	}
-	for _, stmt := range stmts {
-		if !kept[stmt.on] && rows[stmt.kind] >= l.build {
-			plan.build = append(plan.build, stmt)
-		}
-	}
+	plan.drop = slices.DeleteFunc(plan.drop, func(ix standingIndex) bool {
+		return slices.ContainsFunc(plan.build, func(stmt indexStmt) bool { return stmt.name == ix.name })
+	})
 	return plan
 }
 
@@ -354,52 +440,63 @@ func standingIndexes(ctx context.Context, admin *sql.DB) ([]standingIndex, error
 	return out, rows.Err()
 }
 
-// largestHolding is, for each kind, how many records of it the repository
-// holding the most of them has, counted no further than the build limit: a
-// walk of that many entries of the primary key at most, per kind and
-// repository, and no row is read.
-func (s *service) largestHolding(ctx context.Context, kinds []string) (map[string]int, error) {
+// holding is one repository's records of a kind.
+type holding struct{ repository, kind string }
+
+// countHeld is how many records of each kind each repository holds, counted no
+// further than the build limit: a walk of that many entries of the primary key
+// at most, and no row is read. One that holds none is left out.
+func (s *service) countHeld(ctx context.Context, repositories, kinds []string) (map[holding]int, error) {
 	rows, err := s.maint.QueryContext(ctx, `
-		SELECT k.kind, coalesce(max(held.n), 0)
-		FROM unnest($1::text[]) AS k(kind)
-		LEFT JOIN repositories r ON true
-		LEFT JOIN LATERAL (
+		SELECT r.id, k.kind, held.n
+		FROM unnest($1::text[]) AS r(id) CROSS JOIN unnest($2::text[]) AS k(kind)
+		CROSS JOIN LATERAL (
 		  SELECT count(*) AS n FROM (
-		    SELECT 1 FROM records WHERE repository = r.id AND kind = k.kind LIMIT $2
+		    SELECT 1 FROM records WHERE repository = r.id AND kind = k.kind LIMIT $3
 		  ) few
-		) held ON true
-		GROUP BY k.kind`, kinds, s.indexLimits.build)
+		) held WHERE held.n > 0`, repositories, kinds, s.indexLimits.build)
 	if err != nil {
 		return nil, fmt.Errorf("substrate/engine: count the records of the declared kinds: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	out := map[string]int{}
+	out := map[holding]int{}
 	for rows.Next() {
-		var kind string
+		var h holding
 		var n int
-		if err := rows.Scan(&kind, &n); err != nil {
+		if err := rows.Scan(&h.repository, &h.kind, &n); err != nil {
 			return nil, err
 		}
-		out[kind] = n
+		out[h] = n
 	}
 	return out, rows.Err()
 }
 
-// oweIndexes notes which indexes the kinds an apply committed lack, so that
-// whoever asks right after the apply is told of them (DeclarationProgress),
-// and asks for a pass. It fails nothing: the pass looks for itself.
-func (s *service) oweIndexes(ctx context.Context, kinds []*vocabulary.Kind) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	plan, err := s.planIndexes(ctx, kinds, false)
+// missingIndexes is the declared indexes of the repository its records are
+// worth and the database lacks, read now rather than from what the last pass
+// saw: a kind may have grown since, by an import or in the moment before.
+func (ds *dataset) missingIndexes(ctx context.Context, declared []indexStmt) ([]indexStmt, error) {
+	standing, err := standingIndexes(ctx, ds.svc.admin)
 	if err != nil {
-		s.log.Warn("substrate: which indexes an apply left to build was not read; the next pass over the indexes looks", "error", err)
+		return nil, err
 	}
-	s.indexWork.owe(plan.build, false)
-	select {
-	case s.indexWork.asked <- struct{}{}:
-	default:
+	stands := map[string]bool{}
+	for _, ix := range standing {
+		stands[ix.on] = stands[ix.on] || ix.valid
 	}
+	missing := slices.DeleteFunc(slices.Clone(declared), func(stmt indexStmt) bool { return stands[stmt.on] })
+	var kinds []string
+	for _, stmt := range missing {
+		if !slices.Contains(kinds, stmt.kind) {
+			kinds = append(kinds, stmt.kind)
+		}
+	}
+	held, err := ds.svc.countHeld(ctx, []string{ds.info.ID}, kinds)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(missing, func(stmt indexStmt) bool {
+		return held[holding{ds.info.ID, stmt.kind}] < ds.svc.indexLimits.build
+	}), nil
 }
 
 // indexWork is what the pass over the indexes is doing, kept in memory for
@@ -409,35 +506,30 @@ type indexWork struct {
 	asked chan struct{}
 
 	mu   sync.Mutex
-	owed []indexStmt
 	step *indexStep
+	// failed is the builds that failed last time, by the index's name.
+	failed map[string]failedBuild
 }
 
 // indexStep is one build or drop. pid is its session's, which says whom it
 // waits for.
 type indexStep struct {
-	drop       bool
-	kind       string
-	number, of int
-	since      time.Time
-	pid        uint32
+	drop        bool
+	index, kind string
+	number, of  int
+	since       time.Time
+	pid         uint32
 }
 
-func newIndexWork() *indexWork { return &indexWork{asked: make(chan struct{}, 1)} }
+// failedBuild is why a build failed, and when the next try is.
+type failedBuild struct {
+	reason string
+	pause  time.Duration
+	until  time.Time
+}
 
-// owe adds stmts to what is left to build, or puts them in its place.
-func (w *indexWork) owe(stmts []indexStmt, instead bool) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if instead {
-		w.owed = slices.Clone(stmts)
-		return
-	}
-	for _, stmt := range stmts {
-		if !slices.Contains(w.owed, stmt) {
-			w.owed = append(w.owed, stmt)
-		}
-	}
+func newIndexWork() *indexWork {
+	return &indexWork{asked: make(chan struct{}, 1), failed: map[string]failedBuild{}}
 }
 
 func (w *indexWork) begin(step indexStep) {
@@ -446,11 +538,46 @@ func (w *indexWork) begin(step indexStep) {
 	w.step = &step
 }
 
-func (w *indexWork) built(stmt indexStmt) {
+func (w *indexWork) built(name string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.step = nil
-	w.owed = slices.DeleteFunc(w.owed, func(s indexStmt) bool { return s == stmt })
+	delete(w.failed, name)
+}
+
+// fail notes a build that failed. The pause before the next try is first at
+// the first failure, and twice the last one after another.
+func (w *indexWork) fail(name, reason string, first time.Duration) failedBuild {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.step = nil
+	pause := first
+	if last, again := w.failed[name]; again {
+		pause = min(2*last.pause, indexRetryMax)
+	}
+	f := failedBuild{reason: reason, pause: pause, until: time.Now().Add(pause)}
+	w.failed[name] = f
+	return f
+}
+
+// resting is the names of the indexes whose next try is not due.
+func (w *indexWork) resting() map[string]bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := map[string]bool{}
+	for name, f := range w.failed {
+		if time.Now().Before(f.until) {
+			out[name] = true
+		}
+	}
+	return out
+}
+
+func (w *indexWork) failure(name string) (failedBuild, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	f, ok := w.failed[name]
+	return f, ok
 }
 
 func (w *indexWork) done() {
@@ -459,10 +586,10 @@ func (w *indexWork) done() {
 	w.step = nil
 }
 
-func (w *indexWork) now() (step *indexStep, owed []indexStmt) {
+func (w *indexWork) now() *indexStep {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.step, slices.Clone(w.owed)
+	return w.step
 }
 
 // sessionWait is the oldest transaction the session pid waits for, nil where
