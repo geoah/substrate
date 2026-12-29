@@ -4188,8 +4188,9 @@ the exec path needs nothing open at all.
   of which record points at which, and queues every record of every kind that
   declares a reference. It is the repair when a filter such as
   `{"sender": {"eq": "<record>"}}` leaves out old records that hold exactly
-  that value. Until the pass ends, a filter on a queued kind's references
-  reads the records themselves: slower, and complete.
+  that value. Until the pass ends, a filter on a property of a queued kind
+  reads the records themselves, slower and complete, and a `referencing`
+  filter leaves out the records the pass has not reached.
 - **`user reset <name>`** is the answer to a person who has lost both
   factors. `<name>` is the name they sign in with. It seals a fresh password
   hash and seed on their identity and prints a fresh TOTP enrollment. The data
