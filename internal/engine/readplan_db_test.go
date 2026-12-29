@@ -28,8 +28,8 @@ import (
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
-// queryLog is a pgx tracer that keeps every statement the pool sends with
-// its arguments, so a test can explain the very statement a read ran.
+// queryLog is a pgx tracer that keeps the statements a read or a write sends
+// with their arguments, so a test can explain the very statement a read ran.
 type queryLog struct {
 	mu  sync.Mutex
 	got []loggedQuery
@@ -41,6 +41,12 @@ type loggedQuery struct {
 }
 
 func (l *queryLog) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	// What the pool sends around a connection it opens, hands out or takes back
+	// (scope.go). The last runs after a read has returned, so a count of one
+	// read would now and then hold the reset of the read before it.
+	if strings.HasPrefix(d.SQL, "SET ROLE ") || strings.HasPrefix(d.SQL, "SELECT set_config($1, ") {
+		return ctx
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.got = append(l.got, loggedQuery{sql: d.SQL, args: d.Args})
