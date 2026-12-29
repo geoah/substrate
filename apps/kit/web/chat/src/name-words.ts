@@ -148,7 +148,7 @@ export function kindNameWords(name: string): {
  * separator, in lower case. */
 function nameParts(name: string): string[] {
   return name
-    .slice(name.search(/[^/:]*$/))
+    .slice(Math.max(name.lastIndexOf("/"), name.lastIndexOf(":")) + 1)
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .replace(/[\s\p{Z}_.-]+/gu, " ")
     .replace(/[\p{Cc}\p{Cf}]/gu, "")
