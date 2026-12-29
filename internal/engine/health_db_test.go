@@ -772,3 +772,55 @@ func TestAFailedRetryKeepsTheStreaksFirstPark(t *testing.T) {
 		t.Fatalf("the alert was first seen at %v, want the first park %v", got, first.at)
 	}
 }
+
+// A delivery that failed once does not hold its alert open while the trigger
+// works: past the window, a run that settled ok after the newest park closes
+// it (decision 0920). The parked delivery stays on the trigger, and the next
+// park opens the alert again.
+func TestAParkedAlertClosesOnceLaterRunsSucceed(t *testing.T) {
+	t.Parallel()
+	ds, fake, triggerID, clock := healthAgentDataset(t)
+	requireParked := func(want string) {
+		t.Helper()
+		a := alertOf(t, ds, parkedAlertKey(triggerID))
+		if a == nil || a.Properties["state"] != want {
+			t.Fatalf("the parked-deliveries alert is not %s", want)
+		}
+	}
+	parkScribe(t, ds, triggerID, fid("w1"))
+	clock.Advance(pastTheWindow)
+	healthPass(t, ds)
+	requireParked(alertStateOpen)
+
+	fake.script("sub", fakeTurn{content: "done"})
+	putCrewWidget(t, ds, fid("w2"))
+	clock.Advance(2 * time.Minute)
+	healthPass(t, ds)
+	requireParked(alertStateResolved)
+	if st := triggerStatusOf(t, ds, triggerID); st.Parked != 1 {
+		t.Fatalf("the trigger counts %d parked deliveries, want the one that still waits", st.Parked)
+	}
+
+	putCrewWidget(t, ds, fid("w3"))
+	clock.Advance(2 * time.Minute)
+	healthPass(t, ds)
+	requireParked(alertStateOpen)
+}
+
+// A run that succeeds minutes after a park leaves the alert open: a trigger
+// that parks now and then has one open alert, not one opened per park.
+func TestAParkedAlertStaysOpenInsideTheWindow(t *testing.T) {
+	t.Parallel()
+	ds, fake, triggerID, clock := healthAgentDataset(t)
+	parkScribe(t, ds, triggerID, fid("w1"))
+	fake.script("sub", fakeTurn{content: "done"})
+	putCrewWidget(t, ds, fid("w2"))
+	clock.Advance(2 * time.Minute)
+	healthPass(t, ds)
+	if len(runsOf(t, ds, triggerID, runStatusOK)) != 1 {
+		t.Fatal("w2's run did not settle ok")
+	}
+	if a := alertOf(t, ds, parkedAlertKey(triggerID)); a.Properties["state"] != alertStateOpen {
+		t.Fatalf("the parked-deliveries alert is %v two minutes after its park, want open", a.Properties["state"])
+	}
+}

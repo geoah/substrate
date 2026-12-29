@@ -519,3 +519,4 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0377](0377-the-indexes-of-a-kinds-lists-are-built-behind-the-listener-and-not-by-a-migration.md) | The indexes of a kind's lists are built behind the listener and not by a migration | accepted |
 | [0378](0378-a-commit-asks-the-dispatcher-for-a-pass-and-the-tick-stays-behind-it.md) | A commit asks the dispatcher for a pass, and the tick stays behind it | accepted |
 | [0379](0379-an-archive-pass-reads-its-snapshot-on-a-connection-of-its-own.md) | An archive pass reads its snapshot on a connection of its own | accepted |
+| [0920](0920-a-parked-deliveries-alert-ends-when-its-trigger-works-again.md) | A parked-deliveries alert ends when its trigger works again | accepted |
