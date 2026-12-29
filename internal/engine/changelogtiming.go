@@ -57,7 +57,8 @@ func (c *changelogTiming) report(log *slog.Logger, repository string, t *txn) {
 }
 
 // workAttrs says whose work the transaction did and how much of it: the
-// function, the trigger's source or the request's route behind it, the kinds
+// function most of its effects are of (one a body called writes in the
+// caller's list), the trigger's source or the request's route behind it, the kinds
 // it wrote, and the effects, entries and payload bytes. A part it does not
 // have is left out.
 func (t *txn) workAttrs() []any {
@@ -65,15 +66,14 @@ func (t *txn) workAttrs() []any {
 		return nil
 	}
 	var attrs []any
-	kinds := map[string]int{}
+	kinds, functions := map[string]int{}, map[string]int{}
 	effects, bytes := 0, 0
-	function := ""
 	for _, list := range t.applied {
 		effects += len(list)
 		for _, ef := range list {
 			kinds[ef.Type]++
 			if ef.by != nil {
-				function = ef.by.Identity()
+				functions[ef.by.Identity()]++
 			}
 		}
 	}
@@ -82,7 +82,7 @@ func (t *txn) workAttrs() []any {
 		bytes += len(e.PayloadText)
 	}
 	for _, name := range [][2]string{
-		{"function", function}, {"trigger", t.trigger}, {"route", substrate.RouteFrom(t.ctx)}, {"kinds", mostWritten(kinds)},
+		{"function", mostOf(functions, 1)}, {"trigger", t.trigger}, {"route", substrate.RouteFrom(t.ctx)}, {"kinds", mostOf(kinds, 5)},
 	} {
 		if name[1] != "" {
 			attrs = append(attrs, name[0], name[1])
@@ -91,12 +91,13 @@ func (t *txn) workAttrs() []any {
 	return append(attrs, "effects", effects, "entries", len(t.pending), "bytes", bytes)
 }
 
-// mostWritten names the kinds written most, five at most.
-func mostWritten(kinds map[string]int) string {
-	names := sortedKeys(kinds)
-	slices.SortStableFunc(names, func(a, b string) int { return cmp.Compare(kinds[b], kinds[a]) })
-	if more := len(names) - 5; more > 0 {
-		names = append(names[:5], strconv.Itoa(more)+" more")
+// mostOf names what was counted most, limit names at most and how many more
+// there are.
+func mostOf(counts map[string]int, limit int) string {
+	names := sortedKeys(counts)
+	slices.SortStableFunc(names, func(a, b string) int { return cmp.Compare(counts[b], counts[a]) })
+	if more := len(names) - limit; more > 0 {
+		names = append(names[:limit], strconv.Itoa(more)+" more")
 	}
 	return strings.Join(names, ", ")
 }

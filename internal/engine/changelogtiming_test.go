@@ -47,17 +47,19 @@ func TestASlowWriteSaysWhatItWrote(t *testing.T) {
 		return buf.String()
 	}
 	fn := &vocabulary.Function{Package: "example.com/chat", Name: "sync"}
+	called := &vocabulary.Function{Package: "example.com/chat", Name: "stamp"}
 	page := []effect{
 		{Type: "example.com/chat/user", ID: "secret-user", by: fn},
 		{Type: "example.com/chat/message", ID: "secret-message", by: fn, Properties: map[string]any{"text": "secret-text"}},
-		{Type: "example.com/chat/message", ID: "secret-other", by: fn},
+		// The last effect is one of a function the body called.
+		{Type: "example.com/chat/message", ID: "secret-other", by: called},
 	}
 	got := line(&txn{
 		ctx: context.Background(), trigger: pagedKindFire, applied: [][]effect{page},
 		pending: []pendingEntry{{Kind: "example.com/chat/message", RecordID: "secret-message", PayloadText: []byte(`{"text":"secret-text"}`)}},
 	})
 	for _, want := range []string{
-		"function=" + fn.Identity(), "trigger=fire", `kinds="example.com/chat/message, example.com/chat/user"`,
+		`function="` + fn.Identity() + `, 1 more"`, "trigger=fire", `kinds="example.com/chat/message, example.com/chat/user"`,
 		"effects=3 entries=1 bytes=22",
 	} {
 		if !strings.Contains(got, want) {
