@@ -100,6 +100,9 @@ type RemoteTool struct {
 	// LineMetaKey. LineDropped says why a declared one was not kept.
 	Line        *vocabulary.Line `json:"-"`
 	LineDropped string           `json:"-"`
+	// Secrets are the arguments the schema marked as secrets when the server
+	// sent it, which InputSchema may no longer say. Nil is not known.
+	Secrets []string `json:"-"`
 }
 
 // LineMetaKey is the key of a tool's `_meta` that holds its line (decision
@@ -685,9 +688,10 @@ func (c *Client) parseToolsPage(raw json.RawMessage) ([]RemoteTool, string, erro
 		if schema == nil {
 			return nil, "", errors.New("mcp client: invalid checkout descriptor")
 		}
-		tool := RemoteTool{Name: t.Name, Title: title, Description: desc, InputSchema: schema, Annotations: ann}
+		sent, _ := t.InputSchema.(map[string]any)
+		tool := RemoteTool{Name: t.Name, Title: title, Description: desc, InputSchema: schema, Annotations: ann, Secrets: vocabulary.LineSecrets(sent)}
 		if meta, _ := t.Meta.(map[string]any); meta[LineMetaKey] != nil {
-			line, err := c.toolLine(meta[LineMetaKey], t.InputSchema, schema)
+			line, err := c.toolLine(meta[LineMetaKey], schema, tool.Secrets)
 			if err != nil {
 				tool.LineDropped = bounded(c.scrub(err.Error()), maxMetadataLen)
 			}
@@ -706,9 +710,8 @@ func (c *Client) toolTitle(raw any) string {
 
 // toolLine reads the line a server declares for a tool. An icon this substrate
 // does not know becomes the plain one, since the list may grow. A line may not
-// place an argument that the schema as sent marks as a secret: `writeOnly` does
-// not survive the sanitized schema, which is what a call is rendered with.
-func (c *Client) toolLine(raw, sent any, schema map[string]any) (*vocabulary.Line, error) {
+// place one of the secret arguments.
+func (c *Client) toolLine(raw any, schema map[string]any, secrets []string) (*vocabulary.Line, error) {
 	encoded, err := json.Marshal(raw)
 	if err != nil || len(encoded) > maxLineLen {
 		return nil, fmt.Errorf("the line is over %d bytes", maxLineLen)
@@ -733,12 +736,7 @@ func (c *Client) toolLine(raw, sent any, schema map[string]any) (*vocabulary.Lin
 	if err := line.Check(schema); err != nil {
 		return nil, err
 	}
-	source, _ := sent.(map[string]any)
-	props, _ := source["properties"].(map[string]any)
-	if line.Places(func(name string) bool {
-		prop, _ := props[name].(map[string]any)
-		return prop["writeOnly"] == true || prop["format"] == "password"
-	}) {
+	if line.Places(func(name string) bool { return slices.Contains(secrets, name) }) {
 		return nil, errors.New("the line places an argument that the schema marks as a secret")
 	}
 	return line, nil

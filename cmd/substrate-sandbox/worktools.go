@@ -150,7 +150,7 @@ func (s *workspaceStore) tools() []mcp.Tool {
 		if s.config.takesVariables() && slices.Contains(variableTools, name) {
 			input[machine.VariablesKey] = true
 		}
-		out = append(out, worded(mcp.Tool{
+		out = append(out, mcp.Worded(mcp.Tool{
 			Name: name, Description: description, Input: input, Hints: mcp.Hints{ReadOnly: read, Idempotent: read},
 			Run: func(ctx context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
 				var a workspaceArgs

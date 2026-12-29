@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/geoah/substrate/internal/mcp"
@@ -43,8 +44,8 @@ func TestEveryWorkToolDeclaresATitleAndALine(t *testing.T) {
 			t.Errorf("%s: %v", tool.Name, err)
 		}
 	}
-	for name := range toolLines {
-		if !worded[name] {
+	for name := range mcp.WorkerTools {
+		if !worded[name] && !strings.HasPrefix(name, "desktop_") {
 			t.Errorf("%s has words and is no tool", name)
 		}
 	}

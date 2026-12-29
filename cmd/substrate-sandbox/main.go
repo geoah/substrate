@@ -313,7 +313,7 @@ func workerTools(image string, run runner) []mcp.Tool {
 		seconds = 25
 	}
 	return []mcp.Tool{
-		worded(mcp.Tool{
+		mcp.Worded(mcp.Tool{
 			Name:        "sandbox_info",
 			Description: "Show the configured sandbox limits without running code.",
 			Hints:       mcp.Hints{ReadOnly: true, Idempotent: true},
@@ -325,7 +325,7 @@ func workerTools(image string, run runner) []mcp.Tool {
 				}, nil
 			},
 		}),
-		worded(mcp.Tool{
+		mcp.Worded(mcp.Tool{
 			Name:        "run_script",
 			Description: "Run one POSIX shell script in a fresh offline workspace. Write files in the current directory. All files are discarded. Include setup and checks in one call. No credentials, network or host checkout. Returns exitCode and bounded combined output.",
 			Input: map[string]any{

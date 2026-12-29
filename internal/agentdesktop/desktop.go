@@ -16,7 +16,6 @@ import (
 
 	"github.com/geoah/substrate/internal/mcp"
 	"github.com/geoah/substrate/internal/strictjson"
-	"github.com/geoah/substrate/internal/vocabulary"
 )
 
 const (
@@ -110,20 +109,12 @@ type snapshot struct {
 	Applied    bool     `json:"applied"`
 }
 
-// How a call of each tool reads to a person (decision record 0381).
-var (
-	startLine   = mcp.MustLine("tool", "Start a desktop", "Starting a desktop", "Started a desktop")
-	observeLine = mcp.MustLine("tool", "Inspect an app", "Inspecting an app", "Inspected an app")
-	actionLine  = mcp.MustLine("tool", "Control an app", "Controlling an app", "Controlled an app")
-	stopLine    = mcp.MustLine("tool", "Stop a desktop", "Stopping a desktop", "Stopped a desktop")
-)
-
 func (w *worker) tools() []mcp.Tool {
 	token := map[string]any{"type": "string", "minLength": 1}
 	sessionProps := map[string]any{"session": token}
-	tool := func(name, title string, line *vocabulary.Line, description string, fields map[string]any, required ...string) mcp.Tool {
-		return mcp.Tool{
-			Name: name, Title: title, Line: line, Description: description,
+	tool := func(name, description string, fields map[string]any, required ...string) mcp.Tool {
+		return mcp.Worded(mcp.Tool{
+			Name: name, Description: description,
 			Hints: mcp.Hints{ReadOnly: name == "desktop_observe"},
 			Input: map[string]any{"type": "object", "properties": fields, "additionalProperties": false, "required": required},
 			Run: func(ctx context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
@@ -145,17 +136,14 @@ func (w *worker) tools() []mcp.Tool {
 				}
 				return w.run(ctx, name, args)
 			},
-		}
+		})
 	}
 	return []mcp.Tool{
-		tool("desktop_start", "Start a desktop", startLine,
-			"Ask for consent to start a private offline desktop for up to ten minutes. Call desktop_observe with the returned session before each action.",
+		tool("desktop_start", "Ask for consent to start a private offline desktop for up to ten minutes. Call desktop_observe with the returned session before each action.",
 			map[string]any{"app": map[string]any{"type": "string", "enum": []string{"calculator", "editor"}}}, "app"),
-		tool("desktop_observe", "Inspect an app", observeLine,
-			"Observe the numeric display and numbered buttons or editor character count and caret. Use the latest observation once within 90 seconds.",
+		tool("desktop_observe", "Observe the numeric display and numbered buttons or editor character count and caret. Use the latest observation once within 90 seconds.",
 			sessionProps, "session"),
-		tool("desktop_action", "Control an app", actionLine,
-			"Request approval for one action. Click with both target and label of a calculator button, type printable ASCII in the editor or press one editor key. Never type secrets. Observe again to verify.",
+		tool("desktop_action", "Request approval for one action. Click with both target and label of a calculator button, type printable ASCII in the editor or press one editor key. Never type secrets. Observe again to verify.",
 			map[string]any{
 				"session": token, "observation": token,
 				"action": map[string]any{"type": "string", "enum": []string{"click", "type", "key"}},
@@ -164,8 +152,7 @@ func (w *worker) tools() []mcp.Tool {
 				"text":   map[string]any{"type": "string", "minLength": 1, "maxLength": 256},
 				"key":    map[string]any{"type": "string", "enum": keys},
 			}, "session", "observation", "action"),
-		tool("desktop_stop", "Stop a desktop", stopLine,
-			"Stop this desktop immediately and discard the entire session, including unsaved changes.",
+		tool("desktop_stop", "Stop this desktop immediately and discard the entire session, including unsaved changes.",
 			sessionProps, "session"),
 	}
 }

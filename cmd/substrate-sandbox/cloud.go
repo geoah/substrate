@@ -54,7 +54,7 @@ func cloudTool(path string) (mcp.Tool, error) {
 	input := workInput("operation account project", optional)
 	props := input["properties"].(map[string]any)
 	props["operation"] = map[string]any{"type": "string", "enum": ops}
-	return worded(mcp.Tool{
+	return mcp.Worded(mcp.Tool{
 		Name:        "workspace_cloud",
 		Description: description,
 		Hints:       mcp.Hints{ReadOnly: true, Idempotent: true},

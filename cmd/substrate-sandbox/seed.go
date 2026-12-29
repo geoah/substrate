@@ -101,14 +101,14 @@ type seedArgs struct {
 
 func (s *sourceSeed) toolsForAgent() []mcp.Tool {
 	return []mcp.Tool{
-		worded(mcp.Tool{
+		mcp.Worded(mcp.Tool{
 			Name:        "workspace_source",
 			Description: "Call with no arguments for the preloaded read-only Git repository, SHA, image, file count and commands on PATH. To list tracked paths pass repository, sha, image and list=true (optionally scoped by path). To read a file pass repository, sha, image and path. To search tracked text pass the same pins and a literal query, optionally scoped to a path. Continue with nextOffset as offset. Independent of any draft or live branch.",
 			Hints:       mcp.Hints{ReadOnly: true, Idempotent: true},
 			Input:       workInput("", "repository sha image list query path offset"),
 			Run:         func(ctx context.Context, _ mcp.API, raw json.RawMessage) (any, error) { return s.call(ctx, raw, false) },
 		}),
-		worded(mcp.Tool{
+		mcp.Worded(mcp.Tool{
 			Name:        "workspace_run",
 			Description: "Run a reviewed shell script from the root of the full, read-only repository image. Copy repository, sha and image from workspace_source. No draft edits, credentials or network. Write only to $TMPDIR. Check exitCode and truncated.",
 			Input:       workInput("repository sha image script", ""),
