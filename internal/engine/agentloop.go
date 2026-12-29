@@ -3593,6 +3593,8 @@ func argSet(v any) bool {
 		return x != ""
 	case float64:
 		return x != 0
+	case json.Number:
+		return x != "0"
 	case []any:
 		return len(x) > 0
 	case map[string]any:

@@ -994,6 +994,18 @@
       }
     },
     {
+      "name": "a zero stands for an argument left out",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"kind\":\"task\",\"aggregate\":0}",
+      "want": {
+        "icon": "records",
+        "action": "Look through tasks",
+        "doing": "Looking through tasks",
+        "done": "Looked through tasks"
+      }
+    },
+    {
       "name": "no arguments at all",
       "tool": "query",
       "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
