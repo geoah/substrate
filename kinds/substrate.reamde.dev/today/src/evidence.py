@@ -30,7 +30,7 @@ message said something reads `text` alone.
 AN ANSWER IS OFTEN GIVEN SOMEWHERE ELSE (today 22, decision record 0385). A chat message of any
 provider whose row names its conversation is read with what was said there around it (`chat_around`).
 A task made from a calendar event is read as one made from that meeting's transcript. `later` holds the
-passages of later meetings (`later_meetings`) and the later mails of the same sender (`later_mails`)
+passages of later meetings (`later_meetings`) and later mails from or to the requester (`later_mails`)
 that bear on the task, three of each at most. A text longer than its share is cut around what the task
 rests on (`around`), not at its start. And a mail that a program wrote to say a state is marked
 `alert`: such a mail asks for nothing, and what it says is over only when a later one says so. Two mails
@@ -135,7 +135,7 @@ SOON = datetime.timedelta(days=10)   # the meetings held this soon after it are 
 ROOMS = ("chat", "channel", "conversation", "room")
 MEETINGS_READ = 20       # records of meetings held since that are searched
 LATER_MEETINGS = 3       # and the passages of them that are shown
-LATER_MAILS = 3          # later mails of the same sender that are shown
+LATER_MAILS = 3          # later mails that are shown
 LATER_TEXT = 1200        # characters of one of either
 CALENDAR_AHEAD = datetime.timedelta(days=21)
 MAX_TAGS = 6             # chat tags of one message that are read as names
@@ -698,7 +698,7 @@ def _label(host, label, cache):
     return str(props.get("labelId") or props.get("name") or last)
 
 
-def _mail(host, row, cache, owner, spots=(), cap=MAIL_TEXT):
+def _mail(host, row, cache, owner, spots=(), cap=MAIL_TEXT, direct_reply=False):
     """One mail: who sent it, whether it is the owner's, who it went to, and ITS OWN NEW WORDS, WITH
     WHAT IT QUOTES APART. What a reply or a forward carries of earlier mails was said by them: a
     forward of "Done, sent the deck" says "FYI" and nothing more. The subject line of a reply or a
@@ -707,7 +707,7 @@ def _mail(host, row, cache, owner, spots=(), cap=MAIL_TEXT):
     p = row.get("properties") or {}
     sender = (p.get("from") or [{}])[0]
     address = sender.get("value") or ""
-    labels = {_label(host, label, cache) for label in p.get("labels") or p.get("labelIds") or []}
+    labels = {"SENT"} if direct_reply else {_label(host, label, cache) for label in p.get("labels") or p.get("labelIds") or []}
     owners = isinstance(address, str) and address.lower() in owner["emails"]
     subject = (p.get("subject") or "").strip()
     # A mail from the owner's own address to that address alone is a program's where it is under a
@@ -716,10 +716,11 @@ def _mail(host, row, cache, owner, spots=(), cap=MAIL_TEXT):
     shown, sent_to = (sender.get("name") or "").strip(), _names((p.get("to") or []) + (p.get("cc") or []), owner)
     program = owners and set(sent_to) <= {"you"} and (not _one_person(shown, owner["name"]) if shown and owner["name"] else bool(ALERT.search(subject)))
     own, quoted = split_quoted(p.get("body") or p.get("snippet") or "")
-    carried = bool(REPLY.match(subject))
+    # A subject shared with a request cannot itself prove that the owner answered it.
+    carried = direct_reply or bool(REPLY.match(subject))
     whole = _clean(("" if carried else subject + "\n") + own, 10 ** 9)
     text, found = around(whole, cap, spots)
-    mail = {"at": p.get("at"), "by": _sender(host, sender, cache),
+    mail = {"at": p.get("at"), "by": (owner["name"] or address) if direct_reply else _sender(host, sender, cache),
             "mine": not program and (owners or bool(sender.get("self")) or "SENT" in labels),
             "to": _names(p.get("to"), owner), "cc": _names(p.get("cc"), owner),
             "text": text, "path": row["kind"] + "/" + row["id"]}
@@ -1206,19 +1207,54 @@ def emails_of(entries, owner):
     return out
 
 
-def said_of(text, name, more, proper=frozenset(), cap=LATER_TEXT):
+def offered(source, people, names, owner, origin, cache):
+    """Two alternatives offered by the task's one contact in a direct question. The author's
+    contact comes from the same user record read for the message, never a display name."""
+    if source.get("where") != "a direct message" or len(people) != 1 or not names[0] or not owner["name"]:
+        return None
+    props = origin["properties"]
+    author = next((_ref(props.get(key)) for key in ("sender", "user", "author") if _ref(props.get(key))), None)
+    if _ref(((cache.get(author) or {}).get("properties") or {}).get("contact")) != people[0]:
+        return None
+    ask = next((m for m in source["messages"] if m["path"] == source["path"]), None)
+    if not ask or ask.get("mine") or ask.get("bot") or "?" not in ask["text"]:
+        return None
+    choices = re.findall(r"\b([^\W\d_]{4,})\s+or\s+([^\W\d_]{4,})\b", ask["text"].lower())
+    if len(choices) == 1 and len(telling(" ".join(choices[0]))) == 2:
+        return names[0].lower(), owner["name"].lower(), choices[0], telling(ask["text"])
+    return None
+
+
+def chose(turns, i, name, choice):
+    """One topic word suffices only if the requester brings it up and the owner immediately
+    answers with one of the original alternatives, under their own name."""
+    if not choice or i + 1 == len(turns):
+        return False
+    asker, owner, options, asked = choice
+    question, answer = UNDER_TURN.match(turns[i]), UNDER_TURN.match(turns[i + 1])
+    if not question or not answer or bare(question[1]).lower() != asker or bare(answer[1]).lower() != owner:
+        return False
+    # Keep even short qualifiers. "The van colour" is about a different choice.
+    topic = {_plain(w) for w in re.findall(r"[^\W_]+", turns[i][question.end():].lower()) if w not in COMMON}
+    reply = turns[i + 1][answer.end():].strip().lower()
+    first = re.split(r"[.!]", reply, maxsplit=1)[0]
+    return bool(topic and topic <= name & asked and first in options and "?" not in reply
+                and set(options) & set(re.findall(r"[^\W_]+", reply)) == {first})
+
+
+def said_of(text, name, more, proper=frozenset(), cap=LATER_TEXT, choice=None):
     """The turns of a meeting's record that speak of a task, each with the turn before it and the
     two after, as (how well the best of them fits, the text). `name` are the telling words of the
     task's own name, and `more` those of its description, which count half. A word few turns hold
     counts for more than one that is in many. One word of a name of several is no sign of the task,
-    unless it is a name itself (`proper`)."""
+    unless it is a name itself (`proper`) or the owner answers a choice (`chose`)."""
     turns, best = [turn for turn in unmarked(text).split("\n") if turn.strip()], []
     held = [telling(turn) for turn in turns]
     worth = {word: math.log(1 + len(turns) / (1 + sum(word in turn for turn in held))) * (1 if word in name else 0.5) for word in name | more}
     for i in range(len(turns)):
         near = set().union(*held[max(0, i - 1):i + 3]) & set(worth)
         # A stretch counts from the turn that itself holds one of the words.
-        if held[i] & name and (len(near & name) >= min(2, len(name)) or held[i] & proper):
+        if held[i] & name and (len(near & name) >= min(2, len(name)) or held[i] & proper or chose(turns, i, name, choice)):
             best.append((sum(worth[word] for word in near), -i, max(sorted(held[i] & name), key=worth.get)))
     parts, used, best = [], 0, sorted(best, key=lambda e: e[:2], reverse=True)
     for _, at, word in best:
@@ -1233,7 +1269,7 @@ def said_of(text, name, more, proper=frozenset(), cap=LATER_TEXT):
     return best[0][0] if best else 0, ("\n%s\n" % BREAK).join(piece for _, _, piece in sorted(parts))
 
 
-def later_meetings(host, kinds, task, people, there, meeting, said, as_of, cut, cache):
+def later_meetings(host, kinds, task, people, there, meeting, said, as_of, cut, cache, owner, choice):
     """What was said of the task in the meetings held after it was said with the same people: at
     most LATER_MEETINGS passages, the ones that fit it best. The records that hold a word of the
     task's name are searched for; one counts where its meeting has one of the task's `people` in it,
@@ -1259,7 +1295,9 @@ def later_meetings(host, kinds, task, people, there, meeting, said, as_of, cut, 
         came = emails_of(q.get("attendees"), {"emails": ()})
         if began is None or began <= said or not (came & people or (there and 2 * len(came & there) >= len(there)) or (title and q.get("title") == title)):
             continue
-        points, text = said_of(p.get("text") or "", name, more - name, proper_of(task.get("name")) & name)
+        alone = len(came) == 2 and came & people and came & owner["emails"] and q.get("status") != "cancelled"
+        points, text = said_of(p.get("text") or "", name, more - name, proper_of(task.get("name")) & name,
+                               choice=choice if alone else None)
         # The next meeting of the same series is the likeliest to go on with it.
         points *= 2 if title and q.get("title") == title else 1
         # A recording and its notes are one meeting: the one that says more of the task is shown.
@@ -1293,13 +1331,28 @@ def _matter(one, other):
     return not any(word in other and one[word].isdisjoint(other[word]) for word in one)
 
 
+def sent(host, props):
+    """Check the mirror's SENT label without fetching other labels. A draft can have both the
+    owner's From address and the intended recipient. The current mirror keys labels by account."""
+    labels = {_ref(label) for label in props.get("labels") or []}
+    if not labels:
+        return "SENT" in (props.get("labelIds") or [])
+    account = (_ref(props.get("account")) or "").rpartition("/")[2]
+    prefix = P + "google/gmaillabel/"
+    if any(path and path.startswith(prefix) and re.search(r"[/_-]SENT$", path) for path in labels):
+        return True
+    external = getattr(getattr(host, "ids", None), "external", None)
+    return bool(account and external and prefix + external("gmail-label", account, "SENT") in labels)
+
+
 def later_mails(host, origin, task, thread, said, as_of, cache, owner):
     """Later mails of the same sender outside the thread on the same subject, or with a telling word
     of it or of the task's name in theirs: the next mail of an alert, a receipt after a failed
     payment. One that names another number is about another matter (`_matter`) and is left out. At
     most LATER_MAILS, the ones with the same subject first and the newest first among them. A sender
     is the same by address, or by name and domain: a payment processor writes for one shop from
-    several addresses."""
+    several addresses. An owner-sent answer in another thread must go directly to the requester.
+    Both subjects and the owner's own words must identify the same matter."""
     def sender(props):
         entry = (props.get("from") or [{}])[0]
         address = (entry.get("value") or "").lower()
@@ -1311,6 +1364,11 @@ def later_mails(host, origin, task, thread, said, as_of, cache, owner):
     (address, named), words = sender(p), [w for w in subject.split() if len(w) > 3 and w not in COMMON][:3]
     if not address or not words:
         return []
+    topic = telling(subject) & telling(task.get("name"))
+    recipient = ((p.get("to") or [{}])[0].get("value") or "").lower()
+    direct = (len(topic) >= 2 and len(p["from"]) == 1 and address not in owner["emails"] and not MACHINE.match(address)
+              and len(p.get("to") or []) == 1 and recipient in owner["emails"]
+              and not ALERT.search(p.get("subject") or ""))
     found = {}
     # A number is searched for with the words: a busy alert's newest mails are about its other nodes.
     named_by = sorted(n for held in numbers.values() for n in held)[:1]
@@ -1319,11 +1377,22 @@ def later_mails(host, origin, task, thread, said, as_of, cache, owner):
         for row in page.get("records") or []:
             q = row.get("properties") or {}
             theirs, (words_of, numbers_of) = sender(q), _subject(q.get("subject"))
-            if (theirs[0] == address or (named[0] and theirs[1] == named)) and MAIL + "/" + row["id"] not in thread and _matter(numbers, numbers_of) \
-                    and (words_of == subject or telling(words_of) & about):
-                found[row["id"]] = (words_of == subject, q.get("at") or "", row)
-    return [dict(_mail(host, row, cache, owner, spots_of(task, owner), LATER_TEXT), where="a later mail of the same sender", subject=_clean(row["properties"].get("subject"), 200))
-            for _, _, row in sorted(found.values(), key=lambda e: e[:2], reverse=True)[:LATER_MAILS]]
+            if MAIL + "/" + row["id"] in thread or not _matter(numbers, numbers_of):
+                continue
+            reply = address not in owner["emails"] and theirs[0] in owner["emails"]
+            if reply:
+                if (not direct or theirs[0] != recipient or len(q["from"]) != 1 or len(q.get("to") or []) != 1
+                        or (q["to"][0].get("value") or "").lower() != address
+                        or q.get("cc") or q.get("bcc") or ALERT.search(q.get("subject") or "") or numbers != numbers_of
+                        or not telling(subject) <= telling(words_of) or not topic <= telling(new_text(q.get("body"))) or not sent(host, q)):
+                    continue
+            elif not ((theirs[0] == address or (named[0] and theirs[1] == named)) and (words_of == subject or telling(words_of) & about)):
+                continue
+            found[row["id"]] = (words_of == subject, q.get("at") or "", row, reply)
+    return [dict(_mail(host, row, cache, owner, spots_of(task, owner), LATER_TEXT, direct_reply=reply),
+                 where="a later mail from the owner to the requester" if reply else "a later mail of the same sender",
+                 subject=_clean(row["properties"].get("subject"), 200))
+            for _, _, row, reply in sorted(found.values(), key=lambda e: e[:2], reverse=True)[:LATER_MAILS]]
 
 
 def similar(host, task, thread_paths, as_of, near=frozenset()):
@@ -1750,7 +1819,8 @@ def main(input, host):
     if origin is not None and said is not None:
         if there or theirs:
             later = later_meetings(host, transcript_kinds(host) if kinds is None else kinds, props, theirs, there, _ref((origin.get("properties") or {}).get("meeting")), said, as_of,
-                                   _name_parts(" ".join(names + [owner["name"] or ""])), cache)
+                                   _name_parts(" ".join(names + [owner["name"] or ""])), cache, owner,
+                                   offered(source, people, names, owner, origin, cache))
         if origin["kind"] == MAIL:
             later += later_mails(host, origin, props, thread_paths, said, as_of, cache, owner)
     # Both ends of the thread are read, so its newest message is among these. Nothing said after the

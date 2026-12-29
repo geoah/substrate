@@ -487,7 +487,8 @@ What the app draws of a dossier:
    before the same words again (version 18), each with the name of the task it was about; and
    `incomplete`, which says that the message the task rests on, or something said after it, is
    missing. Since version 22 also `later`, passages of up to three later meetings with the same people
-   and up to three later mails of the same sender ([the decision](../../../docs/decisions/0385-a-check-reads-what-was-said-after-a-suggestion-wherever-it-was-said.md)). A message's `text` is its
+   and up to three later mails from the same sender or sent directly back to that person
+   ([the decision](../../../docs/decisions/0385-a-check-reads-what-was-said-after-a-suggestion-wherever-it-was-said.md)). A message's `text` is its
    own words: what a mail quotes of earlier mails, and the lines a chat message quotes, are apart in
    `quoted` (version 8, [below](#a-messages-own-words-and-what-it-quotes)).
 
@@ -738,7 +739,7 @@ What `evidence` adds to the packet, for every task:
 | `sentByApp`           | On a message of the owner's own that carries an app's id: an app posted it in their name                                                     |
 | `tagged`              | On a chat message that tags people: their names, as the mirror has them, the owner apart                                                     |
 | `source.completeFrom` | Where a part of the thread is not shown: since when every message said there is in the packet. Absent where the whole of it is shown         |
-| `later`               | What was said since in other places, meetings before mails, the closest first (version 22): `{path, where, at, text}` and who said it. Passages of up to three later meetings with the same people or of the same series, and up to three later mails of the same sender on the same subject. An entry is quoted by its `path` |
+| `later`               | What was said since in other places, meetings before mails, the closest first (version 22): `{path, where, at, text}` and who said it. Passages of up to three later meetings with the same people or of the same series, and up to three later mails on the same subject from the same sender or sent directly back to them. An entry is quoted by its `path` |
 | `alert`               | On a mail that a program wrote to say a state, such as "[FIRING:1]" or "Resolved:" (version 22). It asks for nothing, and `advise` refuses a `drop` that quotes it |
 | `source.meeting`      | For a task made from a calendar event whose transcript is held: the event. The `source` is then the transcript (version 22) |
 | `source.changedAt`    | For an origin that is no thread: when it was last changed (version 22) |

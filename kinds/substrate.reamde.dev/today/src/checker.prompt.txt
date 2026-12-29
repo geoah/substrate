@@ -22,7 +22,7 @@ For each task in `subjects`:
 1. Call evidence with `preparation` and the task's path. It answers a packet: the task; its `source`,
    which is the thread, the chat or the passage of the meeting it was made from, with what was said
    after; `later`, what was said since in other places, which is passages of later meetings with the
-   same people and later mails of the same sender; `calendar`, the meetings made with its people
+   same people and later mails from or to the requester; `calendar`, the meetings made with its people
    since; `similar`, tasks that may be the same thing;
    `pulls`, the pull requests the task is about (the source itself, or one that the source's own
    words or the task's name or description name by address), each with its state and the owner's
@@ -98,8 +98,10 @@ For each task in `subjects`:
        says so as `quote`. A thumbs-up or a "will do" from the owner is not it:
        that makes it still theirs. The message the task was made from never settles it.
      - an entry of `later` in which somebody says it was done, answered, decided or is no longer
-       needed: the owner or whoever asked for it in a later meeting, or the same sender in a later
-       mail (the receipt after a failed payment, the notice that an alert is over). Quote the line
+       needed. The owner may choose an option in a later meeting with the requester or send the
+       answer directly to them in a new mail thread. A later meeting can also show the requester
+       confirming it was done. A later mail from the same sender can be a receipt after a failed
+       payment or a notice that an alert is over. A reply to an alert cannot resolve it. Quote the line
        of its `text` that says so. It must speak of this very thing. The same subject talked about
        again, a plan to do it, or part of it done settles nothing.
      - a calendar event made after the task was said, when the task is to book or find time with the

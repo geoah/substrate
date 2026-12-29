@@ -7014,6 +7014,32 @@ assert advised_("w4", held_, verdict="show", reason="You said so.", quote=LONG.r
 assert evidence.said_of("The matrix is a film.", {"suppli", "matrix"}, set()) == (0, "")
 assert evidence.said_of("Harbor is out of scope.", {"harbor", "encryp"}, set(), evidence.proper_of("Look into Harbor encryption"))[1] == "Harbor is out of scope."
 
+# The requester names only the topic. The owner's next turn gives one of the choices in the direct question.
+choice = copy.deepcopy(apart)
+asked_at, decided_at = "2026-11-12T10:00:00Z", "2026-11-13T10:00:00Z"
+choice[SLACK]["colour"] = said_("colour", asked_at, "u-cleo", "Can you decide the logo colour? Green or blue", "d-cleo", channelType="im")
+choice[TASK]["colour"] = task_("colour", asked_at, "Decide the logo colour", "proposed", origin=ref(SLACK, "colour"),
+                               originAt=asked_at, people=[ref(CONTACT, "c-cleo")])
+choice[EVENT]["brand"] = meeting("brand", decided_at, attendees=[ME, CLEO_AT])
+decided = "Cleo Vance: Then the colour.\nAda Park: Green. Final."
+choice[TRANSCRIPT]["brand"] = record(TRANSCRIPT, "brand", decided_at, at=decided_at, text=decided, meeting=ref(EVENT, "brand"))
+got, host = packet_of("colour", choice)
+assert [(e["path"], e["text"]) for e in got["later"]] == [(TRANSCRIPT + "/brand", decided)], got["later"]
+assert advised_("colour", choice, verdict="settled", reason="You chose green on Friday 13 November.",
+                evidence=TRANSCRIPT + "/brand", quote="Green. Final.")[0] == {"written": "settled"}
+for text in (decided.replace("Green.", "Red."), decided.replace("Green.", "Green?"), decided.replace("Green.", "Green or blue."), decided.replace("Final.", "Blue."),
+             decided.replace("Ada Park", "Ben Ortiz"), decided.replace("Cleo Vance", "Ben Ortiz"), decided.replace("colour", "van colour"),
+             decided.replace("colour", "other"), decided.replace("Ada Park:", "Cleo Vance: The budget.\nAda Park:")):
+    unrelated = copy.deepcopy(choice)
+    unrelated[TRANSCRIPT]["brand"]["properties"]["text"] = text
+    assert not packet_of("colour", unrelated)[0]["later"], text
+for kind, id, changes in ((EVENT, "brand", {"attendees": [ME, CLEO_AT, BEN_AT]}), (SLACK, "colour", {"channelType": "channel"}),
+                          (SLACK, "colour", {"user": ref(SLACK_USER, "u-ben")}), (SLACK, "colour", {"text": "Choose the logo colour?\n> Green or blue"}),
+                          (SLACK, "colour", {"text": "Which shirt? Green or blue"})):
+    unrelated = copy.deepcopy(choice)
+    unrelated[kind][id]["properties"].update(changes)
+    assert not packet_of("colour", unrelated)[0]["later"], changes
+
 # A LATER MAIL OF THE SAME SENDER: the next state of an alert, a receipt after
 # a failed payment. Another subject, another shop and an earlier mail are none.
 GRID, SHOP = [{"name": "Grid", "value": "ada@example.com"}], "+x1@pay.example.com"
@@ -7051,6 +7077,43 @@ def matter(store, id, name, **more):
 
 alerts = copy.deepcopy(desk)
 SELF, WATCH, PERSON = {"value": "ada@example.com"}, {"name": "Watch", "value": "alerts@watch.example.com"}, {"name": "Cleo Vance", "value": "cleo@example.com"}
+
+# The owner sent the answer in a new thread. Only the new words can settle it.
+class MailIds:
+    def external(self, provider, account, label):
+        assert (provider, label) == ("gmail-label", "SENT")
+        return "gmail-label-" + account
+
+
+mail_host = Host({})
+mail_host.ids = MailIds()
+mirrored = {"account": ref(GOOGLE_ACCOUNT, "primary"), "labels": [ref(P + "google/gmaillabel", "gmail-label-primary")]}
+assert evidence.sent(mail_host, mirrored) and not evidence.sent(mail_host, dict(mirrored, account=ref(GOOGLE_ACCOUNT, "other")))
+assert not mail_host.records.gets and not mail_host.records.reads
+forms = copy.deepcopy(desk)
+mailed(forms, "ask", PERSON, "Order form", "Can you send me the signed order form?")
+matter(forms, "ask", "Send Cleo the signed order form")
+mailed(forms, "sent", SELF, "Signed order form attached", "Here is the signed order form.\n> I sent it yesterday.", decided_at, labels=("SENT",), to=(CLEO_AT,))
+got, host = packet_of("ask", forms)
+assert [(m["path"], m["mine"], m["text"]) for m in got["later"]] == [(MAIL + "/sent", True, "Here is the signed order form.")], got["later"]
+DELIVERED = dict(verdict="settled", reason="You sent Cleo the form on Friday 13 November.", evidence=MAIL + "/sent")
+assert advised_("ask", forms, quote="Here is the signed order form.", **DELIVERED)[0] == {"written": "settled"}
+for quote in ("Signed order form attached", "I sent it yesterday."):
+    refused_("ask", "quote the line", forms, quote=quote, **DELIVERED)
+for changes in ({"from": [BEN_AT]}, {"to": [BEN_AT]}, {"to": [BEN_AT], "cc": [CLEO_AT]}, {"labelIds": ["DRAFT"]},
+                {"subject": "[RESOLVED] Order form"}, {"subject": "Order book"}, {"subject": "Order form #42"},
+                {"body": "Please see this.\n> Here is the signed order form."}, {"at": asked_at}, {"at": "2026-11-25T10:00:00Z"}):
+    unrelated = copy.deepcopy(forms)
+    unrelated[MAIL]["sent"]["properties"].update(changes)
+    assert not packet_of("ask", unrelated)[0]["later"], changes
+alert = copy.deepcopy(forms)
+alert[MAIL]["ask"]["properties"]["subject"] = "[FIRING] Order form"
+assert not packet_of("ask", alert)[0]["later"]
+alert[MAIL]["ask"]["properties"]["subject"] = "Order"
+assert not packet_of("ask", alert)[0]["later"]
+forms[TASK]["ask"]["properties"]["status"] = "open"
+refused_("ask", "settle a suggestion only", forms, quote="Here is the signed order form.", **DELIVERED)
+
 for n, (sender, subject, labels, to, alert, own) in enumerate((
         (dict(SELF, name="Grid"), "Urgent: node 3 is full", ("SENT", "INBOX"), (ME,), True, False),
         (dict(SELF, name="Grid"), "[FIRING:1, RESOLVED:2] Disk is full", ("INBOX",), (ME,), True, False),

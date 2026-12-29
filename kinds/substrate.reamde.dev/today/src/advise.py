@@ -688,7 +688,7 @@ def decide(args, packet, host):
         elif taken and evidence is not None and (evidence in calendar or evidence in similar or evidence in later):
             return None, "a meeting made or held since, a later mail of another thread and a similar task settle a suggestion only: " + THREE
         elif evidence is not None and evidence in later:
-            # Said since in another place: a later meeting, or a later mail of the same sender.
+            # The quoted line must come from the later meeting or mail the checker named.
             then = _at(host, later[evidence].get("at"))
             if said is None or then is None:
                 return None, "a time is missing, so it cannot be told that it was said after the task was"

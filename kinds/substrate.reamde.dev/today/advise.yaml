@@ -23,7 +23,7 @@
 #   settled  names what shows it done, one of: a message of the thread
 #            strictly later than the one the task was made from, with the
 #            line that answers quoted; a passage of a later meeting or a
-#            later mail of the same sender (`later` in the packet, today
+#            later mail from or to the requester (`later` in the packet, today
 #            22), with its line quoted; a calendar event made strictly after
 #            the task was said; the source itself, where it is a tracker
 #            item closed since and still closed (its state says closed,
@@ -1163,7 +1163,7 @@ data:
             elif taken and evidence is not None and (evidence in calendar or evidence in similar or evidence in later):
                 return None, "a meeting made or held since, a later mail of another thread and a similar task settle a suggestion only: " + THREE
             elif evidence is not None and evidence in later:
-                # Said since in another place: a later meeting, or a later mail of the same sender.
+                # The quoted line must come from the later meeting or mail the checker named.
                 then = _at(host, later[evidence].get("at"))
                 if said is None or then is None:
                     return None, "a time is missing, so it cannot be told that it was said after the task was"

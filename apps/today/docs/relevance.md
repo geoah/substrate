@@ -367,7 +367,11 @@ named alike for the same person); `corrections` (ten of the owner's newest, each
 task it was about; since version 18 every wording comes once before the same words again); and
 `incomplete`, which says in words that the message the task rests on, or something said after it, is
 missing ("the origin could not be read"). Since version 22 also `later`: passages of up to three later
-meetings with the same people and up to three later mails of the same sender about the same thing. A
+meetings with the same people and up to three later mails about the same thing. In a one-to-one
+meeting, the requester can name just the topic if the owner immediately picks an option from the
+original direct message. A later mail can come from the same sender or go directly back to them
+in a new thread. The owner's answer must share at least two topic words with both subjects and
+the task. An alert still needs a later status from its sender. A
 task made from a calendar event is read as one made from that meeting's transcript, and a long message
 is cut around the ask. Since version 8 also `pulls` (the pull
 requests the origin is or names, each with the owner's own reviews since the task was said),
