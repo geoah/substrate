@@ -2761,8 +2761,9 @@ aloud ([decision 0394](decisions/0394-a-spoken-yes-approves-only-what-was-read-o
 - Only a sentence that says yes and nothing else approves: "yes please", "okay,
   go ahead". "Approve what?" is a question and goes to the agent. A no may
   stand in a longer sentence.
-- A yes counts once a reply has read the request out. One that is said before
-  answers something else.
+- A yes must start after the reply reading the request has finished playing.
+  If the person or provider cuts it off, the server asks for the whole request
+  to be read again. The person must then give a fresh answer.
 - Arguments over 400 bytes, and scripts, are not read out. The agent points to
   the card, and a spoken yes is refused. A spoken no still declines.
 - A question with options takes the option's `value` or `label`, with words

@@ -580,7 +580,7 @@ func (ds *dataset) OpenVoiceSession(ctx context.Context, actor substrate.Actor, 
 		clientCalls:     map[string]chan map[string]any{},
 		toolCancels:     map[string]context.CancelFunc{},
 		upstream:        upstream,
-		gate:            newVoiceApprovalGate(),
+		gate:            newVoiceApprovalGate(ds.svc.now),
 		notified:        map[string]bool{},
 		adpcmDec:        &live.ADPCMDecoder{},
 		events:          make(chan substrate.VoiceServerFrame, voiceEventChannelBuffer),
@@ -974,6 +974,9 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 			vs.turnStateMu.Unlock()
 			return
 		}
+		if !vs.replyingLocked() {
+			vs.gate.replyBegan()
+		}
 		if ev.Replace {
 			vs.modelTranscript.Reset()
 		}
@@ -996,15 +999,14 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 			return
 		}
 		ep := vs.epoch.Load()
+		if !vs.replyingLocked() {
+			vs.gate.replyBegan()
+		}
 		var preview string
 		if vs.modelAudioBytes == 0 {
 			preview = vs.modelTranscript.String()
 		}
 		vs.modelAudioBytes += len(ev.PCM)
-		if now := vs.ds.svc.now(); vs.playsUntil.Before(now) {
-			vs.playsUntil = now
-		}
-		vs.playsUntil = vs.playsUntil.Add(time.Duration(live.PCM16DurationMs(len(ev.PCM), defaultLiveOutputSampleRate)) * time.Millisecond)
 		if vs.vcfg.storeAudio {
 			vs.modelAudioBuf = append(vs.modelAudioBuf, ev.PCM...)
 		}
@@ -1016,6 +1018,16 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 			Epoch:   ep,
 			Payload: ev.PCM,
 		})
+		// A backed-up output channel delays the start of playback. A cut
+		// while this frame was waiting has already discarded its audio.
+		vs.turnStateMu.Lock()
+		if ep == vs.epoch.Load() {
+			if now := vs.ds.svc.now(); vs.playsUntil.Before(now) {
+				vs.playsUntil = now
+			}
+			vs.playsUntil = vs.playsUntil.Add(time.Duration(len(ev.PCM)/2) * time.Second / defaultLiveOutputSampleRate)
+		}
+		vs.turnStateMu.Unlock()
 		if preview != "" {
 			vs.emitAssistantPreview(preview, ep)
 		}
@@ -1037,7 +1049,9 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 		vs.turnStateMu.Lock()
 		alreadyInterrupted := vs.modelInterrupted
 		vs.modelInterrupted = false
-		spoke := vs.replyingLocked()
+		if !alreadyInterrupted && vs.modelAudioBytes > 0 {
+			vs.gate.replyEnded(vs.playsUntil)
+		}
 		emittedMs := live.PCM16DurationMs(vs.modelAudioBytes, defaultLiveOutputSampleRate)
 		vs.turnStateMu.Unlock()
 		// The end of a reply that was cut says nothing about the words that cut
@@ -1045,9 +1059,6 @@ func (vs *voiceSession) handleUpstreamEvent(ev live.Event) {
 		if !alreadyInterrupted {
 			vs.flushUserTurnLocked()
 			vs.flushAssistantTurnLocked(false, emittedMs)
-			if spoke {
-				vs.gate.replyEnded()
-			}
 		}
 		vs.emitClientJSON(map[string]any{
 			"type":  "turn.complete",
@@ -1130,6 +1141,7 @@ func (vs *voiceSession) emitAssistantPreview(text string, epoch uint32) {
 }
 
 func (vs *voiceSession) handleBargeIn(playedMs, expectedEpoch int, fromClient bool) {
+	cutAt := vs.ds.svc.now()
 	vs.turnBoundaryMu.Lock()
 	defer vs.turnBoundaryMu.Unlock()
 	vs.turnStateMu.Lock()
@@ -1146,6 +1158,7 @@ func (vs *voiceSession) handleBargeIn(playedMs, expectedEpoch int, fromClient bo
 	vs.modelInterrupted = vs.modelAudioBytes > 0 || vs.modelTranscript.Len() > 0
 	hasOutput := vs.modelInterrupted
 	vs.lastTurnEpoch = newEpoch
+	repeat := vs.gate.interrupted(cutAt)
 	vs.playsUntil = time.Time{}
 	emittedMs := live.PCM16DurationMs(vs.modelAudioBytes, defaultLiveOutputSampleRate)
 	if playedMs < 0 {
@@ -1170,7 +1183,14 @@ func (vs *voiceSession) handleBargeIn(playedMs, expectedEpoch int, fromClient bo
 	if hasOutput {
 		vs.flushUserTurnLocked()
 		vs.flushAssistantTurnLocked(true, playedMs)
-		vs.gate.replyEnded()
+	}
+	// Let the watcher repeat the request only after the provider has been
+	// told to stop the previous reply. Never hold up playback on a send.
+	if repeat {
+		select {
+		case vs.gate.repeat <- struct{}{}:
+		default:
+		}
 	}
 }
 

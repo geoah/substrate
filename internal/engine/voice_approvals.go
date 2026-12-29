@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/geoah/substrate/internal/substrate"
@@ -243,11 +244,12 @@ type pendingVoiceItem struct {
 	// card says that only the card shows the whole request, so that a spoken yes
 	// must not approve it.
 	card bool
-	// told says that the model was asked to read it out, and behind that another
-	// reply was being spoken at that moment.
-	told, behind bool
-	// announced says that a reply has read it out. Until then a yes is the answer
-	// to something else.
+	// A reply must begin after the request reached the model. An interruption
+	// sends the full request again, even if the provider had already finished.
+	told, reading, repeat bool
+	// heardAt is set at the end of an uninterrupted reply with audio.
+	heardAt time.Time
+	// announced is a snapshot taken when the person starts speaking.
 	announced bool
 }
 
@@ -256,52 +258,68 @@ type pendingVoiceItem struct {
 // requests can be resolved by explicit spoken confirmation.
 type voiceApprovalGate struct {
 	mu      sync.Mutex
+	now     func() time.Time
+	repeat  chan struct{}
 	order   []string
 	pending map[string]*pendingVoiceItem
 }
 
-func newVoiceApprovalGate() *voiceApprovalGate {
-	return &voiceApprovalGate{pending: map[string]*pendingVoiceItem{}}
+func newVoiceApprovalGate(now func() time.Time) *voiceApprovalGate {
+	return &voiceApprovalGate{now: now, repeat: make(chan struct{}, 1), pending: map[string]*pendingVoiceItem{}}
 }
 
 func (g *voiceApprovalGate) upsert(item pendingVoiceItem) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if existing, ok := g.pending[item.id]; ok {
-		existing.version = item.version
-		if item.tool != "" {
-			existing.tool = item.tool
-		}
-		if item.summary != "" {
-			existing.summary = item.summary
-		}
-		existing.card = item.card
+	if existing := g.pending[item.id]; existing != nil && existing.version >= item.version {
 		return
 	}
-	cp := item
-	g.pending[item.id] = &cp
+	// A new version needs a reading of its own.
+	g.order = slices.DeleteFunc(g.order, func(id string) bool { return id == item.id })
+	g.pending[item.id] = &item
 	g.order = append(g.order, item.id)
 }
 
-// tell notes that the model was asked to read a request out. replying says that
-// it was speaking about something else.
-func (g *voiceApprovalGate) tell(id string, replying bool) {
+func (g *voiceApprovalGate) tell(item pendingVoiceItem) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if it, ok := g.pending[id]; ok {
-		it.told, it.behind = true, replying
+	if it := g.pending[item.id]; it != nil && it.version == item.version {
+		it.told, it.repeat = true, false
 	}
 }
 
-// replyEnded makes the requests that this reply has read out ones that a yes can
-// answer. An owner who cut the reply off has heard enough to be asked again.
-func (g *voiceApprovalGate) replyEnded() {
+// Freeze which requests this reply could be about on its first words or audio.
+// A note still being sent at that moment must wait for the next reply.
+func (g *voiceApprovalGate) replyBegan() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, it := range g.pending {
-		it.announced = it.announced || it.told && !it.behind
-		it.behind = false
+		it.reading = it.told && it.heardAt.IsZero()
 	}
+}
+
+func (g *voiceApprovalGate) replyEnded(playsUntil time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, it := range g.pending {
+		if it.reading {
+			it.reading, it.heardAt = false, playsUntil
+		}
+	}
+}
+
+func (g *voiceApprovalGate) interrupted(at time.Time) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	repeat := false
+	for _, it := range g.pending {
+		if it.reading || it.heardAt.After(at) {
+			it.reading, it.told, it.repeat = false, false, true
+			it.heardAt = time.Time{}
+			repeat = true
+		}
+	}
+	return repeat
 }
 
 func (g *voiceApprovalGate) remove(id string) {
@@ -320,10 +338,12 @@ func (g *voiceApprovalGate) remove(id string) {
 func (g *voiceApprovalGate) newestAnnounced() (pendingVoiceItem, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for i := len(g.order) - 1; i >= 0; i-- {
-		it, ok := g.pending[g.order[i]]
-		if ok && it.announced {
-			return *it, true
+	// A yes during the newest request cannot answer an older one either.
+	if len(g.order) != 0 {
+		it := *g.pending[g.order[len(g.order)-1]]
+		if !it.heardAt.IsZero() && !it.heardAt.After(g.now()) {
+			it.announced = true
+			return it, true
 		}
 	}
 	return pendingVoiceItem{}, false
@@ -333,9 +353,12 @@ func (g *voiceApprovalGate) list() []pendingVoiceItem {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	out := make([]pendingVoiceItem, 0, len(g.order))
+	now := g.now()
 	for _, id := range g.order {
 		if it, ok := g.pending[id]; ok {
-			out = append(out, *it)
+			item := *it
+			item.announced = !it.heardAt.IsZero() && !it.heardAt.After(now)
+			out = append(out, item)
 		}
 	}
 	return out

@@ -94,6 +94,57 @@ func TestLongRequestsGoToTheCard(t *testing.T) {
 	}
 }
 
+func TestVoiceApprovalWaitsForPlayback(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(100, 0)
+	gate := newVoiceApprovalGate(func() time.Time { return now })
+	first := pendingVoiceItem{id: "first", version: 1}
+	gate.upsert(first)
+	gate.tell(first)
+	gate.replyBegan()
+	end := now.Add(10 * time.Second)
+	gate.replyEnded(end)
+	now = end.Add(-time.Nanosecond)
+	early, ok := gate.newestAnnounced()
+	if ok || gate.list()[0].announced {
+		t.Fatal("a reply still playing became a target")
+	}
+	now = end.Add(time.Nanosecond)
+	if heard, ok := gate.newestAnnounced(); !ok || heard.id != first.id || early.announced {
+		t.Fatal("only a new utterance after playback should have a target")
+	}
+	if gate.interrupted(now) {
+		t.Fatal("a later interruption repeated a fully played request")
+	}
+	next := pendingVoiceItem{id: "next", version: 1}
+	gate.upsert(next)
+	gate.tell(next)
+	gate.replyBegan()
+	if !gate.interrupted(now) {
+		t.Fatal("a cut did not request another reading")
+	}
+	gate.replyEnded(now)
+	if _, ok := gate.newestAnnounced(); ok {
+		t.Fatal("a yes after a cut must not approve either request")
+	}
+	gate.replyBegan()
+	gate.tell(next) // The repeated note reached the model after this reply began.
+	gate.replyEnded(now)
+	if _, ok := gate.newestAnnounced(); ok {
+		t.Fatal("an unrelated reply made a cut request available")
+	}
+	gate.replyBegan()
+	gate.replyEnded(now)
+	if heard, ok := gate.newestAnnounced(); !ok || heard.id != next.id {
+		t.Fatal("the person could not answer the repeated request")
+	}
+	next.version++
+	gate.upsert(next)
+	if _, ok := gate.newestAnnounced(); ok {
+		t.Fatal("a new version inherited a previous reading")
+	}
+}
+
 func TestVoiceFrameCodecRoundTrip(t *testing.T) {
 	t.Parallel()
 	payload := []byte{1, 2, 3, 4, 5, 6}

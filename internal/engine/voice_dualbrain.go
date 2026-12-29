@@ -464,6 +464,12 @@ func (vs *voiceSession) watchThreadAndHub() {
 		select {
 		case <-vs.sessionCtx.Done():
 			return
+		case <-vs.gate.repeat:
+			for _, item := range vs.gate.list() {
+				if item.repeat {
+					vs.announceRequest(item)
+				}
+			}
 		case _, ok := <-sigCh:
 			if !ok {
 				sigCh = nil
@@ -621,7 +627,8 @@ func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, e
 		if vs.alreadyNotified(key) {
 			continue
 		}
-		vs.gate.upsert(pendingVoiceItem{kind: kind, id: id, version: version, tool: tool, summary: summary, card: card})
+		item := pendingVoiceItem{kind: kind, id: id, version: version, tool: tool, summary: summary, card: card}
+		vs.gate.upsert(item)
 		vs.emitClientJSON(map[string]any{
 			"type":     evType,
 			"kind":     kind,
@@ -636,25 +643,26 @@ func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, e
 		if created.Before(vs.startedAt) {
 			continue
 		}
-		note := "[System question %s: %s. Ask the owner concisely.]"
-		if kind == vocabulary.KindLLMApproval {
-			if card {
-				note = "[System approval request %s: %s Direct the owner to the card. Do not ask for spoken approval.]"
-			} else {
-				note = "[System approval request %s: %s. Tell the owner who or what it goes to and what it says, leave nothing out, and ask for an explicit yes to approve or no to deny.]"
-			}
-		}
-		vs.turnStateMu.Lock()
-		replying := vs.replyingLocked()
-		vs.turnStateMu.Unlock()
-		if err := vs.sendUpstreamSystemNote(fmt.Sprintf(note, id, summary)); err == nil {
-			vs.gate.tell(id, replying)
-		}
+		vs.announceRequest(item)
 	}
 	if rerr := rows.Err(); rerr != nil {
 		return seenIDs
 	}
 	return seenIDs
+}
+
+func (vs *voiceSession) announceRequest(item pendingVoiceItem) {
+	note := "[System question %s: %s. Ask the owner concisely.]"
+	if item.kind == vocabulary.KindLLMApproval {
+		if item.card {
+			note = "[System approval request %s: %s Direct the owner to the card. Do not ask for spoken approval.]"
+		} else {
+			note = "[System approval request %s: %s. Tell the owner who or what it goes to and what it says, leave nothing out, and ask for an explicit yes to approve or no to deny.]"
+		}
+	}
+	if err := vs.sendUpstreamSystemNote(fmt.Sprintf(note, item.id, item.summary)); err == nil {
+		vs.gate.tell(item)
+	}
 }
 
 func (vs *voiceSession) scanCompletedJobs(ctx context.Context) {

@@ -36,9 +36,11 @@ error costs the owner a repeated yes and not a sent mail.
 - **The request.** The model gets the tool and its arguments whole, and has to
   leave nothing out. Arguments over 400 bytes, and every script, are for the
   card alone: the model says so, and a spoken yes is refused.
-- **The moment.** A yes counts after a reply that began once the model was
-  asked to read the request out. The end of a reply about something else does
-  not make the request known.
+- **The moment.** A reply must start after the model received the request.
+  The provider must finish the reply, and its audio must have had time to play
+  before the person starts answering. A cut from either side, even while the
+  last audio is buffered, makes the server ask for the whole request again.
+  Only a fresh answer after that reading can approve it.
 - **A question with options.** The sentence has to be the option, with words
   such as "the", "I'll take" or "please" around it. "Not the blue one" picks
   nothing.
@@ -58,8 +60,9 @@ A press on the card is the owner's own look at the request and stays as it was.
 ### Confirmation
 
 `TestClassifySpokenDecision`, `TestSpokenAnswerNamesTheOption` and
-`TestLongRequestsGoToTheCard` hold the sentences and the limit. The `TestVoice`
-tests hold the moment.
+`TestLongRequestsGoToTheCard` hold the sentences and the limit.
+`TestVoiceApprovalMustFinishPlaying` covers both sources of an interruption,
+buffered audio and a delayed request.
 
 ## More Information
 
