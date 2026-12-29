@@ -387,6 +387,12 @@ func WithTestArchiveYieldAt(n int64) Option {
 	return func(o *options) { o.archiveYieldAt = n }
 }
 
+// WithTestSweepReadLimit bounds a background sweep's read (sweepread.go) by
+// limit in place of the minutes a server gives it.
+func WithTestSweepReadLimit(limit time.Duration) Option {
+	return func(o *options) { o.sweepReadLimit = limit }
+}
+
 // WithTestArchiveYieldMax sets the longest a pass waits for invocations to
 // return (archivepace.go yield), in place of archiveYieldMax.
 func WithTestArchiveYieldMax(d time.Duration) Option {

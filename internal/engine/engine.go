@@ -341,6 +341,9 @@ type options struct {
 	// archiveYieldMax bounds a pass's wait for invocations (export_test.go
 	// WithTestArchiveYieldMax); zero is archiveYieldMax. Tests only.
 	archiveYieldMax time.Duration
+	// sweepReadLimit bounds one read of a background sweep (export_test.go
+	// WithTestSweepReadLimit); zero is sweepReadLimit. Tests only.
+	sweepReadLimit time.Duration
 	// operator is OpenOperator's: a substratectl process, which writes no
 	// archive (archive.go).
 	operator bool
@@ -1144,6 +1147,8 @@ type service struct {
 	// process (archivepace.go indexBuildStarted): while one runs, no archive
 	// pass pauses for invocations inside its snapshot.
 	indexBuilds atomic.Int64
+	// sweepReadLimit bounds one read of a background sweep (sweepread.go).
+	sweepReadLimit time.Duration
 	// archiveYieldAt is how many invocations in flight an archive pass yields
 	// to (archivepace.go).
 	archiveYieldAt int64
@@ -1491,6 +1496,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		archiveBucket:       archiveBucket{rate: o.archiveBytesPerSecond},
 		archiveYieldAt:      cmp.Or(o.archiveYieldAt, archiveYieldAt(runtime.GOMAXPROCS(0))),
 		archiveYieldMax:     cmp.Or(o.archiveYieldMax, archiveYieldMax),
+		sweepReadLimit:      cmp.Or(o.sweepReadLimit, sweepReadLimit),
 		testArchivePaceHook: o.archivePaceHook,
 
 		searchReindexBatch:       o.searchReindexBatch,
@@ -1810,7 +1816,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 	}
 	// Last, so no refusal above has it to close: nothing before the return
 	// runs an archive pass.
-	if s.archivePool, err = openPinnedPool(ctx, dsn, s.appRole, ArchiveConnections, o.queryTracer); err != nil {
+	if s.archivePool, err = openPinnedPool(ctx, dsn, s.appRole, sessionName+": archive", ArchiveConnections, o.queryTracer); err != nil {
 		s.lease.close()
 		repoPool.Close()
 		_ = maint.Close()

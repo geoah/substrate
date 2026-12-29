@@ -874,18 +874,14 @@ func (ds *dataset) unconsumedResolutions(ctx context.Context) ([]string, error) 
 	}
 	causes := append([]string{substrate.CauseShutdown, substrate.CauseInterrupted}, outages...)
 	args = append(args, threadStopped, threadError, causes, agentModeChat, nowUTC().Add(-2*nextRunWindow))
-	rows, err := ds.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
 	var threads []string
-	for rows.Next() {
+	err = ds.sweepRows(ctx, "resolution sweep", func(rows *sql.Rows) error {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, err
+			return err
 		}
 		threads = append(threads, id)
-	}
-	return threads, rows.Err()
+		return nil
+	}, query, args...)
+	return threads, err
 }

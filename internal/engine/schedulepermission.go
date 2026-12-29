@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -162,21 +163,17 @@ func (ds *dataset) resolveEndedScheduleAlerts(ctx context.Context) {
 }
 
 func (ds *dataset) openScheduleAlerts(ctx context.Context) ([]string, error) {
-	rows, err := ds.db.QueryContext(ctx, `
+	var keys []string
+	err := ds.sweepRows(ctx, "schedule alert sweep", func(rows *sql.Rows) error {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return err
+		}
+		keys = append(keys, key)
+		return nil
+	}, `
 		SELECT props->>'key' FROM records
 		WHERE kind = $1 AND deleted_at IS NULL AND props->>'state' = $2 AND starts_with(props->>'key', $3)`,
 		kindAlert, alertStateOpen, alertKeySchedulePermission)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var keys []string
-	for rows.Next() {
-		var key string
-		if err := rows.Scan(&key); err != nil {
-			return nil, err
-		}
-		keys = append(keys, key)
-	}
-	return keys, rows.Err()
+	return keys, err
 }
