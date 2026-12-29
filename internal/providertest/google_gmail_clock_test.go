@@ -37,6 +37,11 @@ type heavyGmail struct {
 	htmlBytes int
 	soup      bool
 
+	// budget is the drain budget the client record names (0: the function's
+	// own), and historyTakes and getTakes what one answer costs of it.
+	budget                 time.Duration
+	historyTakes, getTakes time.Duration
+
 	once sync.Once
 	html string
 }
@@ -91,6 +96,7 @@ func (f *heavyGmail) start(t *testing.T) {
 			writeJSON(w, map[string]any{"historyId": f.historyID})
 			return
 		}
+		time.Sleep(f.historyTakes)
 		var records []any
 		for i := range f.perPage[page] {
 			id := f.added(page, i)
@@ -114,6 +120,7 @@ func (f *heavyGmail) start(t *testing.T) {
 		if !bearer(w, r) {
 			return
 		}
+		time.Sleep(f.getTakes)
 		id := strings.TrimPrefix(r.URL.Path, "/gmail/v1/users/me/messages/")
 		msg := gmailMessage(id, "heavy")
 		html := f.body()
@@ -161,16 +168,20 @@ func (f *heavyGmail) emptiedThreads(t *testing.T, ds substrate.Dataset, aid stri
 // heavyGmail serves until one stamps the delta's watermark, each fire
 // invocation by invocation, applying each, and handing the next fire the
 // resume the last one stored on the account, the way the hourly schedule
-// does. It fails the test on an invocation that errs or takes longer than
+// does. The first fire starts from `resume`, nil for an account that owes
+// nothing. It fails the test on an invocation that errs or takes longer than
 // `within`, and on a delta still owed after `fires`. It answers each
 // invocation's duration and effects, in order.
 func heavyFires(t *testing.T, ds substrate.Dataset, fake *heavyGmail, aid string,
-	within time.Duration, fires int,
+	within time.Duration, fires int, resume any,
 ) ([]time.Duration, [][]engine.StepEffect) {
 	t.Helper()
 	var took []time.Duration
 	var effects [][]engine.StepEffect
-	var resume any
+	client := map[string]any{"apiBase": fake.ts.URL}
+	if fake.budget > 0 {
+		client["drainBudgetMs"] = fake.budget.Milliseconds()
+	}
 	for fire := 1; fire <= fires; fire++ {
 		props := syncProps(map[string]any{
 			"enabledGmail": true, "syncFrequency": "hourly", "backfillDepth": "all",
@@ -178,9 +189,7 @@ func heavyFires(t *testing.T, ds substrate.Dataset, fake *heavyGmail, aid string
 			"gmailHistoryId": "8000", "gmailBackfillResume": resume,
 		})
 		cfg := stepConfig(googleAccountKind, aid, props)
-		cfg["inputs"] = map[string]any{"client": map[string]any{
-			"properties": map[string]any{"apiBase": fake.ts.URL},
-		}}
+		cfg["inputs"] = map[string]any{"client": map[string]any{"properties": client}}
 		s := newStepper(t, ds, googleGmailSyncFn, cfg)
 		var cursor any
 		for n := 1; ; n++ {
@@ -265,7 +274,7 @@ func TestGoogleGmailASlowCPUHandsBackInsideTheMinute(t *testing.T) {
 	mustPut(t, ds, substrate.PutInput{Kind: googleAccountKind, ID: aid, Properties: map[string]any{"enabledGmail": true}})
 	emptied := fake.emptiedThreads(t, ds, aid)
 
-	took, effects := heavyFires(t, ds, fake, aid, 50*time.Second, 2)
+	took, effects := heavyFires(t, ds, fake, aid, 50*time.Second, 2, nil)
 
 	// The first hydrate stopped short of the page and stored what it read.
 	first := -1
@@ -304,6 +313,90 @@ func TestGoogleGmailASlowCPUHandsBackInsideTheMinute(t *testing.T) {
 	}
 }
 
+// TestGoogleGmailAnOwedHistoryPageKeepsItsStart: a run whose budget ends
+// before the last page of a history delta hands the next page to the next
+// run, and Google serves that page only under the start the delta was listed
+// from. The resume named the run's own profile read instead, so the next run
+// asked from there, was told that nothing had changed, and moved the
+// watermark over messages it had never stored. The budget ends once while
+// the messages of a page are fetched and once inside the listing, which has
+// parked the next page by then; and a resume that an older version stored is
+// read as what it owes.
+func TestGoogleGmailAnOwedHistoryPageKeepsItsStart(t *testing.T) {
+	requirePython(t)
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		fake   *heavyGmail
+		resume map[string]any
+		want   []string
+	}{
+		{
+			name: "cut while a page is fetched",
+			fake: &heavyGmail{budget: 2500 * time.Millisecond, getTakes: 500 * time.Millisecond},
+		},
+		{
+			name: "cut inside the listing",
+			fake: &heavyGmail{budget: 2500 * time.Millisecond, historyTakes: 2600 * time.Millisecond},
+		},
+		{
+			name: "an older resume that holds the token as the walk's",
+			fake: &heavyGmail{},
+			resume: map[string]any{
+				"back": "history", "pageToken": "h1", "historyId": "9000",
+				"pending": []any{"h00-004", "h00-005"},
+			},
+			want: []string{"h00-004", "h00-005", "h01-000", "h01-001", "h01-002", "h02-000", "h02-001"},
+		},
+		{
+			name: "an older resume that lost its way back to the delta",
+			fake: &heavyGmail{},
+			resume: map[string]any{
+				"back": "finish", "historyToken": "h2", "historyId": "9000",
+				"pending": []any{"h01-002"},
+			},
+			want: []string{"h01-002", "h02-000", "h02-001"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, ds := newCoreDataset(t)
+			install(t, ds, googleDir, nil)
+			fake := tc.fake
+			fake.historyID, fake.perPage, fake.htmlBytes = "9000", []int{6, 3, 2}, 200
+			fake.start(t)
+			const aid = "acct-owed"
+			mustPut(t, ds, substrate.PutInput{Kind: googleAccountKind, ID: aid, Properties: map[string]any{"enabledGmail": true}})
+
+			var resume any
+			want := tc.want
+			if tc.resume != nil {
+				resume = tc.resume
+			} else {
+				for page, n := range fake.perPage {
+					for i := range n {
+						want = append(want, fake.added(page, i))
+					}
+				}
+			}
+			took, _ := heavyFires(t, ds, fake, aid, 50*time.Second, 12, resume)
+
+			mirrored := gmailMessageIDs(t, ds)
+			for _, id := range want {
+				if !mirrored[id] {
+					t.Errorf("message %s is not mirrored though the watermark moved past it; took %v", id, took)
+				}
+			}
+			if tc.resume == nil && len(took) < 4 {
+				t.Fatalf("the delta drained in %d invocations: no budget was cut, and this proves nothing", len(took))
+			}
+			if held, _ := mustGet(t, ds, googleAccountKind, aid).Properties["gmailBackfillResume"].(map[string]any); len(held) != 0 {
+				t.Fatalf("resume = %v after the watermark landed, want nothing owed", held)
+			}
+		})
+	}
+}
+
 // TestGoogleGmailAHydrateFitsTheResponseFrame: fifteen messages of 600 KB
 // html are 12 MB of base64 in one hydrate, and the runner refuses a response
 // frame past 8 MiB and keeps nothing of it, so the old body failed every
@@ -320,7 +413,7 @@ func TestGoogleGmailAHydrateFitsTheResponseFrame(t *testing.T) {
 	const aid = "acct-frame"
 	mustPut(t, ds, substrate.PutInput{Kind: googleAccountKind, ID: aid, Properties: map[string]any{"enabledGmail": true}})
 
-	_, effects := heavyFires(t, ds, fake, aid, 50*time.Second, 1)
+	_, effects := heavyFires(t, ds, fake, aid, 50*time.Second, 1, nil)
 
 	hydrates := 0
 	for _, efs := range effects {
@@ -356,7 +449,7 @@ func TestGoogleGmailAHistoryPageEmptyingManyThreadsCompletes(t *testing.T) {
 	mustPut(t, ds, substrate.PutInput{Kind: googleAccountKind, ID: aid, Properties: map[string]any{"enabledGmail": true}})
 	emptied := fake.emptiedThreads(t, ds, aid)
 
-	heavyFires(t, ds, fake, aid, 50*time.Second, 1)
+	heavyFires(t, ds, fake, aid, 50*time.Second, 1, nil)
 
 	assertRetracted(t, ds, googleGmailThreadKind, emptied)
 	if got := len(gmailMessageIDs(t, ds)); got != 2 {

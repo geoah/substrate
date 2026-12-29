@@ -370,6 +370,9 @@ data:
   #    record 0923).
   #    Every function offered to agents declares how a call of it reads (`line`,
   #    decision record 0381), which needs dialect 10.
+  #    A Gmail run cut short between two pages of a history delta resumes from
+  #    where the delta started. It resumed from the run's own profile read, and
+  #    the messages on the pages still owed were never stored.
   version: 63
 ---
 kind: substrate.reamde.dev/core/bundle
@@ -11462,13 +11465,26 @@ data:
             host.log("google-gmail: %s parks %d unfetched message ids at the "
                      "hand-back, well past the %d a page should hold"
                      % (aid, len(pending), PENDING_HOLD_MAX))
+        # THE NEXT PAGE OF A HISTORY DELTA KEEPS THE START IT WAS LISTED FROM,
+        # whether this page's `back` still names it or `_hold_history` has
+        # parked it already. This run's profile read is past every change the
+        # delta still owes: a next run that read on from there would store
+        # none of them and move the watermark over them.
+        token, start = held.get("historyToken") or "", ""
+        if cur.get("back") == "history":
+            token, start = cur.get("pageToken") or "", cur.get("historyId") or ""
+        elif token:
+            start = held.get("historyId") or ""
         held.update(_resume(
             pending=pending,
-            back=str(cur.get("back") or "finish"),
-            pageToken=held.get("pageToken") or cur.get("pageToken") or "",
+            back="history" if start else str(cur.get("back") or "finish"),
+            pageToken=("" if start else
+                       held.get("pageToken") or cur.get("pageToken") or ""),
+            historyToken=token,
             floor=cur.get("floor") or held.get("floor") or "",
             generation=cur.get("generation") or held.get("generation") or "",
-            historyId=cur.get("runHistoryId") or held.get("historyId") or "",
+            historyId=(start or cur.get("runHistoryId")
+                       or held.get("historyId") or ""),
             maxHistoryId=cur.get("maxHistoryId") or held.get("maxHistoryId") or "",
             sweep=bool(cur.get("sweep")) or bool(held.get("sweep")),
             seen=seen, seenOverflow=overflow,
@@ -11698,8 +11714,25 @@ data:
         # to it: the count is the account's, not the walk's.
         cur["fetching"] = str(held.get("fetching") or "")
         cur["fetchFailures"] = int(held.get("fetchFailures") or 0)
-        if held.get("pageToken") or ((held.get("pending") or held.get("rethread"))
-                                     and held.get("back") != "history"):
+        if held.get("historyToken") or held.get("back") == "history":
+            # A HISTORY DELTA CUT SHORT: the messages its last page still owes,
+            # then its next page. It started at the account's watermark, which
+            # stands while a page is owed, so the start is read from there: a
+            # resume stored by version 62 or older names a later one, and may
+            # hold the delta's token as `pageToken`.
+            run = cur["runHistoryId"]
+            _resume_walk(cur, held)
+            owed = held.get("pending") or held.get("rethread")
+            cur.update({"phase": "hydrate" if owed else "history",
+                        "back": "history",
+                        "historyId": str(props.get("gmailHistoryId")
+                                         or held.get("historyId") or ""),
+                        "pageToken": str(held.get("historyToken")
+                                         or held.get("pageToken") or ""),
+                        "sweep": bool(held.get("sweep")),
+                        "runHistoryId": run})
+            return cur
+        if held.get("pageToken") or held.get("pending") or held.get("rethread"):
             _resume_walk(cur, held)
             # NEW MAIL FIRST. A resumed walk reads OLDER mail only: what arrived
             # since it began sits in front of its page token, and the watermark is
@@ -11716,14 +11749,6 @@ data:
                 cur.update({"phase": "history", "historyId": since,
                             "pageToken": str(held.get("deltaToken") or ""),
                             "pending": [], "back": "finish"})
-            return cur
-        if held.get("pending") or held.get("rethread"):
-            _resume_walk(cur, held)
-            return cur
-        if held.get("historyToken") and held.get("historyId"):
-            cur.update({"phase": "history", "historyId": str(held["historyId"]),
-                        "pageToken": str(held["historyToken"]),
-                        "sweep": bool(held.get("sweep"))})
             return cur
         if held.get("sweep"):
             # A walk that completed and then lost its chain to the engine's

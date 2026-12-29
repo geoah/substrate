@@ -401,7 +401,9 @@ followed by a sweep scoped to the backfill window. `messages.list` asks for
 `includeSpamTrash=true`, so a message in Spam is mirrored with the `SPAM`
 label rather than reconciled away. `gmailBackfillResume` holds the page token,
 the window floor, the sweep evidence, and the message ids a page listed that
-the fire did not hydrate.
+the fire did not hydrate. A delta cut between two pages holds its next page as
+`historyToken` with the `historyId` it started from, because Google serves a
+page token only under the start it was listed with.
 
 **Each calendar keeps its own sync token in a `calendarsync` row**, one row
 per calendar, so draining a calendar's events never bumps the `calendar` row's
