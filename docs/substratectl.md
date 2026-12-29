@@ -530,7 +530,7 @@ The `HEALTH` column of `trigger status` and `sync status` reads `ok`, or
 `ok` run has parked for longer than `SUBSTRATE_HEALTH_FAILING_AFTER`, while
 a parked delivery of that streak stands. It reads `failing` as well while the
 trigger's `trigger.unfinished/<trigger id>` alert is open: a limit ended the
-last three runs of its agent ([how both open and clear](functions.md#driving-triggers)). An account reads
+last three runs of its agent, or the last one of a weekly job ([how both open and clear](functions.md#driving-triggers)). An account reads
 `failing` when any trigger that runs its sync does. `-o json` carries
 `health`, `failingSince` and `lastOkAt`.
 
