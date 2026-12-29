@@ -681,6 +681,9 @@ func TestTwoRefoldsInOneStartResetAtMostOnce(t *testing.T) {
 	// The sparse index: every note of both repositories purged but three,
 	// and the table vacuumed, so the notes' kind index keeps its pages over
 	// fewer entries than it has pages.
+	if _, err := db.Exec(`CREATE INDEX notes_idx ON records (repository, id) WHERE kind IN (` + sqlLiteral(one.note) + `, ` + sqlLiteral(two.note) + `)`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(`DELETE FROM records WHERE kind IN ($1, $2) AND (repository, id) NOT IN (
 		SELECT repository, id FROM records WHERE kind IN ($1, $2) ORDER BY repository, id LIMIT 3)`, one.note, two.note); err != nil {
 		t.Fatal(err)
