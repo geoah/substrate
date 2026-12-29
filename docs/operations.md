@@ -4184,6 +4184,12 @@ the exec path needs nothing open at all.
   progress lines of a reshaped kind's indexes; until the pass ends, an
   aggregate read over those kinds answers `503` with `Retry-After`. Stop the
   server first, as for `rebuild`.
+- **`repository reindex <repository> --references`** is the same for the index
+  of which record points at which, and queues every record of every kind that
+  declares a reference. It is the repair when a filter such as
+  `{"sender": {"eq": "<record>"}}` leaves out old records that hold exactly
+  that value. Until the pass ends, a filter on a queued kind's references
+  reads the records themselves: slower, and complete.
 - **`user reset <name>`** is the answer to a person who has lost both
   factors. `<name>` is the name they sign in with. It seals a fresh password
   hash and seed on their identity and prints a fresh TOTP enrollment. The data
