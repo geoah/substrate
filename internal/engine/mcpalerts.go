@@ -103,7 +103,7 @@ func (ds *dataset) settleConnectionAlerts(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	open, err := openAlerts(ctx, ds.db, alertKeyConnection)
+	open, err := ds.alertsOpen(ctx, alertKeyConnection)
 	if err != nil {
 		return err
 	}

@@ -312,7 +312,7 @@ func (ds *dataset) processTriggers(ctx context.Context, agentsBehind bool) (int,
 	// runs it reads. Best effort, like the sweep: a failed read raises
 	// nothing this pass and blocks no delivery.
 	if ctx.Err() == nil {
-		if err := ds.raiseFailingAlerts(ctx, triggers); err != nil {
+		if err := ds.settleHealth(ctx, triggers); err != nil {
 			ds.svc.log.Warn("substrate: raising failing-trigger alerts", "error", err)
 		}
 	}

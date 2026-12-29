@@ -153,7 +153,7 @@ func readUnfinished(ctx context.Context, q dbx, tr *trigger) (unfinishedRead, er
 // settleUnfinishedAlerts raises and resolves these alerts at a pass's end.
 // active holds the enabled triggers whose callables resolve.
 func (ds *dataset) settleUnfinishedAlerts(ctx context.Context, active map[string]*trigger, enabled map[string]bool) error {
-	open, err := openAlerts(ctx, ds.db, alertKeyTriggerUnfinished)
+	open, err := ds.alertsOpen(ctx, alertKeyTriggerUnfinished)
 	if err != nil {
 		return err
 	}
@@ -177,7 +177,7 @@ func (ds *dataset) settleUnfinishedAlerts(ctx context.Context, active map[string
 		if tr.Agent == nil {
 			continue
 		}
-		r, err := readUnfinished(ctx, ds.db, tr)
+		r, err := ds.unfinished(ctx, tr)
 		if err == nil && (r.due(nowUTC()) || r.over()) {
 			err = ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error {
 				// Again under the changelog lock, which every settle takes.
@@ -196,8 +196,16 @@ func (ds *dataset) settleUnfinishedAlerts(ctx context.Context, active map[string
 		if err != nil {
 			errs = append(errs, fmt.Errorf("trigger %s: %w", id, err))
 		}
+		if errors.Is(err, errSweepStopped) {
+			break
+		}
 	}
 	return errors.Join(errs...)
+}
+
+// unfinished is readUnfinished outside any transaction.
+func (ds *dataset) unfinished(ctx context.Context, tr *trigger) (unfinishedRead, error) {
+	return sweepRead(ctx, ds, "unfinished run sweep", func(q dbx) (unfinishedRead, error) { return readUnfinished(ctx, q, tr) })
 }
 
 func (t *txn) resolveUnfinishedAlert(triggerID string) error {

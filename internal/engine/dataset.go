@@ -236,6 +236,9 @@ type dataset struct {
 	// healthReadAt is when a pass last read the triggers' health, in Unix
 	// nanoseconds on the health clock (health.go healthDue).
 	healthReadAt atomic.Int64
+	// healthStopped says that the last one ended at a read's limit, so the
+	// next waits longer (health.go healthStoppedPause).
+	healthStopped atomic.Bool
 	// newestSeeded holds the accounts whose newest item this process looked
 	// up, and quietPauses each silent account's usual pause (newestitem.go).
 	newestSeeded, quietPauses sync.Map

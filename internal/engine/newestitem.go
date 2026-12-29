@@ -175,7 +175,7 @@ func (ds *dataset) settleQuietAlerts(ctx context.Context, now time.Time) error {
 			kinds = append(kinds, ty)
 		}
 	}
-	open, err := openAlerts(ctx, ds.db, alertKeySyncQuiet)
+	open, err := ds.alertsOpen(ctx, alertKeySyncQuiet)
 	if err != nil || len(kinds)+len(open) == 0 {
 		return err
 	}
@@ -190,6 +190,9 @@ func (ds *dataset) settleQuietAlerts(ctx context.Context, now time.Time) error {
 			delete(open, a.path())
 			if err := ds.settleQuietAlert(ctx, ty, a, raised, now); err != nil {
 				errs = append(errs, fmt.Errorf("account %s: %w", a.path(), err))
+				if errors.Is(err, errSweepStopped) {
+					return errors.Join(errs...)
+				}
 			}
 		}
 	}
@@ -237,29 +240,25 @@ func (ds *dataset) resolveQuietAlert(ctx context.Context, path string) error {
 }
 
 func (ds *dataset) quietAccounts(ctx context.Context, ty *vocabulary.Kind) ([]quietAccount, error) {
-	rows, err := ds.db.QueryContext(ctx, `
-		SELECT id, title, (props->>$2)::timestamptz,
-		       coalesce(props->>$3, '') = 'true' OR coalesce(props->>'syncFrequency', '') = 'off' OR props->>$4 IS NULL
-		FROM records WHERE kind = $1 AND deleted_at IS NULL ORDER BY id`,
-		ty.Identity, propNewestItemAt, propSyncPaused, propLastSyncedAt)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
 	var out []quietAccount
-	for rows.Next() {
+	err := ds.sweepRows(ctx, "quiet account sweep", func(rows *sql.Rows) error {
 		a := quietAccount{ref: eref{Kind: ty.Identity}}
 		var newest sql.NullTime
 		if err := rows.Scan(&a.ref.ID, &a.title, &newest, &a.off); err != nil {
-			return nil, err
+			return err
 		}
 		a.newest = newest.Time.UTC()
 		if !newest.Valid {
 			a.newest = time.Time{}
 		}
 		out = append(out, a)
-	}
-	return out, rows.Err()
+		return nil
+	}, `
+		SELECT id, title, (props->>$2)::timestamptz,
+		       coalesce(props->>$3, '') = 'true' OR coalesce(props->>'syncFrequency', '') = 'off' OR props->>$4 IS NULL
+		FROM records WHERE kind = $1 AND deleted_at IS NULL ORDER BY id`,
+		ty.Identity, propNewestItemAt, propSyncPaused, propLastSyncedAt)
+	return out, err
 }
 
 // accountItemsSQL is when each stored item of the account $1/$2 is from, over
@@ -291,8 +290,8 @@ func (ds *dataset) lookUpNewestItem(ctx context.Context, ty *vocabulary.Kind, a 
 		return time.Time{}, err
 	}
 	var stored sql.NullTime
-	err = ds.db.QueryRowContext(ctx, `SELECT max(at) FROM (`+accountItemsSQL+`) items`,
-		a.ref.Kind, a.ref.ID, kinds).Scan(&stored)
+	err = ds.sweepRows(ctx, "newest item sweep", func(rows *sql.Rows) error { return rows.Scan(&stored) },
+		`SELECT max(at) FROM (`+accountItemsSQL+`) items`, a.ref.Kind, a.ref.ID, kinds)
 	if err != nil || !stored.Valid || stored.Time.Sub(a.newest) < newestItemStep {
 		return a.newest, err
 	}
@@ -325,21 +324,16 @@ func (ds *dataset) quiet(ctx context.Context, ty *vocabulary.Kind, a quietAccoun
 	if err != nil {
 		return quietPause{}, false, err
 	}
-	rows, err := ds.db.QueryContext(ctx, `SELECT DISTINCT date_trunc('day', at, 'UTC') AS day FROM (`+accountItemsSQL+`) items
-		WHERE at BETWEEN $4 AND $5 ORDER BY day`, a.ref.Kind, a.ref.ID, kinds, a.newest.Add(-quietHistory), a.newest.Add(newestItemStep))
-	if err != nil {
-		return quietPause{}, false, err
-	}
-	defer func() { _ = rows.Close() }()
 	var days []time.Time
-	for rows.Next() {
+	if err := ds.sweepRows(ctx, "item day sweep", func(rows *sql.Rows) error {
 		var day time.Time
 		if err := rows.Scan(&day); err != nil {
-			return quietPause{}, false, err
+			return err
 		}
 		days = append(days, day)
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	}, `SELECT DISTINCT date_trunc('day', at, 'UTC') AS day FROM (`+accountItemsSQL+`) items
+		WHERE at BETWEEN $4 AND $5 ORDER BY day`, a.ref.Kind, a.ref.ID, kinds, a.newest.Add(-quietHistory), a.newest.Add(newestItemStep)); err != nil {
 		return quietPause{}, false, err
 	}
 	pause := quietPause{newest: a.newest, after: quietAfter(days)}

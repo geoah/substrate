@@ -456,23 +456,19 @@ func (ds *dataset) spendSettled(ctx context.Context) (*spendSums, error) {
 func (ds *dataset) querySpendSums(ctx context.Context) (*spendSums, error) {
 	readAt := ds.spend.clock()
 	// The window's first hour began up to an hour before the window does.
-	rows, err := ds.db.QueryContext(ctx, spendSnapshotQuery, typeThread, readAt.UTC().Add(-spendWindow-time.Hour))
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
+	since := readAt.UTC().Add(-spendWindow - time.Hour)
 	out := &spendSums{readAt: readAt, threads: map[string]float64{}, byAgent: map[string]hourlySpend{}, all: hourlySpend{}}
-	for rows.Next() {
+	err := ds.sweepRows(ctx, "spend sweep", func(rows *sql.Rows) error {
 		var id, finished string
 		var agent sql.NullString
 		var usd float64
 		var stored []byte
 		if err := rows.Scan(&id, &agent, &usd, &finished, &stored); err != nil {
-			return nil, err
+			return err
 		}
 		hours, err := storedHours(stored, usd, finished)
 		if err != nil {
-			return nil, fmt.Errorf("thread %s: %w", id, err)
+			return fmt.Errorf("thread %s: %w", id, err)
 		}
 		out.threads[id] = usd
 		out.all.add(hours)
@@ -481,8 +477,12 @@ func (ds *dataset) querySpendSums(ctx context.Context) (*spendSums, error) {
 			out.byAgent[ident] = hourlySpend{}
 		}
 		out.byAgent[ident].add(hours)
+		return nil
+	}, spendSnapshotQuery, typeThread, since)
+	if err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // storedHours reads a thread's `hourlyCost`. A thread that has spent nothing

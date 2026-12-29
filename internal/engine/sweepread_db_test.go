@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/geoah/substrate/internal/vocabulary"
 )
 
 // A sweep's read that runs past its limit is stopped, says so with the
@@ -78,6 +80,9 @@ func TestTheSweepsReadsAreLimited(t *testing.T) {
 	if _, err := tx.Exec(`LOCK TABLE records, refs, sealed, trigger_failures, paged_cursors IN ACCESS EXCLUSIVE MODE`); err != nil {
 		t.Fatal(err)
 	}
+	meter := &vocabulary.Kind{Identity: meterKind}
+	account := quietAccount{ref: eref{Kind: meterKind, ID: "a1"}, newest: nowUTC().Add(-quietMin - time.Hour)}
+	tr := &trigger{ID: "t1"}
 	for sweep, run := range map[string]func() error{
 		"orphan collection":     func() error { _, err := ds.collectOrphans(ctx); return err },
 		"device sweep":          func() error { _, err := ds.sweepExpiredDevices(ctx, nowUTC()); return err },
@@ -90,10 +95,30 @@ func TestTheSweepsReadsAreLimited(t *testing.T) {
 		"paged cursor sweep":    func() error { return ds.sweepPagedCursors(ctx) },
 		"delivery retry sweep":  func() error { _, err := ds.waitingRetries(ctx); return err },
 		"schedule alert sweep":  func() error { _, err := ds.openScheduleAlerts(ctx); return err },
+		"failing trigger sweep": func() error { return ds.settleHealth(ctx, []loadedTrigger{{trigger: tr}}) },
+		"open alert sweep":      func() error { _, err := ds.alertsOpen(ctx, alertKeyTriggerParked); return err },
+		"recovered trigger sweep": func() error {
+			_, err := ds.recovered(ctx, "t1", nowUTC())
+			return err
+		},
+		"unfinished run sweep": func() error { _, err := ds.unfinished(ctx, tr); return err },
+		"quiet account sweep":  func() error { _, err := ds.quietAccounts(ctx, meter); return err },
+		"newest item sweep":    func() error { _, err := ds.lookUpNewestItem(ctx, meter, account); return err },
+		"item day sweep":       func() error { _, _, err := ds.quiet(ctx, meter, account, nowUTC()); return err },
+		"spend sweep":          func() error { _, err := ds.querySpendSums(ctx); return err },
 	} {
 		if err := run(); !errors.Is(err, errSweepStopped) || !strings.Contains(err.Error(), sweep+": ") {
 			t.Errorf("%s: %v", sweep, err)
 		}
+	}
+	// The triggers wait behind the health reads, so the passes after one that
+	// was stopped leave them out for a while.
+	read := time.Unix(0, ds.healthReadAt.Load())
+	if ds.healthDue(read.Add(healthStoppedPause - time.Minute)) {
+		t.Error("the health is read again at once after a read of it was stopped")
+	}
+	if !ds.healthDue(read.Add(healthStoppedPause)) {
+		t.Error("the health is not read again after the pause")
 	}
 	_, err = ds.RunGC(ctx)
 	for _, sweep := range []string{"orphan collection", "device sweep", "gc sweep", "blob collection", "sealed row sweep"} {
