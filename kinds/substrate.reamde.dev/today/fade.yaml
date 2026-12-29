@@ -27,9 +27,11 @@
 #
 # AGE ENDS NOTHING THAT STILL MATTERS (today 22, decision 0383). It leaves a
 # suggestion of priority high or urgent, one whose advice says it is the
-# owner's and still open (`show`), one whose check could not tell because
-# its pull request is still open or not all of it could be read
-# (`unsureWhy`), and one age ended before that somebody put back. Until then
+# owner's and still open (`show`), one whose check could not tell, unless it
+# says that what it read does not tell (`unsureWhy` is `undecided`): not one
+# whose pull request is still open, not one that could not be read whole,
+# and not one checked before 22, when no check said why. It also leaves one
+# age ended before that somebody put back. Until then
 # a suggestion went after a week whatever its check had found, and nothing
 # said that age had ended it.
 #
@@ -186,11 +188,12 @@ data:
 
     def stands(task, advice):
         """Whether a suggestion is none of age's to end: it is pressing, its
-        check says it is the owner's and still open, or could not tell for a
-        reason that says nothing against it (`unsureWhy`), or age ended it
-        before and somebody put it back."""
+        check says it is the owner's and still open, or could not tell and
+        does not say that what it read tells nothing (`undecided`; a check
+        from before version 22 says nothing of why), or age ended it before
+        and somebody put it back."""
         pressing = (task.get("properties") or {}).get("priority") in PRESSING
-        held = advice.get("verdict") == "show" or (advice.get("verdict") == "unsure" and bool(advice.get("unsureWhy")))
+        held = advice.get("verdict") == "show" or (advice.get("verdict") == "unsure" and advice.get("unsureWhy") != "undecided")
         return pressing or held or bool(advice.get("fadedAt"))
 
 

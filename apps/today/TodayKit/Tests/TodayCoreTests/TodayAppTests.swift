@@ -481,6 +481,7 @@ struct SaveCardTests {
         func fade(_ change: (inout TodayApp.State) -> Void = { _ in }) throws -> SuggestedItem.Fade {
             let page = try suggestedPage("08:30") { state in
                 state.linked.records[advice]?.properties["verdict"] = "unsure"
+                state.linked.records[advice]?.properties["unsureWhy"] = "undecided"
                 change(&state)
             }
             return try #require(page.items.first { $0.id == "o-ben" }).fade
@@ -958,7 +959,9 @@ struct SaveCardTests {
             let key = RecordFold.key(TodayKinds.task, "p-marco")
             state.linked.records[key]?.createdAt = TodayFixtures.stamp(TodayFixtures.at("22:59", day: -1))
             state.linked.records[key]?.properties["originAt"] = .string(TodayFixtures.stamp(TodayFixtures.at("15:06", day: -15)))
-            state.linked.records[RecordFold.key(TodayKinds.advice, "p-marco")]?.properties["verdict"] = "unsure"
+            let advice = RecordFold.key(TodayKinds.advice, "p-marco")
+            state.linked.records[advice]?.properties["verdict"] = "unsure"
+            state.linked.records[advice]?.properties["unsureWhy"] = "undecided"
         }
         let old = try #require(late.items.first { $0.id == "p-marco" })
         #expect(old.origin == "Heard Wed 4 Nov 15:06, from a message, with Marco" && old.fade.level == 3)

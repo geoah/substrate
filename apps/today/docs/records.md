@@ -263,8 +263,8 @@ The package also holds:
   0383](../../../docs/decisions/0383-age-ends-no-suggestion-that-still-matters-and-says-what-it-ended.md)):
   - The number of days is `quietDays` on `today/preference`: 7 where it is not set, 0 for never.
   - It leaves a suggestion of priority `high` or `urgent`, one whose advice has the verdict `show`, and one
-    whose check could not tell because its pull request is still open or not all of it could be read
-    (`unsureWhy` on its advice).
+    whose check could not tell, unless it says that what it read does not tell (`unsureWhy` is `undecided`):
+    its pull request is still open, not all of it could be read, or it was checked before version 22.
   - What it ends says so on the suggestion's `today/advice`, made where there was none: `fadedAt`, and in
     `fadedAfterDays` how many whole days nothing had been said. An app lists what age ended as the
     `abandoned` tasks whose advice has a `fadedAt` later than their `putBackAt`, and puts one back with
@@ -533,7 +533,7 @@ Kept: `task`, `answer`, `reason`, `evidence`, `objectedAt`, `objection`. Added i
 | `quietSince`     | datetime                       | When anything was last said where the task was made: its thread's newest message, or else when it was said. `fade` abandons an unanswered suggestion seven days after (version 7), or the owner's `quietDays`|
 | `fadedAt`        | datetime                       | When `fade` ended the suggestion. It stays where the suggestion is put back (version 22)                                                                          |
 | `fadedAfterDays` | int                            | How many whole days nothing had been said when it did (version 22)                                                                                                |
-| `unsureWhy`      | enum `openpull incomplete`     | For `unsure`, where the doubt says nothing against the suggestion: its pull request is still open, or not all of it could be read. `fade` leaves it (version 22)  |
+| `unsureWhy`      | enum `openpull incomplete undecided` | For `unsure`, why: its pull request is still open, not all of it could be read, or what was read does not tell. `fade` ends only the last (version 22)  |
 
 `answer` is written too, for a reader that knows only it: `show` is `task`, `settled` is `done`, `merge`
 and `drop` are `dismiss`. `unsure` writes none (version 7): a reader that selects the advised option above

@@ -312,14 +312,18 @@ public extension TodayFixtures {
             let item = next()
             let name = colleagues[item.person] ?? "Someone"
             let asked = at(String(format: "%02d:%02d", 9 + index, 7 * index % 60), day: -(index % 5))
+            var check: [String: JSONValue] = [
+                "verdict": "show", "quote": .string("Could you \(Words.low(item.name))?"), "quoteFrom": .string(said("m-\(item.id)")),
+                "waiting": .string("\(name), since \(Words.longDate(asked, calendar))"), "asker": .string(name), "askedAt": .string(stamp(asked)),
+            ]
+            if index == 5 {
+                check["verdict"] = "unsure"
+                check["unsureWhy"] = "undecided"
+            }
             suggest(
                 item.id, item.name, list: item.list, with: item.person, said: clock(asked), day: -(index % 5),
-                quote: index == 2 ? "Can you confirm the date? I have to tell the others by Thursday." : nil,
-                check: [
-                    "verdict": index == 5 ? "unsure" : "show", "quote": .string("Could you \(Words.low(item.name))?"),
-                    "quoteFrom": .string(said("m-\(item.id)")),
-                    "waiting": .string("\(name), since \(Words.longDate(asked, calendar))"), "asker": .string(name), "askedAt": .string(stamp(asked)),
-                ], reason: "\(name.split(separator: " ")[0]) asked, and nothing since answers it.", into: &state)
+                quote: index == 2 ? "Can you confirm the date? I have to tell the others by Thursday." : nil, check: check,
+                reason: "\(name.split(separator: " ")[0]) asked, and nothing since answers it.", into: &state)
         }
         // Moss would make a task: some with who asked, some with only what the record says.
         for index in 0 ..< 22 {
@@ -336,7 +340,8 @@ public extension TodayFixtures {
         for index in 0 ..< 6 {
             let item = next()
             suggest(
-                item.id, item.name, list: item.list, with: item.person, said: "11:0\(index)", day: -(2 + index), check: ["verdict": "unsure"],
+                item.id, item.name, list: item.list, with: item.person, said: "11:0\(index)", day: -(2 + index),
+                check: ["verdict": "unsure", "unsureWhy": "undecided"],
                 reason: "Nothing since shows whether you did.", into: &state)
         }
         for index in 0 ..< 20 {
@@ -377,7 +382,7 @@ public extension TodayFixtures {
             check: ["verdict": "show", "quote": "I will send the notes round tonight.", "quoteFrom": .string(said("m-f-notes"))],
             reason: "You said tonight, and nothing was sent.", into: &state)
         suggest(
-            "f-adapter", "Return the borrowed adapter", with: "oskar", said: "09:30", day: -3, check: ["verdict": "unsure"],
+            "f-adapter", "Return the borrowed adapter", with: "oskar", said: "09:30", day: -3, check: ["verdict": "unsure", "unsureWhy": "undecided"],
             reason: "Oskar thanked you on Wednesday, which may mean it is back.", into: &state)
         suggest(
             "f-status", "Update the status page text", list: "extapi", said: "04:10", day: 0, check: ["verdict": "settled"], answer: "done",

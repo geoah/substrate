@@ -1650,12 +1650,12 @@ def beside(args, packet, host, verdict="show"):
 
 
 def unsure_why(packet):
-    """Why a check that is `unsure` says nothing against its suggestion, or None: what it was made
-    from is a pull request that is still open, or not all of what was said about it could be read.
-    `fade` ends neither by age."""
+    """Why a check is `unsure`: what the suggestion was made from is a pull request that is still open,
+    or not all of what was said about it could be read, which both say nothing against it, or what was
+    read does not tell. `fade` ends only the last by age."""
     if any(pull.get("origin") and pull.get("state") == "open" for pull in packet.get("pulls") or []):
         return "openpull"
-    return "incomplete" if packet.get("incomplete") else None
+    return "incomplete" if packet.get("incomplete") else "undecided"
 
 
 def unconfirm(host, rid, path, stamps):

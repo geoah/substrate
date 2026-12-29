@@ -177,9 +177,10 @@ public struct Advice: Equatable, Sendable {
     /// (today 7). A suggestion nobody answers is gone `quietDays` after,
     /// where age ends it at all (`staysHoweverOld`).
     public var quietSince: Date?
-    /// Why a check could not tell, where that says nothing against the
-    /// suggestion: its pull request is still open, or not all of it could
-    /// be read (today 22).
+    /// Why a check could not tell: the suggestion's pull request is still
+    /// open, not all of it could be read, or what was read does not tell
+    /// (`undecided`), the one doubt age ends a suggestion on. A check from
+    /// before today 22 says none.
     public var unsureWhy: String?
     /// When age ended the suggestion. It stays where it is put back, and
     /// age does not end it twice (today 22).
@@ -187,7 +188,7 @@ public struct Advice: Equatable, Sendable {
 
     /// Whether the check, or age itself, keeps the suggestion from being
     /// ended by age, as the `fade` function reads it.
-    public var staysHoweverOld: Bool { verdict == .show || (verdict == .unsure && unsureWhy != nil) || fadedAt != nil }
+    public var staysHoweverOld: Bool { verdict == .show || (verdict == .unsure && unsureWhy != "undecided") || fadedAt != nil }
 
     init?(_ record: Record) {
         guard record.kind == TodayKinds.advice else { return nil }

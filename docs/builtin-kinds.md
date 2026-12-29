@@ -262,8 +262,8 @@ other meeting or task than that record names.
   `preparation` records older than three days. Since version 22 the number
   of days is `quietDays` on the `preference` (7, or 0 for never), a
   suggestion that is high or urgent, whose advice says `show`, or whose
-  check could not tell because its pull request is open or not all could be
-  read (`unsureWhy`) is left, and one that ends says so on its advice (`fadedAt`, `fadedAfterDays`)
+  check could not tell is left, unless that check says that what it read does
+  not tell (`unsureWhy` is `undecided`), and one that ends says so on its advice (`fadedAt`, `fadedAfterDays`)
   ([decision 0383](decisions/0383-age-ends-no-suggestion-that-still-matters-and-says-what-it-ended.md)).
   It does nothing until an app
   has written the owner's `preference`, so adding the package alone

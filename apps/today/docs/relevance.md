@@ -393,8 +393,8 @@ reason "The earlier advice could not be confirmed on re-check." and clears what 
 
 Since version 22 a `show` is written as `unsure`, and the answer says `corrected`, where the quoted
 sentence asks somebody else, or where it rests on an open tracker item that nobody has changed for 30
-days. An `unsure` about a pull request that is still open, or on a read that was not whole, says so in
-`unsureWhy` (`openpull`, `incomplete`), and `fade` leaves that suggestion. A `drop` is refused where it quotes an `alert` (a mail a program wrote to say a state) or where the
+days. An `unsure` says why in `unsureWhy`: a pull request that is still open (`openpull`), a read that was
+not whole (`incomplete`), or nothing that tells (`undecided`). `fade` ends only the last. A `drop` is refused where it quotes an `alert` (a mail a program wrote to say a state) or where the
 origin is an open pull request. A suggestion the owner put back (`putBackAt` on the task) is settled only
 by something newer than that, and never merged or dropped.
 

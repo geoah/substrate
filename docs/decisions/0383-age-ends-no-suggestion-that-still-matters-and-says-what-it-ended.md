@@ -31,9 +31,12 @@ priority and its `today/advice`, are already kept.
 - A suggestion of priority `high` or `urgent` is not ended by age, and
   neither is one whose advice has the verdict `show`.
 - Neither is one whose check could not tell for a reason that says nothing
-  against it, which `advise` writes as `unsureWhy`: what it was made from is
-  a pull request that is still open (`openpull`), or not all of what was
-  said about it could be read (`incomplete`).
+  against it. `advise` writes why as `unsureWhy`: what it was made from is
+  a pull request that is still open (`openpull`), not all of what was
+  said about it could be read (`incomplete`), or what was read does not tell
+  (`undecided`). Age ends the last alone. A check written before this
+  decision says none of the three, and leaves its suggestion to the next
+  check, about a day later.
 - `quietDays` on `today/preference` is the number of days: 7 where nothing
   is set, 0 for never.
 - What age ends says so on the suggestion's own advice, which is created

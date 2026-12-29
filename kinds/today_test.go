@@ -604,6 +604,10 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	if got := values(property("advice", "holderWhy")); !slices.Equal(got, []string{"asked", "taken"}) {
 		t.Errorf("advice.holderWhy takes %v", got)
 	}
+	// Age ends a suggestion on `undecided` alone, and an app says so too.
+	if got := values(property("advice", "unsureWhy")); !slices.Equal(got, []string{"openpull", "incomplete", "undecided"}) {
+		t.Errorf("advice.unsureWhy takes %v", got)
+	}
 	// As what the task was checked: advice that does not say `open` is no
 	// check of a task the owner took on.
 	if got := values(property("advice", "checkedAs")); !slices.Equal(got, []string{"proposed", "open"}) {
@@ -1253,20 +1257,23 @@ store = {
         # So does one whose check could not tell, because its pull request is still open or not all was read.
         "pull": record(TASK, "pull", "2026-10-07T09:00:00Z", status="proposed", name="a review"),
         "unread": record(TASK, "unread", "2026-10-08T09:00:00Z", status="proposed", name="half read"),
+        "unsaid": record(TASK, "unsaid", "2026-10-09T09:00:00Z", status="proposed", name="checked long ago"),
         "again": record(TASK, "again", "2026-10-05T09:00:00Z", status="proposed", name="faded once", putBackAt="2026-11-01T09:00:00Z"),
         "putback": record(TASK, "putback", "2026-10-06T09:00:00Z", status="proposed", name="closed by mistake", putBackAt="2026-11-17T09:00:00Z"),
         "leftagain": record(TASK, "leftagain", "2026-11-01T14:00:00Z", status="proposed", name="put back and left", putBackAt="2026-11-10T09:00:00Z"),
     },
     ADVICE: {
         "answered": record(ADVICE, "answered", "2026-11-03T09:00:00Z", task=ref(TASK, "answered"), verdict="show", quietSince="2026-11-18T09:00:00Z"),
-        "silent": record(ADVICE, "silent", "2026-11-04T09:00:00Z", task=ref(TASK, "silent"), verdict="unsure", quietSince="2026-11-05T09:00:00Z"),
+        "silent": record(ADVICE, "silent", "2026-11-04T09:00:00Z", task=ref(TASK, "silent"), verdict="unsure", unsureWhy="undecided", quietSince="2026-11-05T09:00:00Z"),
         "later": record(ADVICE, "later", "2026-11-05T09:00:00Z", task=ref(TASK, "later"), verdict="settled", quietSince="2026-12-05T09:00:00Z"),
         "stands": record(ADVICE, "stands", "2026-11-05T09:00:00Z", task=ref(TASK, "stands"), verdict="show", quietSince="2026-10-04T09:00:00Z"),
         "again": record(ADVICE, "again", "2026-11-05T09:00:00Z", task=ref(TASK, "again"), verdict="unsure", fadedAt="2026-10-20T03:10:00Z"),
         "pull": record(ADVICE, "pull", "2026-11-05T09:00:00Z", task=ref(TASK, "pull"), verdict="unsure", unsureWhy="openpull", quietSince="2026-10-07T09:00:00Z"),
         "unread": record(ADVICE, "unread", "2026-11-05T09:00:00Z", task=ref(TASK, "unread"), verdict="unsure", unsureWhy="incomplete", quietSince="2026-10-08T09:00:00Z"),
+        # Checked before version 22, which does not say why it could not tell.
+        "unsaid": record(ADVICE, "unsaid", "2026-11-05T09:00:00Z", task=ref(TASK, "unsaid"), verdict="unsure", quietSince="2026-10-09T09:00:00Z"),
         # Advice written before version 7 says nothing of its thread.
-        "old": record(ADVICE, "old", "2026-11-02T09:00:00Z", task=ref(TASK, "old"), verdict="unsure"),
+        "old": record(ADVICE, "old", "2026-11-02T09:00:00Z", task=ref(TASK, "old"), verdict="drop"),
         "new": record(ADVICE, "new", "2026-11-15T09:00:00Z", task=ref(TASK, "new"), verdict="show", quietSince="2026-11-15T09:00:00Z"),
     },
     # A preparation is per meeting and per batch of tasks, so it goes after
@@ -1308,12 +1315,12 @@ for days, ended in ((12, ["carried", "ahead", "old", "silent", "later"]), (0, []
     out = fade.main(fire("2026-11-21T03:10:00Z"), host)["output"]
     assert [e[2] for e in host.effects.staged if e[0] == "patch"] == ended and out["deleted"] == 3, (days, host.effects.staged)
 # Where there is no advice to read, a suggestion's own words and its day are
-# all there is: the one whose thread goes on is taken with the rest, and so are the four whose
+# all there is: the one whose thread goes on is taken with the rest, and so are the five whose
 # advice kept them.
 host = Host(dict(store, **{ADVICE: {}}))
-assert fade.main(fire("2026-11-21T03:10:00Z"), host)["output"]["abandoned"] == 14
+assert fade.main(fire("2026-11-21T03:10:00Z"), host)["output"]["abandoned"] == 15
 assert [e[2] for e in host.effects.staged if e[0] == "patch"] == [
-    "stands", "again", "pull", "unread", "carried", "ahead", "old", "passed", "unanswered", "leftagain", "answered", "silent", "later", "edge"]
+    "stands", "again", "pull", "unread", "unsaid", "carried", "ahead", "old", "passed", "unanswered", "leftagain", "answered", "silent", "later", "edge"]
 
 # Adding the package alone abandons nothing: the same old suggestions, and no
 # preference record because no app was ever opened here.
@@ -7239,7 +7246,7 @@ dep.setdefault(PULL, {})["dep"] = record(PULL, "dep", "2026-11-17T09:00:00Z", at
 dep[TASK]["dep"] = task_("dep", "2026-11-18T23:00:00Z", "Review #9", "proposed", origin=ref(PULL, "dep"))
 assert "open pull request" in advised_("dep", dep, verdict="drop", reason="It asks nothing.", quote="Bump a library")[0]["refused"]
 # A check that cannot tell says why, where that is an open pull request or a read that was not whole: age then
-# leaves the suggestion. A later one that can tell clears it, and any other doubt says nothing.
+# leaves the suggestion. A later one that can tell clears it, and any other doubt is undecided.
 out, host = advised_("dep", dep, verdict="unsure", reason="Nobody asked you by name.")
 assert written(host, "dep")["unsureWhy"] == "openpull", host.effects.staged
 out, host = advised_("dep", dep, verdict="show", reason="Its review is still asked for.", quote="Bump a library")
@@ -7247,5 +7254,5 @@ assert (written(host, "dep")["verdict"], written(host, "dep")["unsureWhy"]) == (
 out, host = advised_("w1", busy, verdict="unsure", reason="It cannot be told what came of it.")
 assert written(host, "w1")["unsureWhy"] == "incomplete", host.effects.staged
 out, host = advised_("p1", verdict="unsure", reason="It cannot be told whose it is.")
-assert written(host, "p1")["unsureWhy"] is None, host.effects.staged
+assert written(host, "p1")["unsureWhy"] == "undecided", host.effects.staged
 `

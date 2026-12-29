@@ -169,7 +169,7 @@ public enum TodayFixtures {
         "p-marco": [
             "verdict": "show", "quote": "A week off and a bottle of something good are yours. What do you drink?", "quoteFrom": .string(origin("p-marco")),
         ],
-        "p-origin": ["verdict": "unsure"],
+        "p-origin": ["verdict": "unsure", "unsureWhy": "undecided"],
         // Said nine days ago, and its thread was answered in five days ago: that is what its fading counts from.
         "o-ben": [
             "verdict": "show", "quote": "I will send some action items over after the weekend.", "quoteFrom": .string(origin("o-ben")),
