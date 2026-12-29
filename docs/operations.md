@@ -963,22 +963,60 @@ The line says what the write was, with no record's id and nothing it holds:
 
 | Field                          | What it says                                                                           |
 | ------------------------------ | -------------------------------------------------------------------------------------- |
-| `function`                     | The function whose effects the write applied                                           |
+| `function`                     | The function most of its effects are of, and how many others wrote with it             |
 | `trigger`                      | `record` or `fire` where a trigger ran it, a fire being a schedule's or a webhook's    |
 | `route`                        | The pattern of the API route behind it, an agent run's being the one that started it   |
 | `kinds`                        | The kinds it named or wrote, most first, five at most                                  |
 | `effects`, `entries`, `bytes`  | The effects handed to it, the history lines it wrote and the bytes of their payloads   |
 
 A list is written whole for every entry it gains, so many `bytes` in few
-`entries` point at a long one. A write that leaves a repeated reference with
-more than 1,000 entries also logs `long repeated reference` with its `kind`,
-`property` and `entries`, once a day for each record while the process runs.
-Turn such a reference around: declare it on the records the list names
+`entries` point at a long one.
+
+Interactive chat saves can wait up to two minutes within the turn lease
+without repeating a model or tool call.
+
+### A list that keeps growing
+
+A write that leaves more than 1,000 references in one property logs
+`long repeated reference` with its `kind`, `property` (`reactions.users` for
+one inside an object) and `entries`, once a day for each record while the
+process runs. Every entry such a list gains writes the whole list into the
+history again, about 37 bytes of it for each entry as Postgres stores them,
+so a list of 28,600 writes 1 MB for each new one. A kind that states no
+[`retention`](vocabulary.md#the-reserved-keys) keeps every one of those lines
 ([decision 0900](decisions/0900-a-list-is-whole-in-every-history-line-that-changes-it.md)).
 
-Interactive chat saves can
-wait up to two minutes within the turn lease without repeating a model
-or tool call.
+Stop the growth in what writes the list:
+
+- Where you declare the kind the list names, declare the reference on it and
+  drop the list: [`referencedBy`](api.md#what-points-at-each-record-referencedby)
+  reads it from the other side.
+- Where another package declares it, as a provider does its messages, write
+  one small record for each pair, with a reference to either end.
+- Where the newest entries are enough, have the function stop at a few
+  hundred.
+
+Then take back what the list has written. The lines stay until the kind has a
+shorter retention, so give it one, on the kind if it is yours or as an
+override if it is not:
+
+```yaml
+kind: substrate.reamde.dev/core/retention
+metadata:
+  id: links
+data:
+  properties:
+    appliesTo:
+      ref: substrate.reamde.dev/core/kind/ada.example.com/reading/link
+    retention: P7D
+```
+
+It applies to every record of the kind. From then on the
+[compaction pass](#the-compaction-pass) folds the lines older than that into
+one for each record, which holds its latest state. The archive drops them
+too, and Postgres reuses the space.
+[`repository history`](#reclaiming-disk-space) says how much each kind's
+lines hold before and after.
 
 ## The compaction pass
 

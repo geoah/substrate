@@ -519,4 +519,4 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0377](0377-the-indexes-of-a-kinds-lists-are-built-behind-the-listener-and-not-by-a-migration.md) | The indexes of a kind's lists are built behind the listener and not by a migration | accepted |
 | [0378](0378-a-commit-asks-the-dispatcher-for-a-pass-and-the-tick-stays-behind-it.md) | A commit asks the dispatcher for a pass, and the tick stays behind it | accepted |
 | [0379](0379-an-archive-pass-reads-its-snapshot-on-a-connection-of-its-own.md) | An archive pass reads its snapshot on a connection of its own | accepted |
-| [0900](0900-a-list-is-whole-in-every-history-line-that-changes-it.md) | A list is whole in every history line that changes it | accepted |
+| [0900](0900-a-list-is-whole-in-every-history-line-that-changes-it.md) | A list is whole in every history line that changes it | proposed |
