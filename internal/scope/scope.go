@@ -117,7 +117,7 @@ const (
 // memory and the approval page lists every entry.
 const (
 	maxRequest = 4096
-	maxScopes  = 32
+	maxScopes  = 64
 )
 
 // homeStandIn is a syntactically valid authority that stands in for Home
