@@ -2057,9 +2057,10 @@ code always fails parks once instead of feeding itself
 alerts, and the console shows them on the provider's, agent's, tool's and
 MCP connection's pages.
 
-**A trigger whose every delivery fails for an hour reads `failing`.** A
-dispatcher pass reads each trigger's run rows, at most once a minute, and
-opens a second alert, keyed `trigger.failing/<trigger id>` at level `error`,
+**A trigger whose every delivery fails for an hour reads `failing`.** The
+dispatcher reads each trigger's run rows beside its passes, at most once a
+minute, and opens a second alert, keyed `trigger.failing/<trigger id>` at level
+`error`,
 when an enabled trigger has parked runs since its newest `ok` run, at least
 one of them for a delivery that still stands parked (or is being retried),
 and the oldest parked run from the first standing one on is older than
@@ -2070,7 +2071,7 @@ skipped run neither starts nor ends the streak. `count` is those parked runs,
 from its `firstSeenAt`. The next `ok` delivery of the trigger, dispatched or
 retried by hand, resolves it in the transaction that settles the delivery;
 so does the transaction that ends the streak's last standing park (a
-forget, a retry that skips, a retirement), and the next pass resolves it when
+forget, a retry that skips, a retirement), and the next read resolves it when
 no park of the streak stands or the trigger is disabled or deleted. A park
 from before the newest `ok` run never holds it open, and a retry that fails
 again adds a parked run without moving `firstSeenAt`
@@ -2088,7 +2089,7 @@ that uses up its turns, its tool calls, its time or its model's output ends
 before its work is finished. Its delivery still settles `ok`, because what the
 run wrote stands and nothing retries it, so neither alert above opens. When a
 limit ended the last three runs of a trigger's agent, or as few as its
-schedule fires in a week (the first one of a weekly job), the same pass opens an
+schedule fires in a week (the first one of a weekly job), the same read opens an
 alert keyed `trigger.unfinished/<trigger id>` at level `error`: `detail` names
 the limit the newest run hit and what to change, `count` is the runs in a row,
 and `about` references the trigger, the agent and the newest run's thread,

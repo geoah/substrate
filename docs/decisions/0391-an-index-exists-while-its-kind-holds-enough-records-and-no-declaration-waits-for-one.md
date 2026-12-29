@@ -70,8 +70,11 @@ slows every write.
   indexes`). It counts what is missing when asked.
 - A read of a background sweep is stopped after 10 minutes and made again at
   the next pass (`internal/engine/sweepread.go`), since a build waits for every
-  older read. The health reads a repository's triggers wait behind are left out
-  for an hour after one was stopped.
+  older read. The health of the triggers and of the synced accounts is read
+  beside the dispatcher's passes, and left out for an hour after a read of it was
+  stopped: of 100,000 reads of 0.2 seconds one took 25 minutes, and no trigger
+  was delivered meanwhile. A read repeated under the lock every write waits for
+  is stopped after 10 seconds.
 
 2,000 comes from reads without an index: a filter over 2,000 records took
 1.2 ms and an order by a property 2.2 ms, 10,000 records 6.6 and 14.3 ms.
@@ -98,8 +101,9 @@ security no expression index on `props` serves one.
 `TestWhichDeclaredIndexesExist`, `TestADeclarationBuildsNoIndexAndWaitsForNoReader`,
 `TestAnIndexFollowsTheRecordsOfItsKind`, `TestTheIndexesOfAnOlderReleaseAreKept`,
 `TestADropGivesUpOnAnOlderReader`, `TestAnIndexThatCannotBeBuiltKeepsNoOtherBack`,
-`TestAnIndexIsForTheRecordsOfTheRepositoriesThatDeclareIt` and
-`TestTheSweepsReadsAreLimited`.
+`TestAnIndexIsForTheRecordsOfTheRepositoriesThatDeclareIt`,
+`TestTheSweepsReadsAreLimited`, `TestAReadUnderTheChangelogLockIsStoppedAtItsLimit`
+and `TestNoTriggerWaitsForTheReadOfTheHealth`.
 
 ## More Information
 

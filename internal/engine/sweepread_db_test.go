@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
@@ -56,6 +57,39 @@ func TestASweepReadIsStoppedAtItsLimit(t *testing.T) {
 	}
 }
 
+// A sweep's read in a transaction that every write waits for is stopped too.
+// The transaction goes on without it, without its limit, and commits.
+func TestAReadUnderTheChangelogLockIsStoppedAtItsLimit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds := openCoreDataset(t, WithTestSweepReadLimit(200*time.Millisecond))
+	read := func(tx *txn, query string) error {
+		_, err := heldRead(tx, "garden sweep", func(q dbx) (struct{}, error) {
+			return struct{}{}, scanRows(ctx, q, func(*sql.Rows) error { return nil }, query, nil)
+		})
+		return err
+	}
+	err := ds.inTx(ctx, substrate.ActorSystem, true, func(tx *txn) error {
+		if err := read(tx, `SELECT pg_sleep(30)`); !errors.Is(err, errSweepStopped) || !strings.Contains(err.Error(), "garden sweep: ") {
+			t.Errorf("a read of 30 s ended with %v", err)
+		}
+		if err := read(tx, `SELECT no_such_column`); err == nil || errors.Is(err, errSweepStopped) {
+			t.Errorf("a read that is wrong ended with %v", err)
+		}
+		if err := read(tx, `SELECT 1`); err != nil {
+			t.Errorf("a short read ended with %v", err)
+		}
+		var limit string
+		if err := tx.tx.QueryRowContext(ctx, `SELECT current_setting('statement_timeout')`).Scan(&limit); err != nil || limit != "0" {
+			t.Errorf("the transaction goes on with a limit of %q, %v", limit, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("the transaction failed with the read: %v", err)
+	}
+}
+
 // Every read of the sweeps that reads whole kinds carries the limit: with one
 // no read can keep, each says it was stopped, and a garbage collection goes
 // on past each of its own.
@@ -95,7 +129,7 @@ func TestTheSweepsReadsAreLimited(t *testing.T) {
 		"paged cursor sweep":    func() error { return ds.sweepPagedCursors(ctx) },
 		"delivery retry sweep":  func() error { _, err := ds.waitingRetries(ctx); return err },
 		"schedule alert sweep":  func() error { _, err := ds.openScheduleAlerts(ctx); return err },
-		"failing trigger sweep": func() error { return ds.settleHealth(ctx, []loadedTrigger{{trigger: tr}}) },
+		"failing trigger sweep": func() error { return ds.settleHealth(ctx, []loadedTrigger{{trigger: tr}}, false) },
 		"open alert sweep":      func() error { _, err := ds.alertsOpen(ctx, alertKeyTriggerParked); return err },
 		"recovered trigger sweep": func() error {
 			_, err := ds.recovered(ctx, "t1", nowUTC())
@@ -111,14 +145,23 @@ func TestTheSweepsReadsAreLimited(t *testing.T) {
 			t.Errorf("%s: %v", sweep, err)
 		}
 	}
-	// The triggers wait behind the health reads, so the passes after one that
-	// was stopped leave them out for a while.
+	// The passes after a health read that was stopped leave it out for a while.
 	read := time.Unix(0, ds.healthReadAt.Load())
 	if ds.healthDue(read.Add(healthStoppedPause - time.Minute)) {
 		t.Error("the health is read again at once after a read of it was stopped")
 	}
 	if !ds.healthDue(read.Add(healthStoppedPause)) {
 		t.Error("the health is not read again after the pause")
+	}
+	// So does the reading of the quiet accounts, by a pause of its own.
+	at := nowUTC()
+	for _, tc := range []struct {
+		after time.Duration
+		reads bool
+	}{{0, true}, {healthStoppedPause - time.Minute, false}, {healthStoppedPause, true}} {
+		if err := ds.settleQuietAlerts(ctx, at.Add(tc.after)); errors.Is(err, errSweepStopped) != tc.reads {
+			t.Errorf("the quiet accounts %s after a stopped read: %v, want them read: %v", tc.after, err, tc.reads)
+		}
 	}
 	_, err = ds.RunGC(ctx)
 	for _, sweep := range []string{"orphan collection", "device sweep", "gc sweep", "blob collection", "sealed row sweep"} {

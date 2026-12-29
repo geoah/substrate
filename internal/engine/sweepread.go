@@ -23,6 +23,10 @@ import (
 // needs over a few million records, and short beside what a stuck one holds.
 const sweepReadLimit = 10 * time.Minute
 
+// heldReadLimit is how long a statement of a sweep's read may take in a
+// transaction that holds the changelog lock, which every write waits for.
+const heldReadLimit = 10 * time.Second
+
 // errSweepStopped is a sweep's read that ran past its limit.
 var errSweepStopped = errors.New("the read ran past its limit and was stopped; the next pass reads again")
 
@@ -51,14 +55,48 @@ func sweepRead[T any](ctx context.Context, ds *dataset, sweep string, read func(
 	}
 	began := time.Now()
 	out, err := read(tx)
-	var pgErr *pgconn.PgError
-	if ctx.Err() == nil && errors.As(err, &pgErr) && pgErr.Code == sqlstateQueryCanceled {
-		took := time.Since(began).Round(time.Millisecond)
-		ds.svc.log.Warn("substrate: a background read was stopped at its limit; the next pass reads again",
-			"sweep", sweep, "repository", ds.info.ID, "took", took, "limit", limit, "error", err)
-		return none, fmt.Errorf("substrate/engine: %s: %w (after %s)", sweep, errSweepStopped, took)
+	if stopped := ds.sweepStopped(ctx, err, sweep, began, limit); stopped != nil {
+		return none, stopped
 	}
 	return out, err
+}
+
+// heldRead runs one read of the named sweep inside t, each statement held to
+// heldReadLimit. It is rolled back to where it began, having written nothing,
+// so t goes on without the limit, after a read that was stopped too.
+func heldRead[T any](t *txn, sweep string, read func(q dbx) (T, error)) (T, error) {
+	var out, none T
+	limit := min(heldReadLimit, t.ds.svc.sweepReadLimit)
+	if _, err := t.exec(`SAVEPOINT substrate_held_read`); err != nil {
+		return none, err
+	}
+	began := time.Now()
+	_, err := t.exec(fmt.Sprintf(`SET LOCAL statement_timeout = %d`, limit.Milliseconds()))
+	if err == nil {
+		out, err = read(t.tx)
+	}
+	for _, q := range []string{`ROLLBACK TO SAVEPOINT substrate_held_read`, `RELEASE SAVEPOINT substrate_held_read`} {
+		if _, back := t.exec(q); back != nil {
+			return none, errors.Join(err, back)
+		}
+	}
+	if stopped := t.ds.sweepStopped(t.ctx, err, sweep, began, limit); stopped != nil {
+		return none, stopped
+	}
+	return out, err
+}
+
+// sweepStopped is errSweepStopped, logged, when err says that the server
+// stopped a statement of the named sweep at its limit; nil for any other.
+func (ds *dataset) sweepStopped(ctx context.Context, err error, sweep string, began time.Time, limit time.Duration) error {
+	var pgErr *pgconn.PgError
+	if ctx.Err() != nil || !errors.As(err, &pgErr) || pgErr.Code != sqlstateQueryCanceled {
+		return nil
+	}
+	took := time.Since(began).Round(time.Millisecond)
+	ds.svc.log.Warn("substrate: a background read was stopped at its limit; the next pass reads again",
+		"sweep", sweep, "repository", ds.info.ID, "took", took, "limit", limit, "error", err)
+	return fmt.Errorf("substrate/engine: %s: %w (after %s)", sweep, errSweepStopped, took)
 }
 
 func scanRows(ctx context.Context, q dbx, scan func(*sql.Rows) error, query string, args []any) error {

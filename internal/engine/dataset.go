@@ -242,6 +242,12 @@ type dataset struct {
 	// newestSeeded holds the accounts whose newest item this process looked
 	// up, and quietPauses each silent account's usual pause (newestitem.go).
 	newestSeeded, quietPauses sync.Map
+	// settlingHealth and settlingQuiet are set while the health of the triggers
+	// and of the synced accounts is settled beside the passes (health.go).
+	settlingHealth, settlingQuiet atomic.Bool
+	// quietReadAt, in Unix nanoseconds on the health clock, is when the
+	// accounts are read again after a read that was stopped (newestitem.go).
+	quietReadAt atomic.Int64
 	// statsCache holds the collection statistics the lexical arm's BM25F
 	// reads (bm25.go), refreshed after statsTTL.
 	statsCache searchStatsCache

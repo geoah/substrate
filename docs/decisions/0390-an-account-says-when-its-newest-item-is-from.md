@@ -47,7 +47,9 @@ The health pass raises the warning `sync.quiet/<account's record path>` when
 nothing came for three times the longest pause of the 90 days before the newest
 item, at least 3 and at most 30 days, and 30 with items on fewer than five days.
 It looks up an account that has no value yet, a paused one too, once per process,
-and every account once more before its warning opens.
+and every account once more before its warning opens. A look-up on a large account
+reads the whole records table, so the pass runs beside the dispatcher's, and one
+that is stopped at its limit holds back no other account.
 
 ### Consequences
 

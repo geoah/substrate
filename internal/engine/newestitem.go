@@ -167,8 +167,18 @@ func (a quietAccount) path() string { return vocabulary.RecordPath(a.ref.Kind, a
 // settleQuietAlerts is the health pass's reading of every account that says
 // when its newest item is from: one that does not say it yet is looked up, a
 // stopped one too, one that is quiet has its warning raised, and a warning ends
-// when an item came, or when the account was stopped or is gone.
-func (ds *dataset) settleQuietAlerts(ctx context.Context, now time.Time) error {
+// when an item came, or when the account was stopped or is gone. An account
+// whose read was stopped at its limit holds back none after it, and the pass
+// after healthStoppedPause reads it again.
+func (ds *dataset) settleQuietAlerts(ctx context.Context, now time.Time) (err error) {
+	if now.UnixNano() < ds.quietReadAt.Load() {
+		return nil
+	}
+	defer func() {
+		if errors.Is(err, errSweepStopped) {
+			ds.quietReadAt.Store(now.Add(healthStoppedPause).UnixNano())
+		}
+	}()
 	var kinds []*vocabulary.Kind
 	for _, ty := range ds.registry().Kinds() {
 		if saysNewestItem(ty) {
@@ -190,7 +200,7 @@ func (ds *dataset) settleQuietAlerts(ctx context.Context, now time.Time) error {
 			delete(open, a.path())
 			if err := ds.settleQuietAlert(ctx, ty, a, raised, now); err != nil {
 				errs = append(errs, fmt.Errorf("account %s: %w", a.path(), err))
-				if errors.Is(err, errSweepStopped) {
+				if ctx.Err() != nil {
 					return errors.Join(errs...)
 				}
 			}

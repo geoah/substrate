@@ -2518,17 +2518,20 @@ again. This holds for the reads of
   `unanswered turn sweep`;
 - the dispatcher's deliveries: `paged cursor sweep` and `delivery retry
   sweep`;
-- the health of triggers and synced accounts, which a dispatcher pass ends
-  with: `failing trigger sweep`, `unfinished run sweep`, `recovered trigger
-  sweep`, `quiet account sweep`, `newest item sweep` and `item day sweep`;
+- the health of the triggers, `failing trigger sweep`, `unfinished run sweep`
+  and `recovered trigger sweep`, and of the synced accounts, `quiet account
+  sweep`, `newest item sweep` and `item day sweep`;
 - alerts, `open alert sweep` and `schedule alert sweep`, and what agents have
   spent, `spend sweep`.
 
 In `pg_stat_activity` each is named by its sweep, as in `substrate: resolution
-sweep`. A repository's triggers wait behind its health reads, so one that is
-stopped ends that step, and no pass reads the health again for an hour. OAuth
-passes and compaction passes have a limit of their own of 2
-minutes. An archive pass has none: it reads one snapshot to its end.
+sweep`. The dispatcher reads the health beside its passes, so no delivery
+waits for it: the triggers' in one task, the accounts' in another. After a read
+that was stopped, that task does not run again for an hour. A read it repeats
+where every write of the repository waits, right before it writes an alert, is
+stopped after 10 seconds. OAuth passes and compaction passes have a limit of
+their own of 2 minutes. An archive pass has none: it reads one snapshot to its
+end.
 
 ### The indexes of the records
 

@@ -22,10 +22,10 @@ var mailHand = substrate.FunctionActor("widgets.test.dev", "widgets", "mail")
 
 // newMailboxDataset declares a synced account that says when its newest item
 // is from, the mail it brings, and the receipt of a delivery.
-func newMailboxDataset(t *testing.T) (substrate.Dataset, *engine.TestClock) {
+func newMailboxDataset(t *testing.T, opts ...engine.Option) (substrate.Dataset, *engine.TestClock) {
 	t.Helper()
 	clock := &engine.TestClock{}
-	_, ds := newDataset(t, engine.WithHealthFailingAfter(failingWindow), engine.WithTestHealthClock(clock.Now))
+	_, ds := newDataset(t, append([]engine.Option{engine.WithHealthFailingAfter(failingWindow), engine.WithTestHealthClock(clock.Now)}, opts...)...)
 	props := syncProps()
 	props["newestItemAt"] = map[string]any{"type": "datetime", "writer": []any{"function", "agent"}}
 	ofMailbox := map[string]any{
@@ -127,6 +127,42 @@ func TestAnAccountSaysWhenItsNewestItemIsFrom(t *testing.T) {
 	nextHealthPass(t, ds, clock)
 	wantNewest(t, ds, "before", now.Add(-30*time.Hour))
 	wantNewest(t, ds, "stopped", now.Add(-40*time.Hour))
+}
+
+// TestNoTriggerWaitsForTheLookUpOfANewestItem: a server's pass returns while
+// the newest item of an account is looked up beside it, and the pass after it
+// starts no second look-up.
+func TestNoTriggerWaitsForTheLookUpOfANewestItem(t *testing.T) {
+	t.Parallel()
+	gate := engine.NewStatementGate("SELECT max(at) FROM (")
+	ds, clock := newMailboxDataset(t, engine.WithTestQueryTracer(gate))
+	at := time.Now().Add(-30 * time.Hour)
+	putMailbox(t, ds, "before")
+	putMail(t, ds, owner, "before", at)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for range 2 {
+		clock.Advance(2 * time.Minute)
+		if _, err := ds.DispatchTriggers(ctx); err != nil {
+			t.Fatalf("a pass waited for the look-up: %v", err)
+		}
+		gate.Wait(ctx)
+	}
+	if n := gate.Held(); n != 1 {
+		t.Fatalf("%d look-ups run, want one", n)
+	}
+	if got := mailboxStatus(t, ds, "before").NewestItemAt; got != nil {
+		t.Fatalf("the newest item was said before it was looked up: %s", got)
+	}
+	gate.Open()
+	for mailboxStatus(t, ds, "before").NewestItemAt == nil {
+		if ctx.Err() != nil {
+			t.Fatal("the look-up never ended")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	wantNewest(t, ds, "before", at)
 }
 
 // TestWhatCountsAsAnItem: mail another package's function delivers does, and
