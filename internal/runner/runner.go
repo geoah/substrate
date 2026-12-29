@@ -1323,8 +1323,7 @@ func (s *readState) handle(ctx context.Context, call hostCall) (any, error) {
 		var in struct {
 			Kind string `json:"kind"`
 			ID   string `json:"id"`
-			// TimeoutMs, where positive, is the body's own bound on this one
-			// read (host.py Records.get).
+			// TimeoutMs is the body's own bound on this one read (bounded).
 			TimeoutMs int64 `json:"timeoutMs"`
 		}
 		if err := json.Unmarshal(call.Params, &in); err != nil {
@@ -1336,22 +1335,11 @@ func (s *readState) handle(ctx context.Context, call hostCall) (any, error) {
 		if err := s.chargeCall(); err != nil {
 			return nil, s.trip(err)
 		}
-		readCtx := ctx
-		if in.TimeoutMs > 0 {
-			var cancel context.CancelFunc
-			readCtx, cancel = context.WithTimeout(ctx, time.Duration(in.TimeoutMs)*time.Millisecond)
-			defer cancel()
-		}
-		e, err := s.backend.Get(readCtx, in.Kind, in.ID)
-		if err != nil {
-			// The read's own bound, not the invocation's: the body asked for
-			// an answer inside it, is told there was none and goes on. The
-			// invocation's deadline passing is the caller's to judge
-			// (exchange), so its error is left as it came.
-			if readCtx.Err() != nil && ctx.Err() == nil {
-				return nil, fmt.Errorf("get: %s/%s was not read within %s",
-					in.Kind, in.ID, time.Duration(in.TimeoutMs)*time.Millisecond)
-			}
+		var e *substrate.Record
+		if err := bounded(ctx, in.TimeoutMs, "get: "+in.Kind+"/"+in.ID, func(ctx context.Context) (err error) {
+			e, err = s.backend.Get(ctx, in.Kind, in.ID)
+			return err
+		}); err != nil {
 			return nil, err
 		}
 		// A resolved record outside the allowlist answers exactly like an
@@ -1376,7 +1364,7 @@ func (s *readState) handle(ctx context.Context, call hostCall) (any, error) {
 		}
 		return map[string]any{"record": e}, nil
 	case "list":
-		q, err := parseListQuery(call.Params)
+		q, timeoutMs, err := parseListQuery(call.Params)
 		if err != nil {
 			return nil, fmt.Errorf("list: %w", err)
 		}
@@ -1400,8 +1388,11 @@ func (s *readState) handle(ctx context.Context, call hostCall) (any, error) {
 		if q.First <= 0 || q.First > rem {
 			q.First = rem
 		}
-		page, err := s.backend.List(ctx, q)
-		if err != nil {
+		var page *substrate.Page
+		if err := bounded(ctx, timeoutMs, "list: "+strings.Join(q.Filter.Kinds, ", "), func(ctx context.Context) (err error) {
+			page, err = s.backend.List(ctx, q)
+			return err
+		}); err != nil {
 			if errors.Is(err, substrate.ErrStaleHistory) {
 				s.refused = append(s.refused, RefusedCursor{Refusal: err, Cursor: q.After})
 			}
@@ -1537,13 +1528,32 @@ func (s *readState) handle(ctx context.Context, call hostCall) (any, error) {
 	}
 }
 
-// listParams is the `list` host call's wire shape: a substrate.Query with
-// `orderBy` held raw, so either spelling the records route takes parses here
-// too. The shallower field shadows the embedded Query's own `orderBy` for the
+// bounded runs one read under the body's own bound, in milliseconds, where it
+// gave one (host.py Records.get and Records.list). A read that outlasts it is
+// told so and the body goes on. The invocation's deadline passing is the
+// caller's to judge (exchange), so its error is left as it came.
+func bounded(ctx context.Context, ms int64, what string, read func(context.Context) error) error {
+	if ms <= 0 {
+		return read(ctx)
+	}
+	limit := time.Duration(ms) * time.Millisecond
+	readCtx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	err := read(readCtx)
+	if err != nil && readCtx.Err() != nil && ctx.Err() == nil {
+		return fmt.Errorf("%s was not read within %s", what, limit)
+	}
+	return err
+}
+
+// listParams is the `list` host call's wire shape: a substrate.Query with the
+// body's bound on the read, and with `orderBy` held raw, so either spelling the
+// records route takes parses here too. The shallower field shadows the embedded Query's own `orderBy` for the
 // decode, which is what keeps the wire type the console mirrors untouched.
 type listParams struct {
 	substrate.Query
-	OrderBy json.RawMessage `json:"orderBy,omitempty"`
+	OrderBy   json.RawMessage `json:"orderBy,omitempty"`
+	TimeoutMs int64           `json:"timeoutMs"`
 }
 
 // parseListQuery decodes a `list` host call. `orderBy` takes the compact
@@ -1551,18 +1561,18 @@ type listParams struct {
 // grammar substrate.ParseOrderBy holds both doors to: the SDK forwards
 // whatever a body passed as `order`, and a body that sorts the way a URL does
 // was failing the whole invocation on the spelling alone.
-func parseListQuery(params json.RawMessage) (substrate.Query, error) {
+func parseListQuery(params json.RawMessage) (substrate.Query, int64, error) {
 	var p listParams
 	if err := json.Unmarshal(params, &p); err != nil {
-		return substrate.Query{}, err
+		return substrate.Query{}, 0, err
 	}
 	q := p.Query
 	orders, err := parseHostOrderBy(p.OrderBy)
 	if err != nil {
-		return q, err
+		return q, 0, err
 	}
 	q.OrderBy = orders
-	return q, nil
+	return q, p.TimeoutMs, nil
 }
 
 // parseHostOrderBy hands ParseOrderBy the text of either spelling: a JSON

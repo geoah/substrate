@@ -669,12 +669,13 @@ class Records:
         outlasts that ends the body, whatever it had already done."""
         return self._host.get(kind, id, timeout=timeout)
 
-    def list(self, kinds, where=None, first=None, after=None, order=None):
+    def list(self, kinds, where=None, first=None, after=None, order=None, timeout=None):
         """A page of records: the kinds to read, `where` the filter's property
         conditions, `first`/`after` the page and cursor, and `order` the sort.
         `order` takes either shape the records route takes — the compact string
         ("at", "at:desc,createdAt"; a missing direction means ascending) or a
-        list of {"property": ..., "desc": bool}."""
+        list of {"property": ..., "desc": bool}. `timeout`, in seconds, bounds
+        this one read, as in `get`."""
         flt = {"kinds": _as_kinds(kinds)}
         if where:
             flt["properties"] = where
@@ -685,7 +686,7 @@ class Records:
             q["after"] = after
         if order:
             q["orderBy"] = order
-        return self._host.list(**q)
+        return self._host.list(timeout=timeout, **q)
 
     def aggregate(self, body):
         """The aggregate read (docs/api.md): `body` is the records route's
@@ -1529,10 +1530,13 @@ class Host:
             params["timeoutMs"] = _timeout_ms("get", timeout)
         return self._call("get", params).get("record")
 
-    def list(self, **query):
+    def list(self, timeout=None, **query):
         """Records by query (filter, orderBy, first, after) -> page dict.
         `orderBy` is either the compact string ("at:desc,createdAt") or a list
-        of {"property": ..., "desc": bool}."""
+        of {"property": ..., "desc": bool}. `timeout` is the read's own bound
+        in seconds (Records.get)."""
+        if timeout is not None:
+            query["timeoutMs"] = _timeout_ms("list", timeout)
         return self._call("list", query).get("page") or {}
 
     def aggregate(self, body):
