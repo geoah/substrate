@@ -75,7 +75,9 @@ function edits(words = "Added a rating filter.", turn = 3): Line[] {
     {
       kind: "toolStarted",
       id: "e1",
-      tool: "substrate.reamde.dev/core/edit",
+      tool: "edit",
+      callable:
+        "substrate.reamde.dev/core/function/substrate.reamde.dev/core/edit",
       args: JSON.stringify({ op: "view", ...at }),
       turn: 1,
     },
@@ -83,7 +85,9 @@ function edits(words = "Added a rating filter.", turn = 3): Line[] {
     {
       kind: "toolStarted",
       id: "e2",
-      tool: "substrate.reamde.dev/core/edit",
+      tool: "edit",
+      callable:
+        "substrate.reamde.dev/core/function/substrate.reamde.dev/core/edit",
       args: JSON.stringify({
         op: "replace",
         ...at,
@@ -286,7 +290,7 @@ describe("a build turn", () => {
       "activity",
     ])
     expect(st.items[1]).toMatchObject({
-      words: "Reading your kinds",
+      words: "Looked through kinds",
       state: "ok",
     })
     expect(st.items[2]).toMatchObject({
@@ -614,8 +618,8 @@ describe("a change in the draft", () => {
       st.items.map((i) => (i.type === "activity" ? i.words : i.type))
     ).toEqual([
       "user",
-      "Reading the program",
-      "Changing the program: 1 edit",
+      "Read the program",
+      "Changed the program: 1 edit",
       "reply",
       "Saved Books",
     ])
@@ -820,7 +824,7 @@ describe("coming back", () => {
     ])
     expect(st.items[1]).toMatchObject({
       id: "tool:c1",
-      words: "Reading your kinds",
+      words: "Looked through kinds",
       state: "ok",
     })
     expect(saves.map((x) => x.program)).toEqual([GOOD])
