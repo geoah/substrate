@@ -51,7 +51,14 @@ const RECORD_PATH =
 
 /** The same grammar, anchored: a whole string that is one record path. */
 const ONE_PATH =
-  /^(~|[a-z0-9-]+(?:\.[a-z0-9-]+)+)\/([a-z][a-z0-9]*)\/([a-z][a-z0-9]*)\/([A-Za-z0-9][A-Za-z0-9_~.-]*?)\.*$/
+  /^(~|[a-z0-9-]+(?:\.[a-z0-9-]+)+)\/([a-z][a-z0-9]*)\/([a-z][a-z0-9]*)\/([A-Za-z0-9][A-Za-z0-9_~.-]*)$/
+
+/** An id as a sentence wrote it, without the full stops after it. */
+function withoutStops(id: string): string {
+  let end = id.length
+  while (id[end - 1] === ".") end--
+  return id.slice(0, end)
+}
 
 /** The whole string as one record path, or undefined. */
 export function recordPathOf(
@@ -59,7 +66,8 @@ export function recordPathOf(
 ): { kind: string; id: string } | undefined {
   const match = ONE_PATH.exec(text.trim())
   if (!match) return undefined
-  return { kind: `${match[1]}/${match[2]}/${match[3]}`, id: match[4] }
+  const id = withoutStops(match[4])
+  return { kind: `${match[1]}/${match[2]}/${match[3]}`, id }
 }
 
 /** Plain text with its record paths lifted out. */
@@ -69,7 +77,7 @@ function withRecords(text: string): Inline[] {
   RECORD_PATH.lastIndex = 0
   for (let m = RECORD_PATH.exec(text); m; m = RECORD_PATH.exec(text)) {
     // A sentence's full stop is not part of the id.
-    const id = m[4].replace(/\.+$/, "")
+    const id = withoutStops(m[4])
     const kind = `${m[1]}/${m[2]}/${m[3]}`
     const path = `${kind}/${id}`
     if (m.index > at) out.push({ type: "text", text: text.slice(at, m.index) })
