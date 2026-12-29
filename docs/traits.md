@@ -329,13 +329,17 @@ binds `sync` and also declares a `newestItemAt` datetime, with
 `writer: [function, agent]`, says when its newest item is from. The property is
 no part of the trait's contract, so a kind without it stays valid.
 
-The substrate keeps the value. An item is a record with a time (its `at`) that
-the account's own package writes and that references the account. It counts from
+The substrate keeps the value, and the function that stores an item needs no
+permission on the account. An item is a record with a time (its `at`) of a kind of
+the account's package, written by any installed function or agent, that references
+the account. A kind with `purpose: internal`, such as a delivery's receipt, holds
+no items. An item counts from
 its `at`, or from its arrival where that is earlier, so a meeting next month
 does not make the account look current. The value moves in the commit that
 writes the item, once it is at least five minutes newer than the stored one. A
 body whose items carry no time, as Synci's transactions with only a booking
-date, writes the property itself.
+date, writes the property itself. So does one that finds only things too old to
+store, as Notion's does.
 
 A source that goes quiet has a warning, the [alert](functions.md#driving-triggers)
 `sync.quiet/<the account's record path>`. An account is quiet when nothing came

@@ -32,16 +32,22 @@ providers would each write the value their own way, and a webhook or a push that
 files items outside the sync function would miss it. The lookup reads every item
 of an account, too much for a page that polls.
 
-An item is a record with `at` that the account's own package writes and that
-references the account. It is from `at`, or from its arrival where that is
+An item is a record with `at` of a kind of the account's package that references
+the account, whichever installed function or agent writes it: Slack's live messages
+arrive through another package. A kind whose purpose is `internal`
+([0133](0133-a-kind-declares-its-purpose.md)) holds no items, so the receipt of
+an empty delivery is none. An item is from `at`, or from its arrival where that is
 earlier. The engine writes the account in the item's own transaction, once the
-value is at least five minutes newer. Synci's transactions carry a date and no
-`at`, so its function writes the property.
+value is at least five minutes newer, as its own write: a function that reads one
+link needs no permission on the account. Two functions write the property
+themselves: Synci's, whose transactions carry a date and no `at`, and Notion's,
+which may find that every page it can see is older than the window.
 
 The health pass raises the warning `sync.quiet/<account's record path>` when
 nothing came for three times the longest pause of the 90 days before the newest
 item, at least 3 and at most 30 days, and 30 with items on fewer than five days.
-It looks up an account that has no value yet, once per process.
+It looks up an account that has no value yet, a paused one too, once per process,
+and every account once more before its warning opens.
 
 ### Consequences
 

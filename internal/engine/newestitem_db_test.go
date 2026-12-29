@@ -14,29 +14,33 @@ import (
 const (
 	mailboxType = fnPackage + "/mailbox"
 	mailType    = fnPackage + "/mail"
+	receiptType = fnPackage + "/receipt"
 )
 
 // mailHand is the mailbox's own sync.
 var mailHand = substrate.FunctionActor("widgets.test.dev", "widgets", "mail")
 
 // newMailboxDataset declares a synced account that says when its newest item
-// is from, and the mail it brings.
+// is from, the mail it brings, and the receipt of a delivery.
 func newMailboxDataset(t *testing.T) (substrate.Dataset, *engine.TestClock) {
 	t.Helper()
 	clock := &engine.TestClock{}
 	_, ds := newDataset(t, engine.WithHealthFailingAfter(failingWindow), engine.WithTestHealthClock(clock.Now))
 	props := syncProps()
 	props["newestItemAt"] = map[string]any{"type": "datetime", "writer": []any{"function", "agent"}}
+	ofMailbox := map[string]any{
+		"account": map[string]any{"type": "reference", "kind": mailboxType, "required": true},
+	}
 	m := fnConnector(nil)
 	m.Manifests = append(m.Manifests,
 		vocabulary.KindManifest(fnPackage, map[string]any{"singular": "mailbox"}, map[string]any{
 			"traits": []any{"substrate.reamde.dev/core/sync"}, "displayTemplate": "{name}", "properties": props,
 		}),
 		vocabulary.KindManifest(fnPackage, map[string]any{"singular": "mail"}, map[string]any{
-			"traits": []any{"substrate.reamde.dev/core/temporal(point)"},
-			"properties": map[string]any{
-				"account": map[string]any{"type": "reference", "kind": mailboxType, "required": true},
-			},
+			"traits": []any{"substrate.reamde.dev/core/temporal(point)"}, "properties": ofMailbox,
+		}),
+		vocabulary.KindManifest(fnPackage, map[string]any{"singular": "receipt"}, map[string]any{
+			"traits": []any{"substrate.reamde.dev/core/temporal(point)"}, "properties": ofMailbox, "purpose": "internal",
 		}))
 	if err := enginetest.Install(context.Background(), ds, owner, m); err != nil {
 		t.Fatalf("install the mailbox: %v", err)
@@ -113,8 +117,44 @@ func TestAnAccountSaysWhenItsNewestItemIsFrom(t *testing.T) {
 	if got := mailboxStatus(t, ds, "before").NewestItemAt; got != nil {
 		t.Fatalf("the newest item was said before the pass: %s", got)
 	}
+	// Its owner stopped this one: it brings nothing new, and still has items.
+	putMailbox(t, ds, "stopped")
+	putMail(t, ds, owner, "stopped", now.Add(-40*time.Hour))
+	if _, err := ds.Patch(context.Background(), owner, mailboxType, "stopped",
+		substrate.PatchInput{Properties: map[string]any{"syncPaused": true}}); err != nil {
+		t.Fatal(err)
+	}
 	nextHealthPass(t, ds, clock)
 	wantNewest(t, ds, "before", now.Add(-30*time.Hour))
+	wantNewest(t, ds, "stopped", now.Add(-40*time.Hour))
+}
+
+// TestWhatCountsAsAnItem: mail another package's function delivers does, and
+// the receipt of a delivery, whose kind is internal, does not.
+func TestWhatCountsAsAnItem(t *testing.T) {
+	t.Parallel()
+	ds, clock := newMailboxDataset(t)
+	now := time.Now()
+	putMailbox(t, ds, "home")
+	putMail(t, ds, mailHand, "home", now.Add(-72*time.Hour))
+	receive := func() {
+		mustPut(t, ds, mailHand, substrate.PutInput{Kind: receiptType, Properties: map[string]any{
+			"account": "home", "at": now.UTC().Format(time.RFC3339Nano),
+		}})
+	}
+	receive()
+	wantNewest(t, ds, "home", now.Add(-72*time.Hour))
+	putMail(t, ds, substrate.FunctionActor("widgets.test.dev", "mailpush", "deliver"), "home", now.Add(-24*time.Hour))
+	wantNewest(t, ds, "home", now.Add(-24*time.Hour))
+
+	// The look-up of an account from before the property existed agrees.
+	putMailbox(t, ds, "before")
+	mustPut(t, ds, owner, substrate.PutInput{Kind: receiptType, Properties: map[string]any{
+		"account": "before", "at": now.UTC().Format(time.RFC3339Nano),
+	}})
+	putMail(t, ds, owner, "before", now.Add(-50*time.Hour))
+	nextHealthPass(t, ds, clock)
+	wantNewest(t, ds, "before", now.Add(-50*time.Hour))
 }
 
 // TestASourceThatWentSilentHasAWarning: one that brought something every day
@@ -135,6 +175,9 @@ func TestASourceThatWentSilentHasAWarning(t *testing.T) {
 	daily("lively", 1)
 	daily("dismissed", 4)
 	daily("paused", 4)
+	// What a person put back, such as a restore's, counts before a warning opens.
+	daily("restored", 4)
+	putMail(t, ds, owner, "restored", now.Add(-2*time.Hour))
 	putMailbox(t, ds, "unknown")
 	putMail(t, ds, mailHand, "unknown", now.Add(-20*24*time.Hour))
 	pause := func(on bool) {
@@ -147,7 +190,7 @@ func TestASourceThatWentSilentHasAWarning(t *testing.T) {
 
 	quiet := func() map[string]bool {
 		out := map[string]bool{}
-		for _, id := range []string{"silent", "lively", "dismissed", "paused", "unknown"} {
+		for _, id := range []string{"silent", "lively", "dismissed", "paused", "restored", "unknown"} {
 			if mailboxStatus(t, ds, id).QuietSince != nil {
 				out[id] = true
 			}
@@ -158,6 +201,7 @@ func TestASourceThatWentSilentHasAWarning(t *testing.T) {
 	if got := quiet(); len(got) != 2 || !got["silent"] || !got["dismissed"] {
 		t.Fatalf("quiet accounts = %v, want the two that went silent", got)
 	}
+	wantNewest(t, ds, "restored", now.Add(-2*time.Hour))
 
 	alerts, err := ds.List(context.Background(), substrate.Query{Filter: substrate.Filter{Kinds: []string{alertKind}}})
 	if err != nil {

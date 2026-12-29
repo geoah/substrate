@@ -21,9 +21,12 @@ import (
 // its newest item is from, and a source that stays silent for much longer than
 // it used to has a warning, `sync.quiet/<account's record path>`.
 //
-// An item is a record with a time that the account's own package writes and
-// that references the account. It is from its `at`, or from when it arrived
-// where that is earlier: a meeting next week is news of today.
+// An item is a record of the account's package with a time that references the
+// account, whichever installed function or agent writes it: messages may arrive
+// through another package than the one that syncs. A kind whose purpose is
+// `internal`, such as the receipt of a delivery, holds no items. An item is from
+// its `at`, or from when it arrived where that is earlier: a meeting next week
+// is news of today.
 
 // propNewestItemAt is no part of the `sync` trait's contract, which refuses
 // every installed kind that lacks a property (decision 0154): a kind declares
@@ -64,7 +67,7 @@ func quietAfter(days []time.Time) time.Duration {
 // noteNewestItem takes a record the transaction wrote as an item of its
 // account, for settleNewestItems.
 func (t *txn) noteNewestItem(ty *vocabulary.Kind, row *erow) {
-	if row.At == nil || row.DeletedAt != nil || !t.writesAsPackage(ty.Package) {
+	if row.At == nil || row.DeletedAt != nil || !holdsItems(ty) || !t.installedCode() {
 		return
 	}
 	account, ok := t.syncAccountOf(ty, row.Props)
@@ -103,6 +106,9 @@ func (t *txn) syncAccountOf(ty *vocabulary.Kind, props map[string]any) (eref, bo
 	return eref{}, false
 }
 
+// holdsItems reports whether a kind's records are items, not bookkeeping.
+func holdsItems(ty *vocabulary.Kind) bool { return ty.Purpose != vocabulary.PurposeInternal }
+
 func saysNewestItem(ty *vocabulary.Kind) bool {
 	_, declared := ty.Prop(propNewestItemAt)
 	return declared && ty.Implements(vocabulary.TraitSyncCore)
@@ -125,8 +131,12 @@ func (t *txn) settleNewestItems() error {
 }
 
 // raiseNewestItem writes at as the account's newest item, unless it holds one
-// as new.
+// as new. The write is the engine's own, so a function that stores an item needs
+// no permission to write the account.
 func (t *txn) raiseNewestItem(ref eref, at time.Time) error {
+	prevInternal := t.internal
+	t.internal = true
+	defer func() { t.internal = prevInternal }()
 	return t.asSyncWriter(t.actor, func() error {
 		row, err := t.loadRow(ref, false)
 		if err != nil || row == nil || row.DeletedAt != nil {
@@ -155,8 +165,8 @@ type quietAccount struct {
 func (a quietAccount) path() string { return vocabulary.RecordPath(a.ref.Kind, a.ref.ID) }
 
 // settleQuietAlerts is the health pass's reading of every account that says
-// when its newest item is from: one that synced before this and does not say it
-// yet is looked up, one that is quiet has its warning raised, and a warning ends
+// when its newest item is from: one that does not say it yet is looked up, a
+// stopped one too, one that is quiet has its warning raised, and a warning ends
 // when an item came, or when the account was stopped or is gone.
 func (ds *dataset) settleQuietAlerts(ctx context.Context, now time.Time) error {
 	var kinds []*vocabulary.Kind
@@ -191,18 +201,29 @@ func (ds *dataset) settleQuietAlerts(ctx context.Context, now time.Time) error {
 }
 
 func (ds *dataset) settleQuietAlert(ctx context.Context, ty *vocabulary.Kind, a quietAccount, raised bool, now time.Time) error {
-	if a.newest.IsZero() && !a.off {
+	if _, seeded := ds.newestSeeded.Load(a.ref); a.newest.IsZero() && !seeded {
 		var err error
-		if a.newest, err = ds.seedNewestItem(ctx, ty, a.ref); err != nil {
+		if a.newest, err = ds.lookUpNewestItem(ctx, ty, a); err != nil {
 			return err
 		}
+		ds.newestSeeded.Store(a.ref, true)
 	}
-	after, quiet, err := ds.quiet(ctx, ty, a, now)
+	pause, quiet, err := ds.quiet(ctx, ty, a, now)
 	switch {
 	case err != nil:
 		return err
-	case quiet && !raised:
-		return ds.raiseQuietAlert(ctx, a, after)
+	case quiet && !raised && !pause.said:
+		// An item written by a hand nothing counts, a restore's or a person's,
+		// is an item all the same.
+		newest, err := ds.lookUpNewestItem(ctx, ty, a)
+		if err != nil || newest.After(a.newest) {
+			return err
+		}
+		if err := ds.raiseQuietAlert(ctx, a, pause.after); err != nil {
+			return err
+		}
+		pause.said = true
+		ds.quietPauses.Store(a.ref, pause)
 	case !quiet && raised:
 		return ds.resolveQuietAlert(ctx, a.path())
 	}
@@ -254,7 +275,7 @@ const accountItemsSQL = `
 func (ds *dataset) itemKinds(account *vocabulary.Kind) (string, error) {
 	kinds := []string{}
 	for _, ty := range ds.registry().Kinds() {
-		if ty.Package == account.Package && ty.Identity != account.Identity {
+		if ty.Package == account.Package && ty.Identity != account.Identity && holdsItems(ty) {
 			kinds = append(kinds, ty.Identity)
 		}
 	}
@@ -262,74 +283,68 @@ func (ds *dataset) itemKinds(account *vocabulary.Kind) (string, error) {
 	return string(raw), err
 }
 
-// seedNewestItem looks up the newest item of an account that synced before its
-// kind said it, once per process: an account with no items has none to say.
-func (ds *dataset) seedNewestItem(ctx context.Context, ty *vocabulary.Kind, ref eref) (time.Time, error) {
-	if _, done := ds.newestSeeded.LoadOrStore(ref, true); done {
-		return time.Time{}, nil
-	}
+// lookUpNewestItem reads the newest item stored for the account, and writes it
+// where the account names none as new. It answers what the account names then.
+func (ds *dataset) lookUpNewestItem(ctx context.Context, ty *vocabulary.Kind, a quietAccount) (time.Time, error) {
 	kinds, err := ds.itemKinds(ty)
 	if err != nil {
 		return time.Time{}, err
 	}
-	var newest sql.NullTime
+	var stored sql.NullTime
 	err = ds.db.QueryRowContext(ctx, `SELECT max(at) FROM (`+accountItemsSQL+`) items`,
-		ref.Kind, ref.ID, kinds).Scan(&newest)
-	if err != nil {
-		ds.newestSeeded.Delete(ref)
-		return time.Time{}, err
+		a.ref.Kind, a.ref.ID, kinds).Scan(&stored)
+	if err != nil || !stored.Valid || stored.Time.Sub(a.newest) < newestItemStep {
+		return a.newest, err
 	}
-	if !newest.Valid {
-		return time.Time{}, nil
-	}
-	err = ds.inTx(ctx, substrate.ActorSystem, false, func(t *txn) error {
-		return t.raiseNewestItem(ref, newest.Time)
+	return stored.Time.UTC(), ds.inTx(ctx, substrate.ActorSystem, false, func(t *txn) error {
+		return t.raiseNewestItem(a.ref, stored.Time)
 	})
-	return newest.Time.UTC(), err
 }
 
 // quietPause is the pause an account may make, as of its newest item: while it
-// is silent the item stays the same, and the days before it are read once.
+// is silent the item stays the same, and the days before it are read once. said
+// is set once the warning about this silence was raised, or found resolved.
 type quietPause struct {
 	newest time.Time
 	after  time.Duration
+	said   bool
 }
 
 // quiet reports whether the account has brought nothing for longer than it may,
 // and how long that is.
-func (ds *dataset) quiet(ctx context.Context, ty *vocabulary.Kind, a quietAccount, now time.Time) (time.Duration, bool, error) {
+func (ds *dataset) quiet(ctx context.Context, ty *vocabulary.Kind, a quietAccount, now time.Time) (quietPause, bool, error) {
 	silent := now.Sub(a.newest)
 	if a.off || a.newest.IsZero() || silent < quietMin {
-		return 0, false, nil
+		return quietPause{}, false, nil
 	}
 	if had, ok := ds.quietPauses.Load(a.ref); ok && had.(quietPause).newest.Equal(a.newest) {
-		after := had.(quietPause).after
-		return after, silent >= after, nil
+		pause := had.(quietPause)
+		return pause, silent >= pause.after, nil
 	}
 	kinds, err := ds.itemKinds(ty)
 	if err != nil {
-		return 0, false, err
+		return quietPause{}, false, err
 	}
 	rows, err := ds.db.QueryContext(ctx, `SELECT DISTINCT date_trunc('day', at, 'UTC') AS day FROM (`+accountItemsSQL+`) items
-		WHERE at > $4 ORDER BY day`, a.ref.Kind, a.ref.ID, kinds, a.newest.Add(-quietHistory))
+		WHERE at BETWEEN $4 AND $5 ORDER BY day`, a.ref.Kind, a.ref.ID, kinds, a.newest.Add(-quietHistory), a.newest.Add(newestItemStep))
 	if err != nil {
-		return 0, false, err
+		return quietPause{}, false, err
 	}
 	defer func() { _ = rows.Close() }()
 	var days []time.Time
 	for rows.Next() {
 		var day time.Time
 		if err := rows.Scan(&day); err != nil {
-			return 0, false, err
+			return quietPause{}, false, err
 		}
 		days = append(days, day)
 	}
 	if err := rows.Err(); err != nil {
-		return 0, false, err
+		return quietPause{}, false, err
 	}
-	after := quietAfter(days)
-	ds.quietPauses.Store(a.ref, quietPause{newest: a.newest, after: after})
-	return after, silent >= after, nil
+	pause := quietPause{newest: a.newest, after: quietAfter(days)}
+	ds.quietPauses.Store(a.ref, pause)
+	return pause, silent >= pause.after, nil
 }
 
 // raiseQuietAlert opens the account's warning. One its owner resolved since the
