@@ -174,12 +174,16 @@ func TestAgentCountsDraftsItCannotServe(t *testing.T) {
 	if st := f.status("demo"); st.State != machine.StateFailed || st.Drafts != 1 {
 		t.Errorf("without a store the environment is %+v", st)
 	}
+	// The agent tries again on its own and puts an empty repository where it
+	// finds none, so it may not look while the repository goes back.
+	f.agent.close()
 	if err := os.Remove(mirror); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(mirror+".aside", mirror); err != nil {
 		t.Fatal(err)
 	}
+	f.start()
 	e.Base = "next"
 	refused := func(want string) {
 		t.Helper()
