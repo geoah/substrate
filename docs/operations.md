@@ -957,7 +957,26 @@ For ordinary writes and locked compaction transactions the server logs
 takes at least a second. Look for a long `lockHeld` on the same repository
 as a long `lockWait`. The operation names the Go caller. A wait with
 `acquired=false` ended without acquiring the lock. These timings exclude
-the admission queue and the connection pool. Interactive chat saves can
+the admission queue and the connection pool.
+
+The line says what the write was, with no record's id and nothing it holds:
+
+| Field                          | What it says                                                                           |
+| ------------------------------ | -------------------------------------------------------------------------------------- |
+| `function`                     | The function whose effects the write applied                                           |
+| `trigger`                      | `record` or `fire` where a trigger ran it, a fire being a schedule's or a webhook's    |
+| `route`                        | The pattern of the API route behind it, an agent run's being the one that started it   |
+| `kinds`                        | The kinds it named or wrote, most first, five at most                                  |
+| `effects`, `entries`, `bytes`  | The effects handed to it, the history lines it wrote and the bytes of their payloads   |
+
+A list is written whole for every entry it gains, so many `bytes` in few
+`entries` point at a long one. A write that leaves a repeated reference with
+more than 1,000 entries also logs `long repeated reference` with its `kind`,
+`property` and `entries`, once a day for each record while the process runs.
+Turn such a reference around: declare it on the records the list names
+([decision 0900](decisions/0900-a-list-is-whole-in-every-history-line-that-changes-it.md)).
+
+Interactive chat saves can
 wait up to two minutes within the turn lease without repeating a model
 or tool call.
 
