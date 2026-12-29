@@ -401,19 +401,28 @@ each kind's `EFFECTIVE` retention.
   admitted, which on a large repository takes minutes. Until it answers,
   `apply` prints `applying 96 documents in 12 packages, 1m20s elapsed` to
   stderr every 10 s (`previewing …` for the `--allow-data-loss` preview), and
-  stdout carries the summary alone. The server logs each step of the batch
+  stdout carries the summary alone. A server of this release adds what it is
+  at and whom it waits for: `…, 1m20s elapsed: waiting for the repository's
+  other writes to finish, waiting for a write that started 2m ago (substrate)`.
+  Ended before the answer, `apply` leaves nothing declared. The server logs each step of the batch
   at info as the step starts, each a `substrate: vocabulary apply` line
   whose `step` names it.
   Every batch logs `holding the registry lock`, one `writing the
   declarations of one package` line per package with its `index` among the
   batch's `packages`, and `committed` or `ended with an error` with the time
   it `took`. A step that can run long logs only when it has work: waiting
-  for the batch ahead, preparing function bodies, waiting for another
-  session's index builds, building an index, and each walk over stored
-  records. A batch that moves a kind's `fts` flags logs `requesting the
+  for the batch ahead, preparing function bodies, and each walk over stored
+  records. No apply waits for an index. Where the server has some to build for
+  the kinds afterwards, `apply` says how many on stderr. A batch that moves a kind's `fts` flags logs `requesting the
   search index re-derivation behind the commit`, and the search index of
   that kind's stored rows catches up after `committed`
   ([operations](operations.md#what-happens-at-boot)).
+- `indexes [--wait]` says how many [indexes](vocabulary.md#when-an-index-exists)
+  the server has still to build for this repository's kinds, which one it
+  builds and whom that build waits for: `building index 3 of 14 for
+  ada.example.com/people/person, 5m elapsed, waiting for a read that started
+  2h ago (substrate: resolution sweep)`. `--wait` prints that every 10 s until
+  none is left.
 - `validate -f FILE` checks the same files offline, with no server and no
   token. Declarations go through the loader the server runs on a
   vocabulary apply, built as packages the repository owns, so a
