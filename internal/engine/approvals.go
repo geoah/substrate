@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -68,7 +69,7 @@ const approvalInterrupted = "interrupted: the server stopped before the approved
 // approvalFrozen are the properties the loop stamps at creation: what the
 // owner read is what runs, so nothing changes them afterwards.
 var approvalFrozen = []string{
-	msgRelThread, "requestedIn", "agent", "function", "functionDigest", "mcp", "tool", "toolCallId", "arguments", "writes", "readShare",
+	msgRelThread, "requestedIn", "agent", "function", "functionDigest", "mcp", "tool", "toolCallId", "arguments", "line", "writes", "readShare",
 }
 
 // approvalRunProps are the properties only the engine's run of the call
@@ -303,6 +304,7 @@ func (l *agentLoop) dispatchApproval(ctx context.Context, c *toolRun, fn *vocabu
 		"tool":           c.call.Name,
 		"toolCallId":     c.call.ID,
 		"arguments":      arguments,
+		"line":           lineProps(c.line),
 		"writes":         stringsToAny(l.emit),
 	}
 	if c.readShare > 0 {
@@ -368,6 +370,7 @@ func (l *agentLoop) dispatchMCPApproval(ctx context.Context, c *toolRun, tool *r
 		"tool":       c.call.Name,
 		"toolCallId": c.call.ID,
 		"arguments":  arguments,
+		"line":       lineProps(c.line),
 		"writes":     stringsToAny(l.emit),
 	}
 	if root := l.rootThread(); root != l.threadID {
@@ -533,7 +536,10 @@ func (ds *dataset) claimApproval(bg, ctx context.Context, actor substrate.Actor,
 
 func reviewedFunctionDigest(fn *vocabulary.Function) string {
 	// Definition includes the body, permission envelope and input contract.
-	raw, _ := json.Marshal(fn.Definition)
+	// How a call reads changes nothing of what an approved one does.
+	reviewed := maps.Clone(fn.Definition)
+	delete(reviewed, "line")
+	raw, _ := json.Marshal(reviewed)
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
 

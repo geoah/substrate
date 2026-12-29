@@ -2660,6 +2660,18 @@ export interface MCPServerInfo {
   protocolVersion?: string
 }
 
+/** How one tool call reads to a person: an icon and one sentence in three
+ * forms, written by the engine when the call is made (decision record 0381).
+ * `doing` is for a running call, `done` for one that ended well, and `action`
+ * for one that waits, failed, was canceled or was declined. */
+export interface ToolLine {
+  /** One word of a closed list that may grow: draw an unknown one as `tool`. */
+  icon: string
+  action: string
+  doing: string
+  done: string
+}
+
 export interface MCPDiscoveredTool {
   name: string
   description?: string

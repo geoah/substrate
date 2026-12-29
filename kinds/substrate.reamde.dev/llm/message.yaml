@@ -27,7 +27,9 @@ data:
   # Version 26: requested effort on chat messages.
   # Version 27 adds tool review choices for chat.
   # Version 28 records a plan-only turn.
-  version: 29
+  # Version 30 keeps how each call reads, `line` on `toolCalls` (decision
+  # record 0381).
+  version: 30
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -209,6 +211,27 @@ data:
           type: text
           fts: false
           description: the call's arguments, as the provider wrote them
+        line:
+          type: object
+          description: how the call reads to a person, written by the engine
+            when the call is made, from its arguments and never its result;
+            absent on a call stored before the engine wrote it
+          fields:
+            icon:
+              type: string
+              description: the picture a client draws beside the line, one
+                of a closed list that may grow; a client draws a word it does
+                not know as `tool`
+            action:
+              type: string
+              description: what the call would do, shown while it waits for
+                approval and after it failed, was canceled or was declined
+            doing:
+              type: string
+              description: what the call is doing while it runs
+            done:
+              type: string
+              description: what the call did, once it ended well
     toolCallId:
       type: string
       description: the assistant tool call a tool row answers

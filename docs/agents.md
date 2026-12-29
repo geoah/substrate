@@ -607,6 +607,58 @@ the server says it (`agents` revision 8), by its own clock, in RFC 3339:
 A failed call's result goes back flagged as a failure on a wire that has
 the flag (Anthropic's `is_error`), as well as carrying its `error` key.
 
+### How a call reads
+
+Every tool call carries one line that says what it does. The engine writes
+it when the call is made (`agents` revision 25):
+
+```json
+{"icon":"web","action":"Search the web for “quiet robot vacuum”","doing":"Searching the web for “quiet robot vacuum”","done":"Searched the web for “quiet robot vacuum”"}
+```
+
+It is the same object, `line`, on `toolStarted`, on `toolFinished`, on the
+call's `toolCalls` entry of the stored message and on an approval that
+holds the call. A client shows one form by the call's state and adds no
+word of its own:
+
+| The call | Form |
+| --- | --- |
+| has no result yet, or its background job still works | `doing` |
+| ended well | `done` |
+| failed, was canceled, or waits for approval | `action` |
+
+A call that is held follows its approval: `action` while it is `pending`,
+`doing` once `approved` or `running`, `done` when `done`, `action` when
+`denied` or `failed`. The line never says that a call failed or waits. Show
+that beside it.
+
+The words come from the tool. A function declares them as `line`
+([functions](functions.md#how-a-call-reads)), a remote MCP tool under
+`_meta` ([remote MCP tools](#remote-mcp-tools)), and the engine words its
+own tools and sub-agents. A tool that declares nothing reads as its title,
+or its name in words, and its first text argument:
+`Search meetings: “budget review”`.
+
+A line is made from the call's arguments alone, never from its result. A
+declared line shows only the arguments its tool placed. A tool that declares
+nothing shows one: its first text argument named `query`, `q`, `search`,
+`title`, `name`, `subject`, `goal`, `path`, `repository` or `url`. A value is
+text or a number: its first line, without control characters, at most 60
+characters, and a web address as its host. A line is at most 100 characters.
+An argument whose schema says `format: password` is never shown.
+
+`icon` is one of `web`, `records`, `write`, `command`, `files`, `agent`,
+`plan`, `tools`, `message`, `time` and `tool`. Draw a word you do not know
+as `tool`: the list may grow.
+
+A message written before revision 25 has no `line`, and a server before it
+sends none. A client then words the call itself. The chat package's
+`toolLine` does: the engine's own tools by the engine's rules, every other
+tool by its name. `apps/kit/web/chat/cases/tool-lines.json` holds what each
+rule gives, for a client in any language to run.
+
+The line is for people. It is never sent to a model.
+
 ### Remote MCP tools
 
 In **Providers → MCP servers**, connect a server and refresh its tools.
@@ -1389,9 +1441,11 @@ and an agent's call of it, from any agent and in any thread, lands an
 is the conversation the owner is in: the root of a sub-agent chain, with the
 sub-agent's own thread in `requestedIn`. For a sandbox call, `mcp.variables` and
 `mcp.secretVariables` name the environment variables that go with it, those with
-a plain value and those with a secret one, never a value. The tool answers the model at once
-with `{approval, status: "waiting for the owner's approval"}`, and the turn
-goes on or ends.
+a plain value and those with a secret one, never a value. `line` is
+[how the call reads](#how-a-call-reads), kept as the owner read it. The
+tool answers the model at once with
+`{approval, status: "waiting for the owner's approval"}`, and the turn goes on
+or ends.
 
 The owner approves or declines it by moving `state` from `pending` to
 `approved` or `denied`, with `ifVersion` the version they read. A decline may

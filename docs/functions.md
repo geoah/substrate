@@ -260,7 +260,7 @@ line:
 ```
 
 The engine places the call's arguments when the call is made, and every
-client shows the same words. The three forms are one sentence, because a call
+client shows the same words ([what a client reads](agents.md#how-a-call-reads)). The three forms are one sentence, because a call
 is stored before it ends:
 
 - **`action`** is what a call would do. It is shown while a call waits for

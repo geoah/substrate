@@ -161,6 +161,7 @@ import type {
   MCPServerInfo,
   MCPDiscoveredTool,
   MCPServerRefresh,
+  ToolLine,
   OAuthStarted,
   OAuthConsent,
   OccurrenceProblem,
@@ -1231,6 +1232,12 @@ const chatRequest: Shape<ChatRequest> = {
   context: false,
 }
 
+const toolLine: Shape<ToolLine> = {
+  icon: true,
+  action: true,
+  doing: true,
+  done: true,
+}
 const agentEvent: Shape<AgentEvent> = {
   images: false,
   kind: true,
@@ -1240,6 +1247,7 @@ const agentEvent: Shape<AgentEvent> = {
   tool: false,
   callable: false,
   args: false,
+  line: false,
   ok: false,
   output: false,
   tokensBefore: false,
@@ -1849,6 +1857,7 @@ const mirrors: Record<string, Record<string, boolean>> = {
   MCPOAuthStart: mcpOAuthStart,
   MCPServerInfo: mcpServerInfo,
   MCPDiscoveredTool: mcpDiscoveredTool,
+  ToolLine: toolLine,
   MCPServerRefresh: mcpServerRefresh,
 }
 

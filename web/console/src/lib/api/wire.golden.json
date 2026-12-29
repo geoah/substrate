@@ -28,6 +28,7 @@
     "job": false,
     "kind": true,
     "limitKind": false,
+    "line": false,
     "ok": false,
     "output": false,
     "result": false,
@@ -1284,6 +1285,12 @@
     "mintedUnder": false,
     "retired": false,
     "scopes": false
+  },
+  "ToolLine": {
+    "action": true,
+    "doing": true,
+    "done": true,
+    "icon": true
   },
   "TriggerFailure": {
     "attempts": true,

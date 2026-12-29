@@ -239,7 +239,12 @@ type AgentEvent struct {
 	// Empty for a name the agent carries no tool for.
 	Callable string `json:"callable,omitempty"`
 	Args     string `json:"args,omitempty"`
-	OK       *bool  `json:"ok,omitempty"`
+	// Line rides both tool events, the same on both: how the call reads to a
+	// person, from the call's arguments and never from its result, so a
+	// finished event reads without the arguments of its started one. The
+	// `llm/message` row carries it on the call's `toolCalls` entry.
+	Line *ToolLine `json:"line,omitempty"`
+	OK   *bool     `json:"ok,omitempty"`
 	// Output rides the finished event: the dispatched call's result payload,
 	// verbatim, as the tool row stores it. Named apart from Result because
 	// that one is the whole run's tally.
