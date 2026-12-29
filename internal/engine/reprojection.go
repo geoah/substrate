@@ -462,13 +462,16 @@ func mergedProperties(index, column string) string {
 	END`
 }
 
-// pendingReprojections reads the kinds a pass is owed, sorted.
+// pendingReprojections reads the kinds a pass is owed, the server's own first.
+// The end of an agent run reads its chat's messages by reference under the
+// changelog lock. While that kind is owed the read goes over every message, and
+// every other write waits, so it does not wait behind the providers' kinds.
 func (ds *dataset) pendingReprojections(ctx context.Context) ([]indexReprojection, error) {
 	rows, err := ds.db.QueryContext(ctx, `
 		SELECT kind, refs, refs_properties IS NULL, COALESCE(to_jsonb(refs_properties), '[]'::jsonb),
 		       fts, fts_properties IS NULL, COALESCE(to_jsonb(fts_properties), '[]'::jsonb),
 		       observed, observed_metrics IS NULL, COALESCE(to_jsonb(observed_metrics), '[]'::jsonb), units, after_id, requested_at
-		FROM index_reprojections ORDER BY kind`)
+		FROM index_reprojections ORDER BY kind NOT LIKE $1, kind`, publisherAuthority+"/%")
 	if err != nil {
 		return nil, err
 	}
