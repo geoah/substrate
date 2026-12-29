@@ -103,8 +103,10 @@ func (ds *dataset) canonicalOf(ctx context.Context, x dbx, ref eref) (eref, erro
 // id) identity, so two types holding the same id never contend. Callers take
 // them in ascending (type, id) order.
 func (t *txn) lockRecord(ref eref) error {
-	return t.lockKey("record|" + ref.key())
+	return t.lockKey(recordLockKey(ref))
 }
+
+func recordLockKey(ref eref) string { return "record|" + ref.key() }
 
 // lockCanonical is the merge barrier every ADDRESSED write goes through: it
 // takes the per-record advisory lock on the addressed (type, id) BEFORE
@@ -171,8 +173,32 @@ func (t *txn) lockCanonicalPair(a, b eref) (eref, eref, error) {
 // it two repositories called `geoah.example.com` in two schemas would take
 // each other's locks and deadlock on rows neither can see.
 func (t *txn) lockKey(key string) error {
-	_, err := t.exec(`SELECT pg_advisory_xact_lock(`+advisoryKeySQL+`)`, t.ds.scope.lockKey(key))
-	return err
+	if t.reads.holds(key) {
+		return nil
+	}
+	if _, err := t.exec(`SELECT pg_advisory_xact_lock(`+advisoryKeySQL+`)`, t.ds.scope.lockKey(key)); err != nil {
+		return err
+	}
+	t.reads.noteHeld(key)
+	return nil
+}
+
+// lockKeys is lockKey for many keys in one statement, taken in the order
+// given: a set-returning scan answers its rows, and so runs the lock of each,
+// one after the other.
+func (t *txn) lockKeys(keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	scoped := make([]string, len(keys))
+	for i, key := range keys {
+		scoped[i] = t.ds.scope.lockKey(key)
+	}
+	if _, err := t.exec(`SELECT pg_advisory_xact_lock(hashtext(current_schema() || '|' || k)::bigint) FROM unnest($1::text[]) AS k`, scoped); err != nil {
+		return err
+	}
+	t.reads.noteHeld(keys...)
+	return nil
 }
 
 // lockKeyShared takes the SHARED side of a transaction-scoped advisory lock:

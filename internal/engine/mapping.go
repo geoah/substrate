@@ -887,17 +887,14 @@ func (t *txn) asRecompute(fn func() error) error {
 // entry of its own: the record's version moves, as a pin moves it, and the
 // payload names the properties.
 func (t *txn) remark(target eref, marks map[string]mark) error {
-	names := sortedKeys(marks)
-	for _, name := range names {
-		if err := t.setMark(target, name, marks[name]); err != nil {
-			return err
-		}
+	if err := t.setMarks(target, marks); err != nil {
+		return err
 	}
 	if _, err := t.fold(foldOp{Kind: foldRecord, Ref: target.Kind, ID: target.ID, Delta: &rowDelta{Force: true}}); err != nil {
 		return err
 	}
 	return t.appendChange(t.actor, substrate.OpPatch, target.ID, target.Kind, map[string]any{
-		"marks":       names,
+		"marks":       sortedKeys(marks),
 		"mechanism":   "mapping",
 		"triggeredBy": actorID(t.recomputeInitiator),
 	})

@@ -182,6 +182,14 @@ type rowDelta struct {
 	KindVersion foldVersion `json:"kindVersion,omitempty"`
 }
 
+// movesNothing reports a delta that changes no column of a row that exists. A
+// version stamp alone is one: it lands only with a change (upsertRecord).
+func (d *rowDelta) movesNothing() bool {
+	return !d.Created && !d.Restored && !d.Force && len(d.Set) == 0 && len(d.Del) == 0 &&
+		d.Title == nil && d.At == nil && d.EndsAt == nil && d.DueAt == nil &&
+		d.States == nil && d.Labels == nil && d.Finalizers == nil
+}
+
 // foldVersion is the delta's spelling of a version stamp: an int64 that
 // decodes from ANY JSON number lexeme. It is the one typed number in the fold
 // payload, and the payload has two spellings of a number: Postgres prints
@@ -375,8 +383,17 @@ type foldResult struct {
 // the entry it writes, so the entry and the tables can never disagree.
 func (t *txn) fold(op foldOp) (foldResult, error) {
 	res, err := t.foldOne(op)
-	if err != nil || !res.changed {
+	if err != nil {
 		return res, err
+	}
+	t.noteFolded(op, res)
+	return res, nil
+}
+
+// noteFolded records an effect the tables took, where it changed them.
+func (t *txn) noteFolded(op foldOp, res foldResult) {
+	if !res.changed {
+		return
 	}
 	t.countMove(op)
 	if op.Ref == kindToken {
@@ -386,7 +403,6 @@ func (t *txn) fold(op foldOp) (foldResult, error) {
 		op.Version = json.Number(strconv.FormatInt(res.version, 10))
 	}
 	t.folded = append(t.folded, op)
-	return res, nil
 }
 
 // settleFold closes the transaction's books: an effect applied AFTER the last
@@ -451,6 +467,11 @@ func (t *txn) settleFold() error {
 // write reaches it through `fold` above, a rebuild through `foldEntry` below,
 // and there is no third caller.
 func (t *txn) foldOne(op foldOp) (foldResult, error) {
+	switch op.Kind {
+	case foldPurge, foldFormerID, foldResync, foldState, foldErase, foldLedger:
+		// These move rows and trails without naming each (effectreads.go).
+		t.forgetReads()
+	}
 	switch op.Kind {
 	case foldRecord:
 		return t.foldRecordOp(op)
@@ -579,6 +600,11 @@ func (t *txn) foldRecordOp(op foldOp) (foldResult, error) {
 			before := deriveRefs(ty, row.Props)
 			refsBefore = &before
 		}
+	}
+	// An effect that moves no column of a row that stands is answered from
+	// the row: the changelog lock keeps it as it was read.
+	if row != nil && t.seqLocked && !t.replaying && op.Delta.movesNothing() {
+		return foldResult{row: row, version: row.Version}, nil
 	}
 	if row == nil {
 		row = &erow{

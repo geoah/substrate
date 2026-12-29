@@ -141,18 +141,28 @@ func (t *txn) loadRow(ref eref, forUpdate bool) (*erow, error) {
 	if handled, err := t.bulkLoad(ref); handled {
 		return nil, err
 	}
+	if row, known := t.reads.row(ref); known {
+		return row, nil
+	}
 	q := `SELECT ` + recordCols + ` FROM records WHERE kind = $1 AND id = $2`
 	if forUpdate {
 		q += ` FOR UPDATE`
 	}
-	r, err := scanRecord(t.row(q, ref.Kind, ref.ID))
+	es := &recordScan{}
+	err := t.row(q, ref.Kind, ref.ID).Scan(es.dests()...)
 	if errors.Is(err, sql.ErrNoRows) {
+		t.reads.noteRow(ref, nil)
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return r, nil
+	if t.reads != nil {
+		t.reads.noteRow(ref, es)
+		row, _ := t.reads.row(ref)
+		return row, nil
+	}
+	return es.finish(), nil
 }
 
 func jsonb(v any) ([]byte, error) {
@@ -202,6 +212,7 @@ func (t *txn) upsertRecord(r *erow, fts [3]string, delta *rowDelta) (changed, cr
 	// same search vector. Compare the vector itself as a declaration change
 	// may still be waiting for the background re-derivation.
 	writesProps := len(delta.Set) != 0 || len(delta.Del) != 0
+	t.reads.forget(eref{Kind: r.Kind, ID: r.ID})
 	row := t.row(`
 		INSERT INTO records (
 			id, kind, title, states, at, ends_at, due_at, props, labels,
@@ -431,6 +442,7 @@ func (t *txn) tombstone(ref eref, finalizer string) (bool, error) {
 // applyTombstone returns the version the row reached, so the effect that
 // moved it can record the number the public event names.
 func (t *txn) applyTombstone(ref eref, finalizer string) (bool, int64, error) {
+	t.reads.forget(ref)
 	q := `UPDATE records SET deleted_at = $3, version = version + 1, updated_at = $3`
 	args := []any{ref.Kind, ref.ID, t.now}
 	if finalizer != "" {
@@ -463,6 +475,9 @@ func (t *txn) bumpedVersion(q string, args ...any) (bool, int64, error) {
 // formerTarget returns the record a former id now denotes within one type,
 // "" when the id is nobody's former id there.
 func (t *txn) formerTarget(typ, formerID string) (string, error) {
+	if id, known := t.reads.former(eref{Kind: typ, ID: formerID}); known {
+		return id, nil
+	}
 	var id string
 	err := t.row(`SELECT record_id FROM former_ids WHERE record_kind = $1 AND former_id = $2`,
 		typ, formerID).Scan(&id)

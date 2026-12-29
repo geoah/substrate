@@ -707,6 +707,9 @@ type txn struct {
 	// bulk queues the effects and entries of a bulk run of creating puts
 	// (bulkwrite.go), nil outside one.
 	bulk *bulkWrite
+	// reads is what the effect list being applied has read and locked
+	// (effectreads.go), nil outside one.
+	reads *effectReads
 	// entries records every changelog row this transaction appended, in
 	// order: the (seq, op, kind, id) address, never the payload. Slices of it
 	// stamp llm/message rows with what a dispatch wrote (`changes`), so a

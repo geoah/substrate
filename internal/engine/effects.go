@@ -339,24 +339,34 @@ func (t *txn) lockEffectTargets(effects []effect) error {
 	}
 	// Fold every raw address's canonical target into the set — resolved
 	// under no lock here, re-checked under the lock when each effect applies.
+	refs := make([]eref, 0, len(ids))
 	for _, key := range sortedKeys(ids) {
-		canon, err := t.canonicalOf(ids[key])
-		if err != nil {
-			return err
+		refs = append(refs, ids[key])
+	}
+	canonical, err := t.canonicalOfAll(refs)
+	if err != nil {
+		return err
+	}
+	for i, canon := range canonical {
+		t.reads.noteFormer(canon, "")
+		if canon != refs[i] {
+			t.reads.noteFormer(refs[i], canon.ID)
 		}
 		note(canon)
 	}
-	for _, key := range sortedKeys(subjects) {
-		if err := t.lockKey(key); err != nil {
-			return err
-		}
-	}
+	keys := make([]string, 0, len(subjects)+len(ids))
+	keys = append(keys, sortedKeys(subjects)...)
+	refs = refs[:0]
 	for _, key := range sortedKeys(ids) {
-		if err := t.lockRecord(ids[key]); err != nil {
-			return err
-		}
+		keys, refs = append(keys, recordLockKey(ids[key])), append(refs, ids[key])
 	}
-	return nil
+	if err := t.lockKeys(keys); err != nil {
+		return err
+	}
+	if t.reads == nil {
+		return nil
+	}
+	return t.readTargets(refs)
 }
 
 // applyEffects is the WRITE HALF of every effect commit, in the one order it
@@ -372,6 +382,10 @@ func (t *txn) lockEffectTargets(effects []effect) error {
 // after this call.
 func (t *txn) applyEffects(emit []string, effects []effect) error {
 	t.setEffectEmit(emit)
+	if t.seqLocked {
+		t.reads = newEffectReads()
+		defer t.forgetReads()
+	}
 	if err := t.lockEffectTargets(effects); err != nil {
 		return err
 	}
@@ -447,13 +461,21 @@ func (t *txn) applyEffect(ef effect) error {
 				return nil
 			}
 		}
-		_, err = t.put(substrate.PutInput{
+		sp, err := t.putSpecOf(substrate.PutInput{
 			Kind: ef.Type, ID: ref.ID, Properties: ef.Properties, IfVersion: ef.IfVersion,
 		})
+		if err != nil {
+			return err
+		}
+		_, err = t.write(sp)
 		return err
 	case effectPatch:
-		// t.patch locks and canonicalizes former ids itself.
-		_, err := t.patch(eref{Kind: ef.Type, ID: ef.ID}, substrate.PatchInput{Properties: ef.Properties, IfVersion: ef.IfVersion})
+		// patchSpec locks and canonicalizes former ids itself.
+		sp, err := t.patchSpec(eref{Kind: ef.Type, ID: ef.ID}, substrate.PatchInput{Properties: ef.Properties, IfVersion: ef.IfVersion})
+		if err != nil {
+			return err
+		}
+		_, err = t.write(sp)
 		return err
 	case effectDelete:
 		_, err := t.softDeleteIf(eref{Kind: ef.Type, ID: ef.ID}, ef.IfVersion)

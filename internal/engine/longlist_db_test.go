@@ -189,3 +189,60 @@ func TestAnArchivePassLeavesTheRowsItDoesNotChange(t *testing.T) {
 		}
 	}
 }
+
+// Taking the first item off a list moves every item after it, and a write that
+// sets several properties marks each: the rows of either go in one statement.
+func TestAWriteSendsItsIndexRowsAndItsMarksTogether(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	log := &queryLog{}
+	ds, target, pointer := refIndexDataset(t, WithTestQueryTracer(log))
+	items := make([]any, 60)
+	for i := range items {
+		items[i] = target + "/" + fid(fmt.Sprintf("item%03d", i))
+	}
+	put := func(id string, list []any) []loggedQuery {
+		t.Helper()
+		log.take()
+		if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
+			Kind: pointer, ID: fid(id), Properties: map[string]any{"note": fmt.Sprint(len(list)), "target": list[0], "alsoSeen": list},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return log.take()
+	}
+	count := func(sent []loggedQuery, marker string) (n int) {
+		for _, q := range sent {
+			if strings.Contains(q.sql, marker) {
+				n++
+			}
+		}
+		return n
+	}
+	created := put("many", slices.Clone(items))
+	shifted := put("many", slices.Clone(items[1:]))
+	for name, sent := range map[string][]loggedQuery{"the create": created, "the shift": shifted} {
+		for _, marker := range []string{"INSERT INTO refs", "INSERT INTO property_marks"} {
+			if n := count(sent, marker); n != 1 {
+				t.Errorf("%s sent %d statements of %q, want 1", name, n, marker)
+			}
+		}
+	}
+	var refs int
+	if err := ds.db.QueryRowContext(ctx, `SELECT count(*) FROM refs WHERE src = $1 AND property = 'alsoSeen'`, fid("many")).Scan(&refs); err != nil {
+		t.Fatal(err)
+	}
+	if refs != len(items)-1 {
+		t.Errorf("the index holds %d entries of the list, want %d", refs, len(items)-1)
+	}
+	rec, err := ds.Get(ctx, pointer, fid("many"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"note", "target", "alsoSeen"} {
+		if _, marked := rec.Marks[name]; !marked {
+			t.Errorf("%s carries no mark", name)
+		}
+	}
+	rebuildsIntoTheLiveFold(t, ds, "a write of several marks wrote")
+}

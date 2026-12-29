@@ -34,7 +34,7 @@ var foldWriteSites = map[string]string{
 	"rows.go:applyTombstone":    "the tombstone effect's write",
 	"rows.go:applyPurge":        "the purge effect's write",
 	"rows.go:applyAnnotation":   "the annotation effect's write",
-	"marks.go:applyMark":        "the mark effect's write",
+	"marks.go:upsertMarks":      "the mark effect's write, one mark's or every mark of one record's write",
 	"marks.go:applyUnmark":      "the unmark effect's write",
 	"marks.go:insertMark":       "a mark row the resync effect or a state effect restates, applied by applyResync or restateSideRows, or moved by merge before its resync is recorded",
 	"rows.go:applyFormerID":     "the former-id effect's write",
@@ -59,7 +59,7 @@ var foldWriteSites = map[string]string{
 	"fold.go:rederiveFTS":           "`fts`, the search index over the folded row",
 	"refs.go:syncRefs":              "the refs projection of one row, derived again by foldRecordOp on replay",
 	"refs.go:syncRefsFrom":          "the refs projection, written as the change from the previous rows",
-	"refs.go:insertRefRow":          "one row of syncRefs' and syncRefsFrom's projection",
+	"refs.go:insertRefColumns":      "the INSERT of syncRefs', syncRefsFrom's and syncRefsOfRows' projection",
 	"refs.go:syncRefsOfRows":        "the refs projection of a page of rows, for a declaration change",
 	"unitgraph.go:replaceUnitUses":  "the unit spellings one row's values store, derived again by foldRecordOp on replay",
 	"unitgraph.go:moveUnitRevision": "the unit graph's revision, moved once per changed unit or conversion row, which a replay moves the same",
@@ -121,7 +121,9 @@ var foldPrimitives = map[string][]string{
 	"applyPurge":      {"fold.go:foldOne", "compact.go:applyState", "compact.go:replayFamily"},
 	"applyAnnotation": {"fold.go:foldOne"},
 	"applyMark":       {"fold.go:foldOne"},
-	"applyUnmark":     {"fold.go:foldOne", "fold.go:settleTakenOut"},
+	// setMarks records an effect for each mark the one statement moved.
+	"upsertMarks": {"marks.go:applyMark", "marks.go:setMarks"},
+	"applyUnmark": {"fold.go:foldOne", "fold.go:settleTakenOut"},
 	// The fold's own rule as a line ends (a mark goes with its value): a
 	// function of the line's record effects, which a replay applies at the
 	// same place, so the write it makes is reproduced though no effect says
