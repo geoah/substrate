@@ -180,7 +180,18 @@ func (ds *dataset) sweepDevices(ctx context.Context, now time.Time, batch int) (
 		at := now.Add(-ds.svc.tokenMaxAge)
 		cutoff = &at
 	}
-	rows, err := ds.db.QueryContext(ctx, `
+	var gone []string
+	if err := ds.sweepRows(ctx, "device sweep", func(rows *sql.Rows) error {
+		var id, expires string
+		var missing bool
+		if err := rows.Scan(&id, &missing, &expires); err != nil {
+			return err
+		}
+		if exp := parseStamp(sql.NullString{String: expires, Valid: expires != ""}); missing || (exp != nil && !now.Before(*exp)) {
+			gone = append(gone, id)
+		}
+		return nil
+	}, `
 		SELECT d.id, tk.id IS NULL OR tk.deleted_at IS NOT NULL OR COALESCE(tk.created_at <= $5, false),
 		       COALESCE(tk.props->>'expiresAt', '')
 		FROM records d
@@ -189,24 +200,7 @@ func (ds *dataset) sweepDevices(ctx context.Context, now time.Time, batch int) (
 		  AND (tk.id IS NULL OR tk.deleted_at IS NOT NULL OR tk.created_at <= $5
 		       OR (tk.props->>'expiresAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
 		           AND (tk.props->>'expiresAt')::timestamptz <= $4))
-		ORDER BY d.id LIMIT $3`, typeDevice, kindToken, batch, now, cutoff)
-	if err != nil {
-		return 0, err
-	}
-	var gone []string
-	for rows.Next() {
-		var id, expires string
-		var missing bool
-		if err := rows.Scan(&id, &missing, &expires); err != nil {
-			_ = rows.Close()
-			return 0, err
-		}
-		if exp := parseStamp(sql.NullString{String: expires, Valid: expires != ""}); missing || (exp != nil && !now.Before(*exp)) {
-			gone = append(gone, id)
-		}
-	}
-	_ = rows.Close()
-	if err := rows.Err(); err != nil {
+		ORDER BY d.id LIMIT $3`, typeDevice, kindToken, batch, now, cutoff); err != nil {
 		return 0, err
 	}
 	deleted := 0

@@ -529,3 +529,4 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0388](0388-a-beeper-message-is-named-by-its-chat-sort-key-and-time.md) | A Beeper message is named by its chat, sort key and time | accepted |
 | [0389](0389-an-organization-that-refuses-an-account-is-a-fault-of-the-account.md) | An organization that refuses an account is a fault of the account | accepted |
 | [0390](0390-an-account-says-when-its-newest-item-is-from.md) | An account says when its newest item is from | accepted |
+| [0391](0391-an-index-exists-while-its-kind-holds-enough-records-and-no-declaration-waits-for-one.md) | An index exists while its kind holds enough records, and no declaration waits for one | accepted |

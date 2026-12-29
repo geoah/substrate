@@ -60,18 +60,6 @@ func migrationRows(t *testing.T, db *sql.DB) string {
 	return rows
 }
 
-// indexNames is every index in the test's own schema, as one string.
-func indexNames(t *testing.T, db *sql.DB) string {
-	t.Helper()
-	var names string
-	if err := db.QueryRow(`
-		SELECT coalesce(string_agg(indexname, ',' ORDER BY indexname), '')
-		FROM pg_indexes WHERE schemaname = current_schema()`).Scan(&names); err != nil {
-		t.Fatalf("read pg_indexes: %v", err)
-	}
-	return names
-}
-
 // A database a NEWER binary migrated: schema_migrations records a version this
 // binary does not carry. The open refuses with ErrDatabaseNewer, naming the
 // row, before anything after the runner writes. Both operator shapes refuse:
@@ -87,17 +75,7 @@ func TestOpenRefusesADatabaseANewerBinaryMigrated(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO schema_migrations (version, name, sha256) VALUES (9999, '9999_from_the_future', 'unknown-to-this-binary')`); err != nil {
 		t.Fatalf("record a future migration: %v", err)
 	}
-	// One of the declared indexes is dropped so that the boot's ensureIndices
-	// has something observable to do: a refusal that still recreated it would
-	// be a refusal after the writes, not before them.
-	var dropped string
-	if err := db.QueryRow(`SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND indexname LIKE 'idx_%' ORDER BY 1 LIMIT 1`).Scan(&dropped); err != nil {
-		t.Fatalf("find a declared index to drop: %v", err)
-	}
-	if _, err := db.Exec(`DROP INDEX ` + dropped); err != nil {
-		t.Fatalf("drop %s: %v", dropped, err)
-	}
-	rowsBefore, indexesBefore := migrationRows(t, db), indexNames(t, db)
+	rowsBefore := migrationRows(t, db)
 
 	for name, extra := range map[string][]engine.Option{
 		"exclusive": nil,
@@ -121,9 +99,6 @@ func TestOpenRefusesADatabaseANewerBinaryMigrated(t *testing.T) {
 	}
 	if got := migrationRows(t, db); got != rowsBefore {
 		t.Fatalf("schema_migrations changed under a refused open:\n before %s\n after  %s", rowsBefore, got)
-	}
-	if got := indexNames(t, db); got != indexesBefore {
-		t.Fatalf("pg_indexes changed under a refused open (the boot wrote before refusing):\n before %s\n after  %s", indexesBefore, got)
 	}
 }
 
@@ -168,24 +143,16 @@ func TestReadOnlyOpenRefusesADatabaseItWouldMigrate(t *testing.T) {
 // A database at this binary's migrations opens read-only beside its running
 // writer, in both registry shapes: substratectl's empty one and the shipped
 // one. Both operator commands that ride the open work (verify, and reembed
-// through the repository's embeddings row), and the open changes no schema:
-// schema_migrations stays as it was, and a declared index missing from the
-// schema stays missing, because building it would lock the shared records
-// table under the server.
+// through the repository's embeddings row), the open changes no schema
+// (schema_migrations stays as it was), and it leaves the indexes on the shared
+// records table to the server.
 func TestReadOnlyOpenServesAnUpToDateDatabaseBesideTheWriter(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	svc, ds, dsn := newDatasetWithDSN(t)
 	installEmbedProvider(t, ds, "vectors", newFakeEmbedServer(t).srv.URL, "text-embedding-3-small")
 	db := rawDB(t, dsn)
-	var dropped string
-	if err := db.QueryRow(`SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND indexname LIKE 'idx_%' ORDER BY 1 LIMIT 1`).Scan(&dropped); err != nil {
-		t.Fatalf("find a declared index to drop: %v", err)
-	}
-	if _, err := db.Exec(`DROP INDEX ` + dropped); err != nil {
-		t.Fatalf("drop %s: %v", dropped, err)
-	}
-	rowsBefore, indexesBefore := migrationRows(t, db), indexNames(t, db)
+	rowsBefore := migrationRows(t, db)
 
 	for name, extra := range map[string][]engine.Option{
 		"substratectl": {engine.WithRegistry(vocabulary.NewRegistry())},
@@ -203,15 +170,15 @@ func TestReadOnlyOpenServesAnUpToDateDatabaseBesideTheWriter(t *testing.T) {
 		if err != nil || report.Provider != "vectors" {
 			t.Fatalf("%s: reembed through a read-only open = %+v, %v", name, report, err)
 		}
+		if err := ro.KeepIndexes(ctx); !errors.Is(err, engine.ErrDirectoryReadOnly) {
+			t.Fatalf("%s: a read-only open kept the indexes: %v", name, err)
+		}
 		if err := ro.Close(); err != nil {
 			t.Fatalf("%s: close the read-only open: %v", name, err)
 		}
 	}
 	if got := migrationRows(t, db); got != rowsBefore {
 		t.Fatalf("schema_migrations changed under a read-only open:\n before %s\n after  %s", rowsBefore, got)
-	}
-	if got := indexNames(t, db); got != indexesBefore {
-		t.Fatalf("a read-only open built an index:\n before %s\n after  %s", indexesBefore, got)
 	}
 }
 

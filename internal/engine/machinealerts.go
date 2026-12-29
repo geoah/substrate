@@ -78,7 +78,7 @@ func (m *machineLinks) settleAlerts(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	open, err := openAlerts(ctx, m.ds.db, alertKeyMachine)
+	open, err := m.ds.alertsOpen(ctx, alertKeyMachine)
 	if err != nil {
 		return err
 	}

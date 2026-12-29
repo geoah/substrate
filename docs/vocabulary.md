@@ -227,6 +227,47 @@ rows record. Nothing consults the embedded tree, and a repository whose rows hol
 no vocabulary at all refuses to open rather than serving a substrate in which
 nothing resolves.
 
+## When an index exists
+
+`indices:` says which orders and filters of a kind are worth an index. Beside
+them the engine adds one index per single (neither `repeated` nor `keyed`)
+reference property, on the path it points at, so ordering by a pointer never
+needs an entry.
+
+**A declaration builds none of them.** Every filter and order works from the
+moment the kind is there, and answers the same with an index as without one.
+The server builds a kind's indexes in the background once a repository holds
+2,000 records of it, which it looks at every 5 minutes and after each apply,
+and drops them when no repository holds 1,000 any more. Records in the trash
+count until they are purged. The kinds a release ships follow the same rule.
+Below the limit a read goes through the kind's own records, and takes longer
+the larger they are: about 2 ms for 2,000 records of ordinary size, 17 ms where
+each holds 8 KB of text, 60 ms for 950 records of 128 KB
+([decision 0391](decisions/0391-an-index-exists-while-its-kind-holds-enough-records-and-no-declaration-waits-for-one.md)).
+
+**An index takes values of up to about 2,700 bytes.** While it stands, a write
+of a longer value to an indexed property is refused. Before it is built nothing
+refuses one, and a kind that holds one gets no index until the value is
+shorter; every read goes on without it. So index short properties, such as a
+name or a date, and not a text or an address of any length.
+
+`substratectl indexes` says which of your kinds' indexes are still to be built,
+what a build waits for and which could not be built. It reads
+`GET /api/v1/vocabulary/progress`, which only an admin's token may, and whose
+answer leaves out what there is nothing of:
+
+| Field | What it says |
+| ----- | ------------ |
+| `apply.step`, `apply.startedAt` | what the vocabulary batch under way does, in words, and since when it runs |
+| `apply.waitingFor` | the transaction the batch waits for |
+| `indexes.pending`, `indexes.kinds` | how many indexes your records are worth and the database lacks, counted when you ask, and for which kinds |
+| `indexes.building` | the index being built now: its `number` `of` how many in this pass over all repositories, `startedAt`, `waitingFor`, and its `kind` where that is one of yours |
+| `indexes.failed` | each index of yours the server could not build: `kind`, `properties`, `reason`, and `retryAt`, which is absent where the declaration itself is at fault |
+
+A `waitingFor` names the oldest transaction in the way by its connection's
+`application`, says `since` when it is open where the server may see that, and
+`writes: true` where it is a write.
+
 ## Admission
 
 An apply, a generic vocabulary write, and an install all pass the same
@@ -239,11 +280,9 @@ resolution and CEL guards and templates included, before the write transaction o
 batch rather than half-loading. Inside the transaction every write is held to
 that candidate, the closure's own data documents included, so a closure may
 ship a record, a reference, a mapping source or a trigger of a kind or callable
-it declares in the same batch. The kinds' declared indexes are built before
-the transaction too, so an index the engine cannot build refuses the batch
-with nothing landed; beside them the engine builds one index per single
-(neither `repeated` nor `keyed`) reference property a kind declares, on the
-path it points at, so a filter by pointer never needs an `indices:` entry.
+it declares in the same batch. An `indices:` entry the engine cannot build
+refuses the batch with nothing landed; the index itself is built later, if at
+all ([when an index exists](#when-an-index-exists)).
 One per-repository mutex serializes vocabulary writes
 against each other, and a registry-dependency lock orders them against data
 writes: a data write holds it shared from kind resolution to commit, an apply

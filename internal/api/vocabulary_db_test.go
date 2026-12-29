@@ -397,6 +397,10 @@ func TestAnAppsTokenNeverAppliesVocabulary(t *testing.T) {
 	wantErrorCode(t, rec, http.StatusForbidden, codeForbidden)
 	wantMessage(t, rec, "does not reach the vocabulary")
 	wantErrorCode(t, env.do(t, http.MethodPost, "/api/v1/vocabulary/plan", app, map[string]any{"documents": own}), http.StatusForbidden, codeForbidden)
+	wantErrorCode(t, env.do(t, http.MethodGet, "/api/v1/vocabulary/progress", app, nil), http.StatusForbidden, codeForbidden)
+	if rec := env.do(t, http.MethodGet, "/api/v1/vocabulary/progress", env.token, nil); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "{}" {
+		t.Fatalf("with nothing under way an admin reads %d %s", rec.Code, rec.Body.String())
+	}
 	if row := env.get(t, corePackage+"/package", pkg); row != nil {
 		t.Fatalf("an app's apply declared its package: %+v", row)
 	}

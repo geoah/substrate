@@ -131,9 +131,10 @@
   {
     "name": "vocabulary",
     "stability": "beta",
-    "revision": 4,
+    "revision": 5,
     "routes": [
       "GET /api/v1/substrate.reamde.dev/core/trait/{id}/implementors",
+      "GET /api/v1/vocabulary/progress",
       "GET /api/v1/vocabulary/upgrade",
       "POST /api/v1/vocabulary/apply",
       "POST /api/v1/vocabulary/plan"

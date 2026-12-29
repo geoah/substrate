@@ -72,11 +72,9 @@ record is in place.
 - Like the publish, the preview holds the repository's writes for as long as
   it runs, which for a package of thousands of records is a while. There is
   no budget on previews; only an admin can ask for one.
-- A preview leaves two things behind, as a refused publish does:
-  - The published functions' prepared bodies, which the runner retires at
-    its next reconcile when nothing installs them.
-  - The published kinds' indexes, which cost only their space until the
-    publish lands the kinds that use them.
+- A preview leaves the published functions' prepared bodies behind, as a
+  refused publish does. The runner retires them at its next reconcile when
+  nothing installs them.
 
 In one transaction the package's declarations land under the published name,
 every record of its kinds moves to the kind of the same name, every name that

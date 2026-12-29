@@ -114,6 +114,7 @@ var routeList = map[string]access{
 	"POST /api/v1/vocabulary/plan":                                           accessAdmin,
 	"POST /api/v1/vocabulary/takeover":                                       accessAdmin,
 	"GET /api/v1/vocabulary/upgrade":                                         accessAdmin,
+	"GET /api/v1/vocabulary/progress":                                        accessAdmin,
 	"DELETE /api/v1/{a1}/{a2}/{a3}/{a4}":                                     accessRules,
 	"GET /api/v1/{a1}/{a2}/{a3}/{a4}":                                        accessRules,
 	"PATCH /api/v1/{a1}/{a2}/{a3}/{a4}":                                      accessRules,

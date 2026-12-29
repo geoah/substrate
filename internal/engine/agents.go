@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1219,28 +1220,22 @@ func (ds *dataset) settleLostThreads(ctx context.Context) error {
 	if ds.svc.readOnly {
 		return nil
 	}
-	rows, err := ds.db.QueryContext(ctx, `
-		SELECT id, COALESCE(props->>'leaseUntil', '') FROM records
-		WHERE kind = $1 AND deleted_at IS NULL AND props->>'status' = $2
-		ORDER BY id`, typeThread, threadRunning)
-	if err != nil {
-		return err
-	}
 	var ids, running []string
 	now := nowUTC()
-	for rows.Next() {
+	if err := ds.sweepRows(ctx, "lost thread sweep", func(rows *sql.Rows) error {
 		var id, lease string
 		if err := rows.Scan(&id, &lease); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		running = append(running, id)
 		if leaseExpired(lease, now) {
 			ids = append(ids, id)
 		}
-	}
-	_ = rows.Close()
-	if err := rows.Err(); err != nil {
+		return nil
+	}, `
+		SELECT id, COALESCE(props->>'leaseUntil', '') FROM records
+		WHERE kind = $1 AND deleted_at IS NULL AND props->>'status' = $2
+		ORDER BY id`, typeThread, threadRunning); err != nil {
 		return err
 	}
 	ds.pruneLostRuns(running)

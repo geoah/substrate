@@ -672,25 +672,17 @@ func (ds *dataset) blobGCPass(ctx context.Context) (int, error) {
 	}
 
 	live := map[string]time.Time{}
-	manRows, err := ds.db.QueryContext(ctx,
-		`SELECT id, updated_at FROM records WHERE kind = $1 AND deleted_at IS NULL`, kindBlob)
-	if err != nil {
-		return 0, err
-	}
-	for manRows.Next() {
+	if err := ds.sweepRows(ctx, "blob collection", func(rows *sql.Rows) error {
 		var id string
 		var at time.Time
-		if err := manRows.Scan(&id, &at); err != nil {
-			_ = manRows.Close()
-			return 0, err
+		if err := rows.Scan(&id, &at); err != nil {
+			return err
 		}
 		live[id] = at.UTC()
-	}
-	if err := manRows.Err(); err != nil {
-		_ = manRows.Close()
+		return nil
+	}, `SELECT id, updated_at FROM records WHERE kind = $1 AND deleted_at IS NULL`, kindBlob); err != nil {
 		return 0, err
 	}
-	_ = manRows.Close()
 
 	graceCut := nowUTC().Add(-BlobUploadGrace)
 	digests := make([]string, 0, len(live))
@@ -986,12 +978,7 @@ func (ds *dataset) referencedDigests(ctx context.Context) (map[string]bool, erro
 
 // addDigests adds the digests a one-column query answers to out.
 func (ds *dataset) addDigests(ctx context.Context, out map[string]bool, query string, args ...any) error {
-	rows, err := ds.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
+	return ds.sweepRows(ctx, "blob collection", func(rows *sql.Rows) error {
 		var d sql.NullString
 		if err := rows.Scan(&d); err != nil {
 			return err
@@ -999,8 +986,8 @@ func (ds *dataset) addDigests(ctx context.Context, out map[string]bool, query st
 		if d.Valid && d.String != "" {
 			out[d.String] = true
 		}
-	}
-	return rows.Err()
+		return nil
+	}, query, args...)
 }
 
 // blobManifests reads the live manifests of the digests for the read-time

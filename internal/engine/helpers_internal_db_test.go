@@ -74,7 +74,7 @@ const (
 
 // reopenableWidgetDataset returns an open() that reopens the same repository schema — the
 // repository-open migration harness.
-func reopenableWidgetDataset(t *testing.T) (open func() *dataset, closeSvc func()) {
+func reopenableWidgetDataset(t *testing.T, opts ...Option) (open func() *dataset, closeSvc func()) {
 	t.Helper()
 	ctx := context.Background()
 	dsn := MigratedDSN(t)
@@ -82,9 +82,10 @@ func reopenableWidgetDataset(t *testing.T) (open func() *dataset, closeSvc func(
 	created := false
 	imported := false
 	open = func() *dataset {
-		svc, err := OpenForTest(t, ctx, dsn,
+		svc, err := OpenForTest(t, ctx, dsn, append([]Option{
 			WithDataRoot(t.TempDir()),
-			WithCredentialKey(TestCredentialKey), WithKindsFS(SeedKinds))
+			WithCredentialKey(TestCredentialKey), WithKindsFS(SeedKinds),
+		}, opts...)...)
 		if err != nil {
 			t.Fatalf("open engine: %v", err)
 		}

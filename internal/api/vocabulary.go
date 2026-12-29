@@ -232,3 +232,16 @@ func (h *handler) getVocabularyUpgrade(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, substrate.Listed(items))
 }
+
+// getVocabularyProgress is GET /api/v1/vocabulary/progress: what the server
+// does about the repository's declarations at this moment, for the client
+// whose apply has not answered yet and for one that asks after it.
+func (h *handler) getVocabularyProgress(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	progress, err := DatasetFrom(ctx).DeclarationProgress(ctx)
+	if err != nil {
+		writeSubstrateError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, progress)
+}
