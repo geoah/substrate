@@ -2674,12 +2674,15 @@ export interface ToolLine {
 
 export interface MCPDiscoveredTool {
   name: string
+  title?: string
   description?: string
   inputSchema?: Record<string, unknown>
   readOnlyHint?: boolean
   destructiveHint?: boolean
   idempotentHint?: boolean
   openWorldHint?: boolean
+  /** The line its server declares, with its placeholders. */
+  line?: ToolLine
 }
 
 export interface MCPServerRefresh {

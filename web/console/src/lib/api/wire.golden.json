@@ -818,9 +818,11 @@
     "destructiveHint": false,
     "idempotentHint": false,
     "inputSchema": false,
+    "line": false,
     "name": true,
     "openWorldHint": false,
-    "readOnlyHint": false
+    "readOnlyHint": false,
+    "title": false
   },
   "MCPOAuthStart": {
     "authorizeURL": true

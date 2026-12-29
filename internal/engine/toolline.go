@@ -22,6 +22,9 @@ func (l *agentLoop) lineOf(tc llm.ToolCall) substrate.ToolLine {
 		return subagentLine(tool.sub.Name, vocabulary.LineArguments(tc.Arguments))
 	case tool.fn != nil:
 		return functionLine(tool.fn, call, l.ds.kindLabel)
+	case tool.mcp != nil:
+		call.Title, call.Input = tool.mcp.title, tool.mcp.inputSchema
+		return declaredLine(tool.mcp.line, call)
 	case tool.builtin == loadToolsBuiltin:
 		return loadToolsLine(vocabulary.LineArguments(tc.Arguments))
 	case tool.builtin == chooseSandboxBuiltin:
@@ -40,11 +43,17 @@ func functionLine(fn *vocabulary.Function, call vocabulary.LineCall, labels kind
 			return line
 		}
 	}
-	if fn.Line == nil {
+	call.Input = fn.Input
+	return declaredLine(fn.Line, call)
+}
+
+// declaredLine is the line a tool declares, or the plain one where it declares
+// none.
+func declaredLine(line *vocabulary.Line, call vocabulary.LineCall) substrate.ToolLine {
+	if line == nil {
 		return vocabulary.PlainLine(call)
 	}
-	call.Input = fn.Input
-	return fn.Line.Render(call)
+	return line.Render(call)
 }
 
 // kindLabel is the display label a kind declares, or the zero one.

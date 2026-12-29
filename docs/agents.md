@@ -682,6 +682,32 @@ and token endpoints need HTTPS, or a listed address written out.
 An address is checked when you enter it. A connection saved earlier with an
 address that is no longer allowed cannot connect, and you can still edit it.
 
+A server can say how a call of a tool reads: the tool's `title`, and a
+[line](functions.md#how-a-call-reads) under `_meta` in `tools/list`. It places
+top-level properties of the `inputSchema`.
+
+```json
+{
+  "name": "find_notes",
+  "title": "Find notes",
+  "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+  "_meta": {
+    "substrate.reamde.dev/line": {
+      "icon": "records",
+      "action": "Search notes for “{text}”",
+      "doing": "Searching notes for “{text}”",
+      "done": "Searched notes for “{text}”"
+    }
+  }
+}
+```
+
+A refresh keeps both. It drops a line over 2 KiB, one that breaks the rules of
+a function's line, and one that places a property marked `writeOnly` or
+`format: password`. The server's log then says why, the tool stays, and it
+reads as its title. An unknown icon becomes `tool`. A server that changes its
+words needs no new grant or approval.
+
 Discovery and credential requests do not follow redirects. If you supply an
 OAuth client secret, enter the client ID and token URL too. A partial
 endpoint override must agree with the server's discovery document.

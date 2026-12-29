@@ -1494,12 +1494,14 @@ const mcpServerInfo: Shape<MCPServerInfo> = {
 }
 const mcpDiscoveredTool: Shape<MCPDiscoveredTool> = {
   name: true,
+  title: false,
   description: false,
   inputSchema: false,
   readOnlyHint: false,
   destructiveHint: false,
   idempotentHint: false,
   openWorldHint: false,
+  line: false,
 }
 const mcpServerRefresh: Shape<MCPServerRefresh> = {
   id: true,

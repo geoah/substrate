@@ -484,7 +484,7 @@ var featureTable = []feature{
 	}},
 	// Curated remote MCP server presets, tool discovery refresh, and OAuth 2.1
 	// start beside llm/mcpserver records.
-	{name: "mcpClients", stability: substrate.StabilityExperimental, revision: 2, surfaces: []string{surfaceREST}, routes: []string{
+	{name: "mcpClients", stability: substrate.StabilityExperimental, revision: 3, surfaces: []string{surfaceREST}, routes: []string{
 		"GET /api/v1/mcp/presets",
 		"POST /api/v1/mcp/servers/{id}/refresh",
 		"POST /api/v1/mcp/servers/{id}/oauth/start",

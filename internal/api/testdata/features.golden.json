@@ -332,7 +332,7 @@
   {
     "name": "mcpClients",
     "stability": "experimental",
-    "revision": 2,
+    "revision": 3,
     "routes": [
       "GET /api/v1/mcp/presets",
       "POST /api/v1/mcp/servers/{id}/oauth/start",

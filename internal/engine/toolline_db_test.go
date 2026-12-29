@@ -7,11 +7,14 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/geoah/substrate/internal/llm"
 	"github.com/geoah/substrate/internal/llm/live"
+	"github.com/geoah/substrate/internal/mcp"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
@@ -281,4 +284,67 @@ func voiceRows(t *testing.T, ds *dataset, thread string) string {
 		t.Fatal(err)
 	}
 	return string(raw)
+}
+
+// A refresh stores what a server says of its tools' words, a call reads it
+// back, and neither binds a grant or an approval.
+func TestDiscoveryKeepsATitleAndALine(t *testing.T) {
+	ds, _, _ := provisionMCPAgent(t)
+	line := map[string]any{"icon": "records", "action": "List issues[ named {label}]", "doing": "Listing issues[ named {label}]", "done": "Listed issues[ named {label}]"}
+	ds.svc.mcpHTTPClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		var req struct {
+			ID     any
+			Method string
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			return nil, err
+		}
+		result := map[string]any{"protocolVersion": "2025-03-26", "serverInfo": map[string]any{"name": "demo"}}
+		if req.Method == "tools/list" {
+			schema := map[string]any{"type": "object", "properties": map[string]any{"label": map[string]any{"type": "string"}}}
+			result = map[string]any{"tools": []any{
+				map[string]any{"name": "list_issues", "inputSchema": schema, "_meta": map[string]any{mcp.LineMetaKey: line}},
+				map[string]any{"name": "create_issue", "title": "Open an issue", "inputSchema": schema},
+				map[string]any{"name": "broken", "inputSchema": schema, "_meta": map[string]any{mcp.LineMetaKey: "no line"}},
+			}}
+		}
+		return mcpJSONReply(toolJSON(map[string]any{"id": req.ID, "result": result})), nil
+	})
+	res, err := ds.RefreshMCPServer(t.Context(), substrate.ActorPerson, "demo")
+	if err != nil || len(res.Tools) != 3 {
+		t.Fatalf("refresh: %+v, %v", res, err)
+	}
+	if got := res.Tools[0].Line; got == nil || got.Action != line["action"] || res.Tools[1].Title != "Open an issue" || res.Tools[2].Line != nil {
+		t.Fatalf("the answer names %+v", res.Tools)
+	}
+	row, err := ds.loadRowDB(t.Context(), eref{Kind: vocabulary.KindLLMMCPServer, ID: "demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := mcpServerForAgent(row, &vocabulary.Agent{MCPFrom: []vocabulary.MCPToolsFrom{{MCP: "demo"}}})
+	l := &agentLoop{ds: ds, byName: map[string]agentTool{}}
+	stored := mcpDiscoveredToolsOf(row)
+	for name, want := range map[string]string{
+		"list_issues":  "Listed issues named urgent",
+		"create_issue": "Open an issue",
+		"broken":       "Broken",
+	} {
+		rt, _ := findDiscoveredMCPTool(row, name)
+		tool := server.resolve(rt)
+		if tool == nil {
+			t.Fatalf("%s is not offered", name)
+		}
+		l.byName["alias"] = agentTool{mcp: tool}
+		if got := l.lineOf(llm.ToolCall{Name: "alias", Arguments: `{"label":"urgent"}`}); got.Done != want {
+			t.Errorf("%s reads %+v, want %q", name, got, want)
+		}
+		worded := rt
+		worded.Title, worded.Line = "Other words", nil
+		if server.targetDigest(rt, "write", "required") != server.targetDigest(worded, "write", "required") {
+			t.Errorf("%s: its words are part of what an approval binds", name)
+		}
+	}
+	if len(stored) != 3 {
+		t.Fatalf("stored %d tools", len(stored))
+	}
 }

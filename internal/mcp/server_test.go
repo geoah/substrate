@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/geoah/substrate/internal/vocabulary"
 )
 
 // fakeAPI records each request and answers the next canned response.
@@ -509,5 +511,35 @@ func TestFitStillShortensCursorInACallResult(t *testing.T) {
 	result, ok := fit(raw, false)
 	if !ok || !strings.Contains(result, `"cut":["cursor"]`) {
 		t.Fatalf("call result = %.120s", result)
+	}
+}
+
+func TestListToolsSendsALineUnderMeta(t *testing.T) {
+	line, err := vocabulary.ParseLine(map[string]any{
+		"icon": "web", "action": "Search for “{q}”", "doing": "Searching for “{q}”", "done": "Searched for “{q}”",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := map[string]any{"type": "object", "required": []string{"q"}, "properties": map[string]any{"q": map[string]any{"type": "string"}}}
+	s := &Server{tools: []Tool{{Name: "plain", Input: schema}, {Name: "search", Title: "Search", Input: schema, Line: line}}}
+	raw, err := json.Marshal(map[string]any{"tools": s.listTools()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := NewClient(ClientConfig{URL: "https://mcp.example.test/mcp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What the server library sends is what discovery keeps.
+	tools, _, err := c.parseToolsPage(raw)
+	if err != nil || len(tools) != 2 {
+		t.Fatalf("%v, %v", tools, err)
+	}
+	if tools[0].Line != nil || strings.Count(string(raw), "_meta") != 1 {
+		t.Error("a tool with no line sent one")
+	}
+	if tools[1].Line == nil || tools[1].Line.Declared() != line.Declared() {
+		t.Errorf("sent %+v, want %+v", tools[1].Line, line.Declared())
 	}
 }

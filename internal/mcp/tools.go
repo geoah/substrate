@@ -45,6 +45,7 @@ type Tool struct {
 	Description string
 	Input       map[string]any
 	Hints       Hints
+	Line        *vocabulary.Line // how a call reads, sent under LineMetaKey
 	Run         func(ctx context.Context, api API, args json.RawMessage) (any, error)
 }
 
