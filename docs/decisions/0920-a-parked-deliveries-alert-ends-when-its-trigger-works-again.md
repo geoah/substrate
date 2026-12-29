@@ -16,8 +16,8 @@ A schedule's and a sync's later run retires the older parks
 ([0142](0142-a-schedule-fire-that-settles-retires-its-triggers-older-parked-fires.md),
 [0178](0178-a-sync-delivery-that-settles-ok-retires-the-accounts-older-parks-of-the-same-callable.md)),
 but a webhook's or a record change's does not, since each of those deliveries
-is work of its own. One such trigger had parked 188 deliveries on one bad day,
-had worked for days since, and still held its alert open.
+is work of its own. A trigger that failed for a while and has worked since still
+held its alert open.
 
 ## Considered Options
 
