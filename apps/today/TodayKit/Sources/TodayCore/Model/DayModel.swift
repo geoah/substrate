@@ -73,6 +73,8 @@ public struct TaskItem: Equatable, Sendable {
     /// The contacts' paths.
     public var people: [String]
     public var notBefore: Date?
+    /// When a closed task was last put back (`putBackAt`, tasks 9).
+    public var putBackAt: Date?
     public var deferrals: Int
     public var setBy: SetBy
     public var reason: String?
@@ -110,6 +112,7 @@ public struct TaskItem: Equatable, Sendable {
         originAt = record["originAt"]?.text.flatMap(Timestamp.parse)
         people = (record["people"]?.array ?? []).compactMap(\.referencePath)
         notBefore = record["notBefore"]?.text.flatMap(Timestamp.parse)
+        putBackAt = record["putBackAt"]?.text.flatMap(Timestamp.parse)
         deferrals = record["deferrals"]?.int ?? 0
         setBy = record["prioritySetBy"]?.text.flatMap(SetBy.init(rawValue:)) ?? .owner
         reason = record["priorityReason"]?.text
@@ -171,8 +174,20 @@ public struct Advice: Equatable, Sendable {
     public var checkedAt: Date?
     /// When anything was last said where the task was made, as the check
     /// read it: its thread's newest message, or else when it was said
-    /// (today 7). A suggestion nobody answers is gone seven days after.
+    /// (today 7). A suggestion nobody answers is gone `quietDays` after,
+    /// where age ends it at all (`staysHoweverOld`).
     public var quietSince: Date?
+    /// Why a check could not tell, where that says nothing against the
+    /// suggestion: its pull request is still open, or not all of it could
+    /// be read (today 22).
+    public var unsureWhy: String?
+    /// When age ended the suggestion. It stays where it is put back, and
+    /// age does not end it twice (today 22).
+    public var fadedAt: Date?
+
+    /// Whether the check, or age itself, keeps the suggestion from being
+    /// ended by age, as the `fade` function reads it.
+    public var staysHoweverOld: Bool { verdict == .show || (verdict == .unsure && unsureWhy != nil) || fadedAt != nil }
 
     init?(_ record: Record) {
         guard record.kind == TodayKinds.advice else { return nil }
@@ -193,6 +208,8 @@ public struct Advice: Equatable, Sendable {
         waiting = record["waiting"]?.text.flatMap(Self.kept)
         checkedAt = record["checkedAt"]?.text.flatMap(Timestamp.parse)
         quietSince = record["quietSince"]?.text.flatMap(Timestamp.parse)
+        unsureWhy = record["unsureWhy"]?.text
+        fadedAt = record["fadedAt"]?.text.flatMap(Timestamp.parse)
         takeStart(record)
     }
 
@@ -696,6 +713,9 @@ public struct Preference: Equatable, Sendable {
     /// Whether the assistant prepares at all: the morning, the advice on
     /// a suggested task, the check of an urgent mark.
     public var assistantPrepares = true
+    /// After how many days with nothing new an unanswered suggestion is
+    /// gone; 0 for never (today 22).
+    public var quietDays = 7
     public var version = 0
 
     init() {}
@@ -709,6 +729,7 @@ public struct Preference: Equatable, Sendable {
         if let wait = record["urgentWait"]?.text.flatMap(ISODuration.parse) { urgentWait = TimeInterval(max(0, wait)) }
         if let at = record["prepareAt"]?.text, !at.isEmpty { prepareAt = at }
         assistantPrepares = record["assistantPrepares"]?.bool ?? true
+        if let days = record["quietDays"]?.int, days >= 0 { quietDays = days }
         version = record.version
         recipe = record["recipe"]?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }

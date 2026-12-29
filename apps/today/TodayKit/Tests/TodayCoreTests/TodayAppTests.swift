@@ -471,16 +471,41 @@ struct SaveCardTests {
         // The page has one Save, which writes what was chosen: nothing yet.
         #expect(page.save.save.title == "Save" && page.save.save.enabled == false)
         #expect(page.save.save.command == .saveSuggested([], words: [:]))
-        // A suggestion fades by the days nothing new was said about it: heard nine days ago, its thread answered
-        // in five days ago, it has two days left.
+        // One its check says still stands is not ended by age, so it says how old it is and counts nothing down.
         let ben = try #require(page.groups[1].items.last)
-        #expect(ben.id == "o-ben" && ben.fade == .init(level: 2, label: "Fading. Gone Sat 21 Nov."))
-        // Where no check read its thread, its own words are all there is to count from.
-        func fade(_ change: (inout TodayApp.State) -> Void) throws -> SuggestedItem.Fade {
-            try #require(try suggestedPage("08:30", edit: change).items.first { $0.id == "o-ben" }).fade
-        }
+        #expect(ben.id == "o-ben" && ben.fade == .init(level: 0, label: "Nine days old."))
+        // One the check is unsure of fades by the days nothing new was said about it: heard nine days ago, its
+        // thread answered in five days ago, it has two days left.
         let advice = RecordFold.key(TodayKinds.advice, "o-ben")
         let task = RecordFold.key(TodayKinds.task, "o-ben")
+        func fade(_ change: (inout TodayApp.State) -> Void = { _ in }) throws -> SuggestedItem.Fade {
+            let page = try suggestedPage("08:30") { state in
+                state.linked.records[advice]?.properties["verdict"] = "unsure"
+                change(&state)
+            }
+            return try #require(page.items.first { $0.id == "o-ben" }).fade
+        }
+        #expect(try fade() == .init(level: 2, label: "Fading. Gone Sat 21 Nov."))
+        // Pressing, doubted for a reason that says nothing against it, ended by age before, or where the owner set
+        // no quiet days: age ends none of them, and none is said to be gone.
+        for (key, name, value) in [
+            (task, "priority", "high"), (task, "priority", "urgent"), (advice, "unsureWhy", "openpull"), (advice, "fadedAt", "2026-11-01T03:10:00Z"),
+        ] as [(String, String, JSONValue)] {
+            #expect(try fade { $0.linked.records[key]?.properties[name] = value }.level == 0, "\(name) \(value)")
+        }
+        let preference = RecordFold.key(TodayKinds.preference, "default")
+        func quiet(_ days: Int) throws -> SuggestedItem.Fade { try fade { $0.linked.records[preference]?.properties["quietDays"] = .number(Decimal(days)) } }
+        #expect(try quiet(0) == .init(level: 0, label: "Nine days old."))
+        // The owner's own number of days.
+        #expect(try quiet(5) == .init(level: 3, label: "Five days with nothing new. It is gone tonight unless you answer."))
+        #expect(try quiet(14) == .init(level: 0, label: "Nine days old. It is gone after fourteen days with nothing new."))
+        // Put back after it had been closed, it counts from then.
+        #expect(
+            try fade { state in
+                state.linked.records[advice]?.properties["quietSince"] = nil
+                state.linked.records[task]?.properties["putBackAt"] = .string(TodayFixtures.stamp(TodayFixtures.at("09:00", day: -1)))
+            }.level == 0)
+        // Where no check read its thread, its own words are all there is to count from.
         #expect(
             try fade { $0.linked.records[advice]?.properties["quietSince"] = nil }
                 == .init(level: 3, label: "Over a week with nothing new. It is gone tonight unless you answer."))
@@ -928,11 +953,12 @@ struct SaveCardTests {
         #expect(items.first { $0.id == "p-marcus" }?.origin == "Heard Thu 22 Oct 17:00, from a message, with Marcus")
         // An older record says only when it was written, and is not called heard.
         #expect(items.first { $0.id == "b-091" }?.origin == "Suggested today 07:31")
-        // It fades by when it was said: one written yesterday from words two weeks old is gone tonight.
+        // It fades by when it was said: one the check is unsure of, written yesterday from words two weeks old, is gone tonight.
         let late = try suggestedPage("08:30") { state in
             let key = RecordFold.key(TodayKinds.task, "p-marco")
             state.linked.records[key]?.createdAt = TodayFixtures.stamp(TodayFixtures.at("22:59", day: -1))
             state.linked.records[key]?.properties["originAt"] = .string(TodayFixtures.stamp(TodayFixtures.at("15:06", day: -15)))
+            state.linked.records[RecordFold.key(TodayKinds.advice, "p-marco")]?.properties["verdict"] = "unsure"
         }
         let old = try #require(late.items.first { $0.id == "p-marco" })
         #expect(old.origin == "Heard Wed 4 Nov 15:06, from a message, with Marco" && old.fade.level == 3)
