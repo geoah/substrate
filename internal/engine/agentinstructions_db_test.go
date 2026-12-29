@@ -7,6 +7,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,6 +126,44 @@ func TestAnAgentChangesHowItWorksOnlyThroughTheOwner(t *testing.T) {
 	reqs := fake.requestsOf(mossModel)
 	if block := instructionsOf(pinnedSystemOf(t, reqs[len(reqs)-1])); !strings.Contains(block, "Go by Juniper.") {
 		t.Fatalf("the accepted instruction is not in the next thread's prompt:\n%s", block)
+	}
+}
+
+// What the owner tells Moss to remember needs no accept (decision record
+// 0392): Moss's write of a memory lands, and the next thread reads it, also
+// where the owner has more memories than the pinned block holds.
+func TestAnAssistantSavesAMemoryWithoutTheOwner(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds, fake, _ := openMossDataset(t)
+	for i := range 100 {
+		// Their ids come before the new one's, so an order by id leaves it out.
+		putMemory(t, ds, "000"+fid(fmt.Sprintf("kept%03d", i))[3:], fmt.Sprintf("Shopping list %03d is sorted by the aisles of the shop at the corner.", i), nil)
+	}
+	const text = "Keep drafts to three lines."
+	fake.script(mossModel,
+		fakeTurn{calls: []fakeCall{{"write", writeArgs(t, "put", kindMemory, "", map[string]any{"text": text, "source": "agent"})}}},
+		fakeTurn{content: "I'll remember it."},
+		fakeTurn{content: "Hi."},
+	)
+	res, err := ds.ChatAgent(ctx, substrate.ActorPerson, mossID, substrate.ChatInput{Message: "too long, three lines at most from now on"}, nil)
+	if err != nil {
+		t.Fatalf("chat: %v", err)
+	}
+	if rows := toolRows(t, ds, res.Thread); len(rows) != 1 || rows[0]["ok"] != true {
+		t.Fatalf("write of a memory: %v", rows)
+	}
+	if _, err := ds.ChatAgent(ctx, substrate.ActorPerson, mossID, substrate.ChatInput{Message: "hi"}, nil); err != nil {
+		t.Fatalf("second chat: %v", err)
+	}
+	reqs := fake.requestsOf(mossModel)
+	system := pinnedSystemOf(t, reqs[len(reqs)-1])
+	pinned := system[strings.Index(system, pinnedOpen):]
+	if !strings.Contains(pinned, "more pinned records left out") {
+		t.Fatalf("the memories all fit, so the test says nothing about which are left out:\n%s", pinned)
+	}
+	if !strings.Contains(pinned, text) {
+		t.Fatalf("the memory is not in the next thread's prompt:\n%s", pinned)
 	}
 }
 

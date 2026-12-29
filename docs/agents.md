@@ -1189,9 +1189,13 @@ read is not charged to `reads.budgets`; `first` and `maxBytes` bound it.
 standing facts: `text`, `active` (default `true`) and `source` (`owner`,
 `agent` or `import`, default `owner`). It is the one `primary` kind of the
 `llm` package, so its rows list and edit in the console like any record. The
-shipped assistant, Moss, pins the active ones, ordered by id, and saves a
-fact the owner states about themselves by proposing an `llm/memory` create
-with `source: agent`, so a remembered fact is one the owner accepted.
+shipped assistant, Moss, pins the active ones, the last changed first, so
+where they do not all fit the oldest are left out. When the owner
+states a fact about themselves or corrects how Moss works, Moss writes an
+`llm/memory` with `source: agent` in the same turn, without an approval
+([0392](decisions/0392-an-assistant-saves-what-its-owner-tells-it-to-remember-at-once.md)),
+so the next conversation has it. The owner sees the call in the chat and
+edits or retires the memory in the console.
 
 ## Owner instructions
 
@@ -1238,9 +1242,9 @@ How the owner wants you to work: their standing instructions to you, which they 
 
 A memory is what an agent knows about the owner, read as data by every
 agent that pins it; an instruction is direction to one agent. The shipped
-assistant, `substrate.reamde.dev/assistant/moss`, proposes an instruction
-when the owner asks it to change how it works, so it changes itself only
-with the owner's accept.
+assistant, `substrate.reamde.dev/assistant/moss`, keeps how the owner wants
+it to work as memories, and proposes an instruction when the owner asks for a
+change in how one of its helpers works.
 
 ## The decision loop
 

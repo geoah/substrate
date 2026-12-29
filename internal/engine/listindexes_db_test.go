@@ -15,7 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/geoah/substrate/internal/engine/enginetest"
 	"github.com/geoah/substrate/internal/substrate"
+	"github.com/geoah/substrate/internal/vocabulary"
 )
 
 var actualRows = regexp.MustCompile(`actual rows=(\d+)(?:\.\d+)? loops=(\d+)`)
@@ -92,6 +94,10 @@ func TestAListOfOneKindReadsItsOwnRows(t *testing.T) {
 		{name: "createdAt oldest first", index: "records_kind_created_idx", q: substrate.Query{OrderBy: []substrate.Order{{Property: "createdAt"}}}},
 		{name: "updatedAt newest first", index: "records_kind_updated_idx", q: substrate.Query{OrderBy: []substrate.Order{{Property: "updatedAt", Desc: true}}}},
 		{name: "at newest first", index: "records_kind_at_idx", q: substrate.Query{OrderBy: []substrate.Order{{Property: "at", Desc: true}}}},
+		{name: "at oldest first since a day", index: "records_kind_at_idx", q: substrate.Query{
+			OrderBy: []substrate.Order{{Property: "at"}},
+			Filter:  substrate.Filter{Properties: map[string]substrate.Cond{"at": {Gte: "2020-01-01T00:10:00Z"}}},
+		}},
 		// Any of the three holds what a count reads.
 		{name: "a count", index: "records_kind_", q: substrate.Query{Count: true}, count: true},
 	}
@@ -101,6 +107,9 @@ func TestAListOfOneKindReadsItsOwnRows(t *testing.T) {
 		q := reads[i].q
 		q.Filter.Kinds, q.First = []string{shapesContact}, first
 		marker := "deleted_at IS NULL ORDER BY "
+		if len(q.Filter.Properties) > 0 {
+			marker = "NULLS FIRST"
+		}
 		if reads[i].count {
 			marker = "SELECT count(*) FROM records"
 		}
@@ -145,6 +154,121 @@ func TestAListOfOneKindReadsItsOwnRows(t *testing.T) {
 		if n := mostRows(t, plan); !strings.Contains(plan, r.index) || n > want || strings.Contains(plan, "Sort") {
 			t.Errorf("%s handled %d rows, want at most %d, read in order from %s:\n%s", r.name, n, want, r.index, plan)
 		}
+	}
+}
+
+// A page of a window over one kind is read from the window's end, not sorted out
+// of every row in the window, on the first page and past a key.
+func TestAWindowOfOneKindReadsItsPageInOrder(t *testing.T) {
+	t.Parallel()
+	const rows, first = 300, 10
+	ctx := context.Background()
+	log := &queryLog{}
+	ds := openCoreDataset(t, WithTestQueryTracer(log))
+	const pkg, meeting = "listindex.test.dev/timeline", "listindex.test.dev/timeline/meeting"
+	if err := enginetest.Install(ctx, ds, substrate.ActorPerson, enginetest.Manifest{Name: "timeline", Authority: pkg, Manifests: []map[string]any{
+		vocabulary.PackageManifest(pkg, 0),
+		vocabulary.KindManifest(pkg, map[string]any{"singular": "meeting"}, map[string]any{
+			"traits":     []any{vocabulary.TraitTemporalCore + "(range)"},
+			"properties": map[string]any{"name": map[string]any{"type": "string"}},
+		}),
+	}}); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	from := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	if err := ds.inTx(ctx, substrate.ActorPerson, false, func(tx *txn) error {
+		for i := range rows {
+			// Three share an instant, so the walk crosses ties.
+			at := from.Add(time.Duration(i/3) * time.Hour)
+			if _, err := tx.put(substrate.PutInput{Kind: meeting, ID: fid(fmt.Sprintf("m%03d", i)), Properties: map[string]any{
+				"name": strconv.Itoa(i), "at": at.Format(time.RFC3339), "endsAt": at.Add(time.Minute).Format(time.RFC3339),
+			}}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	buildListIndexes(t, ds)
+	analyzeTables(t, ds)
+	for _, desc := range []bool{true, false} {
+		q := substrate.WindowQuery{Filter: substrate.Filter{Kinds: []string{meeting}}, From: from, To: from.AddDate(1, 0, 0), First: first, Desc: desc}
+		seen := map[string]bool{}
+		for page := range rows / first {
+			var got *substrate.WindowPage
+			sent := log.sent(t, "FROM records WHERE kind = $1 AND deleted_at IS NULL AND ((kind", func() {
+				var err error
+				if got, err = ds.Window(ctx, q); err != nil {
+					t.Fatal(err)
+				}
+			})
+			for _, r := range got.Rows {
+				seen[r.ID] = true
+			}
+			if page < 2 {
+				// Past a key, the rows of its instant are read again.
+				plan := analyzedPlan(t, ds, sent)
+				if n := mostRows(t, plan); !strings.Contains(plan, "records_kind_at_idx") || n > first+4 || strings.Contains(plan, "Sort") {
+					t.Fatalf("desc %v, page %d: handled %d rows, want at most %d, read in order from records_kind_at_idx:\n%s", desc, page, n, first+4, plan)
+				}
+				// The plan above knows the values. The one for any value, which a
+				// connection turns to after five reads, sorts a large kind where
+				// the one kind stands in an array.
+				if strings.Contains(sent.sql, "ANY(") {
+					t.Fatalf("one kind is bound as an array: %s", sent.sql)
+				}
+			}
+			last := got.Rows[len(got.Rows)-1]
+			q.After = &substrate.WindowKey{At: *last.At, Kind: last.Kind, ID: last.ID}
+		}
+		if len(seen) != rows {
+			t.Fatalf("desc %v: the pages held %d of %d rows", desc, len(seen), rows)
+		}
+	}
+}
+
+// A word many records of another kind hold and few of the listed one is read
+// through the text index: what the search counts is the kind it lists. Counted
+// over every kind it would match the word on each row of a large kind.
+func TestASearchOfOneKindCountsThatKindsMatches(t *testing.T) {
+	t.Parallel()
+	log := &queryLog{}
+	ds := openInternalDataset(t, WithTestQueryTracer(log), WithSearchMatchMax(5))
+	installShapes(t, ds)
+	if err := ds.inTx(context.Background(), substrate.ActorPerson, false, func(tx *txn) error {
+		for i := range 23 {
+			kind := shapesThing
+			if i < 3 {
+				kind = shapesContact
+			}
+			if _, err := tx.put(substrate.PutInput{Kind: kind, ID: fid(fmt.Sprintf("w%02d", i)), Properties: map[string]any{"name": "harbor"}}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const throughIndex, onRow = "deleted_at IS NULL AND (kind, id) IN (SELECT m.kind", "deleted_at IS NULL AND fts @@ "
+	for _, tc := range []struct {
+		kinds []string
+		sent  string
+		want  int
+	}{
+		{[]string{shapesContact}, throughIndex, 3},
+		{[]string{shapesThing}, onRow, 20},
+		{[]string{shapesContact, shapesThing}, onRow, 23},
+	} {
+		log.sent(t, tc.sent, func() {
+			page, err := ds.List(context.Background(), substrate.Query{Filter: substrate.Filter{Kinds: tc.kinds, Search: "harbor"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(page.Records) != tc.want {
+				t.Errorf("%v: %d records, want %d", tc.kinds, len(page.Records), tc.want)
+			}
+		})
 	}
 }
 

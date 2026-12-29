@@ -41,6 +41,13 @@ func TestRenderOrder(t *testing.T) {
 	if got != want {
 		t.Fatalf("renderOrder updated_at = %q, want %q", got, want)
 	}
+	// Where the filter leaves no null, oldest first is the newest-first index
+	// walked backwards, whose nulls come first.
+	got = renderOrder([]orderTerm{{expr: "at", bounded: true}, {expr: "id"}})
+	want = "at ASC NULLS FIRST, id ASC"
+	if got != want {
+		t.Fatalf("renderOrder bounded at = %q, want %q", got, want)
+	}
 }
 
 // TestSeekPredicate exercises the lexicographic seek: the strictly-after cut

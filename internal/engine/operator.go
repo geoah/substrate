@@ -57,6 +57,9 @@ type Operator interface {
 	// ReindexObserved queues the background re-derivation of a repository's
 	// observed index (observedreindex.go).
 	ReindexObserved(ctx context.Context, repository string) (ReindexReport, error)
+	// ReindexReferences is the same for the index a filter on a reference, and
+	// a read of what points at a record, is answered from.
+	ReindexReferences(ctx context.Context, repository string) (ReindexReport, error)
 	// ArchiveReport, ResolveArchive, RemoveArchive and ImportArchive are the
 	// operator's hand in the archive (archiveops.go).
 	ArchiveReport(ctx context.Context, repository string) (ArchiveReport, error)

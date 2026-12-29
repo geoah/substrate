@@ -381,12 +381,25 @@ func (b *builder) kindIn(kinds []*vocabulary.Kind) (in, notIn string) {
 		k := b.arg(kinds[0].Identity)
 		return `kind = ` + k, `kind <> ` + k
 	}
+	k := b.textArray(identities(kinds))
+	return `kind = ANY(` + k + `)`, `kind <> ALL(` + k + `)`
+}
+
+func identities(kinds []*vocabulary.Kind) []string {
 	idents := make([]string, 0, len(kinds))
 	for _, t := range kinds {
 		idents = append(idents, t.Identity)
 	}
-	k := b.textArray(idents)
-	return `kind = ANY(` + k + `)`, `kind <> ALL(` + k + `)`
+	return idents
+}
+
+// matchKinds is the kinds argument of records_matching_kinds for a list: NULL,
+// every kind, when the list names none.
+func matchKinds(b *builder, kinds []*vocabulary.Kind) string {
+	if len(kinds) == 0 {
+		return "NULL"
+	}
+	return b.textArray(identities(kinds))
 }
 
 // clauses compiles one half of a split condition into b itself, so its
@@ -436,6 +449,13 @@ func (ds *dataset) List(ctx context.Context, q substrate.Query) (*substrate.Page
 	terms, err := ds.orderTerms(ctx, tx, b, types, q.OrderBy)
 	if err != nil {
 		return nil, err
+	}
+	// records_kind_at_idx is newest first with the nulls last. Walked
+	// backwards it is oldest first with the nulls first, which only a read of
+	// one kind that has no nulls may ask for.
+	if at := q.Filter.Properties[substrate.PropAt]; len(types) == 1 && terms[0].expr == "at" &&
+		(at.Gt != nil || at.Gte != nil || at.Lt != nil || at.Lte != nil) {
+		terms[0].bounded = true
 	}
 	order := renderOrder(terms)
 	// The cursor is stamped with the order AND the filter it was minted under:
@@ -769,9 +789,12 @@ func (ds *dataset) buildFilter(ctx context.Context, x dbx, b *builder, f substra
 			return nil, err
 		}
 		// Under row level security `fts @@` on the row cannot probe the
-		// index, so a term few live rows hold is read through
-		// records_matching_kinds (migration 0018), not records_matching,
-		// whose generic plan may scan the table. A common term stays on the row:
+		// index, so a term few live rows of the listed kinds hold is read
+		// through records_matching_kinds (migration 0018), not
+		// records_matching, whose generic plan may scan the table. The kinds
+		// go in too: a word that is common elsewhere and rare in a large kind
+		// would otherwise be looked for in every row of it. A common term
+		// stays on the row:
 		// each identity the function returns is a probe back to its row, and
 		// the list's order finds a page of a common term's rows sooner. So
 		// does a search of tombstones, which the function does not answer.
@@ -786,12 +809,12 @@ func (ds *dataset) buildFilter(ctx context.Context, x dbx, b *builder, f substra
 			if err != nil {
 				return nil, err
 			}
-			if few, err = indexedMatch(ctx, x, probe, ptq, "NULL", limit); err != nil {
+			if few, err = indexedMatch(ctx, x, probe, ptq, matchKinds(probe, types), limit); err != nil {
 				return nil, err
 			}
 		}
 		if few {
-			b.add(`(kind, id) IN (SELECT m.kind, m.id FROM records_matching_kinds(` + tq + `, NULL, NULL) m)`)
+			b.add(`(kind, id) IN (SELECT m.kind, m.id FROM records_matching_kinds(` + tq + `, ` + matchKinds(b, types) + `, NULL) m)`)
 		} else {
 			b.add(`fts @@ ` + tq)
 		}
@@ -2031,6 +2054,8 @@ func likePrefix(p string) string {
 type orderTerm struct {
 	expr string
 	desc bool
+	// bounded: the filter compares the column, so no row it admits is null.
+	bounded bool
 }
 
 // nonNullColumns are the records columns declared NOT NULL that an order can
@@ -2216,7 +2241,8 @@ func (ds *dataset) orderTerms(ctx context.Context, x dbx, b *builder, types []*v
 
 // renderOrder renders the ORDER BY clause. Nullable keys sort NULLS LAST (the
 // keyset seek is built to match); NOT NULL columns carry no null ordering
-// (nonNullColumns says why).
+// (nonNullColumns says why), and a bounded one oldest first carries the one its
+// index has.
 func renderOrder(terms []orderTerm) string {
 	parts := make([]string, len(terms))
 	for i, t := range terms {
@@ -2224,9 +2250,12 @@ func renderOrder(terms []orderTerm) string {
 		if t.desc {
 			dir = "DESC"
 		}
-		if t.nonNull() {
+		switch {
+		case t.nonNull():
 			parts[i] = t.expr + " " + dir
-		} else {
+		case t.bounded && !t.desc:
+			parts[i] = t.expr + " ASC NULLS FIRST"
+		default:
 			parts[i] = t.expr + " " + dir + " NULLS LAST"
 		}
 	}

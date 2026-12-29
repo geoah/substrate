@@ -530,3 +530,5 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0389](0389-an-organization-that-refuses-an-account-is-a-fault-of-the-account.md) | An organization that refuses an account is a fault of the account | accepted |
 | [0390](0390-an-account-says-when-its-newest-item-is-from.md) | An account says when its newest item is from | accepted |
 | [0391](0391-an-index-exists-while-its-kind-holds-enough-records-and-no-declaration-waits-for-one.md) | An index exists while its kind holds enough records, and no declaration waits for one | accepted |
+| [0392](0392-an-assistant-saves-what-its-owner-tells-it-to-remember-at-once.md) | An assistant saves what its owner tells it to remember at once | proposed |
+| [0393](0393-a-tool-of-several-accounts-goes-to-the-one-that-has-what-it-names.md) | A tool of several accounts goes to the one that has what it names | proposed |

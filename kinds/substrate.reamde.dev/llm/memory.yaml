@@ -40,4 +40,4 @@ data:
         - agent
         - import
       description: where the fact came from; owner (written by hand), agent
-        (an agent proposed it and the owner accepted) or import
+        (an agent saved what the owner told it) or import

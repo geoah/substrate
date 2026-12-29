@@ -759,6 +759,47 @@ func TestGoogleToolsCallGoogle(t *testing.T) {
 	})
 }
 
+// With several accounts and none named, a search reads each and says which it
+// could not, and a call that names a thread goes to the account that has it.
+func TestGoogleToolsChooseTheAccount(t *testing.T) {
+	g := newGoogleToolRig(t)
+	base := g.fake.ts.URL
+	on := []string{"enabledGmail", "enabledGmailWrite", "enabledCalendar", "enabledDrive"}
+	home, work := googleToolAccount("acct-1", googleToolMe, on...), googleToolAccount("acct-2", "ada@work.example.com", on...)
+	both := googleToolConfig(base, home, work)
+
+	out := g.ok("searchmail", both, map[string]any{"query": "from:sam", "limit": 3})
+	threads, _ := out["threads"].([]any)
+	seen := map[any]int{}
+	for _, one := range threads {
+		seen[one.(map[string]any)["account"]]++
+	}
+	if len(threads) != 3 || len(seen) != 2 || out["more"] != true || out["account"] != googleToolMe+", ada@work.example.com" {
+		t.Fatalf("a search of two mailboxes answered %v", out)
+	}
+	out = g.ok("freebusy", both, map[string]any{"start": "2026-11-12T09:00:00Z", "end": "2026-11-12T18:00:00Z", "calendars": []any{"primary", "sam@example.com"}})
+	if cals, _ := out["calendars"].([]any); len(cals) != 3 {
+		t.Fatalf("two primary calendars and one more answered %v", out)
+	}
+	out = g.ok("searchdrive", both, map[string]any{"text": "budget"})
+	if files, _ := out["files"].([]any); len(files) != 1 {
+		t.Fatalf("a file that both accounts open is listed as %v", out)
+	}
+
+	// The fake answers one token alone, as a mailbox that has the thread does.
+	work["token"] = "at-other"
+	work["properties"].(map[string]any)["enabledGmailWrite"] = true
+	out = g.ok("searchdrive", both, map[string]any{"text": "budget"})
+	if failed, _ := out["notSearched"].([]any); len(failed) != 1 || failed[0].(map[string]any)["account"] != "ada@work.example.com" {
+		t.Fatalf("an account that Google turned away is not named: %v", out)
+	}
+	delete(work, "token")
+	reply := map[string]any{"replyTo": "m1", "body": "Friday it is"}
+	if out, calls := g.only("draftmail", both, reply); out["account"] != googleToolMe || calls[0].Method != http.MethodGet {
+		t.Fatalf("a reply went from %v after %v", out["account"], routes(calls))
+	}
+}
+
 // --- the refusals --------------------------------------------------------------
 
 func TestGoogleToolsRefuseBeforeSending(t *testing.T) {
