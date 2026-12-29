@@ -548,7 +548,7 @@ def main() -> int:
 
     # Within one Desktop a message is (chat, number), which is how the
     # recordings and the rows are matched here. The record id is made of the
-    # chat, `sortKey` and time instead (decision 0921).
+    # chat, `sortKey` and time instead (decision 0388).
     chat_of_row = {k: props(v).get("chatId") for k, v in rows[CHAT].items()}
     mirrored = {(chat_of_row.get(ref_id(props(r).get("chat"))),
                  props(r).get("messageId")) for r in rows[MESSAGE].values()}

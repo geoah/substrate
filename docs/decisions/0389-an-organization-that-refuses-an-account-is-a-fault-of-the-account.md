@@ -4,7 +4,7 @@ date: 2026-12-29
 decision-makers: George Antoniadis
 ---
 
-# 0922. An organization that refuses an account is a fault of the account
+# 0389. An organization that refuses an account is a fault of the account
 
 ## Context and Problem Statement
 
@@ -36,7 +36,7 @@ every one of them.
 - Notion pages that are shared and older than the window are no refusal. The
   sync writes the newest one's time to `newestItemAt`, so the account's quiet
   warning opens
-  ([0923](0923-an-account-says-when-its-newest-item-is-from.md)).
+  ([0390](0390-an-account-says-when-its-newest-item-is-from.md)).
 - `ignoredOrganizations` on the account names the ones whose refusal is no fault,
   since a member often cannot get an organization to approve an app.
 

@@ -2044,7 +2044,7 @@ nothing of the trigger stands parked. A trigger that works again closes it too:
 once the newest park is older than `SUBSTRATE_HEALTH_FAILING_AFTER` and a later
 run settled `ok`, the next dispatcher pass resolves the alert, while the parked
 deliveries stay on the trigger to retry or forget
-([decision 0920](decisions/0920-a-parked-deliveries-alert-ends-when-its-trigger-works-again.md)).
+([decision 0387](decisions/0387-a-parked-deliveries-alert-ends-when-its-trigger-works-again.md)).
 The next park reopens it. The owner may put `resolved` by hand. The next dispatcher pass after a trigger is deleted
 resolves its alerts
 ([decision 0177](decisions/0177-a-failing-alert-needs-a-standing-park-and-ends-with-the-last-one-or-its-trigger.md)). The alert is

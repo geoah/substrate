@@ -4,7 +4,7 @@ date: 2026-12-29
 decision-makers: George Antoniadis
 ---
 
-# 0910. Age ends no suggestion that still matters, and says what it ended
+# 0383. Age ends no suggestion that still matters, and says what it ended
 
 ## Context and Problem Statement
 
@@ -40,7 +40,7 @@ priority and its `today/advice`, are already kept.
   where there is none: `fadedAt`, and `fadedAfterDays`, how many whole days
   nothing had been said. Both are written in the effects that abandon it.
 - `fadedAt` stays when the suggestion is put back
-  ([0911](0911-a-suggestion-that-was-closed-can-wait-again.md)), and age does
+  ([0384](0384-a-suggestion-that-was-closed-can-wait-again.md)), and age does
   not end that one again. Age is why a task is closed while it is abandoned
   and `fadedAt` is later than its `putBackAt`. Reopening it as a task stamps
   `putBackAt` as well, so one the owner drops after that is not listed.

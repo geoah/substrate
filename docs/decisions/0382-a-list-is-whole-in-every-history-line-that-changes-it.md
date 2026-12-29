@@ -4,7 +4,7 @@ date: 2026-12-29
 decision-makers: George Antoniadis
 ---
 
-# 0900. A list is whole in every history line that changes it
+# 0382. A list is whole in every history line that changes it
 
 ## Context and Problem Statement
 

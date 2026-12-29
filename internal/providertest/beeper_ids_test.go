@@ -17,7 +17,7 @@ import (
 
 // Beeper Desktop numbers the messages it holds, and counts from one again when
 // its local data is rebuilt. These tests hold that a number handed out again
-// never makes one message of two, or two of one (decision record 0921).
+// never makes one message of two, or two of one (decision record 0388).
 
 // beeperHand writes a row as the sync does.
 var beeperHand = substrate.FunctionActor(providersAuthority, "beeper", "messagessync")

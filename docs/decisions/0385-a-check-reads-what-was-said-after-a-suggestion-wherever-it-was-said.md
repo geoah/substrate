@@ -4,7 +4,7 @@ date: 2026-12-29
 decision-makers: George Antoniadis
 ---
 
-# 0912. A check reads what was said after a suggestion, wherever it was said
+# 0385. A check reads what was said after a suggestion, wherever it was said
 
 ## Context and Problem Statement
 

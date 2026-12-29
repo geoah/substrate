@@ -815,7 +815,7 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 	}
 }
 
-// A SUGGESTION THAT WAS CLOSED CAN WAIT AGAIN (decision 0911). The `tasks`
+// A SUGGESTION THAT WAS CLOSED CAN WAIT AGAIN (decision 0384). The `tasks`
 // package is an app's, published from apps/tasks, and `fade` and `advise` read
 // `putBackAt` off its task: the two moves back to `proposed` stamp it. So does
 // taking up again what was abandoned: a list of what age ended names a task
@@ -6874,7 +6874,7 @@ print("ok")
 `
 
 // todaySaidElsewhereCheck holds the packet of a check to what became of a
-// suggestion wherever it was said (decision record 0912): around a chat
+// suggestion wherever it was said (decision record 0385): around a chat
 // message of any mirror, in the transcript of the meeting a suggestion names,
 // in later meetings and in later mails.
 const todaySaidElsewhereCheck = `
@@ -7111,8 +7111,8 @@ assert got["incomplete"] == ["the message the task was made from is cut short, a
 `
 
 // todayNotTheOwnersCheck holds what a suggestion does not stand on: an ask of
-// somebody else, and a tracker item nobody touches (decision record 0913); and
-// what does not end one again that the owner put back (0911).
+// somebody else, and a tracker item nobody touches (decision record 0386); and
+// what does not end one again that the owner put back (0384).
 const todayNotTheOwnersCheck = `
 # ---- advise: whose the quoted ask is, and what still shows it matters (today 22) --
 asked_ = copy.deepcopy(desk)

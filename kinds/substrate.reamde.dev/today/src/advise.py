@@ -60,11 +60,11 @@ merge or drop that this check could not confirm does not stand either: a refusal
 and the answer says so. It writes one `today/advice`, the id the task's own, and on it `quietSince`
 as the packet gives it: when anything was last said where the task was made, which `fade` counts from.
 
-AN ASK OF SOMEBODY ELSE IS NOT THE OWNER'S (today 22, decision record 0913). A show whose quote
+AN ASK OF SOMEBODY ELSE IS NOT THE OWNER'S (today 22, decision record 0386). A show whose quote
 speaks to another person by tag or name, or is a step the notes give to others, is WRITTEN AS `unsure`
 with whom it asks (`to_another`). So is one that rests on an open tracker item nobody has changed for
 thirty days (`untouched`). A drop is refused where it quotes an `alert`, or where the origin is a pull
-request that is still open. And a suggestion the owner put back (`putBackAt`, decision record 0911) is
+request that is still open. And a suggestion the owner put back (`putBackAt`, decision record 0384) is
 settled only by something newer than that, and never merged or dropped.
 
 A ROOM IS NOT A PERSON, AND "SOMEONE IN A ROOM" IS NOT THE OWNER (today 9). A meeting's transcript

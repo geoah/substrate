@@ -264,7 +264,7 @@ other meeting or task than that record names.
   suggestion that is high or urgent, whose advice says `show`, or whose
   check could not tell because its pull request is open or not all could be
   read (`unsureWhy`) is left, and one that ends says so on its advice (`fadedAt`, `fadedAfterDays`)
-  ([decision 0910](decisions/0910-age-ends-no-suggestion-that-still-matters-and-says-what-it-ended.md)).
+  ([decision 0383](decisions/0383-age-ends-no-suggestion-that-still-matters-and-says-what-it-ended.md)).
   It does nothing until an app
   has written the owner's `preference`, so adding the package alone
   abandons nothing.

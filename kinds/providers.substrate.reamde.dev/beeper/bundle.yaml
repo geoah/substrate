@@ -214,8 +214,8 @@ data:
   #    new. Stored messages keep their ids. A number of an earlier Desktop no
   #    longer marks a message deleted, a merged conversation's preview is no
   #    longer stored a second time, and `rereadMessagesFrom` on the account reads
-  #    the messages again that were replaced (decision record 0921).
-  #    `account` says when its newest item is from (`newestItemAt`, 0923).
+  #    the messages again that were replaced (decision record 0388).
+  #    `account` says when its newest item is from (`newestItemAt`, 0390).
   #    `sendmessage` declares how a call of it reads (`line`, decision record
   #    0381), which needs dialect 10.
   version: 37
@@ -2986,7 +2986,7 @@ data:
     # in the one Beeper Desktop that answers: a Desktop whose local data was
     # rebuilt counts from one again, and an old message's number then names a new
     # one. Every Desktop reads `sortKey` and `timestamp` from Beeper, so the
-    # record id is made of the chat and those two (decision record 0921), and
+    # record id is made of the chat and those two (decision record 0388), and
     # `messageId` is a property that follows the Desktop in use.
     #
     # A row written before version 37 has an id made of chat and number, and it

@@ -25,7 +25,7 @@
 #     an app does not show it before then, so nobody could answer it.
 #   - when it was put back, where it had been closed (`putBackAt`, tasks 9).
 #
-# AGE ENDS NOTHING THAT STILL MATTERS (today 22, decision 0910). It leaves a
+# AGE ENDS NOTHING THAT STILL MATTERS (today 22, decision 0383). It leaves a
 # suggestion of priority high or urgent, one whose advice says it is the
 # owner's and still open (`show`), one whose check could not tell because
 # its pull request is still open or not all of it could be read

@@ -27,7 +27,7 @@ given apart too, in `subject`. A chat message carries the lines it quotes in `qu
 What a quoted passage says was said by whoever wrote it first: every check that asks whether THIS
 message said something reads `text` alone.
 
-AN ANSWER IS OFTEN GIVEN SOMEWHERE ELSE (today 22, decision record 0912). A chat message of any
+AN ANSWER IS OFTEN GIVEN SOMEWHERE ELSE (today 22, decision record 0385). A chat message of any
 provider whose row names its conversation is read with what was said there around it (`chat_around`).
 A task made from a calendar event is read as one made from that meeting's transcript. `later` holds the
 passages of later meetings (`later_meetings`) and the later mails of the same sender (`later_mails`)

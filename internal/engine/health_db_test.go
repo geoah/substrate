@@ -775,7 +775,7 @@ func TestAFailedRetryKeepsTheStreaksFirstPark(t *testing.T) {
 
 // A delivery that failed once does not hold its alert open while the trigger
 // works: past the window, a run that settled ok after the newest park closes
-// it (decision 0920). The parked delivery stays on the trigger, and the next
+// it (decision 0387). The parked delivery stays on the trigger, and the next
 // park opens the alert again.
 func TestAParkedAlertClosesOnceLaterRunsSucceed(t *testing.T) {
 	t.Parallel()

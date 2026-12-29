@@ -203,7 +203,7 @@ data:
   #    skipped it and "hourly" ran every two hours.
   #    The adapter's stamp follows the package to `whoop@33`; what it
   #    writes is unchanged.
-  #    `account` says when its newest item is from (`newestItemAt`, 0923).
+  #    `account` says when its newest item is from (`newestItemAt`, 0390).
   version: 33
 ---
 # ---- the bundle document: the install unit --------------------------------

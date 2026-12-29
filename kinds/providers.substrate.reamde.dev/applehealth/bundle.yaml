@@ -42,7 +42,7 @@ data:
   #    The adapter's stamp follows the package to `applehealth@9`; what it
   #    writes is unchanged.
   # 10: `account` says when its newest item is from (`newestItemAt`, decision
-  #    record 0923). The adapter's stamp follows: `applehealth@10`.
+  #    record 0390). The adapter's stamp follows: `applehealth@10`.
   version: 10
 ---
 # No inputs and no OAuth: the app authenticates with the key the owner sets

@@ -300,9 +300,9 @@ data:
   # of quiet days is the owner's (`quietDays` on `preference`), and what age
   # ends says so on its advice (`fadedAt`, `fadedAfterDays`). The check reads
   # what was said after a suggestion wherever it was said, `later` in the
-  # packet (evidence.yaml, decision record 0912), and `advise` writes
+  # packet (evidence.yaml, decision record 0385), and `advise` writes
   # `unsure` for one that rests on an ask of somebody else or on a tracker
-  # item nobody has changed for thirty days (decision record 0913).
+  # item nobody has changed for thirty days (decision record 0386).
   # The four functions its agents call declare how a call reads (`line`,
   # decision record 0381).
   version: 22

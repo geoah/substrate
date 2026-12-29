@@ -208,7 +208,7 @@ data:
   # 33: an hourly or daily account is due up to five minutes early. The due
   #    check measured from the end of the last run, so the next hourly tick
   #    skipped it and "hourly" ran every two hours.
-  #    `account` says when its newest item is from (`newestItemAt`, 0923).
+  #    `account` says when its newest item is from (`newestItemAt`, 0390).
   #    `readmessages` and `postmessage` declare how a call of them reads (`line`,
   #    decision record 0381), which needs dialect 10.
   version: 33

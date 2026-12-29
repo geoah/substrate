@@ -96,4 +96,4 @@ Desktop hands those numbers out again. Setting `rereadMessagesFrom` on the
 account reads every message since that time again, which brings back the ones
 version 36 and earlier replaced
 ([Beeper](../../../docs/bundles-catalog.md#beeper),
-[decision 0921](../../../docs/decisions/0921-a-beeper-message-is-named-by-its-chat-sort-key-and-time.md)).
+[decision 0388](../../../docs/decisions/0388-a-beeper-message-is-named-by-its-chat-sort-key-and-time.md)).

@@ -4,7 +4,7 @@ date: 2026-12-29
 decision-makers: George Antoniadis
 ---
 
-# 0911. A suggestion that was closed can wait again
+# 0384. A suggestion that was closed can wait again
 
 ## Context and Problem Statement
 

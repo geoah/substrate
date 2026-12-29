@@ -134,8 +134,8 @@ data:
   #    `erroring` with what to do, while the rest still syncs; its repositories
   #    and their open pull requests and issues say since when they are not
   #    refreshed (`refusedSince`). `ignoredOrganizations` names the ones to
-  #    leave out (decision record 0922).
-  #    `account` says when its newest item is from (`newestItemAt`, 0923).
+  #    leave out (decision record 0389).
+  #    `account` says when its newest item is from (`newestItemAt`, 0390).
   #    `submitreview` declares how a call of it reads (`line`, decision record
   #    0381), which needs dialect 10.
   version: 47
@@ -2880,7 +2880,7 @@ data:
     for the rest of the run so the org is asked ONCE, and the rest of the
     account is read. The run then ends `erroring` with what the owner can do
     about the org, unless `ignoredOrganizations` names it, and the `refused`
-    stage writes `refusedSince` on what the mirror holds of it (0922).
+    stage writes `refusedSince` on what the mirror holds of it (0389).
     The next run probes one remembered repository per org; when the owner has
     approved the app the search watermarks are dropped and the window the
     restriction hid is re-walked from the backfill floor.
@@ -5069,7 +5069,7 @@ data:
                              % _resume_phrase(walk))
             # An org that refuses this account is a fault the OWNER can mend, so
             # the run ends `erroring` with what to do, though the rest of the
-            # mirror landed and its positions are kept (0922).
+            # mirror landed and its positions are kept (0389).
             props = acct.get("properties") or {}
             skipped = _skipped_after(props, cur, now)
             refused = _refused_text(props, skipped)

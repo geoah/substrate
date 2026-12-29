@@ -4,7 +4,7 @@ date: 2026-12-29
 decision-makers: George Antoniadis
 ---
 
-# 0913. A suggestion does not stand on an ask of somebody else
+# 0386. A suggestion does not stand on an ask of somebody else
 
 ## Context and Problem Statement
 
@@ -16,7 +16,7 @@ step still matters, even when nobody had changed it for months. In the other
 direction the check dropped a mail from a monitoring program because the
 mail asks for nothing, and dropped an open pull request.
 
-Since [0910](0910-age-ends-no-suggestion-that-still-matters-and-says-what-it-ended.md)
+Since [0383](0383-age-ends-no-suggestion-that-still-matters-and-says-what-it-ended.md)
 age never ends a suggestion that a check calls standing, so a wrong `show`
 now stays.
 
@@ -62,4 +62,4 @@ to it that must still stand.
 ## More Information
 
 What the check reads is
-[0912](0912-a-check-reads-what-was-said-after-a-suggestion-wherever-it-was-said.md).
+[0385](0385-a-check-reads-what-was-said-after-a-suggestion-wherever-it-was-said.md).

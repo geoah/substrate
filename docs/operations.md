@@ -984,7 +984,7 @@ process runs. Every entry such a list gains writes the whole list into the
 history again, about 37 bytes of it for each entry as Postgres stores them,
 so a list of 28,600 writes 1 MB for each new one. A kind that states no
 [`retention`](vocabulary.md#the-reserved-keys) keeps every one of those lines
-([decision 0900](decisions/0900-a-list-is-whole-in-every-history-line-that-changes-it.md)).
+([decision 0382](decisions/0382-a-list-is-whole-in-every-history-line-that-changes-it.md)).
 
 Stop the growth in what writes the list:
 

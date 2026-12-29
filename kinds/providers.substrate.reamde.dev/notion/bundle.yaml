@@ -149,8 +149,8 @@ data:
   #    check measured from the end of the last run, so the next hourly tick
   #    skipped it and "hourly" ran every two hours.
   # 29: an integration nothing is shared with any more makes the account
-  #    `erroring` with what to do, where it read `ok` (decision record 0922).
-  #    `account` says when its newest item is from (`newestItemAt`, 0923).
+  #    `erroring` with what to do, where it read `ok` (decision record 0389).
+  #    `account` says when its newest item is from (`newestItemAt`, 0390).
   version: 29
 ---
 # ---- the bundle document: the install unit --------------------------------

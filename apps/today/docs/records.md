@@ -260,7 +260,7 @@ The package also holds:
   deletes `today/preparation` records older than three days (two, until `prepare` counted a task's tries over three). An automation carrying out the owner's rule,
   not the assistant. It does nothing until the app has written `today/preference`, so adding the package
   alone abandons nothing. Since version 22 ([decision
-  0910](../../../docs/decisions/0910-age-ends-no-suggestion-that-still-matters-and-says-what-it-ended.md)):
+  0383](../../../docs/decisions/0383-age-ends-no-suggestion-that-still-matters-and-says-what-it-ended.md)):
   - The number of days is `quietDays` on `today/preference`: 7 where it is not set, 0 for never.
   - It leaves a suggestion of priority `high` or `urgent`, one whose advice has the verdict `show`, and one
     whose check could not tell because its pull request is still open or not all of it could be read
@@ -487,7 +487,7 @@ What the app draws of a dossier:
    before the same words again (version 18), each with the name of the task it was about; and
    `incomplete`, which says that the message the task rests on, or something said after it, is
    missing. Since version 22 also `later`, passages of up to three later meetings with the same people
-   and up to three later mails of the same sender ([the decision](../../../docs/decisions/0912-a-check-reads-what-was-said-after-a-suggestion-wherever-it-was-said.md)). A message's `text` is its
+   and up to three later mails of the same sender ([the decision](../../../docs/decisions/0385-a-check-reads-what-was-said-after-a-suggestion-wherever-it-was-said.md)). A message's `text` is its
    own words: what a mail quotes of earlier mails, and the lines a chat message quotes, are apart in
    `quoted` (version 8, [below](#a-messages-own-words-and-what-it-quotes)).
 
@@ -511,7 +511,7 @@ What the app draws of a dossier:
    `corrected`.
 
    **An ask of somebody else is not the owner's** (version 22,
-   [the decision](../../../docs/decisions/0913-a-suggestion-does-not-stand-on-an-ask-of-somebody-else.md)).
+   [the decision](../../../docs/decisions/0386-a-suggestion-does-not-stand-on-an-ask-of-somebody-else.md)).
    A `show` whose quoted sentence speaks to another person by name is written as `unsure` too, and so is
    one that rests on an open tracker item nobody has changed for 30 days. A `drop` of an alert or of an
    open pull request is refused. A suggestion the owner put back is settled only by something newer than

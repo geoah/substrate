@@ -348,7 +348,7 @@ never before 3 days and always after 30. With items on fewer than five days the
 limit is 30 days. The alert resolves when an item comes, and it is not raised
 for an account that is paused, has `syncFrequency: off` or never synced. One you
 resolve by hand stays resolved until the next item
-([decision 0923](decisions/0923-an-account-says-when-its-newest-item-is-from.md)).
+([decision 0390](decisions/0390-an-account-says-when-its-newest-item-is-from.md)).
 
 ## A kind's status: `lifecycle`
 

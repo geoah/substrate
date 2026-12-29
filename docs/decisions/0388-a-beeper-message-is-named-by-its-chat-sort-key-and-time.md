@@ -4,7 +4,7 @@ date: 2026-12-29
 decision-makers: George Antoniadis
 ---
 
-# 0921. A Beeper message is named by its chat, sort key and time
+# 0388. A Beeper message is named by its chat, sort key and time
 
 ## Context and Problem Statement
 

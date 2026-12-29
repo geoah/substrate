@@ -682,7 +682,7 @@ it are. The organization's repositories, and their open pull requests and issues
 carry the same instant as `refusedSince`, "Not refreshed since". To leave an
 organization out for good, name it in the account's `ignoredOrganizations`: its
 refusal is no fault then
-([decision 0922](decisions/0922-an-organization-that-refuses-an-account-is-a-fault-of-the-account.md)).
+([decision 0389](decisions/0389-an-organization-that-refuses-an-account-is-a-fault-of-the-account.md)).
 The next run re-asks one
 remembered repository per organization (at most eight); once the owner has
 approved the app the search watermarks are dropped and the window the refusal
@@ -1499,7 +1499,7 @@ an edit and a late delivery included, and `messageId` then takes the new number.
 Up to version 36 the record id was made of the chat and the number, so a new
 message could replace an old one and was never read as new. Those records keep
 their ids and references to them still resolve
-([decision 0921](decisions/0921-a-beeper-message-is-named-by-its-chat-sort-key-and-time.md)).
+([decision 0388](decisions/0388-a-beeper-message-is-named-by-its-chat-sort-key-and-time.md)).
 Nothing announces the new numbers. So when Beeper no longer has a number, the
 live refresh marks a message deleted only if a record written no later still
 answers to its own number.

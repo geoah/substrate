@@ -10,7 +10,7 @@ import (
 
 // longRefEntries is how many entries a repeated reference may hold before a
 // write that adds to it is reported. The list is written whole for each entry
-// it gains (decision 0900), so a kind whose lists pass it wants the reference
+// it gains (decision 0382), so a kind whose lists pass it wants the reference
 // the other way around: on the records the list names.
 const longRefEntries = 1000
 

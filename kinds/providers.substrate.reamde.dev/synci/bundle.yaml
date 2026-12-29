@@ -20,7 +20,7 @@ data:
   # syncisync, synciwebhook, and adaptsynci into substrate.reamde.dev/banking.
   # 2: a scheduled account is due up to five minutes early, so "hourly" runs
   #    every hour and "every6h" every six.
-  #    `account` says when its newest item is from (`newestItemAt`, 0923).
+  #    `account` says when its newest item is from (`newestItemAt`, 0390).
   version: 2
 ---
 kind: substrate.reamde.dev/core/bundle

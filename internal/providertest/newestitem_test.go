@@ -12,7 +12,7 @@ import (
 )
 
 // Every shipped kind that binds `sync` declares `newestItemAt`: the trait
-// cannot ask for it (decision 0923), and an account without it looks healthy
+// cannot ask for it (decision 0390), and an account without it looks healthy
 // however long ago its source stopped.
 func TestEverySyncedAccountSaysWhenItsNewestItemIsFrom(t *testing.T) {
 	bundles, err := filepath.Glob(providersDir + "/*/bundle.yaml")

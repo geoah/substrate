@@ -187,7 +187,7 @@ func (ds *dataset) raiseFailingAlerts(ctx context.Context, triggers []loadedTrig
 
 // resolveRecoveredParkAlerts resolves the parked-deliveries alert of every
 // trigger that works again: its newest park is older than before, and a run
-// after that park settled ok (decision 0920). The parked deliveries stay on
+// after that park settled ok (decision 0387). The parked deliveries stay on
 // the trigger, for a person to retry or forget; the next park reopens the
 // alert. A trigger that parks now and then keeps one alert open instead of
 // opening one per park, since before is the health window ago.

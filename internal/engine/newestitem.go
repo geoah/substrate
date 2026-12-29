@@ -14,7 +14,7 @@ import (
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
-// The newest item of a synced account (decision 0923). `lastSyncedAt` says that
+// The newest item of a synced account (decision 0390). `lastSyncedAt` says that
 // a sync ran, not that it brought anything: a source that answers with nothing
 // new for a month, because a session ended or a phone stopped exporting, reads
 // as healthy. So an account whose kind declares `newestItemAt` says there when

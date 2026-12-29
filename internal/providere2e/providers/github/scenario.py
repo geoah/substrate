@@ -1155,7 +1155,7 @@ def main():
         # Either way exactly one request reaches the org.
         #
         # The rest is read and kept, and the account still says it needs the
-        # owner (0922), so these runs end `erroring`.
+        # owner (0389), so these runs end `erroring`.
         print("--> a restricted organization is skipped, and the account says so")
         rule = json.loads((HERE / "restricted.json").read_text())
         org = rule["org"]
