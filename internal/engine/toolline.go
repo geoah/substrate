@@ -9,7 +9,7 @@ import (
 // Every tool call carries a line that says what it does (decision record
 // 0381). It is written once, before the call's assistant row, from the
 // arguments the model wrote: never from what the engine adds to them, and
-// never from the result. No model is ever sent it.
+// never from the result. It is not replayed to a model with the call.
 
 // lineOf is the line of a call the model made. The tool declares it; the
 // engine words its own tools and sub-agents (toolline_engine.go); a tool that
@@ -19,11 +19,14 @@ func (l *agentLoop) lineOf(tc llm.ToolCall) substrate.ToolLine {
 	call := vocabulary.LineCall{Name: tc.Name, Callable: tool.callable(), Arguments: tc.Arguments}
 	switch {
 	case tool.sub != nil:
-		return subagentLine(tool.sub.Name, vocabulary.LineArguments(tc.Arguments))
+		return subagentLine(tool.sub, call)
 	case tool.fn != nil:
 		return functionLine(tool.fn, call, l.ds.kindLabel)
 	case tool.mcp != nil:
-		call.Title, call.Input = tool.mcp.title, tool.mcp.inputSchema
+		call.Title, call.Secrets = tool.mcp.title, tool.mcp.secrets
+		if call.Secrets != nil {
+			call.Input = tool.mcp.inputSchema
+		}
 		return declaredLine(tool.mcp.line, call)
 	case tool.builtin == loadToolsBuiltin:
 		return loadToolsLine(vocabulary.LineArguments(tc.Arguments))

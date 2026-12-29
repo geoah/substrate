@@ -63,6 +63,7 @@ type resolvedMCPTool struct {
 	secretVariables   []string
 	title             string
 	line              *vocabulary.Line // how a call reads, as its server declares it
+	secrets           []string         // its secret arguments, nil where not known
 	description       string
 	inputSchema       map[string]any
 	effect            string
@@ -273,8 +274,9 @@ func (ds *dataset) refreshOneMCPServer(ctx context.Context, row *erow) (*substra
 			OpenWorldHint:   rt.Annotations.OpenWorldHint,
 		}
 		item := map[string]any{
-			"name":        rt.Name,
-			"description": rt.Description,
+			"name":            rt.Name,
+			"description":     rt.Description,
+			"secretArguments": append([]any{}, stringsToAny(rt.Secrets)...),
 		}
 		if rt.Title != "" {
 			item["title"] = rt.Title
@@ -643,11 +645,15 @@ func (s agentMCPServer) resolve(rt mcp.RemoteTool) *resolvedMCPTool {
 			serverID: s.row.ID, serverLabel: label, remoteName: rt.Name,
 			registered: s.environment != nil, automatic: s.automatic(rt.Name),
 			sandbox: propString(s.row, "preset") == "sandbox",
-			title:   rt.Title, line: rt.Line,
+			title:   rt.Title, line: rt.Line, secrets: rt.Secrets,
 			description: rt.Description, inputSchema: rt.InputSchema,
 			targetDigest: s.targetDigest(rt, effect, approval),
 			effect:       effect, approval: approval,
 			maxResultBytes: intFrom(s.policy["maxResultBytes"]), timeoutSeconds: timeout,
+		}
+		// A worker of an earlier release says nothing of how its calls read.
+		if words, ok := mcp.WorkerTools[rt.Name]; ok && tool.sandbox && tool.line == nil {
+			tool.title, tool.line = words.Title, words.Line
 		}
 		if tool.sandbox && rt.Name == "workspace_close" {
 			tool.closesEmpty = s.closesEmpty()
@@ -1526,10 +1532,15 @@ func mcpDiscoveredToolsOf(row *erow) []mcp.RemoteTool {
 		if err != nil || line.Check(schema) != nil {
 			line = nil // none was declared, or it was written by another release
 		}
+		var secrets []string // stays nil for a tool a release before 0381 stored
+		if list, stored := m["secretArguments"].([]any); stored {
+			secrets = anyStrings(list)
+		}
 		out = append(out, mcp.RemoteTool{
 			Name:        name,
 			Title:       title,
 			Line:        line,
+			Secrets:     secrets,
 			Description: desc,
 			InputSchema: schema,
 			Annotations: mcp.ToolAnnotations{

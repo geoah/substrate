@@ -2,7 +2,7 @@ package engine
 
 // Every tool call carries a line that says what it does (decision record
 // 0381): on the live events, on the stored call, on the approval that holds
-// it, and on the voice progress feed. No model is sent it.
+// it, and on the voice progress feed. It is not replayed to the model.
 
 import (
 	"context"
@@ -72,7 +72,7 @@ func TestToolCallsCarryTheirLine(t *testing.T) {
 		{res.Thread, "lookup", substrate.ToolLine{
 			Icon: "records", Action: "Search widgets for “blue”", Doing: "Searching widgets for “blue”", Done: "Searched widgets for “blue”",
 		}},
-		{res.Thread, "invented_tool", sameForms("tool", "Invented tool: “Ada”")},
+		{res.Thread, "invented_tool", sameForms("tool", "Invented tool")},
 	} {
 		if got := lineOfProps(toolCallOf(t, ds, c.thread, c.tool)["line"]); got != c.want {
 			t.Errorf("%s reads %+v, want %+v", c.tool, got, c.want)
@@ -190,7 +190,7 @@ func TestAnApprovalKeepsTheLineItsOwnerRead(t *testing.T) {
 	}
 }
 
-func TestALineNeverReachesTheModel(t *testing.T) {
+func TestALineIsNotReplayedToTheModel(t *testing.T) {
 	t.Parallel()
 	ds, fake := provisionAliasAgents(t)
 	declareLine(t, ds, aliasPackage+"/count", countLine)
@@ -302,19 +302,27 @@ func TestDiscoveryKeepsATitleAndALine(t *testing.T) {
 		result := map[string]any{"protocolVersion": "2025-03-26", "serverInfo": map[string]any{"name": "demo"}}
 		if req.Method == "tools/list" {
 			schema := map[string]any{"type": "object", "properties": map[string]any{"label": map[string]any{"type": "string"}}}
+			secret := map[string]any{"type": "object", "properties": map[string]any{
+				"url":   map[string]any{"type": "string", "writeOnly": true},
+				"title": map[string]any{"anyOf": []any{map[string]any{"type": "string", "format": "password"}, map[string]any{"type": "null"}}},
+				"label": map[string]any{"type": "string"},
+			}}
+			placesSecret := map[string]any{"action": "Unlock[ {url}]", "doing": "Unlocking", "done": "Unlocked"}
 			result = map[string]any{"tools": []any{
 				map[string]any{"name": "list_issues", "inputSchema": schema, "_meta": map[string]any{mcp.LineMetaKey: line}},
 				map[string]any{"name": "create_issue", "title": "Open an issue", "inputSchema": schema},
 				map[string]any{"name": "broken", "inputSchema": schema, "_meta": map[string]any{mcp.LineMetaKey: "no line"}},
+				map[string]any{"name": "sign_in", "inputSchema": secret},
+				map[string]any{"name": "unlock_vault", "inputSchema": secret, "_meta": map[string]any{mcp.LineMetaKey: placesSecret}},
 			}}
 		}
 		return mcpJSONReply(toolJSON(map[string]any{"id": req.ID, "result": result})), nil
 	})
 	res, err := ds.RefreshMCPServer(t.Context(), substrate.ActorPerson, "demo")
-	if err != nil || len(res.Tools) != 3 {
+	if err != nil || len(res.Tools) != 5 {
 		t.Fatalf("refresh: %+v, %v", res, err)
 	}
-	if got := res.Tools[0].Line; got == nil || got.Action != line["action"] || res.Tools[1].Title != "Open an issue" || res.Tools[2].Line != nil {
+	if got := res.Tools[0].Line; got == nil || got.Action != line["action"] || res.Tools[1].Title != "Open an issue" || res.Tools[2].Line != nil || res.Tools[4].Line != nil {
 		t.Fatalf("the answer names %+v", res.Tools)
 	}
 	row, err := ds.loadRowDB(t.Context(), eref{Kind: vocabulary.KindLLMMCPServer, ID: "demo"})
@@ -324,10 +332,13 @@ func TestDiscoveryKeepsATitleAndALine(t *testing.T) {
 	server := mcpServerForAgent(row, &vocabulary.Agent{MCPFrom: []vocabulary.MCPToolsFrom{{MCP: "demo"}}})
 	l := &agentLoop{ds: ds, byName: map[string]agentTool{}}
 	stored := mcpDiscoveredToolsOf(row)
-	for name, want := range map[string]string{
-		"list_issues":  "Listed issues named urgent",
-		"create_issue": "Open an issue",
-		"broken":       "Broken",
+	const labeled, keyed = `{"label":"urgent"}`, `{"label":"urgent","url":"hunter2","title":"hunter2"}`
+	for name, c := range map[string]struct{ arguments, want string }{
+		"list_issues":  {labeled, "Listed issues named urgent"},
+		"create_issue": {labeled, "Open an issue"},
+		"broken":       {labeled, "Broken"},
+		"sign_in":      {keyed, "Sign in"},
+		"unlock_vault": {keyed, "Unlock vault"},
 	} {
 		rt, _ := findDiscoveredMCPTool(row, name)
 		tool := server.resolve(rt)
@@ -335,8 +346,8 @@ func TestDiscoveryKeepsATitleAndALine(t *testing.T) {
 			t.Fatalf("%s is not offered", name)
 		}
 		l.byName["alias"] = agentTool{mcp: tool}
-		if got := l.lineOf(llm.ToolCall{Name: "alias", Arguments: `{"label":"urgent"}`}); got.Done != want {
-			t.Errorf("%s reads %+v, want %q", name, got, want)
+		if got := l.lineOf(llm.ToolCall{Name: "alias", Arguments: c.arguments}); got.Done != c.want {
+			t.Errorf("%s reads %+v, want %q", name, got, c.want)
 		}
 		worded := rt
 		worded.Title, worded.Line = "Other words", nil
@@ -344,7 +355,7 @@ func TestDiscoveryKeepsATitleAndALine(t *testing.T) {
 			t.Errorf("%s: its words are part of what an approval binds", name)
 		}
 	}
-	if len(stored) != 3 {
+	if len(stored) != 5 {
 		t.Fatalf("stored %d tools", len(stored))
 	}
 }

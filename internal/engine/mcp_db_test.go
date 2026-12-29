@@ -211,6 +211,9 @@ func TestMCPServerRefreshAndApprovalDBFlow(t *testing.T) {
 	if mcpObj, _ := held[0].Props["mcp"].(map[string]any); mcpObj["tool"] != "create_issue" {
 		t.Fatalf("unexpected mcp target on approval: %v", held[0].Props["mcp"])
 	}
+	if got, want := lineOfProps(held[0].Props["line"]), sameForms("tool", "Create issue: “Bug”"); got != want {
+		t.Fatalf("the approval reads %+v, want %+v", got, want)
+	}
 
 	if err := decideApproval(t, ds, substrate.ActorPerson, held[0].ID, approvalApproved); err != nil {
 		t.Fatalf("decideApproval: %v", err)

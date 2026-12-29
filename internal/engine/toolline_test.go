@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/geoah/substrate/internal/llm"
+	"github.com/geoah/substrate/internal/mcp"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 	"github.com/geoah/substrate/kinds"
@@ -139,5 +140,72 @@ func TestTheReviewedFunctionDigestLeavesTheLineOut(t *testing.T) {
 	}
 	if reviewedFunctionDigest(fn("b", "Send a text")) == want {
 		t.Error("a change of the code kept the digest")
+	}
+}
+
+// An agent chooses its own words. Without them its call names it and shows the
+// first line of what it is asked.
+func TestASubAgentsLineIsItsOwnWhereItDeclaresOne(t *testing.T) {
+	line, err := vocabulary.ParseLine(map[string]any{"icon": "write", "action": "Tidy the notes", "doing": "Tidying the notes", "done": "Tidied the notes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := &vocabulary.Agent{Name: "notekeeper", Package: "x/y"}
+	l := &agentLoop{byName: map[string]agentTool{"notekeeper": {sub: sub}}}
+	call := llm.ToolCall{Name: "notekeeper", Arguments: `{"input":"the ones of May\nand June"}`}
+	if got := l.lineOf(call).Done; got != "Asked Notekeeper: the ones of May" {
+		t.Errorf("without a line it reads %q", got)
+	}
+	sub.Line = line
+	if got := l.lineOf(call); got != (substrate.ToolLine{Icon: "write", Action: "Tidy the notes", Doing: "Tidying the notes", Done: "Tidied the notes"}) {
+		t.Errorf("with a line it reads %+v", got)
+	}
+}
+
+// A server is upgraded before its sandbox workers, and the rows it writes until
+// then keep their words.
+func TestAnOlderSandboxWorkersCallsAreWorded(t *testing.T) {
+	schema := map[string]any{"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}}}
+	older := mcp.RemoteTool{Name: "workspace_exec", Title: "workspace exec", InputSchema: schema}
+	lineOf := func(preset string, rt mcp.RemoteTool) substrate.ToolLine {
+		server := presetServer(t, preset)
+		server.policy["mode"], server.policy["allowedTools"] = "readwrite", []any{"*"}
+		tool := server.resolve(rt)
+		if tool == nil {
+			t.Fatalf("%s offers no %s", preset, rt.Name)
+		}
+		l := &agentLoop{byName: map[string]agentTool{"exec": {mcp: tool}}}
+		return l.lineOf(llm.ToolCall{Name: "exec", Arguments: `{"command":"go test ./..."}`})
+	}
+	if got := lineOf("sandbox", older); got.Action != "Run `go test ./...`" || got.Done != "Ran `go test ./...`" {
+		t.Errorf("an older worker's call reads %+v", got)
+	}
+	if got := lineOf("custom", older); got.Action != "Workspace exec" {
+		t.Errorf("another server's tool of the same name reads %+v", got)
+	}
+	declared, err := vocabulary.ParseLine(map[string]any{"action": "Run it", "doing": "Running it", "done": "Ran it"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := older
+	newer.Line = declared
+	if got := lineOf("sandbox", newer); got.Action != "Run it" {
+		t.Errorf("a worker's own words are lost: %+v", got)
+	}
+}
+
+// Which arguments of a tool are secret is not known until the first refresh by
+// a server that keeps them, so its calls show none.
+func TestAToolDiscoveredBeforeTheMarksWereKeptShowsNoArgument(t *testing.T) {
+	stored := map[string]any{"name": "search_notes", "inputSchema": map[string]any{"properties": map[string]any{"query": map[string]any{"type": "string"}}}}
+	for want, tool := range map[string]map[string]any{
+		"Search notes":            stored,
+		"Search notes: “recipes”": {"name": "search_notes", "inputSchema": stored["inputSchema"], "secretArguments": []any{}},
+	} {
+		rt := mcpDiscoveredToolsOf(&erow{Props: map[string]any{"discoveredTools": []any{tool}}})[0]
+		l := &agentLoop{byName: map[string]agentTool{"t": {mcp: &resolvedMCPTool{remoteName: rt.Name, inputSchema: rt.InputSchema, secrets: rt.Secrets}}}}
+		if got := l.lineOf(llm.ToolCall{Name: "t", Arguments: `{"query":"recipes"}`}).Done; got != want {
+			t.Errorf("reads %q, want %q", got, want)
+		}
 	}
 }

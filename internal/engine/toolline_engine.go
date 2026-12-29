@@ -7,8 +7,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
@@ -252,7 +250,8 @@ func vocabularyLine(args map[string]any) substrate.ToolLine {
 		meta, _ := doc["metadata"].(map[string]any)
 		id, _ := meta["id"].(string)
 		if name := kindName(id); doc["kind"] == kindKind && name != "" {
-			names = append(names, name)
+			one, _ := vocabulary.KindWords(name)
+			names = append(names, one)
 		}
 	}
 	rest := ""
@@ -300,8 +299,6 @@ func threadTaskLine(args map[string]any) (substrate.ToolLine, bool) {
 	return substrate.ToolLine{}, false
 }
 
-var reNameGaps = regexp.MustCompile(`[_\s]+`)
-
 func loadToolsLine(args map[string]any) substrate.ToolLine {
 	names, isList := args["names"].([]any)
 	if !isList {
@@ -310,7 +307,7 @@ func loadToolsLine(args map[string]any) substrate.ToolLine {
 	var words []string
 	for _, n := range names {
 		name, _ := n.(string)
-		if word := vocabulary.LineText(strings.ToLower(reNameGaps.ReplaceAllString(name, " "))); word != "" {
+		if word := vocabulary.LineText(vocabulary.ToolWords(name)); word != "" {
 			words = append(words, word)
 		}
 	}
@@ -342,11 +339,15 @@ func approvalsLine() substrate.ToolLine {
 	return say("records", "Check", "Checking", "Checked", " what waits for your approval")
 }
 
-// subagentLine is "Ask Helper: " and the first line of what it is asked. The
-// tool of every agent takes the same arguments, so an agent declares nothing.
-func subagentLine(agent string, args map[string]any) substrate.ToolLine {
-	rest := " " + vocabulary.NameInWords(agent)
-	if said := argText(args["input"]); said != "" {
+// subagentLine is what the agent declares, else "Ask Helper: " and the first
+// line of what it is asked.
+func subagentLine(agent *vocabulary.Agent, call vocabulary.LineCall) substrate.ToolLine {
+	said := argText(vocabulary.LineArguments(call.Arguments)["input"])
+	if agent.Line != nil && said != "" {
+		return agent.Line.Render(call)
+	}
+	rest := " " + vocabulary.NameInWords(agent.Name)
+	if said != "" {
 		rest += ": " + said
 	}
 	return say("agent", "Ask", "Asking", "Asked", rest)
@@ -387,15 +388,14 @@ func joinWords(words []string) string {
 }
 
 var (
+	reNameGaps     = regexp.MustCompile(`[_\s]+`)
 	reKindName     = regexp.MustCompile(`^[a-z][a-z0-9]{0,30}$`)
 	rePropertyName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,40}$`)
 	rePropertyHump = regexp.MustCompile(`([a-z0-9])([A-Z])`)
-	rePluralIes    = regexp.MustCompile(`[^aeiou]y$`)
-	rePluralEs     = regexp.MustCompile(`(s|x|ch|sh)$`)
 	// A word that starts with a vowel letter and is said with a consonant
 	// ("a user"), and the other way round ("an hour").
 	reSaidWithA  = regexp.MustCompile(`(?i)^(uni|use|usu|uti|ure|uro|eu|ewe|one\b|once|url|uri\b|uuid|usb)`)
-	reSaidWithAn = regexp.MustCompile(`(?i)^([aeiou]|hour|honest|honou?r|heir)`)
+	reSaidWithAn = regexp.MustCompile(`(?i)^([aeiou]|hour|honest|honou?r|heir|html|hrv|llm|mcp)`)
 )
 
 // kindName is the last word of a kind reference, or "" when it is no name.
@@ -408,35 +408,16 @@ func kindName(kind string) string {
 }
 
 // kindWords is what one record of a kind and its collection are called: the
-// label the kind declares (decision 0117), else its name and the regular
-// plural. Both are "" for a kind with neither.
+// label the kind declares (decision 0117), else its name in words. Both are ""
+// for a kind with neither.
 func kindWords(kind string, labels kindLabels) (one, many string) {
 	if label := labels(kind); !label.Empty() {
-		return lowerInitial(vocabulary.LineText(label.Singular)), lowerInitial(vocabulary.LineText(label.Plural))
+		return vocabulary.LowerLabel(vocabulary.LineText(label.Singular)), vocabulary.LowerLabel(vocabulary.LineText(label.Plural))
 	}
-	one = kindName(kind)
-	switch {
-	case one == "":
-		return "", ""
-	case rePluralIes.MatchString(one):
-		return one, one[:len(one)-1] + "ies"
-	case rePluralEs.MatchString(one):
-		return one, one + "es"
+	if name := kindName(kind); name != "" {
+		return vocabulary.KindWords(name)
 	}
-	return one, one + "s"
-}
-
-// lowerInitial makes a label fit the middle of a sentence, and leaves one that
-// starts with an acronym ("PR review") alone.
-func lowerInitial(s string) string {
-	first, size := utf8.DecodeRuneInString(s)
-	if size == 0 {
-		return ""
-	}
-	if second, _ := utf8.DecodeRuneInString(s[size:]); unicode.IsUpper(second) {
-		return s
-	}
-	return string(unicode.ToLower(first)) + s[size:]
+	return "", ""
 }
 
 func aRecordOf(kind string, labels kindLabels) string {
