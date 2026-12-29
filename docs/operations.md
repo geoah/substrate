@@ -4190,7 +4190,14 @@ the exec path needs nothing open at all.
   `{"sender": {"eq": "<record>"}}` leaves out old records that hold exactly
   that value. Until the pass ends, a filter on a property of a queued kind
   reads the records themselves, slower and complete, and a `referencing`
-  filter leaves out the records the pass has not reached.
+  filter leaves out the records the pass has not reached. Name the kinds the
+  fault touched with `--kind`, once for each kind, package or publisher
+  (`--kind providers.substrate.reamde.dev/slack`). It works for both indexes.
+  The pass does the kinds of the server itself first: while
+  `substrate.reamde.dev/llm/message` is queued, the end of every agent run
+  reads all chat messages, and every other write waits for it. Like every
+  command that writes with the server stopped, it is the first start of its
+  release on the repository, so take the copy that the release asks for first.
 - **`user reset <name>`** is the answer to a person who has lost both
   factors. `<name>` is the name they sign in with. It seals a fresh password
   hash and seed on their identity and prints a fresh TOTP enrollment. The data

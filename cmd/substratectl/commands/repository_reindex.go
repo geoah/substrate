@@ -10,8 +10,9 @@ import (
 
 func (a *app) repositoryReindexCommand() *cobra.Command {
 	var observed, references bool
+	var only []string
 	cmd := &cobra.Command{
-		Use:   "reindex <repository> --observed | --references",
+		Use:   "reindex <repository> --observed | --references [--kind <kind>]...",
 		Short: "Queue the background re-derivation of a repository's observed or reference index",
 		Long: `Queue records for the background pass that derives one of their indexes
 again.
@@ -26,6 +27,11 @@ a filter on a reference and a read of the records that point at one are
 answered from. Until the pass has finished, a filter on a property of the
 queued kinds reads the records themselves, slower and complete, and a
 "referencing" filter leaves out the records the pass has not reached.
+
+--kind queues only that kind, or every kind below a package or a publisher:
+--kind providers.substrate.reamde.dev/slack. Queue no more than the fault
+touched. While the kind of the chat messages is queued, the end of every agent
+run reads all of them, and every other write waits for it.
 
 An index is derived from the records and never read by verify or the export,
 so this changes no record and appends nothing to the changelog. It is the
@@ -51,7 +57,7 @@ and stops when the command exits; the server resumes it at its next start.`,
 			if references {
 				index, queue, meanwhile = "reference", svc.ReindexReferences, "filters on the references of these kinds are slow, and \"referencing\" filters incomplete,"
 			}
-			report, err := queue(cmd.Context(), args[0])
+			report, err := queue(cmd.Context(), args[0], only...)
 			if err != nil {
 				return lockHint(err)
 			}
@@ -68,5 +74,6 @@ and stops when the command exits; the server resumes it at its next start.`,
 	}
 	cmd.Flags().BoolVar(&observed, "observed", false, "re-derive the observed index (segments, rollups and latest rows)")
 	cmd.Flags().BoolVar(&references, "references", false, "re-derive the reference index (which record points at which)")
+	cmd.Flags().StringArrayVar(&only, "kind", nil, "queue only this kind, or the kinds below this package or publisher (repeatable)")
 	return cmd
 }

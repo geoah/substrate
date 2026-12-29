@@ -3,6 +3,10 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/geoah/substrate/internal/substrate"
 )
 
 // ReindexReport is what `repository reindex` queued.
@@ -20,9 +24,9 @@ type ReindexReport struct {
 // re-derives no row itself. Aggregate reads over those kinds are refused as
 // unavailable until the pass has finished (checkObservedReady). The pass
 // starts in this process, and an open of the repository resumes it where a
-// close stopped it.
-func (s *service) ReindexObserved(ctx context.Context, repository string) (ReindexReport, error) {
-	return s.reindex(ctx, repository, "observed", indexReprojection{observed: indexFilter{moved: true, every: true}}, (*txn).observedKindsHoldingRows)
+// close stopped it. With `only`, it queues the kinds that `only` names (within).
+func (s *service) ReindexObserved(ctx context.Context, repository string, only ...string) (ReindexReport, error) {
+	return s.reindex(ctx, repository, "observed", indexReprojection{observed: indexFilter{moved: true, every: true}}, (*txn).observedKindsHoldingRows, only)
 }
 
 // ReindexReferences is the same repair for the refs index: every row of every
@@ -30,12 +34,12 @@ func (s *service) ReindexObserved(ctx context.Context, repository string) (Reind
 // on its references is answered from the rows' own properties (refsPending),
 // so it is slow and never wrong; a `referencing` filter reads refs alone and
 // misses what the pass has not reached.
-func (s *service) ReindexReferences(ctx context.Context, repository string) (ReindexReport, error) {
-	return s.reindex(ctx, repository, "reference", indexReprojection{refs: indexFilter{moved: true, every: true}}, (*txn).referringKindsHoldingRows)
+func (s *service) ReindexReferences(ctx context.Context, repository string, only ...string) (ReindexReport, error) {
+	return s.reindex(ctx, repository, "reference", indexReprojection{refs: indexFilter{moved: true, every: true}}, (*txn).referringKindsHoldingRows, only)
 }
 
-// reindex queues `owed` for each kind that kindsOf answers.
-func (s *service) reindex(ctx context.Context, repository, index string, owed indexReprojection, kindsOf func(*txn) ([]string, error)) (ReindexReport, error) {
+// reindex queues `owed` for each kind that kindsOf answers and `only` names.
+func (s *service) reindex(ctx context.Context, repository, index string, owed indexReprojection, kindsOf func(*txn) ([]string, error), only []string) (ReindexReport, error) {
 	if s.readOnly {
 		return ReindexReport{}, ErrDirectoryReadOnly
 	}
@@ -51,6 +55,9 @@ func (s *service) reindex(ctx context.Context, repository, index string, owed in
 	err = ds.inRawTx(ctx, func(t *txn) error {
 		kinds, err := kindsOf(t)
 		if err != nil {
+			return err
+		}
+		if kinds, err = within(kinds, only); err != nil {
 			return err
 		}
 		requests := make([]indexReprojection, len(kinds))
@@ -71,6 +78,32 @@ func (s *service) reindex(ctx context.Context, repository, index string, owed in
 		ds.kickIndexReprojection()
 	}
 	return report, nil
+}
+
+// within keeps the kinds that `only` names: a kind by its own name, or every
+// kind below a package or a publisher. Without `only` it keeps them all. A name
+// that fits none of them is refused, so a misspelled one queues nothing.
+func within(kinds, only []string) ([]string, error) {
+	if len(only) == 0 {
+		return kinds, nil
+	}
+	var out []string
+	fits := make([]bool, len(only))
+	for _, kind := range kinds {
+		named := false
+		for i, name := range only {
+			if kind == name || strings.HasPrefix(kind, strings.TrimSuffix(name, "/")+"/") {
+				fits[i], named = true, true
+			}
+		}
+		if named {
+			out = append(out, kind)
+		}
+	}
+	if i := slices.Index(fits, false); i >= 0 {
+		return nil, fmt.Errorf("%w: no kind to queue is named %q or below it", substrate.ErrValidation, only[i])
+	}
+	return out, nil
 }
 
 // referringKindsHoldingRows is every published kind with a site the refs index

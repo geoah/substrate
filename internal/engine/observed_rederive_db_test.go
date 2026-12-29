@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"sort"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -299,11 +300,27 @@ func TestReferenceReindexRepairsTheIndex(t *testing.T) {
 	if a, b := found(eq), found(referencing); a != 0 || b != 0 {
 		t.Fatalf("without refs rows the filters found %d and %d tasks, want none: the test proves nothing", a, b)
 	}
-	report, err := svc.(engine.Operator).ReindexReferences(ctx, testdb.Repository(t))
+	op := svc.(engine.Operator)
+	for _, wrong := range []string{"samples.substrate.reamde.dev/tasks/tas", "samples.substrate.reamde.dev/task"} {
+		if report, err := op.ReindexReferences(ctx, testdb.Repository(t), task, wrong); !errors.Is(err, substrate.ErrValidation) || !strings.Contains(err.Error(), wrong) {
+			t.Errorf("reindex of %s queued %v (%v), want a refusal that names it", wrong, report.Kinds, err)
+		}
+	}
+	for only, want := range map[string][]string{
+		task:                                 {task},
+		"samples.substrate.reamde.dev/tasks": {project, task},
+		"samples.substrate.reamde.dev/":      {project, task},
+	} {
+		report, err := op.ReindexReferences(ctx, testdb.Repository(t), only)
+		if err != nil || !slices.Equal(report.Kinds, want) {
+			t.Errorf("reindex of %s queued %v (%v), want %v", only, report.Kinds, err, want)
+		}
+	}
+	report, err := op.ReindexReferences(ctx, testdb.Repository(t))
 	if err != nil {
 		t.Fatalf("reindex: %v", err)
 	}
-	if !slices.Contains(report.Kinds, task) || report.Records < 2 {
+	if !slices.Contains(report.Kinds, task) || len(report.Kinds) < 3 {
 		t.Errorf("reindex queued %+v, want every kind with a reference, the tasks among them", report)
 	}
 	engine.DrainIndexReprojection(t, ds)
