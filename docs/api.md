@@ -1309,7 +1309,7 @@ them:
 | `merge` | `beta` | `POST /api/v1/merge` and `POST /api/v1/split`. |
 | `secrets` | `experimental` | `POST /api/v1/secrets/move` and `POST /api/v1/secrets/ssh-key`: the two ways to make one of your own secrets beside writing its record ([secrets](secrets.md#the-api)). |
 | `connect` | `beta` | Revision 2 requires [browser confirmation](bundles.md#the-oauth-facility) with `POST /api/v1/oauth/start`, `GET /api/v1/oauth/callback` and `POST /api/v1/oauth/consent`. Use `?pair=0` in the same browser and `?pair=1` for another device. Without that parameter a request lacking `Origin` starts pairing. |
-| `sync` | `beta` | `GET /api/v1/sync/status`. |
+| `sync` | `beta` | `GET /api/v1/sync/status`. Since revision 2 a row says when the account's [newest item](traits.md#the-newest-item) is from, `newestItemAt`, and since when it is quiet, `quietSince`. |
 | `domain` | `beta` | [Verify domain](auth.md#verify-domain): `POST /api/v1/repository/domain` and its `/verify`. |
 | `export` | `beta` | `GET /api/v1/export`, the repository's recovery export: its archive as one tar, the manifest last ([backups](operations.md#backups), [the stored format](stored-format.md#the-archive)). Revision 2 is the archive's layout. |
 | `search` | `beta` | The ranked read, `q=` on the records route ([search](#search)). It has no route of its own. Revision 2 adds property selection with `select`. |

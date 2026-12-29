@@ -150,6 +150,7 @@ data:
   #    skipped it and "hourly" ran every two hours.
   # 29: an integration nothing is shared with any more makes the account
   #    `erroring` with what to do, where it read `ok` (decision record 0922).
+  #    `account` says when its newest item is from (`newestItemAt`, 0923).
   version: 29
 ---
 # ---- the bundle document: the install unit --------------------------------
@@ -386,6 +387,12 @@ data:
         when the sync last ATTEMPTED a walk — the cadence anchor. A bounded
         drain and a rate-limited one both move it, which is why it is not
         evidence that anything finished; lastCompletedAt is
+    newestItemAt:
+      type: datetime
+      writer: [function, agent]
+      displayName: Newest item
+      description: when the newest item this account brought is from; the
+        substrate keeps it as items arrive
     lastCompletedAt:
       type: datetime
       writer: [function, agent]

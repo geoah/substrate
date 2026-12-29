@@ -497,11 +497,17 @@ characters; `-o json` carries the whole error.
 `substratectl sync status` is the synchronization read over every
 [connection](bundles.md#connections) whose kind binds the core `sync` trait:
 one line per account with its state, whether its sign-in works, whether it
-is paused, when it last synced, whether the owner's request has been served,
+is paused, when it last synced, when its newest item is from, whether the
+owner's request has been served,
 each stream's state and backlog, the parked and lagging deliveries of the
 triggers on its kind summed, and the message or, on an erroring account, the
 error. To ask for a run, patch `syncRequestedAt` on the account; to stop one,
 patch `syncPaused`.
+
+The `NEWEST` column is the age of the [newest item](traits.md#the-newest-item)
+the account brought, with `(quiet)` behind it while the source has brought
+nothing for much longer than usual. Look at the source then: its syncs may
+still end well.
 
 The `TOKEN` column is the account's OAuth sign-in: `connected`, or `erroring`
 with the age of the current reason and the reason itself. `erroring` means
@@ -515,7 +521,8 @@ first consent.
 `substratectl alerts` lists the open [alerts](functions.md#driving-triggers),
 newest first: one line per ongoing problem with its key (such as
 `trigger.parked/<trigger id>`, `connection.failing/<record id>` for an
-[MCP connection](agents.md) that stopped working, or
+[MCP connection](agents.md) that stopped working, `sync.quiet/<record path>`
+for an account whose source went quiet, or
 `secret.left-behind/<record path>/<property>`
 for a value an import without secrets left behind, which putting a value
 back resolves), level, state, count, when it was first and last seen, and

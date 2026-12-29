@@ -208,6 +208,7 @@ data:
   # 33: an hourly or daily account is due up to five minutes early. The due
   #    check measured from the end of the last run, so the next hourly tick
   #    skipped it and "hourly" ran every two hours.
+  #    `account` says when its newest item is from (`newestItemAt`, 0923).
   version: 33
 ---
 # ---- the bundle document: the install unit --------------------------------
@@ -456,6 +457,12 @@ data:
         when the sync last ATTEMPTED a walk — the cadence anchor. A bounded
         drain and a rate-limited one both move it, which is why it is not
         evidence that anything finished; lastCompletedAt is
+    newestItemAt:
+      type: datetime
+      writer: [function, agent]
+      displayName: Newest item
+      description: when the newest item this account brought is from; the
+        substrate keeps it as items arrive
     lastCompletedAt:
       type: datetime
       writer: [function, agent]

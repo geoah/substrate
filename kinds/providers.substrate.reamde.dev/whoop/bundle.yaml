@@ -203,6 +203,7 @@ data:
   #    skipped it and "hourly" ran every two hours.
   #    The adapter's stamp follows the package to `whoop@33`; what it
   #    writes is unchanged.
+  #    `account` says when its newest item is from (`newestItemAt`, 0923).
   version: 33
 ---
 # ---- the bundle document: the install unit --------------------------------
@@ -1114,6 +1115,12 @@ data:
       displayName: Last synced
       description: when the last sync ATTEMPT finished (ok or erroring) —
         the cadence anchor and the on-connect trigger's guard
+    newestItemAt:
+      type: datetime
+      writer: [function, agent]
+      displayName: Newest item
+      description: when the newest item this account brought is from; the
+        substrate keeps it as items arrive
     lastCompletedAt:
       type: datetime
       writer: [function, agent]

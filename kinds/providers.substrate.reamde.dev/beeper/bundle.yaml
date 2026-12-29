@@ -215,6 +215,7 @@ data:
   #    longer marks a message deleted, a merged conversation's preview is no
   #    longer stored a second time, and `rereadMessagesFrom` on the account reads
   #    the messages again that were replaced (decision record 0921).
+  #    `account` says when its newest item is from (`newestItemAt`, 0923).
   version: 37
 ---
 # ---- the bundle document: the install unit --------------------------------
@@ -810,6 +811,12 @@ data:
       description: >-
         when the sync last ATTEMPTED a walk — the cadence anchor. A bounded
         drain moves it too, so it is not evidence anything finished
+    newestItemAt:
+      type: datetime
+      writer: [function, agent]
+      displayName: Newest item
+      description: when the newest item this account brought is from; the
+        substrate keeps it as items arrive
     lastCompletedAt:
       type: datetime
       writer: [function, agent]

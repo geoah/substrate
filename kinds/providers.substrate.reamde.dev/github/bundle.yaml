@@ -135,6 +135,7 @@ data:
   #    and their open pull requests and issues say since when they are not
   #    refreshed (`refusedSince`). `ignoredOrganizations` names the ones to
   #    leave out (decision record 0922).
+  #    `account` says when its newest item is from (`newestItemAt`, 0923).
   version: 47
 ---
 # ---- the bundle document: the install unit --------------------------------
@@ -523,6 +524,12 @@ data:
       displayName: Last synced
       description: when the last sync attempt finished (ok or erroring) —
         the cadence anchor and completion marker
+    newestItemAt:
+      type: datetime
+      writer: [function, agent]
+      displayName: Newest item
+      description: when the newest item this account brought is from; the
+        substrate keeps it as items arrive
     syncStatus:
       type: string
       writer: [function, agent]

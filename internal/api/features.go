@@ -311,7 +311,8 @@ var featureTable = []feature{
 		"POST /api/v1/oauth/consent",
 		"GET /api/v1/oauth/callback",
 	}},
-	{name: "sync", stability: substrate.StabilityBeta, revision: 1, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 2: `newestItemAt` and `quietSince` on a row (decision 0923).
+	{name: "sync", stability: substrate.StabilityBeta, revision: 2, surfaces: []string{surfaceREST}, routes: []string{
 		"GET /api/v1/sync/status",
 	}},
 	{name: "domain", stability: substrate.StabilityBeta, revision: 1, surfaces: []string{surfaceREST}, routes: []string{

@@ -178,7 +178,7 @@
   {
     "name": "sync",
     "stability": "beta",
-    "revision": 1,
+    "revision": 2,
     "routes": [
       "GET /api/v1/sync/status"
     ]

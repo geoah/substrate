@@ -234,6 +234,9 @@ type dataset struct {
 	// healthReadAt is when a pass last read the triggers' health, in Unix
 	// nanoseconds on the health clock (health.go healthDue).
 	healthReadAt atomic.Int64
+	// newestSeeded holds the accounts whose newest item this process looked
+	// up, and quietPauses each silent account's usual pause (newestitem.go).
+	newestSeeded, quietPauses sync.Map
 	// statsCache holds the collection statistics the lexical arm's BM25F
 	// reads (bm25.go), refreshed after statsTTL.
 	statsCache searchStatsCache
@@ -659,6 +662,9 @@ type txn struct {
 	// tokensMoved is set when the transaction folded a token record, so the
 	// token cache fences its repository across the COMMIT (tokencache.go).
 	tokensMoved bool
+	// newestItems is when the newest item of each synced account the
+	// transaction brought one for is from (newestitem.go).
+	newestItems map[eref]time.Time
 	// commitSent is set once the COMMIT is asked of Postgres, and committed
 	// once Postgres answered it: sent and not committed is a commit in doubt.
 	commitSent, committed bool
@@ -1010,6 +1016,9 @@ func (ds *dataset) inTxOn(ctx context.Context, db *sql.DB, actor substrate.Actor
 	// commits: what a transaction writes is newer than all it waited for.
 	t.now = nowUTC()
 	if err := fn(t); err != nil {
+		return err
+	}
+	if err := t.settleNewestItems(); err != nil {
 		return err
 	}
 	// The unit graph the transaction leaves, against the one it found

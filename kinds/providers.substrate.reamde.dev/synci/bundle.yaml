@@ -20,6 +20,7 @@ data:
   # syncisync, synciwebhook, and adaptsynci into substrate.reamde.dev/banking.
   # 2: a scheduled account is due up to five minutes early, so "hourly" runs
   #    every hour and "every6h" every six.
+  #    `account` says when its newest item is from (`newestItemAt`, 0923).
   version: 2
 ---
 kind: substrate.reamde.dev/core/bundle
@@ -716,6 +717,13 @@ data:
         - agent
       displayName: Last synced
       description: when the last sync attempt finished
+    newestItemAt:
+      type: datetime
+      writer:
+        - function
+        - agent
+      displayName: Newest item
+      description: the booking date of the newest transaction read
     lastSyncStartedAt:
       type: datetime
       writer:
@@ -2201,6 +2209,7 @@ data:
             booked = _opt_date(row.get("booking_date"))
             if booked:
                 txn["oldest"] = min(txn["oldest"] or booked, booked)
+                work["booked"] = max(work.get("booked") or booked, booked)
         if _has_more(res, work["page"]):
             if work["page"] < TXN_WINDOW_PAGES:
                 work["page"] += 1
@@ -2278,6 +2287,10 @@ data:
         }
         if work is not None:
             patch["syncReads"] = work["reads"]
+            # A booking date can lie ahead, and an item is no newer than now.
+            newest = min((work.get("booked") or "") + "T00:00:00Z", now)
+            if work.get("booked") and newest > str(props.get("newestItemAt") or ""):
+                patch["newestItemAt"] = newest
         full = work["full"] if work is not None else _full_asked(props)
         if full:
             patch["fullSyncAck"] = full

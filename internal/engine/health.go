@@ -111,7 +111,8 @@ func (ds *dataset) healthDue(now time.Time) bool {
 // (decision 0177): a trigger with no park standing, a disabled trigger, and
 // a trigger that is gone, whose parked-deliveries alert resolves with it. The
 // same pass resolves the parked-deliveries alert of a trigger that works again
-// (resolveRecoveredParkAlerts).
+// (resolveRecoveredParkAlerts) and settles the warnings about synced accounts
+// that bring nothing new (settleQuietAlerts).
 func (ds *dataset) raiseFailingAlerts(ctx context.Context, triggers []loadedTrigger) error {
 	now := ds.svc.healthNow().UTC()
 	if !ds.healthDue(now) {
@@ -175,6 +176,9 @@ func (ds *dataset) raiseFailingAlerts(ctx context.Context, triggers []loadedTrig
 			errs = append(errs, err)
 		}
 		if err := ds.resolveGoneTriggerAlerts(ctx, enabled); err != nil {
+			errs = append(errs, err)
+		}
+		if err := ds.settleQuietAlerts(ctx, now); err != nil {
 			errs = append(errs, err)
 		}
 	}

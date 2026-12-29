@@ -757,6 +757,9 @@ func TestSynciSkipsACurrencyTheEngineRefuses(t *testing.T) {
 	if mirror := listLive(t, h.ds, synciTxnKind); len(mirror) != 4 {
 		t.Fatalf("the mirror holds %d transactions, want all 4", len(mirror))
 	}
+	if got := h.props()["newestItemAt"]; got != "2026-03-01T00:00:00Z" {
+		t.Fatalf("newestItemAt = %v, want the newest booking date", got)
+	}
 }
 
 // TestSynciCurrenciesMatchTheEngine holds the adapter's minor units to the
