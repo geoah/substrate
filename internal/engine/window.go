@@ -120,14 +120,20 @@ func (ds *dataset) Window(ctx context.Context, q substrate.WindowQuery) (*substr
 	if len(seriesKinds) > 0 {
 		rb.add(`NOT (kind = ANY(` + rb.textArray(seriesKinds) + `) AND ` + seriesPredicate + `)`)
 	}
+	// Kinds of one slot column order by it, which records_kind_at_idx is in:
+	// the page is then read from the window's end instead of sorted out of
+	// every row in it. The bound above admits no null.
+	slot := slotExpr
+	switch {
+	case len(dueKinds) == 0:
+		slot = "at"
+	case len(atKinds) == 0:
+		slot = "due_at"
+	}
 	if q.After != nil {
-		rb.add(windowSeek(rb, q.After, q.Desc))
+		rb.add(windowSeek(rb, slot, q.After, q.Desc))
 	}
-	dir := "ASC"
-	if q.Desc {
-		dir = "DESC"
-	}
-	order := slotExpr + " " + dir + ", kind " + dir + ", id " + dir
+	order := renderOrder([]orderTerm{{expr: slot, desc: q.Desc, bounded: true}, {expr: "kind", desc: q.Desc}, {expr: "id", desc: q.Desc}})
 	rowsSQL := `SELECT ` + recordCols + ` FROM records WHERE ` + strings.Join(rb.where, " AND ") +
 		` ORDER BY ` + order + ` LIMIT ` + rb.arg(first+1)
 	got, err := ds.scanRows(ctx, tx, rowsSQL, rb.args)
@@ -270,26 +276,37 @@ func slotColumnOf(t *vocabulary.Kind) string {
 // their half instead of a COALESCE nothing indexes.
 func windowBound(b *builder, atKinds, dueKinds []string, from, to any) string {
 	var arms []string
-	if len(atKinds) > 0 {
-		arms = append(arms, `(kind = ANY(`+b.textArray(atKinds)+`) AND at >= `+b.arg(from)+` AND at < `+b.arg(to)+`)`)
-	}
-	if len(dueKinds) > 0 {
-		arms = append(arms, `(kind = ANY(`+b.textArray(dueKinds)+`) AND due_at >= `+b.arg(from)+` AND due_at < `+b.arg(to)+`)`)
+	for _, half := range []struct {
+		slot  string
+		kinds []string
+	}{{"at", atKinds}, {"due_at", dueKinds}} {
+		if len(half.kinds) == 0 {
+			continue
+		}
+		// One kind is an equality: a generic plan cannot tell that an array
+		// holds one, and then does not trust the index's order.
+		of := `kind = `
+		if len(half.kinds) == 1 {
+			of += b.arg(half.kinds[0])
+		} else {
+			of += `ANY(` + b.textArray(half.kinds) + `)`
+		}
+		arms = append(arms, `(`+of+` AND `+half.slot+` >= `+b.arg(from)+` AND `+half.slot+` < `+b.arg(to)+`)`)
 	}
 	return `(` + strings.Join(arms, " OR ") + `)`
 }
 
 // windowSeek is the keyset continuation past one (slot, kind, id): strictly
 // after it in the walk's direction, so a page never repeats or skips a row.
-func windowSeek(b *builder, k *substrate.WindowKey, desc bool) string {
+func windowSeek(b *builder, slot string, k *substrate.WindowKey, desc bool) string {
 	gt := ">"
 	if desc {
 		gt = "<"
 	}
 	at, kind, id := b.arg(k.At), b.arg(k.Kind), b.arg(k.ID)
-	return `(` + slotExpr + ` ` + gt + ` ` + at +
-		` OR (` + slotExpr + ` = ` + at + ` AND (kind ` + gt + ` ` + kind +
-		` OR (kind = ` + kind + ` AND id ` + gt + ` ` + id + `))))`
+	return `(` + slot + ` ` + gt + `= ` + at + ` AND (` + slot + ` ` + gt + ` ` + at +
+		` OR kind ` + gt + ` ` + kind +
+		` OR (kind = ` + kind + ` AND id ` + gt + ` ` + id + `)))`
 }
 
 // scanRows runs one recordCols projection and drains it fully before the
