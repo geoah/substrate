@@ -1425,6 +1425,10 @@ func (s *scopedDataset) PlanShippedUpgrade(context.Context) ([]substrate.Shipped
 	return nil, errScope("the vocabulary")
 }
 
+func (s *scopedDataset) DeclarationProgress(context.Context) (substrate.DeclarationProgress, error) {
+	return substrate.DeclarationProgress{}, errScope("the vocabulary")
+}
+
 func (s *scopedDataset) TriggerStatuses(context.Context) ([]substrate.TriggerStatus, error) {
 	return nil, errScope("triggers")
 }

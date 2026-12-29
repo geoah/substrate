@@ -127,7 +127,7 @@ func TestAListOfOneKindReadsItsOwnRows(t *testing.T) {
 			t.Fatalf("%s reads %s before it was built:\n%s", r.name, r.index, plan)
 		}
 	}
-	if err := ds.svc.BuildListIndexes(ctx); err != nil {
+	if err := ds.svc.buildListIndexes(ctx); err != nil {
 		t.Fatalf("build the list indexes: %v", err)
 	}
 	analyzeTables(t, ds)
@@ -184,7 +184,7 @@ func TestAListIndexBuildThatDiedIsFinishedByTheNextServer(t *testing.T) {
 
 	release := holdRecords(t, db, false)
 	built := make(chan error, 1)
-	go func() { built <- ds.svc.BuildListIndexes(ctx) }()
+	go func() { built <- ds.svc.buildListIndexes(ctx) }()
 	waitFor(t, "the build to wait on the held reader", func() bool {
 		_, leftover := listIndexes(t, ds)
 		return leftover && sessionsWaiting(t, db, "CREATE INDEX CONCURRENTLY records_kind_%") > 0
@@ -206,14 +206,14 @@ func TestAListIndexBuildThatDiedIsFinishedByTheNextServer(t *testing.T) {
 		t.Fatalf("after the boot: indexes %v, leftover %v, want none and the one the dead build left", oids, leftover)
 	}
 	release()
-	if err := ds.svc.BuildListIndexes(ctx); err != nil {
+	if err := ds.svc.buildListIndexes(ctx); err != nil {
 		t.Fatalf("the next build: %v", err)
 	}
 	first, leftover := listIndexes(t, ds)
 	if leftover || slices.Min(first) == 0 {
 		t.Fatalf("after the next build: indexes %v, leftover %v, want them all and none left over", first, leftover)
 	}
-	if err := ds.svc.BuildListIndexes(ctx); err != nil {
+	if err := ds.svc.buildListIndexes(ctx); err != nil {
 		t.Fatalf("a build with nothing to do: %v", err)
 	}
 	if again, _ := listIndexes(t, ds); !slices.Equal(again, first) {

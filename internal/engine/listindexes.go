@@ -1,9 +1,6 @@
 package engine
 
-import (
-	"context"
-	"time"
-)
+import "context"
 
 // listIndexStatements are the indexes a list of one kind walks in the order it
 // answers in, whichever kind it names (query.go renderOrder). An index on
@@ -38,39 +35,20 @@ func listIndexStatements() []indexStmt {
 	return stmts
 }
 
-// BuildListIndexes builds the list indexes the database lacks, and changes
-// nothing where it has them all. The server calls it behind its listener and
-// no migration declares them (decision 0377): a migration builds inside its
-// transaction, before anything is served, and closes the rollback. Until an
-// index is valid, a list reads as it did without it.
-//
-// The builds are ensureIndices's own: concurrent, one at a time under the
-// build lock, each index stamped with its statement. The lock is let go
-// between two of them, so a vocabulary apply waits for one build and not for
-// all three.
+// buildListIndexes builds the list indexes the database lacks, and changes
+// nothing where it has them all. The pass over the indexes does it first
+// (indexkeep.go), and no migration declares them (decision 0377): a migration
+// builds inside its transaction, before anything is served, and closes the
+// rollback. Until an index is valid, a list reads as it did without it.
 //
 // A server killed mid-build leaves an INVALID index under the scratch name,
-// and Postgres may still be building it. The next call waits for that and
-// drops it. The boot does not (scratchIndexPattern matches none of these
-// names), so it never waits for a build of these behind a dead server.
-func (s *service) BuildListIndexes(ctx context.Context) error {
-	if s.readOnly {
-		return ErrDirectoryReadOnly
-	}
-	s.indexBuildStarted()
-	defer s.indexBuildEnded()
-	for _, stmt := range listIndexStatements() {
-		var began time.Time
-		if err := ensureIndexStatements(ctx, s.admin, []indexStmt{stmt}, indexProgress{
-			building: func(_, index string) {
-				began = time.Now()
-				s.log.Info("substrate: building a list index behind the listener; lists of one kind are slower until it is done", "index", index)
-			},
-		}); err != nil {
+// and Postgres may still be building it. The next pass waits for that and
+// drops it.
+func (s *service) buildListIndexes(ctx context.Context) error {
+	stmts := listIndexStatements()
+	for i, stmt := range stmts {
+		if err := s.buildIndex(ctx, stmt, i+1, len(stmts)); err != nil {
 			return err
-		}
-		if !began.IsZero() {
-			s.log.Info("substrate: built a list index", "index", stmt.name, "took", time.Since(began).Round(time.Millisecond))
 		}
 	}
 	return nil

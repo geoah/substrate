@@ -182,7 +182,8 @@ func openRepositoryPool(ctx context.Context, dsn, role string, maxConns int, tra
 
 // sessionName is the application_name of the connections a repository's work
 // runs on, unless the DSN gives one. A session that does one thing adds what
-// after it (sweepread.go).
+// after it (sweepread.go), and whoever waits for it is told that name
+// (indexkeep.go sessionWait).
 const sessionName = "substrate"
 
 // nameSession names the connections of cfg, for pg_stat_activity.
@@ -396,3 +397,15 @@ func openPool(dsn, repository, role string) (*sql.DB, error) {
 // errNoScope is the internal marker for "a repository-scoped path was reached
 // without a repository". It should never surface to a caller.
 var errNoScope = fmt.Errorf("substrate/engine: no repository scope")
+
+// sessionPID is the Postgres process that serves conn, 0 where the driver
+// does not say.
+func sessionPID(conn *sql.Conn) (pid uint32) {
+	_ = conn.Raw(func(dc any) error {
+		if c, ok := dc.(*stdlib.Conn); ok {
+			pid = c.Conn().PgConn().PID()
+		}
+		return nil
+	})
+	return pid
+}

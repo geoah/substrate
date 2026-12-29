@@ -252,7 +252,7 @@ type Property struct {
 	// stored, but NOT ENFORCED: no index exists and no write is refused for a
 	// duplicate today. It is reserved so the day enforcement arrives (a
 	// narrowing-style count of violating rows plus a partial unique index beside
-	// ensureIndices) the key is already in the dialect every binary reads.
+	// the declared ones) the key is already in the dialect every binary reads.
 	// Loader-validated: a single value only (never a list or a map), never on a
 	// datatype whose values do not compare (uniqueForbiddenKinds), and never on
 	// an object's field, where the constraint would name a position inside a

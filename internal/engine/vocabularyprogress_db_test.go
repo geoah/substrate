@@ -48,9 +48,9 @@ func TestVocabularyApplyLogsEachStepAsItStarts(t *testing.T) {
 	}
 	applied := func(docs ...map[string]any) []string { t.Helper(); return logged(false, docs...) }
 
-	// Two packages: the crate's declared index, the lock, one line per
-	// package in package order, the end. The three new kinds hold no row, so
-	// no search index re-derivation is owed for them.
+	// Two packages: the lock, one line per package in package order, the end.
+	// The crate's declared index is built behind the apply, and the three new
+	// kinds hold no row, so no search index re-derivation is owed for them.
 	lines := applied(
 		vocabulary.PackageManifest(shop, 0),
 		widget(label),
@@ -62,7 +62,6 @@ func TestVocabularyApplyLogsEachStepAsItStarts(t *testing.T) {
 		}),
 	)
 	wantSteps(t, lines,
-		[]string{applyLog + `"building an index"`, "kind=" + depot + "/crate", "index=idx_"},
 		[]string{applyLog + `"holding the registry lock, checking the batch against the stored records"`, "documents=5", "packages=2"},
 		[]string{applyLog + `"writing the declarations of one package"`, "package=" + depot, "declarations=2", "index=1", "packages=2"},
 		[]string{applyLog + `"writing the declarations of one package"`, "package=" + shop, "declarations=3", "index=2", "packages=2"},

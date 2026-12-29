@@ -138,11 +138,12 @@ func TestAScalarReferenceFilterIsOneEqualityOnItsIndex(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	ds, target, pointer := refIndexDataset(t)
+	buildDeclaredIndexes(t, ds, pointer)
 
 	// The kind declared no `indices:`, and its scalar reference has one all
 	// the same: partial on the kind, on the path expression, stamped with its
-	// own statement like a declared index so the apply reconciles it.
-	name := "idx_" + derivedID(pointer, "ref", "target")
+	// own statement like a declared index, by which the next pass knows it.
+	name := "idx_" + derivedID(pointer, "("+referencePathSQL("props", "target")+")")
 	var def string
 	var comment sql.NullString
 	if err := ds.db.QueryRowContext(ctx, `
@@ -161,7 +162,7 @@ func TestAScalarReferenceFilterIsOneEqualityOnItsIndex(t *testing.T) {
 	// does not read, and its filter reads refs.
 	var n int
 	if err := ds.db.QueryRowContext(ctx, `SELECT count(*) FROM pg_indexes WHERE indexname = $1`,
-		"idx_"+derivedID(pointer, "ref", "alsoSeen")).Scan(&n); err != nil {
+		"idx_"+derivedID(pointer, "("+referencePathSQL("props", "alsoSeen")+")")).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
@@ -568,7 +569,7 @@ func TestADeclaredReferenceIndexIsNotDoubled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(stmts) != 1 || stmts[0].name != "idx_"+derivedID(kind.Identity, "0") {
+	if len(stmts) != 1 || stmts[0].name != "idx_"+derivedID(kind.Identity, "("+referencePathSQL("props", "owner")+")") {
 		t.Fatalf("a declared [owner] index was doubled by the reference index: %+v", stmts)
 	}
 	// Declared on something else, the reference gets its own.
@@ -576,7 +577,7 @@ func TestADeclaredReferenceIndexIsNotDoubled(t *testing.T) {
 	if stmts, err = indexStatements([]*vocabulary.Kind{kind}); err != nil {
 		t.Fatal(err)
 	}
-	if len(stmts) != 2 || stmts[1].name != "idx_"+derivedID(kind.Identity, "ref", "owner") {
+	if len(stmts) != 2 || stmts[1].name != "idx_"+derivedID(kind.Identity, "("+referencePathSQL("props", "owner")+")") {
 		t.Fatalf("the reference index is missing beside a compound declaration: %+v", stmts)
 	}
 	want := `CREATE INDEX IF NOT EXISTS ` + stmts[1].name + ` ON records (repository, (` +

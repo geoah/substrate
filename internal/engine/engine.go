@@ -344,6 +344,10 @@ type options struct {
 	// sweepReadLimit bounds one read of a background sweep (export_test.go
 	// WithTestSweepReadLimit); zero is sweepReadLimit. Tests only.
 	sweepReadLimit time.Duration
+	// indexLimits says how many records make a declared index worth having
+	// (export_test.go WithTestIndexLimits); zero is defaultIndexLimits. Tests
+	// only.
+	indexLimits indexLimits
 	// operator is OpenOperator's: a substratectl process, which writes no
 	// archive (archive.go).
 	operator bool
@@ -1143,12 +1147,16 @@ type service struct {
 	// this process, nested ones included (archivepace.go invocationStarted):
 	// what an archive pass yields to.
 	invocations atomic.Int64
-	// indexBuilds counts the index builds a vocabulary apply runs in this
-	// process (archivepace.go indexBuildStarted): while one runs, no archive
-	// pass pauses for invocations inside its snapshot.
+	// indexBuilds counts the indexes being built or dropped in this process
+	// (archivepace.go indexBuildStarted): while one is, no archive pass
+	// pauses for invocations inside its snapshot.
 	indexBuilds atomic.Int64
 	// sweepReadLimit bounds one read of a background sweep (sweepread.go).
 	sweepReadLimit time.Duration
+	// indexLimits says how many records make an index worth having, and
+	// indexWork what the pass that keeps them does now (indexkeep.go).
+	indexLimits indexLimits
+	indexWork   *indexWork
 	// archiveYieldAt is how many invocations in flight an archive pass yields
 	// to (archivepace.go).
 	archiveYieldAt int64
@@ -1497,6 +1505,8 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		archiveYieldAt:      cmp.Or(o.archiveYieldAt, archiveYieldAt(runtime.GOMAXPROCS(0))),
 		archiveYieldMax:     cmp.Or(o.archiveYieldMax, archiveYieldMax),
 		sweepReadLimit:      cmp.Or(o.sweepReadLimit, sweepReadLimit),
+		indexLimits:         cmp.Or(o.indexLimits, defaultIndexLimits),
+		indexWork:           newIndexWork(),
 		testArchivePaceHook: o.archivePaceHook,
 
 		searchReindexBatch:       o.searchReindexBatch,
@@ -1705,30 +1715,6 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 	// registration in flight, not a crash.
 	if !s.readOnly {
 		if err := s.sweepOrphans(ctx); err != nil {
-			repoPool.Close()
-			_ = maint.Close()
-			s.lease.close()
-			_ = admin.Close()
-			return nil, err
-		}
-	}
-	// The shipped vocabulary's declared indexes, ONCE PER PROCESS, at boot
-	// and not from the open path a request drives. The builds are
-	// concurrent, as an apply's are (ensureIndices), so a boot beside a
-	// running server does not stall that server's writes. What arrives later
-	// (a bundle's kinds) is materialized by the schema write that admits it.
-	// A read-only process builds none: it writes nothing under the running
-	// server, and the server's own boot builds what its vocabulary declares.
-	// The scratch indexes a dead rebuild left go first (sweepScratchIndexes).
-	if !s.readOnly {
-		if err := sweepScratchIndexes(ctx, admin); err != nil {
-			repoPool.Close()
-			_ = maint.Close()
-			s.lease.close()
-			_ = admin.Close()
-			return nil, err
-		}
-		if err := ensureIndices(ctx, admin, reg.Kinds(), indexProgress{}); err != nil {
 			repoPool.Close()
 			_ = maint.Close()
 			s.lease.close()

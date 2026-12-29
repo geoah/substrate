@@ -23,14 +23,11 @@ package engine
 //
 // A PASS NEVER PAUSES WHILE AN INDEX BUILD RUNS. The pause is taken inside
 // the pass's REPEATABLE READ snapshot, and a concurrent index build waits for
-// every snapshot older than its last scan to end (indices.go). The invocation
-// the pass waits for may be the very one waiting on that build, an agent's
-// `vocabulary` call: the build then waited on the pass, the pass on the
-// agent, the agent on the build, and the call ended at its deadline with
-// nothing applied, a pause of up to archiveYieldMax for each line still to
-// copy. So while this process builds an index (indexBuildStarted) a pass
-// copies on at its byte rate alone, and its snapshot ends as soon as that
-// allows.
+// every snapshot older than its last scan to end (indices.go): a pause of up
+// to archiveYieldMax for each line still to copy would hold the build for as
+// long. So while this process builds or drops an index (indexBuildStarted) a
+// pass copies on at its byte rate alone, and its snapshot ends as soon as
+// that allows.
 
 import (
 	"context"
@@ -180,9 +177,8 @@ func (p *archivePacer) yield(ctx context.Context) error {
 func (s *service) invocationStarted() { s.invocations.Add(1) }
 func (s *service) invocationEnded()   { s.invocations.Add(-1) }
 
-// indexBuildStarted and indexBuildEnded bracket every index build a
-// vocabulary apply runs in this process (vocabularywrite.go buildIndexes):
-// while one runs, no pass pauses (the header).
+// indexBuildStarted and indexBuildEnded bracket every index this process
+// builds or drops (indexkeep.go): while it does, no pass pauses (the header).
 func (s *service) indexBuildStarted() { s.indexBuilds.Add(1) }
 func (s *service) indexBuildEnded()   { s.indexBuilds.Add(-1) }
 

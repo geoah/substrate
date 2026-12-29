@@ -267,7 +267,7 @@ func (s *service) lockRegistration(ctx context.Context, authority string) (*sql.
 	if err != nil {
 		return nil, nil, fmt.Errorf("substrate/engine: registration lock for %s: %w", authority, err)
 	}
-	if err := lockAdvisory(ctx, conn, registrationLockKeySQL, []any{authority}, nil); err != nil {
+	if err := lockAdvisory(ctx, conn, registrationLockKeySQL, []any{authority}); err != nil {
 		// A round trip that failed may have been granted the lock first.
 		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		_ = conn.Close()

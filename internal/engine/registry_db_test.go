@@ -201,16 +201,13 @@ func TestAnIndexTheEngineCannotBuildRefusesTheApplyWhole(t *testing.T) {
 	}
 }
 
-// A refused index definition leaves no index behind. The name is the
-// declaration's ordinal, so a first index created under a refusal of the
-// second would survive, and a corrected retry that changed the first's
-// definition would find the stale one "already there" and report success.
-func TestARefusedIndexDefinitionLeavesNoIndexBehind(t *testing.T) {
+// An index is built behind the apply, so what no index can be on is refused by
+// the apply itself.
+func TestAnIndexThatCannotBeBuiltRefusesTheApply(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	open, _ := reopenableWidgetDataset(t)
 	ds := open()
-	const kind = publishPackage + "/dial"
 
 	_, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, []map[string]any{
 		vocabulary.PackageManifest(publishPackage, 0),
@@ -226,14 +223,6 @@ func TestARefusedIndexDefinitionLeavesNoIndexBehind(t *testing.T) {
 	})
 	if !errors.Is(err, substrate.ErrValidation) {
 		t.Fatalf("the second index must refuse the apply: %v", err)
-	}
-	var n int
-	if err := ds.db.QueryRowContext(ctx, `SELECT count(*) FROM pg_indexes WHERE indexname = $1`,
-		"idx_"+derivedID(kind, "0")).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if n != 0 {
-		t.Fatal("the refused apply created the first index before refusing the second")
 	}
 }
 
@@ -313,65 +302,6 @@ func TestABindParksAtTheRegistryDepLockBeforeItsBundleRow(t *testing.T) {
 	}
 	if bindings, _ := row.Properties["bindings"].(map[string]any); bindings["client"] == nil {
 		t.Fatalf("the bind did not land once the apply published: %v", row.Properties["bindings"])
-	}
-}
-
-// A stale ordinal index never survives a changed definition. Indexes are built
-// before the apply's transaction, so a transaction that fails afterwards
-// leaves them; a corrected retry that changes what ordinal zero indexes must
-// then rebuild it rather than find the old one "already there".
-func TestAChangedIndexDefinitionRebuildsTheStaleOrdinalIndex(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	open, _ := reopenableWidgetDataset(t)
-	ds := open()
-	const kind = publishPackage + "/meter"
-	meter := func(indexed string) []map[string]any {
-		return []map[string]any{
-			vocabulary.PackageManifest(publishPackage, 0),
-			vocabulary.KindManifest(publishPackage,
-				map[string]any{"singular": "meter"},
-				map[string]any{
-					"properties": map[string]any{
-						"name":  map[string]any{"type": "string"},
-						"email": map[string]any{"type": "string"},
-					},
-					"indices": []any{map[string]any{"properties": []any{indexed}}},
-				}),
-		}
-	}
-	indexDef := func() string {
-		var def string
-		if err := ds.db.QueryRowContext(ctx, `SELECT indexdef FROM pg_indexes WHERE indexname = $1`,
-			"idx_"+derivedID(kind, "0")).Scan(&def); err != nil {
-			t.Fatalf("the ordinal-zero index: %v", err)
-		}
-		return def
-	}
-
-	// The first apply builds the [name] index and then fails inside its
-	// transaction, so the index stays and the kind does not land.
-	docs, err := vocabulary.ParseDocuments(meter("name"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	failed := errors.New("the batch's data write failed")
-	_, err = ds.applyVocabularyBatch(ctx, substrate.ActorPerson, vocabularyBatch{docs: docs, extra: func(*txn) error {
-		return failed
-	}})
-	if !errors.Is(err, failed) {
-		t.Fatalf("the failing apply: %v", err)
-	}
-	if def := indexDef(); !strings.Contains(def, "'name'") {
-		t.Fatalf("the failed apply did not leave the [name] index this test needs: %s", def)
-	}
-
-	// The corrected retry indexes email at the same ordinal.
-	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, meter("email")); err != nil {
-		t.Fatalf("the corrected apply: %v", err)
-	}
-	if def := indexDef(); !strings.Contains(def, "'email'") || strings.Contains(def, "'name'") {
-		t.Fatalf("the committed kind declares email indexed, but the ordinal-zero index is: %s", def)
 	}
 }
 

@@ -365,6 +365,9 @@ type dataset struct {
 	// scoped to schema): two concurrent schema writes must not both validate
 	// against the same base and both commit. Data writes never take it.
 	vocabularyWriteMu sync.Mutex
+	// applying is where the batch that holds the mutex is
+	// (applyprogress.go), nil while none does.
+	applying atomic.Pointer[applying]
 
 	// lifecycleFence is the ONE dataset-wide lifecycle fence (bundles.go).
 	// An invocation TREE — a trigger delivery, a direct
@@ -1017,6 +1020,9 @@ func (ds *dataset) inTxOn(ctx context.Context, db *sql.DB, actor substrate.Actor
 	// while waiting for that row. A transaction that appends nothing and must
 	// not wait here uses inRawTx.
 	timing.waiting = time.Now()
+	if err := noteApplySession(ctx, tx); err != nil {
+		return err
+	}
 	if err := t.lockKey(changelogLockKey); err != nil {
 		return err
 	}

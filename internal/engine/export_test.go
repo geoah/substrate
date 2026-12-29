@@ -393,6 +393,16 @@ func WithTestSweepReadLimit(limit time.Duration) Option {
 	return func(o *options) { o.sweepReadLimit = limit }
 }
 
+// WithTestIndexLimits sets how many records of a kind have its declared
+// indexes built and below how many they are dropped (indexkeep.go), in place of
+// the thousands a server waits for. Zero and zero is every declared index,
+// always. A drop waits a second for an older transaction.
+func WithTestIndexLimits(build, drop int) Option {
+	return func(o *options) {
+		o.indexLimits = indexLimits{build: build, drop: drop, dropWait: time.Second}
+	}
+}
+
 // WithTestArchiveYieldMax sets the longest a pass waits for invocations to
 // return (archivepace.go yield), in place of archiveYieldMax.
 func WithTestArchiveYieldMax(d time.Duration) Option {

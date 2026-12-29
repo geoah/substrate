@@ -281,10 +281,13 @@ var featureTable = []feature{
 	// 0276).
 	// Revision 4: a new package of the repository's own is declared under
 	// `~`, and the repository's full name is folded into it (decision 0259).
-	{name: "vocabulary", stability: substrate.StabilityBeta, revision: 4, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 5: what the server does about the declarations now, the
+	// indexes still to be built among it (decision 0930).
+	{name: "vocabulary", stability: substrate.StabilityBeta, revision: 5, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/vocabulary/apply",
 		"POST /api/v1/vocabulary/plan",
 		"GET /api/v1/vocabulary/upgrade",
+		"GET /api/v1/vocabulary/progress",
 		"GET /api/v1/substrate.reamde.dev/core/trait/{id}/implementors",
 	}},
 	// How long each kind's history is kept: what its declaration states, the

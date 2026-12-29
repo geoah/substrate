@@ -116,6 +116,9 @@ type fakeSubstrate struct {
 	// vocabularyDelay holds the vocabulary apply's and the plan's answer back
 	// this long, as a server admitting a large batch does.
 	vocabularyDelay time.Duration
+	// progress is what the reads of GET /api/v1/vocabulary/progress answer in
+	// turn, the last one for good; none is a server without the route.
+	progress []substrate.DeclarationProgress
 	// installRefusesLossy makes a bare POST .../add of a published package
 	// (no confirmation in the body) answer the server's 403 `lossy`, as a
 	// lossy plan does.
@@ -249,6 +252,7 @@ func (f *fakeSubstrate) handler() http.Handler {
 	mux.HandleFunc("GET "+pathRecords, f.handleRecords)
 	mux.HandleFunc("POST "+pathRecords, f.handlePost)
 	mux.HandleFunc("POST /api/v1/vocabulary/apply", f.handleVocabularyApply)
+	mux.HandleFunc("GET "+pathVocabularyProgress, f.handleVocabularyProgress)
 	mux.HandleFunc("GET /api/v1/changes", f.handleChanges)
 	// The door, BESIDE the versioned API and outside every prefix: no
 	// repository segment anywhere, because registration has none yet and
