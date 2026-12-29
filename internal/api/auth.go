@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/geoah/substrate/internal/authorize"
 	"github.com/geoah/substrate/internal/scope"
 	"github.com/geoah/substrate/internal/substrate"
@@ -100,6 +102,11 @@ func withRequestAuth(ctx context.Context, ds substrate.Dataset, tok substrate.To
 	ctx = substrate.WithPrincipal(ctx, tok.ID)
 	ctx = substrate.WithOnBehalfOf(ctx, substrate.ActorPerson)
 	ctx = substrate.WithIdentity(ctx, tok.Identity)
+	// Read now, while the request is served: chi reuses the route context
+	// once it ends, and an agent run it started goes on under this one.
+	if rctx := chi.RouteContext(ctx); rctx != nil {
+		ctx = substrate.WithRoute(ctx, rctx.RoutePattern())
+	}
 	return context.WithValue(ctx, ctxKeyActor, actor)
 }
 

@@ -62,6 +62,7 @@ func (t *txn) mergeRecordIf(winnerRef, loserRef eref, winnerVersion, loserVersio
 	if err := t.refuseInstalledPolicyWrite(winnerRef.Kind, substrate.OpMerge); err != nil {
 		return nil, err
 	}
+	t.forgetReads()
 	winnerID, loserID := winnerRef.ID, loserRef.ID
 	first, second := winnerRef, loserRef
 	if second.less(first) {
@@ -481,6 +482,7 @@ func (t *txn) split(mergeID string) (*substrate.Record, error) {
 // holding the winner or the loser to a version would refuse every split after
 // any edit.
 func (t *txn) splitIf(mergeID string, ifVersion *int64) (*substrate.Record, error) {
+	t.forgetReads()
 	// The shared registry-dependency lock before any row lock: the split
 	// resolves the merged-away record's kind and resurrects its row against
 	// that declaration, so it holds the declaration to commit as a put does.

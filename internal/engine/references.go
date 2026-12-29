@@ -37,6 +37,15 @@ import (
 // referent; a client that got one here retried or gave up on the wrong record
 // (issue 550).
 func (t *txn) validateReferences(ty *vocabulary.Kind, props map[string]any) error {
+	if refs := referentsIn(t.declarations(), ty, props); len(refs) >= readTogether && t.seqLocked {
+		if t.reads == nil {
+			t.reads = newEffectReads()
+			defer t.forgetReads()
+		}
+		if err := t.readReferents(refs); err != nil {
+			return err
+		}
+	}
 	var problems []string
 	for _, name := range sortedKeys(props) {
 		p, ok := ty.Prop(name)
@@ -86,6 +95,85 @@ func holdsReference(p *vocabulary.Property) bool {
 		}
 	}
 	return false
+}
+
+// eachReference calls fn with every reference inside one value of p: the
+// declaration it is held to and the dotted path of its property, the same for
+// every entry of a list. A value may be as its author wrote it, before
+// coercion, and what does not fit the declaration is passed over.
+func eachReference(p *vocabulary.Property, v any, path string, fn func(p *vocabulary.Property, v any, path string)) {
+	one := func(v any) {
+		if v == nil {
+			return
+		}
+		if p.Datatype == vocabulary.DatatypeReference {
+			fn(p, v, path)
+			return
+		}
+		m, _ := v.(map[string]any)
+		for _, name := range sortedKeys(m) {
+			if f, declared := p.Fields[name]; declared && holdsReference(f) {
+				eachReference(f, m[name], path+"."+name, fn)
+			}
+		}
+	}
+	switch entries := v.(type) {
+	case []any:
+		for _, entry := range entries {
+			one(entry)
+		}
+		return
+	case map[string]any:
+		if p.Keyed {
+			for _, key := range sortedKeys(entries) {
+				one(entries[key])
+			}
+			return
+		}
+	}
+	one(v)
+}
+
+// referent is a record a write has to look behind before it may name it: one
+// that `mustExist`, or a mapping source named where its declaration pins the
+// subject, with the mappings the hop may resolve it by (subjectHop).
+type referent struct {
+	ref  eref
+	hops []*vocabulary.Mapping
+}
+
+// referentsIn lists the referents of one record's values. A value it cannot
+// read is left to the write, which refuses it.
+func referentsIn(reg *vocabulary.Registry, ty *vocabulary.Kind, props map[string]any) []referent {
+	var out []referent
+	for _, name := range sortedKeys(props) {
+		p, declared := ty.Prop(name)
+		if !declared || !holdsReference(p) {
+			continue
+		}
+		eachReference(p, props[name], name, func(p *vocabulary.Property, v any, _ string) {
+			path := referencePathOf(v)
+			kind, id, isPath := vocabulary.SplitRecordPath(path)
+			if !isPath {
+				// A bare id is completed by the pin, so it never hops.
+				if kind, id = p.To, path; id == "" {
+					return
+				}
+			}
+			rt, known := reg.ByIdentity(kind)
+			if !known {
+				return
+			}
+			r := referent{ref: eref{Kind: rt.Identity, ID: id}}
+			if !referenceAdmits(reg, p, rt) {
+				r.hops = hopMappings(reg, p, rt)
+			}
+			if len(r.hops) > 0 || p.MustExist {
+				out = append(out, r)
+			}
+		})
+	}
+	return out
 }
 
 // normalizeReferencesIn rewrites every reference inside one coerced value to its
@@ -205,9 +293,8 @@ func storedReferencePath(v any) string {
 // forbids. The path REPORTED is the one the author wrote, because that is the
 // entry they have to find and drop.
 func (t *txn) duplicateRefs(list []any, where string) ([]string, error) {
-	seen := map[eref]bool{}
-	reported := map[eref]bool{}
-	var problems []string
+	refs := make([]eref, 0, len(list))
+	paths := make([]string, 0, len(list))
 	for _, item := range list {
 		path := referencePathOf(item)
 		if path == "" {
@@ -217,10 +304,17 @@ func (t *txn) duplicateRefs(list []any, where string) ([]string, error) {
 		if !ok {
 			continue
 		}
-		canon, err := t.canonicalOf(eref{Kind: kind, ID: id})
-		if err != nil {
-			return nil, err
-		}
+		refs, paths = append(refs, eref{Kind: kind, ID: id}), append(paths, path)
+	}
+	canonical, err := t.canonicalOfAll(refs)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[eref]bool{}
+	reported := map[eref]bool{}
+	var problems []string
+	for i, path := range paths {
+		canon := canonical[i]
 		if seen[canon] && !reported[canon] {
 			reported[canon] = true
 			problems = append(problems, fmt.Sprintf("%s: names %s twice — a repeated reference holds each record once", where, path))
@@ -269,7 +363,7 @@ func (t *txn) normalizeReference(p *vocabulary.Property, v any) (any, error) {
 		}
 		target = hopped
 	}
-	if p.MustExist {
+	if _, there := t.reads.standing(target); p.MustExist && !there {
 		row, err := t.loadRow(target, false)
 		if err != nil {
 			return nil, err
@@ -392,6 +486,14 @@ func (t *txn) subjectHop(p *vocabulary.Property, target eref, rt *vocabulary.Kin
 			substrate.ErrValidation, rt.Identity, admitted[0].Identity(), admitted[1].Identity())
 	}
 	m := admitted[0]
+	// A source read with the rest of its list (readReferents) that leads to a
+	// live subject needs neither its row nor its lock, which guards the
+	// minting of a subject it has not got.
+	if live, _ := t.reads.standing(target); live {
+		if subject, err := t.subjectTargetOf(target, m.Property); err != nil || subject.ID != "" {
+			return subject, err
+		}
+	}
 	// The hop reads a record, so the source has to be there whatever `mustExist`
 	// says: there is no subject to resolve on a row that does not exist.
 	row, err := t.loadRow(target, false)

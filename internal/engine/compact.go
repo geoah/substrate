@@ -1790,9 +1790,10 @@ func (ds *dataset) withCompactionTx(ctx context.Context, lock bool, fn func(t *t
 		return err
 	}
 	var timing changelogTiming
-	defer timing.report(ds.svc.log, ds.scope.Repository)
+	var t *txn
+	defer func() { timing.report(ds.svc.log, ds.scope.Repository, t) }()
 	defer func() { _ = tx.Rollback() }()
-	t := &txn{
+	t = &txn{
 		ctx: ctx, ds: ds, tx: tx, actor: substrate.ActorSystem,
 		now: nowUTC(), internal: true,
 	}

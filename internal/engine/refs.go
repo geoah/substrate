@@ -339,12 +339,7 @@ func (t *txn) syncRefs(ref eref, ty *vocabulary.Kind, props map[string]any) erro
 	if _, err := t.exec(`DELETE FROM refs WHERE src_kind = $1 AND src = $2`, ref.Kind, ref.ID); err != nil {
 		return fmt.Errorf("substrate/engine: refs of %s %s: %w", ref.Kind, ref.ID, err)
 	}
-	for _, r := range want {
-		if err := t.insertRefRow(ref, r); err != nil {
-			return err
-		}
-	}
-	return nil
+	return t.insertRefRows(ref, want)
 }
 
 // A live write may overtake an upgrade's background re-derivation. The
@@ -373,17 +368,48 @@ func (t *txn) storedRefRows(ref eref) ([]refRow, error) {
 	return out, rows.Err()
 }
 
-// insertRefRow writes one refs row of ref.
-func (t *txn) insertRefRow(ref eref, r refRow) error {
+// refColumns are refs rows of one source kind as the columns of one INSERT.
+type refColumns struct {
+	src, property, path, dstKind, dst, props []string
+	ord                                      []int64
+}
+
+func (c *refColumns) add(src string, r refRow) error {
 	raw, err := json.Marshal(nonNilMap(r.Props))
 	if err != nil {
 		return err
 	}
-	if _, err := t.exec(`
+	c.src, c.property, c.path, c.ord = append(c.src, src), append(c.property, r.Property), append(c.path, r.Path), append(c.ord, int64(r.Ord))
+	c.dstKind, c.dst, c.props = append(c.dstKind, r.Dst.Kind), append(c.dst, r.Dst.ID), append(c.props, string(raw))
+	return nil
+}
+
+func (t *txn) insertRefColumns(kind string, c *refColumns) error {
+	if len(c.src) == 0 {
+		return nil
+	}
+	for i, kind := range c.dstKind {
+		t.reads.forgetSubjects(eref{Kind: kind, ID: c.dst[i]})
+	}
+	_, err := t.exec(`
 		INSERT INTO refs (src_kind, src, property, path, ord, dst_kind, dst, props)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
-		ref.Kind, ref.ID, r.Property, r.Path, r.Ord, r.Dst.Kind, r.Dst.ID, raw); err != nil {
-		return fmt.Errorf("substrate/engine: refs of %s %s (%s): %w", ref.Kind, ref.ID, r.Property, err)
+		SELECT $1, u.src, u.property, u.path, u.ord::integer, u.dst_kind, u.dst, u.props::jsonb
+		FROM unnest($2::text[], $3::text[], $4::text[], $5::bigint[], $6::text[], $7::text[], $8::text[])
+		     AS u(src, property, path, ord, dst_kind, dst, props)`,
+		kind, c.src, c.property, c.path, c.ord, c.dstKind, c.dst, c.props)
+	return err
+}
+
+// insertRefRows writes refs rows of ref, in one statement.
+func (t *txn) insertRefRows(ref eref, rows []refRow) error {
+	var c refColumns
+	for _, r := range rows {
+		if err := c.add(ref.ID, r); err != nil {
+			return err
+		}
+	}
+	if err := t.insertRefColumns(ref.Kind, &c); err != nil {
+		return fmt.Errorf("substrate/engine: refs of %s %s: %w", ref.Kind, ref.ID, err)
 	}
 	return nil
 }
@@ -425,12 +451,7 @@ func (t *txn) syncRefsFrom(ref eref, before, want []refRow) error {
 			return fmt.Errorf("substrate/engine: refs of %s %s: %w", ref.Kind, ref.ID, err)
 		}
 	}
-	for _, r := range add {
-		if err := t.insertRefRow(ref, r); err != nil {
-			return err
-		}
-	}
-	return nil
+	return t.insertRefRows(ref, add)
 }
 
 // sameRefRow reports whether two rows at one key are the same row.
@@ -458,31 +479,19 @@ func (t *txn) syncRefsOfRows(kind string, ty *vocabulary.Kind, rows []*erow) err
 		return nil
 	}
 	ids := make([]string, 0, len(rows))
-	var src, property, path, dstKind, dst, props []string
-	var ord []int64
+	var c refColumns
 	for _, row := range rows {
 		ids = append(ids, row.ID)
 		for _, r := range deriveRefs(ty, row.Props) {
-			raw, err := json.Marshal(nonNilMap(r.Props))
-			if err != nil {
+			if err := c.add(row.ID, r); err != nil {
 				return err
 			}
-			src, property, path, ord = append(src, row.ID), append(property, r.Property), append(path, r.Path), append(ord, int64(r.Ord))
-			dstKind, dst, props = append(dstKind, r.Dst.Kind), append(dst, r.Dst.ID), append(props, string(raw))
 		}
 	}
 	if _, err := t.exec(`DELETE FROM refs WHERE src_kind = $1 AND src = ANY($2::text[])`, kind, ids); err != nil {
 		return fmt.Errorf("substrate/engine: refs of %d rows of %s: %w", len(rows), kind, err)
 	}
-	if len(src) == 0 {
-		return nil
-	}
-	if _, err := t.exec(`
-		INSERT INTO refs (src_kind, src, property, path, ord, dst_kind, dst, props)
-		SELECT $1, u.src, u.property, u.path, u.ord::integer, u.dst_kind, u.dst, u.props::jsonb
-		FROM unnest($2::text[], $3::text[], $4::text[], $5::bigint[], $6::text[], $7::text[], $8::text[])
-		     AS u(src, property, path, ord, dst_kind, dst, props)`,
-		kind, src, property, path, ord, dstKind, dst, props); err != nil {
+	if err := t.insertRefColumns(kind, &c); err != nil {
 		return fmt.Errorf("substrate/engine: refs of %d rows of %s: %w", len(rows), kind, err)
 	}
 	return nil
@@ -571,19 +580,28 @@ func (t *txn) syncRefsOfKind(ident string) error {
 // written, so a reverse lookup that asked only for the canonical one would miss
 // every pointer older than a merge.
 func (t *txn) idsOf(ref eref) ([]string, error) {
-	ids := []string{ref.ID}
-	rows, err := t.query(`SELECT former_id FROM former_ids WHERE record_kind = $1 AND record_id = $2 ORDER BY former_id`,
-		ref.Kind, ref.ID)
+	ids, err := t.idsOfAll(ref.Kind, []string{ref.ID})
+	return ids[ref.ID], err
+}
+
+// idsOfAll is idsOf for many records of one kind, by canonical id.
+func (t *txn) idsOfAll(kind string, canonical []string) (map[string][]string, error) {
+	out := map[string][]string{}
+	for _, id := range canonical {
+		out[id] = []string{id}
+	}
+	rows, err := t.query(`SELECT record_id, former_id FROM former_ids WHERE record_kind = $1 AND record_id = ANY($2::text[]) ORDER BY former_id`,
+		kind, canonical)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var former string
-		if err := rows.Scan(&former); err != nil {
+		var id, former string
+		if err := rows.Scan(&id, &former); err != nil {
 			return nil, err
 		}
-		ids = append(ids, former)
+		out[id] = append(out[id], former)
 	}
-	return ids, rows.Err()
+	return out, rows.Err()
 }

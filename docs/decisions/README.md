@@ -520,6 +520,7 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0378](0378-a-commit-asks-the-dispatcher-for-a-pass-and-the-tick-stays-behind-it.md) | A commit asks the dispatcher for a pass, and the tick stays behind it | accepted |
 | [0379](0379-an-archive-pass-reads-its-snapshot-on-a-connection-of-its-own.md) | An archive pass reads its snapshot on a connection of its own | accepted |
 | [0381](0381-a-tool-declares-how-a-call-of-it-reads-and-the-engine-writes-the-line.md) | A tool declares how a call of it reads, and the engine writes the line | accepted |
+| [0900](0900-a-list-is-whole-in-every-history-line-that-changes-it.md) | A list is whole in every history line that changes it | proposed |
 | [0910](0910-age-ends-no-suggestion-that-still-matters-and-says-what-it-ended.md) | Age ends no suggestion that still matters, and says what it ended | accepted |
 | [0911](0911-a-suggestion-that-was-closed-can-wait-again.md) | A suggestion that was closed can wait again | accepted |
 | [0912](0912-a-check-reads-what-was-said-after-a-suggestion-wherever-it-was-said.md) | A check reads what was said after a suggestion, wherever it was said | accepted |

@@ -67,6 +67,10 @@ func (t *txn) syncOrphaned(target eref) error {
 	if err != nil {
 		return err
 	}
+	if d, known := t.reads.derivedOf(target); known && d.orphaned == orphan {
+		return nil
+	}
+	t.reads.forgetDerived(target)
 	if orphan {
 		_, err = t.exec(
 			`UPDATE records SET orphaned_at = $3 WHERE kind = $1 AND id = $2 AND deleted_at IS NULL AND orphaned_at IS NULL`,
