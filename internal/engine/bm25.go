@@ -901,9 +901,10 @@ func (ds *dataset) scoreCandidates(ctx context.Context, plan searchPlan, terms [
 
 // idfFor is each term's IDF. Without statistics (the read has not landed)
 // every term weighs the same, bm25IDF of an empty repository, so the
-// document-frequency counts, which would only be thrown away, are not read.
+// document-frequency counts, which would only be thrown away, are not read. A
+// query of exclusions alone has no term to count.
 func (ds *dataset) idfFor(ctx context.Context, terms []scoreTerm, st searchStats) ([]float64, error) {
-	if st.at.IsZero() {
+	if st.at.IsZero() || len(terms) == 0 {
 		idf := make([]float64, len(terms))
 		for i := range idf {
 			idf[i] = bm25IDF(0, 0)

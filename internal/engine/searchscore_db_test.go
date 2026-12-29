@@ -98,6 +98,22 @@ func TestLexicalSearchFallbackRanksAnExclusionQueryByItsWords(t *testing.T) {
 	}
 }
 
+// A query of exclusions alone has no word to weigh, with statistics held or
+// without: it answers the records that hold none of them.
+func TestLexicalSearchTakesExclusionsAlone(t *testing.T) {
+	t.Parallel()
+	ds := openInternalDataset(t)
+	putScoreTask(t, ds, fid("kept"), "flight plan", "")
+	putScoreTask(t, ds, fid("gone"), "flight delayed", "")
+	for range 2 {
+		res, err := ds.Search(context.Background(), substrate.SearchInput{Q: "-delayed", Mode: substrate.SearchLexical, Kinds: []string{scoreTaskKind}})
+		if err != nil || len(res.Hits) != 1 || res.Hits[0].Record.ID != fid("kept") {
+			t.Fatalf("hits = %+v, %v, want the record without the word", res, err)
+		}
+		holdStatistics(ds)
+	}
+}
+
 // A caller that goes away while the search scores gets the error, never a
 // fallback ranking.
 func TestLexicalSearchFailsWhenTheCallerCancelsDuringScoring(t *testing.T) {
