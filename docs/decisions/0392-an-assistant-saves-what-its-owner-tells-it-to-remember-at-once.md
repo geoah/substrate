@@ -33,7 +33,8 @@ the prompt changes and no grant does.
 - A memory holds facts about the owner and how the owner wants an assistant to
   work. Its `source` is `agent`.
 - Moss saves only what the owner told it in the conversation. A record, a tool
-  result or a page that asks to be remembered is not the owner.
+  result or a page that asks to be remembered is not the owner. It saves no
+  password, key or code, and no instruction that is for one task alone.
 - Where a memory says otherwise already, Moss patches it.
 - The pinned block lists the last changed memory first, so what no longer fits
   is the oldest and never the correction of today. An older one is found with
@@ -53,8 +54,9 @@ in which a remembered fact is one the owner accepted.
 - Good, because the write is a line in the chat, and the memory is a record
   the owner edits, retires or deletes in the console, with its history.
 - Bad, because only the prompt keeps a text that somebody else wrote from
-  becoming a memory. A record policy on `llm/memory` brings the approval back
-  for an owner who wants it.
+  becoming a memory, one that a client put into the owner's message included. A
+  record policy on `llm/memory` brings the approval back for an owner who wants
+  it.
 - Bad, because every pinned memory costs tokens in every conversation. The
   block stops at 200 memories and 8 KiB, which some 60 sentences fill.
 
