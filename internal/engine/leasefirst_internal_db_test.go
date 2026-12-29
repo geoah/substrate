@@ -509,8 +509,8 @@ func TestEveryBackgroundPassIsClassedForARetake(t *testing.T) {
 				continue
 			}
 			where := name + " " + funcName(fn)
-			// spawn and start themselves pass on the name their caller gave.
-			forwards := fn.Name.Name == "spawn" || fn.Name.Name == "start"
+			// spawn, start and besidePasses pass on the name their caller gave.
+			forwards := fn.Name.Name == "spawn" || fn.Name.Name == "start" || fn.Name.Name == "besidePasses"
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				if startsGoroutine(n) {
 					goroutines[where]++
@@ -528,7 +528,7 @@ func TestEveryBackgroundPassIsClassedForARetake(t *testing.T) {
 				switch {
 				case sel.Sel.Name == "spawn" && len(call.Args) > 0:
 					arg = call.Args[0]
-				case sel.Sel.Name == "start" && len(call.Args) == 3:
+				case (sel.Sel.Name == "start" || sel.Sel.Name == "besidePasses") && len(call.Args) == 3:
 					arg = call.Args[1]
 				default:
 					return true
