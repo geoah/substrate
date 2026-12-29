@@ -477,19 +477,22 @@ What the app draws of a dossier:
    refuse a task it does not list. A task that is no longer `proposed` is skipped.
 
    The packet: the task; its origin (a thread's first message, the message the task was made from and
-   its newest 60 replies, in time order; a direct conversation's newest 40 around the message; a mail
+   its newest 60 replies, in time order; a chat's newest 40 around the message; a mail
    thread's newest 20, each with who it was sent and copied to; the passage of a meeting, which always
    holds the turns that name the owner); calendar events made strictly after the task was said that
    have its people in them; similar tasks; ten of the owner's newest corrections, every wording once
    before the same words again (version 18), each with the name of the task it was about; and
-   `incomplete`, what of the read is missing or cut. A message's `text` is its
+   `incomplete`, which says that the message the task rests on, or something said after it, is
+   missing. Since version 22 also `later`, passages of up to three later meetings with the same people
+   and up to three later mails of the same sender ([the decision](../../../docs/decisions/0912-a-check-reads-what-was-said-after-a-suggestion-wherever-it-was-said.md)). A message's `text` is its
    own words: what a mail quotes of earlier mails, and the lines a chat message quotes, are apart in
    `quoted` (version 8, [below](#a-messages-own-words-and-what-it-quotes)).
 
    The verdicts: a `show` or a `drop` quotes one contiguous passage of the record `quoteFrom` names (a
    message of the source, or the source itself): the sentence that makes it the owner's, or the one
    that shows it is someone else's or asks nothing. A `settled` names a message of the thread strictly
-   later than the one the task was made from, with the line of it that answers quoted; or a calendar
+   later than the one the task was made from, with the line of it that answers quoted; or an
+   entry of `later`, with its line quoted (version 22); or a calendar
    event made strictly after the task was said; or the origin itself, where it is a tracker item closed
    at or after the task was said; or a similar task that is done. A `merge` names a similar task that
    is open, or one suggested strictly earlier. An `unsure` needs a reason alone. A time that is missing
@@ -503,6 +506,13 @@ What the app draws of a dossier:
    meeting, a `show` or a `drop` that rests on what a room said, or on a step the notes give to
    someone in a room, is written as `unsure` with who the record gives it to, and the answer says
    `corrected`.
+
+   **An ask of somebody else is not the owner's** (version 22,
+   [the decision](../../../docs/decisions/0913-a-suggestion-does-not-stand-on-an-ask-of-somebody-else.md)).
+   A `show` whose quoted sentence speaks to another person by name is written as `unsure` too, and so is
+   one that rests on an open tracker item nobody has changed for 30 days. A `drop` of an alert or of an
+   open pull request is refused. A suggestion the owner put back is settled only by something newer than
+   that (`putBackAt` on the task), and never merged or dropped.
 
 ### `today/advice` (id: the task's id)
 
@@ -725,6 +735,11 @@ What `evidence` adds to the packet, for every task:
 | `sentByApp`           | On a message of the owner's own that carries an app's id: an app posted it in their name                                                     |
 | `tagged`              | On a chat message that tags people: their names, as the mirror has them, the owner apart                                                     |
 | `source.completeFrom` | Where a part of the thread is not shown: since when every message said there is in the packet. Absent where the whole of it is shown         |
+| `later`               | What was said since in other places, meetings before mails, the closest first (version 22): `{path, where, at, text}` and who said it. Passages of up to three later meetings with the same people or of the same series, and up to three later mails of the same sender on the same subject. An entry is quoted by its `path` |
+| `alert`               | On a mail that a program wrote to say a state, such as "[FIRING:1]" or "Resolved:" (version 22). It asks for nothing, and `advise` refuses a `drop` that quotes it |
+| `source.meeting`      | For a task made from a calendar event whose transcript is held: the event. The `source` is then the transcript (version 22) |
+| `source.changedAt`    | For an origin that is no thread: when it was last changed (version 22) |
+| `task.putBackAt`      | When the owner put a closed suggestion back, where they did (version 22) |
 | `source.title`, `source.state` | For an origin that is no thread (a tracker item, a pull request): what it is called, with its number before it ("#16 Rename the tiers"), and what it says of its state now, in lower case. A state that is a record of its own is read through: its `type`, else its `name` |
 
 A pull request is found by its page address (`https://<host>/<owner>/<repo>/pull/<n>`, as a chat link
@@ -770,10 +785,10 @@ repeats the handle is no name. A mail that gives no name for its sender is named
 address maps to, else by the address. `asker`, and `holderName` where someone took a task, are read off
 these.
 
-For an open task a direct conversation is read up to now, not ten days from the ask. Where it holds more
-than forty messages, the twelve said right after the ask are kept with the newest twenty-eight, and
-`incomplete` says so: an ask is most often answered by the next thing said, and what was said last is at
-its end. A suggestion's conversation is still read ten days on, and past those ten days
+For an open task a conversation is read up to now, not ten days from the ask. Where it holds more than
+forty messages, the twelve said right after the ask and the owner's next eight are kept with the newest
+twenty, and `incomplete` says since when not everything is shown: an ask is most often answered by the
+next thing said, or by the owner later, and what was said last is at its end. A suggestion's conversation is still read ten days on, and past those ten days
 `completeFrom` is the moment of the read.
 
 #### What advise takes for an open task
@@ -832,8 +847,8 @@ What each ground is held to:
   where the checker's sentence does not, `advise` adds "An app sent that message in your name." (or,
   for a hold, "An app asked <name> in your name."), whole, inside the reason's 200 characters.
 
-Someone else's message, a meeting made since and a similar task settle a suggestion and never a task the
-owner took on. A suggestion may also be settled by the owner's own review. An open task's advice carries
+Someone else's message, a meeting made since, an entry of `later` and a similar task settle a suggestion
+and never a task the owner took on. A suggestion may also be settled by the owner's own review. An open task's advice carries
 no `answer`: the write clears it. A refusal turns an earlier `settled`, `merge` or `drop` to `unsure`, as
 before, and clears what the earlier check said of how it starts and who has it.
 

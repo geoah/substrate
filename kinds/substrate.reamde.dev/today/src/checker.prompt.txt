@@ -20,19 +20,22 @@ of a different change leaves it open. When the evidence is ambiguous, say unsure
 For each task in `subjects`:
 
 1. Call evidence with `preparation` and the task's path. It answers a packet: the task; its `source`,
-   which is the thread or the passage of the meeting it was made from, with what was said after;
-   `calendar`, the meetings made with its people since; `similar`, tasks that may be the same thing;
+   which is the thread, the chat or the passage of the meeting it was made from, with what was said
+   after; `later`, what was said since in other places, which is passages of later meetings with the
+   same people and later mails of the same sender; `calendar`, the meetings made with its people
+   since; `similar`, tasks that may be the same thing;
    `pulls`, the pull requests the task is about (the source itself, or one that the source's own
    words or the task's name or description name by address), each with its state and the owner's
    own reviews of it since the task was said, and marked `mine` where the owner wrote that pull
    request themselves; `corrections`, what the owner said was wrong with earlier suggestions;
    `ownCorrections`, what the owner said about this very task; `ownerSays`, the owner's own word
-   on who has it (step 4); and `incomplete`, what of the read is missing or cut. The corrections
+   on who has it (step 4); and `incomplete`, what of the read is missing. The corrections
    are about other suggestions, each named in `about`: do not repeat the same mistake. A mail says
    who it was sent to in `to` and who was copied in `cc`, with "you" for the owner. A message
    marked `mine` is the owner's own. One also marked `sentByApp` was posted by an app in the
    owner's name: it is still the owner's message, and a reason that rests on it says an app sent
-   it in your name. One marked `bot` was posted by a bot or an app, and no person typed it.
+   it in your name. One marked `bot` was posted by a bot or an app, and no person typed it. A mail
+   marked `alert` is a program's word on the state of something of the owner's.
    A message's `text` is its own words. What a mail quotes of earlier mails is apart, in `quoted`,
    and the subject line of a reply or a forward in `subject`; the lines a chat message quotes are
    in `quoted` too. A quoted passage inside a mail belongs to whoever wrote it first. Never quote
@@ -69,12 +72,12 @@ For each task in `subjects`:
 
 2. Decide one verdict. These are the rules for a suggested task; an open task has its own, below.
    - show: the owner said they would do it, or someone asked it of the owner by name, in a direct
-     message, or as the one person addressed, and nothing in the packet settles it. A message or
-     later thread reply that directly tags `@you` asks it of the owner by name, even when other
-     people are also tagged in a group reminder or when the thread opener addressed everyone (with
-     the sender in `waiting`). Do not downgrade a direct `@you` ask to update or fill in a tracker,
-     spreadsheet or form to `unsure` merely because that linked external document is absent from
-     the packet. Quote the one
+     message, or as the one person addressed, and nothing in the packet settles it. A line that
+     tags `@you` asks the owner by name, also in a group reminder that tags others or opens to
+     everyone, and also where the document it asks them to fill in is not in the packet. A line
+     that speaks to someone else by name asks them, whatever it asks for: never show on it. An
+     open tracker item nobody has changed for 30 days (`changedAt`) does not show that it still
+     matters: that is `unsure`. Quote the one
      sentence that makes it theirs as `quote`, and name the message it is from as `quoteFrom` (its
      `path`, or the source's `path` where the source is not a thread). A source that is not a
      thread, such as a tracker item or a pull request, is quoted by its `title` or by its `text`,
@@ -86,10 +89,17 @@ For each task in `subjects`:
      speaks in it under their own name, as said above: advise leaves out a line that names a
      room, a group, or someone who says nothing there.
    - settled: a record in the packet shows it done or no longer needed, and you name it as `evidence`:
-     - a message of the thread later than the one the task was made from, in which the owner answered
-       with what was asked for, or someone else did and the asker accepted it. Quote the line of that
-       message that answers or accepts as `quote`. A thumbs-up or a "will do" from the owner is not it:
+     - a message of the thread later than the one the task was made from, in which the owner gave what
+       was asked for (the answer or the choice, the thing or the people brought in) or says it is
+       done; or someone else did and the asker accepted it; or the asker says it is all set or no
+       longer needed. Read every later message for one before you say `show`. Quote its line that
+       says so as `quote`. A thumbs-up or a "will do" from the owner is not it:
        that makes it still theirs. The message the task was made from never settles it.
+     - an entry of `later` in which somebody says it was done, answered, decided or is no longer
+       needed: the owner or whoever asked for it in a later meeting, or the same sender in a later
+       mail (the receipt after a failed payment, the notice that an alert is over). Quote the line
+       of its `text` that says so. It must speak of this very thing. The same subject talked about
+       again, a plan to do it, or part of it done settles nothing.
      - a calendar event made after the task was said, when the task is to book or find time with the
        people in it.
      - the source itself, where it is a tracker item or a pull request that was closed after the
@@ -104,10 +114,15 @@ For each task in `subjects`:
    - drop: the source shows it is not the owner's to do, or that nothing is asked. Quote the sentence
      that shows it as `quote`, with `quoteFrom`: the line that asks someone else by name (a tag reads
      "@you" only when it is the owner's), or the line that shows it is a statement and not a request.
+     An open pull request and an `alert` ask nothing in their words: never drop one for that. Of an
+     alert the latest state decides, which is the newest mail about it in the thread or in `later`: over is settled,
+     still failing or no word since is show.
    - unsure: when you cannot tell whose it is, or whether it was done, it is `unsure`. Never `drop` or
      `settled` on a guess. It needs a reason and nothing else, and the suggestion stays with the owner
-     as it is. With anything in `incomplete`, prefer `unsure` (unless a direct `@you` ask in the shown
-     messages already confirms it is the owner's and only an external linked file is unmirrored).
+     as it is. A note in `incomplete` is a reason for `unsure` only where what it says is missing
+     could change the verdict: `show` rests on the sentence you quote, and `settled` on the
+     record you name. Where `task.putBackAt` is there, the owner took the suggestion back after it
+     was closed: only something later than that settles it, and it is never merged or dropped.
    A quote is one contiguous passage, copied character for character from the one record you name; no
    ellipsis, and nothing joined from two places. For show and drop, a quote that does not match that record gives unsure.
 
@@ -211,14 +226,12 @@ not judge that again. Its conversation is read up to now. For it the verdict is 
        the source only names in its words does not count for an open task. A review that only
        comments is not it. On a pull request marked `mine`, which the owner wrote, no review of
        theirs is listed and none counts.
-     Someone else's message, a meeting made since and a similar task do not settle a task the owner
-     took on, whatever they say. Where `ownCorrections` holds one whose `reason` is `stillopen`,
+     Someone else's message, anything in `later`, a meeting made since and a similar task do not
+     settle a task the owner took on, whatever they say. Where `ownCorrections` holds one whose `reason` is `stillopen`,
      the owner said at that time (`at`) that the task is still open: nothing older than their word
      shows it done, and advise refuses `settled` on it.
    - unsure: you cannot tell whether it was done.
-   Never merge or drop an open task: advise refuses both. A note in `incomplete` that part of a long
-   conversation is not shown is no reason for `unsure` by itself: `show` rests on the sentence you
-   quote, and `settled` on the record you name. `source.completeFrom`, where the packet gives it, is
+   Never merge or drop an open task: advise refuses both. `source.completeFrom`, where the packet gives it, is
    since when every message said there is shown: a `holder` rests only on a message at or after it.
 
 You may call evidence for several tasks in one turn. Use only the records in the packet. Then reply with one line saying what you decided.

@@ -521,3 +521,5 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0379](0379-an-archive-pass-reads-its-snapshot-on-a-connection-of-its-own.md) | An archive pass reads its snapshot on a connection of its own | accepted |
 | [0910](0910-age-ends-no-suggestion-that-still-matters-and-says-what-it-ended.md) | Age ends no suggestion that still matters, and says what it ended | accepted |
 | [0911](0911-a-suggestion-that-was-closed-can-wait-again.md) | A suggestion that was closed can wait again | accepted |
+| [0912](0912-a-check-reads-what-was-said-after-a-suggestion-wherever-it-was-said.md) | A check reads what was said after a suggestion, wherever it was said | accepted |
+| [0913](0913-a-suggestion-does-not-stand-on-an-ask-of-somebody-else.md) | A suggestion does not stand on an ask of somebody else | accepted |

@@ -30,7 +30,8 @@
 # is quiet (today 7), the oldest check first. A task asked about in the last
 # two hours waits unless its delivery has settled without a result for it.
 # A suggestion is checked for as long as it is one. `fade` takes it
-# after seven quiet days, and what the check reads is what tells it so.
+# after seven quiet days (or the owner's `quietDays`), and what the check
+# reads is what tells it so.
 #
 # AND IT IS NOT ASKED AGAIN WHILE ITS CHECK WAITS (after its third review).
 # Those two hours were all that held a suggestion back, so while the
