@@ -184,6 +184,7 @@ export function SyncSummary({
   fields,
   legacyStatus,
   parked,
+  quiet = false,
   compact = false,
 }: {
   fields: SyncFields
@@ -194,6 +195,8 @@ export function SyncSummary({
    * run's park moves no record to erroring, so the record's own error does
    * not say why these failed. */
   parked?: SyncParked
+  /** Nothing new came for much longer than usual, off `sync/status`. */
+  quiet?: boolean
   compact?: boolean
 }) {
   const message = fields.message ?? legacyStatus
@@ -243,6 +246,14 @@ export function SyncSummary({
             <span className="text-muted-foreground">never</span>
           )}
         </dd>
+        {fields.newestItemAt && (
+          <>
+            <dt className="text-muted-foreground">Newest item</dt>
+            <dd title={fields.newestItemAt}>
+              <NewestItem at={fields.newestItemAt} quiet={quiet} />
+            </dd>
+          </>
+        )}
         <dt className="text-muted-foreground">Last run started</dt>
         <dd title={fields.lastSyncStartedAt}>
           {fields.lastSyncStartedAt ? (
@@ -298,6 +309,17 @@ export function SyncSummary({
       )}
       {parked && parked.count > 0 && <SyncParkedNote parked={parked} />}
     </div>
+  )
+}
+
+/** When the newest item is from, and that this is unusually long ago. */
+export function NewestItem({ at, quiet }: { at: string; quiet: boolean }) {
+  return quiet ? (
+    <span className="text-warning">
+      {relativeTime(at)}, longer ago than usual
+    </span>
+  ) : (
+    relativeTime(at)
   )
 }
 
