@@ -2466,8 +2466,7 @@ will then apply to the proxy as a whole.
   `took`. As measured on a test machine with the table in memory,
   the three took 18 s over 1.66 million records and hold 0.6 GB there. A build
   waits for every transaction older than it, a long archive pass or a dump
-  included. One that fails logs `a pass over the indexes failed` and is
-  tried again after a minute, then at longer pauses up to an hour. A server
+  included. One that fails is [tried again later](#the-indexes-of-the-records). A server
   stopped or killed mid-build leaves an invalid index ending in `_new`, which
   the next build drops. An older release keeps the indexes up to date
   and does not remove such a leftover.
@@ -2511,10 +2510,24 @@ goes wrong can run for hours, and while it does no index is built and
 autovacuum removes nothing newer than it. Past 10 minutes Postgres stops it,
 the log says `a background read was stopped at its limit` with the `sweep`,
 the `repository` and how long it `took`, and the sweep's next pass reads
-again. This holds for the reads of garbage collection, of the resolution
-sweep, and of the dispatcher's parked and paged deliveries. In
-`pg_stat_activity` each is named by its sweep, as in `substrate: resolution
-sweep`. OAuth passes and compaction passes have a limit of their own of 2
+again. This holds for the reads of
+
+- garbage collection: `orphan collection`, `device sweep`, `gc sweep`, `blob
+  collection` and `sealed row sweep`;
+- the resolution sweep: `lost thread sweep`, `resolution sweep` and
+  `unanswered turn sweep`;
+- the dispatcher's deliveries: `paged cursor sweep` and `delivery retry
+  sweep`;
+- the health of triggers and synced accounts, which a dispatcher pass ends
+  with: `failing trigger sweep`, `unfinished run sweep`, `recovered trigger
+  sweep`, `quiet account sweep`, `newest item sweep` and `item day sweep`;
+- alerts, `open alert sweep` and `schedule alert sweep`, and what agents have
+  spent, `spend sweep`.
+
+In `pg_stat_activity` each is named by its sweep, as in `substrate: resolution
+sweep`. A repository's triggers wait behind its health reads, so one that is
+stopped ends that step, and no pass reads the health again for an hour. OAuth
+passes and compaction passes have a limit of their own of 2
 minutes. An archive pass has none: it reads one snapshot to its end.
 
 ### The indexes of the records
@@ -2543,12 +2556,19 @@ middle of one loses nothing.
 - A drop waits at most 30 s for older transactions. Past that the pass ends
   with `an older transaction still holds the records table`, and the next one
   goes on.
+- An index that cannot be built keeps back no other build and no drop. It logs
+  `substrate: an index could not be built` with the `kind`, the `properties`
+  and the `error`, and is tried again after 5 minutes, then at pauses that
+  double up to 6 hours, since each try reads the whole table. A restart tries
+  at once. The usual cause is a value of more than about 2,700 bytes in an
+  indexed property (`index row size … exceeds btree version 4 maximum 2704`).
+  A kind with the index refuses to write such a value, and one below the limit
+  takes it.
 - The first pass of a release that has this drops the indexes earlier releases
-  built for small kinds, each in milliseconds when no older transaction is
-  open.
-- The indexes of the kinds a release ships are not dropped: an earlier release
-  builds each one it misses at its start, before it listens, so a rollback
-  would wait for all of them.
+  built for small kinds, the shipped kinds' among them, each in milliseconds
+  when no older transaction is open. An older release that opens the same
+  database again builds those of the shipped kinds at its start, before it
+  listens.
 
 `substratectl indexes` prints the same from outside.
 

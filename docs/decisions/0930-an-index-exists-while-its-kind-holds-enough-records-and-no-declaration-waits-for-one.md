@@ -48,28 +48,36 @@ slows every write.
 - A background pass (`KeepIndexes`, `internal/engine/indexkeep.go`) builds an
   index once one repository holds 2,000 records of the kind, and drops it when
   none holds 1,000. A repository and not the table is counted, since a read
-  sees one repository. The count stops at the limit and reads the primary key
-  alone.
+  sees one repository, and only one that declares the index, since a kind of
+  one name may be declared differently in each. The count stops at the limit
+  and reads the primary key alone.
 - The pass runs at the start, every 5 minutes and after each apply. It keeps
   no state: it compares the catalog, the declarations and the counts. It
   builds before it drops, one index at a time, concurrently. A drop waits at
   most 30 seconds for older transactions.
 - An index is named by what it indexes and no longer by its place in the
   declaration. One of an earlier release is known by its definition and kept.
-- The indexes of shipped kinds are not dropped. An earlier release builds
-  each it misses at its start, before it listens, so a rollback would wait for
-  up to 111 builds.
-- The server says what an apply is at, which index it builds and whom either
-  waits for (`GET /api/v1/vocabulary/progress`, `substratectl apply` and
-  `substratectl indexes`).
+- An index that cannot be built keeps back nothing else. It is tried again
+  after 5 minutes, then at pauses that double up to 6 hours. Without the
+  index nothing refuses a value too long for one, so such a value can keep a
+  kind that grew from having it. The apply still refuses what no index can be
+  built for.
+- The shipped kinds follow the same rule. Keeping their 110 indexes would cost
+  half of what an insert still takes: 0.34 ms with them and 0.19 ms without.
+- The server says what an apply is at, which index it builds, whom either
+  waits for and which index it could not build
+  (`GET /api/v1/vocabulary/progress`, `substratectl apply` and `substratectl
+  indexes`). It counts what is missing when asked.
 - A read of a background sweep is stopped after 10 minutes and made again at
   the next pass (`internal/engine/sweepread.go`), since a build waits for every
-  older read.
+  older read. The health reads a repository's triggers wait behind are left out
+  for an hour after one was stopped.
 
 2,000 comes from reads without an index: a filter over 2,000 records took
 1.2 ms and an order by a property 2.2 ms, 10,000 records 6.6 and 14.3 ms.
-Where each record holds 8 KB of text, 2,000 took 13 and 17 ms. An index brings
-the order to 0.4 and 2.3 ms. It leaves the filter as it was: under row level
+Where each record holds 8 KB of text, 2,000 took 13 and 17 ms, and 950 of
+128 KB took 61 ms to order. An index brings the order to 0.4 ms, 2.3 ms and
+14 ms. It leaves the filter as it was: under row level
 security no expression index on `props` serves one.
 
 ### Consequences
@@ -80,16 +88,18 @@ security no expression index on `props` serves one.
 - Bad, because a kind that grows by an import has no index until the next
   pass and its build: up to 5 minutes and the build, about a minute each at 37
   GB.
-- Bad, because a kind of large records pays up to 17 ms for an order an index
-  would answer in 2.
-- Bad, because the shipped kinds' indexes stay until a later release drops
-  them, when no release that builds at its start is rolled back to any more.
+- Bad, because a kind of large records pays tens of milliseconds for an order
+  an index would answer in a few.
+- Bad, because an older release that opens the database again builds the
+  shipped kinds' indexes at its start, before it listens.
 
 ### Confirmation
 
 `TestWhichDeclaredIndexesExist`, `TestADeclarationBuildsNoIndexAndWaitsForNoReader`,
 `TestAnIndexFollowsTheRecordsOfItsKind`, `TestTheIndexesOfAnOlderReleaseAreKept`,
-`TestADropGivesUpOnAnOlderReader` and `TestTheSweepsReadsAreLimited`.
+`TestADropGivesUpOnAnOlderReader`, `TestAnIndexThatCannotBeBuiltKeepsNoOtherBack`,
+`TestAnIndexIsForTheRecordsOfTheRepositoriesThatDeclareIt` and
+`TestTheSweepsReadsAreLimited`.
 
 ## More Information
 

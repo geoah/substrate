@@ -239,14 +239,34 @@ moment the kind is there, and answers the same with an index as without one.
 The server builds a kind's indexes in the background once a repository holds
 2,000 records of it, which it looks at every 5 minutes and after each apply,
 and drops them when no repository holds 1,000 any more. Records in the trash
-count until they are purged. The indexes of the kinds a release ships stay
-once they are built. Below the limit a read goes through the kind's own
-records: about 2 ms for 2,000 records of ordinary size, and up to 17 ms where
-each holds 8 KB of text
+count until they are purged. The kinds a release ships follow the same rule.
+Below the limit a read goes through the kind's own records, and takes longer
+the larger they are: about 2 ms for 2,000 records of ordinary size, 17 ms where
+each holds 8 KB of text, 60 ms for 950 records of 128 KB
 ([decision 0930](decisions/0930-an-index-exists-while-its-kind-holds-enough-records-and-no-declaration-waits-for-one.md)).
 
-`substratectl indexes` says which of your kinds' indexes are still to be built
-and what a build waits for, and so does `GET /api/v1/vocabulary/progress`.
+**An index takes values of up to about 2,700 bytes.** While it stands, a write
+of a longer value to an indexed property is refused. Before it is built nothing
+refuses one, and a kind that holds one gets no index until the value is
+shorter; every read goes on without it. So index short properties, such as a
+name or a date, and not a text or an address of any length.
+
+`substratectl indexes` says which of your kinds' indexes are still to be built,
+what a build waits for and which could not be built. It reads
+`GET /api/v1/vocabulary/progress`, which only an admin's token may, and whose
+answer leaves out what there is nothing of:
+
+| Field | What it says |
+| ----- | ------------ |
+| `apply.step`, `apply.startedAt` | what the vocabulary batch under way does, in words, and since when it runs |
+| `apply.waitingFor` | the transaction the batch waits for |
+| `indexes.pending`, `indexes.kinds` | how many indexes your records are worth and the database lacks, counted when you ask, and for which kinds |
+| `indexes.building` | the index being built now: its `number` `of` how many in this pass over all repositories, `startedAt`, `waitingFor`, and its `kind` where that is one of yours |
+| `indexes.failed` | each index of yours the server could not build: `kind`, `properties`, `reason`, and `retryAt`, which is absent where the declaration itself is at fault |
+
+A `waitingFor` names the oldest transaction in the way by its connection's
+`application`, says `since` when it is open where the server may see that, and
+`writes: true` where it is a write.
 
 ## Admission
 

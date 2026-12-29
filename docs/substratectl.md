@@ -404,16 +404,18 @@ each kind's `EFFECTIVE` retention.
   stdout carries the summary alone. A server of this release adds what it is
   at and whom it waits for: `…, 1m20s elapsed: waiting for the repository's
   other writes to finish, waiting for a write that started 2m ago (substrate)`.
-  Ended before the answer, `apply` leaves nothing declared. The server logs each step of the batch
+  An `apply` you end leaves nothing declared, unless the server had already
+  committed the batch, which it may a moment before it answers: run it again
+  and it answers as if for the first time. The server logs each step of the batch
   at info as the step starts, each a `substrate: vocabulary apply` line
   whose `step` names it.
   Every batch logs `holding the registry lock`, one `writing the
-  declarations of one package` line per package with its `index` among the
-  batch's `packages`, and `committed` or `ended with an error` with the time
+  declarations of one package` line per package with its `number` `of` how
+  many, and `committed` or `ended with an error` with the time
   it `took`. A step that can run long logs only when it has work: waiting
   for the batch ahead, preparing function bodies, and each walk over stored
   records. No apply waits for an index. Where the server has some to build for
-  the kinds afterwards, `apply` says how many on stderr. A batch that moves a kind's `fts` flags logs `requesting the
+  the kinds afterwards, or could not build one, `apply` says so on stderr. A batch that moves a kind's `fts` flags logs `requesting the
   search index re-derivation behind the commit`, and the search index of
   that kind's stored rows catches up after `committed`
   ([operations](operations.md#what-happens-at-boot)).
@@ -421,8 +423,11 @@ each kind's `EFFECTIVE` retention.
   the server has still to build for this repository's kinds, which one it
   builds and whom that build waits for: `building index 3 of 14 for
   ada.example.com/people/person, 5m elapsed, waiting for a read that started
-  2h ago (substrate: resolution sweep)`. `--wait` prints that every 10 s until
-  none is left.
+  2h ago (substrate: resolution sweep)`. It counts when you ask, so a kind that
+  has just grown is in it. An index the server could not build has a line of its
+  own with the reason and when it is tried again. `--wait` prints this every
+  10 s until none is left to build, and exits non-zero where one could not be
+  built.
 - `validate -f FILE` checks the same files offline, with no server and no
   token. Declarations go through the loader the server runs on a
   vocabulary apply, built as packages the repository owns, so a
