@@ -732,6 +732,37 @@ describe("Conversation", () => {
     expect(voiceStarts).toHaveLength(0)
   })
 
+  it("says what runs during a call by the server's line", async () => {
+    voiceConnects = Promise.resolve()
+    mount("", { agent: stubVoice() })
+    fireEvent.click(screen.getByRole("button", { name: "Voice" }))
+    fireEvent.click(await voiceStart())
+    await screen.findByText("Helper is speaking")
+    act(() =>
+      voiceStarts[0].onStateChange({
+        ...INITIAL_VOICE_SNAPSHOT,
+        phase: "speaking",
+        threadId: "t-minted",
+        work: [
+          {
+            callId: "v1",
+            toolCallId: "c1",
+            tool: "fetch",
+            line: {
+              icon: "web",
+              action: "Read example.org",
+              doing: "Reading example.org",
+              done: "Read example.org",
+            },
+          },
+          { callId: "v2", toolCallId: "c2", tool: "query" },
+        ],
+      })
+    )
+    expect(screen.getByText("Reading example.org")).toBeTruthy()
+    expect(screen.getByText("Searching your records")).toBeTruthy()
+  })
+
   it("shows a call's words in the order they were said, and ends it with Chat", async () => {
     voiceConnects = Promise.resolve()
     mount("", { agent: stubVoice(), initialDraft: "still here" })
@@ -948,7 +979,26 @@ describe("Conversation", () => {
         args: '{"q":"cups"}',
       })
     )
-    expect(screen.getByText("Searching for “cups”…")).toBeTruthy()
+    expect(screen.getByText("Searching your records for “cups”")).toBeTruthy()
+    // One that carries the server's line reads as the server wrote it.
+    const line = {
+      icon: "web",
+      action: "Read example.org",
+      doing: "Reading example.org",
+      done: "Read example.org",
+    }
+    const page = { id: "c2", tool: "fetch", args: "{}", line }
+    act(() => calls[0].onEvent({ kind: "toolStarted", ...page }))
+    expect(screen.getByText("Reading example.org")).toBeTruthy()
+    act(() =>
+      calls[0].onEvent({
+        kind: "toolFinished",
+        ...page,
+        ok: true,
+        output: "{}",
+      })
+    )
+    expect(screen.getByText("Read example.org")).toBeTruthy()
   })
 
   it("sends a handed-over question once, on open", () => {

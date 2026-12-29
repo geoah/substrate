@@ -1,10 +1,17 @@
-import { describeQuery } from "@substrate/chat"
 /** The chat surface's words, derived from records: what an agent is called,
  * what a thread is called, when it happened, what a tool call did and what an
  * agent may see and change — all in everyday copy, and all pure, so the
  * components render answers and this file is where the answers are tested.
  *
  * Nothing here is sent to the API: display names are the console's own. */
+
+import {
+  serverToolLine,
+  toolLine,
+  toolLineForm,
+  type ToolLine,
+  type ToolLineCall,
+} from "@substrate/chat"
 
 import { actorIDOf } from "@/lib/actor-directory"
 import { agentName } from "@/lib/actor-identity"
@@ -20,13 +27,10 @@ import {
   type SubstrateRecord,
 } from "@/lib/api/types"
 import {
-  HOST_FUNCTION_ASK,
   HOST_FUNCTION_EDIT,
   HOST_FUNCTION_PROPOSE,
   HOST_FUNCTION_QUERY,
   HOST_FUNCTION_SCHEDULE,
-  HOST_FUNCTION_VOCABULARY,
-  HOST_FUNCTION_WAIT,
   HOST_FUNCTION_WRITE,
   HOST_FUNCTIONS,
   TOOL_FUNCTION_FIELD,
@@ -38,7 +42,6 @@ import {
   AGENT_KIND,
   CORE_PACKAGE,
   FUNCTION_KIND,
-  KIND_KIND,
   SCHEDULED_ACTION_KIND,
 } from "@/lib/core-kinds"
 import type { KindPurpose } from "@/lib/definition"
@@ -52,16 +55,10 @@ import {
   type PropSpec,
 } from "@/lib/record-schema"
 import type { SandboxAction } from "@/lib/sandbox"
-import { toolResultSummary } from "@/lib/tool-views"
-import { kindPatternWords, toolName } from "@/lib/tools"
-
-/** The `ask` host function, named with the other three in agent-grants. */
-export { HOST_FUNCTION_ASK }
+import { toolResult } from "@/lib/tool-views"
+import { kindPatternWords } from "@/lib/tools"
 
 const FUNCTION_PREFIX = `${FUNCTION_KIND}/`
-
-/** The engine's own tool with which an agent picks a chat's environment. */
-const CHOOSE_SANDBOX = "choose_sandbox"
 
 function capitalise(text: string): string {
   return text ? text[0].toUpperCase() + text.slice(1) : text
@@ -588,15 +585,6 @@ export function joinWords(words: string[]): string {
   return `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`
 }
 
-function kindsOf(args: Record<string, unknown>): string[] {
-  const filter = args.filter
-  if (!filter || typeof filter !== "object") return []
-  const kinds = (filter as Record<string, unknown>).kinds
-  return Array.isArray(kinds)
-    ? kinds.filter((k): k is string => typeof k === "string" && k.length > 0)
-    : []
-}
-
 /** Words whose first letter misleads about their first sound: a vowel
  * letter said as a "you" or "wun" ("a unit", "a user", "a URL", "a one-off"),
  * and a silent h ("an hour"). The Chat app holds the same two lists. */
@@ -613,6 +601,12 @@ export function withArticle(noun: string): string {
 
 /** The longest title a tool call's line quotes whole. */
 const LINE_TITLE = 60
+
+/** What a call would do, quoted inside a sentence. The quotes the line has of
+ * its own become single ones. */
+export function quotedAction(action: string): string {
+  return `“${action.replaceAll("“", "‘").replaceAll("”", "’")}”`
+}
 
 /** A title as the line quotes it: whole, or cut at a word and marked. */
 function quoted(title: string): string {
@@ -694,245 +688,83 @@ export function scheduledIdOf(
     : undefined
 }
 
-/** A property name as a line says it: "the description", "the page title". */
-function fieldWords(name: string): string {
-  return `the ${propertyLabel(name).toLowerCase()}`
+/** A call's line: the server's where it sent one, else the console's words for
+ * an environment's tool, else what the chat package makes of the call. */
+export function callToolLine(
+  call: ToolLineCall,
+  resolved: ResolvedTool
+): ToolLine {
+  const { function: fn, subagent, sandbox } = resolved
+  const callable = subagent
+    ? `${AGENT_KIND}/${subagent}`
+    : fn
+      ? FUNCTION_PREFIX + fn
+      : call.callable
+  return (
+    serverToolLine(call.line) ??
+    (sandbox && { icon: "tool", ...sandbox }) ??
+    toolLine({ ...call, callable }, { kind: kindInSentence })
+  )
 }
 
-/** The fields a patch wrote, as a line says them before "of": "the
- * description", "the status and notes", "3 fields". */
-function fieldsWords(names: string[]): string | undefined {
-  if (!names.length) return undefined
-  if (names.length > 2) return `${names.length} fields`
-  return names.length === 1
-    ? fieldWords(names[0])
-    : `${fieldWords(names[0])} and ${propertyLabel(names[1]).toLowerCase()}`
-}
+const kindInSentence = (kind: string) => ({
+  singular: lowerFirst(displayName(kind)),
+  plural: lowerFirst(displayPlural(kind)),
+})
 
-/** The property names a write's `input` set. */
-function writtenFields(args: Record<string, unknown>): string[] {
-  const input = args.input
-  if (!input || typeof input !== "object") return []
-  const props = (input as Record<string, unknown>).properties
-  return props && typeof props === "object" ? Object.keys(props) : []
-}
-
-/** The kinds a vocabulary call's documents declare, by their last word. */
-function vocabularyKinds(documents: unknown): string[] {
-  if (!Array.isArray(documents)) return []
-  const out: string[] = []
-  for (const doc of documents) {
-    if (!doc || typeof doc !== "object") continue
-    const { kind, metadata } = doc as Record<string, unknown>
-    if (kind !== KIND_KIND) continue
-    const id = (metadata as Record<string, unknown> | undefined)?.id
-    if (typeof id === "string") out.push(id.slice(id.lastIndexOf("/") + 1))
-  }
-  return out
-}
-
-/** The same work can arrive from text streaming, a saved job or the
- * live voice channel. A handle alone never means a write succeeded. */
-export function runningToolWords(
-  name: string,
+/** A call's line as the transcript shows it: in the form of the call's state,
+ * and after a call that ended well what its result adds. `title` is the
+ * heading of the one record the call worked on (toolSubject), read for it when
+ * its answer did not carry it. */
+export function callWords(
+  call: ToolCallView,
+  line: ToolLine,
   resolved: ResolvedTool,
-  args?: string
+  title?: string
 ): string {
-  if (resolved.subagent) return `Asking ${agentName(resolved.subagent)}…`
-  const input = parseJSON(args)
+  const form = toolLineForm({ ...call, held: Boolean(approvalIdOf(call)) })
+  if (form !== "done") return line[form]
+  return line.done + resultWords(call, line.done, resolved, title)
+}
+
+/** What a result adds to a line, after a comma. */
+function resultWords(
+  call: ToolCallView,
+  said: string,
+  resolved: ResolvedTool,
+  read?: string
+): string {
+  const subject = toolSubject(call, resolved)
+  const title = subject?.title ?? (subject && read)
+  const output = parseJSON(call.output)
   switch (resolved.function) {
     case HOST_FUNCTION_QUERY: {
-      if (
-        input.id ||
-        (input.filter &&
-          typeof input.filter === "object" &&
-          "search" in input.filter)
-      )
-        return describeQuery(input) + "…"
-      const q = typeof input.q === "string" ? input.q.trim() : ""
-      if (q) return `Searching for “${q}”…`
-      const kinds = kindsOf(input)
-      return kinds.length
-        ? `Looking through your ${joinWords(kinds.map((k) => lowerFirst(displayPlural(k))))}…`
-        : "Looking through your records…"
+      if ("record" in output) return title ? `, ${quoted(title)}` : ""
+      const found = output.records
+      if (!Array.isArray(found)) return ""
+      return `, found ${title ? quoted(title) : found.length}`
     }
     case HOST_FUNCTION_WRITE:
-      return input.op === "delete" ? "Deleting a record…" : "Updating a record…"
     case HOST_FUNCTION_EDIT:
-      return input.op === "view" ? "Reading a record…" : "Editing a record…"
-    case HOST_FUNCTION_PROPOSE:
-      return "Preparing a suggestion…"
-    case HOST_FUNCTION_ASK:
-      return "Preparing a question…"
-    case HOST_FUNCTION_WAIT:
-      return "Waiting for background work…"
-    case HOST_FUNCTION_VOCABULARY:
-      return "Checking your collections…"
-    case HOST_FUNCTION_SCHEDULE:
-      return input.op === "create"
-        ? "Scheduling something…"
-        : input.op === "cancel"
-          ? "Stopping something scheduled…"
-          : "Checking what is scheduled…"
-  }
-  if (resolved.sandbox) return `${resolved.sandbox.doing}…`
-  if (name === "neighborhood") return "Checking related records…"
-  if (name === "list_pending_approvals") return "Checking pending approvals…"
-  if (name === CHOOSE_SANDBOX && !resolved.function)
-    return "Choosing an environment…"
-  return `Running ${lowerFirst(toolName(resolved.function ?? name))}…`
-}
-
-/** What a tool call did, in words, from the function behind its name.
- *
- * The transcript records the model-facing NAME only, so the caller resolves
- * it against the agent's own `tools:` (and `subagents:`) first; a name the
- * agent does not declare reads as itself. */
-export function toolSummary(
-  call: ToolCallView,
-  opts: {
-    /** The function the name resolves to on this agent, if any. */
-    function?: string
-    /** The sub-agent the name resolves to, if any. */
-    subagent?: string
-    /** The function's own description, for a function without fixed words. */
-    description?: string
-    /** What the call does, where it went to an environment. */
-    sandbox?: SandboxAction
-    /** The heading of the one record the call worked on (toolSubject), when
-     * its answer did not carry it. */
-    title?: string
-  } = {}
-): string {
-  const args = parseJSON(call.arguments)
-  if (opts.subagent) return `Asked ${agentName(opts.subagent)}`
-  if (
-    call.ok === false ||
-    call.job === "failed" ||
-    call.job === "canceled" ||
-    approvalIdOf(call)
-  ) {
-    if (opts.sandbox) return `Requested to ${lowerFirst(opts.sandbox.action)}`
-    switch (opts.function) {
-      case HOST_FUNCTION_QUERY:
-        return describeQuery(args)
-      case HOST_FUNCTION_WRITE:
-        return args.op === "delete"
-          ? "Requested a deletion"
-          : "Requested a record change"
-      case HOST_FUNCTION_EDIT:
-        return args.op === "view" ? "Requested a record" : "Requested an edit"
-      case HOST_FUNCTION_VOCABULARY:
-        return "Requested a collection change"
-      case HOST_FUNCTION_SCHEDULE:
-        if (args.op === "create") return "Requested to schedule something"
-        if (args.op === "cancel") return "Requested to stop something scheduled"
-    }
-  }
-  if (opts.sandbox) return opts.sandbox.done
-  const subject = opts.function
-    ? toolSubject(call, { function: opts.function })
-    : undefined
-  const title = subject?.title ?? (subject ? opts.title : undefined)
-  const named = title ? quoted(title) : undefined
-  switch (opts.function) {
-    case HOST_FUNCTION_QUERY: {
-      const q = typeof args.q === "string" ? args.q.trim() : ""
-      const kinds = kindsOf(args)
-      if (named && "record" in parseJSON(call.output))
-        return `Looked up ${named}`
-      let words = "Looked things up"
-      if (q) words = `Searched for “${q}”`
-      else if (
-        args.filter &&
-        typeof args.filter === "object" &&
-        "search" in args.filter
-      )
-        words = describeQuery(args).replace(/^Search /, "Searched ")
-      else if (typeof args.kind === "string" && typeof args.id === "string")
-        words = `Looked up ${withArticle(lowerFirst(displayName(args.kind)))}`
-      else if (kinds.length)
-        words = `Looked through your ${joinWords(kinds.map((k) => lowerFirst(displayPlural(k))))}`
-      const found = parseJSON(call.output).records
-      if (Array.isArray(found) && call.ok !== false) {
-        words +=
-          found.length === 1
-            ? named
-              ? `, found ${named}`
-              : ", found 1"
-            : `, found ${found.length}`
-      }
-      return words
-    }
-    case HOST_FUNCTION_PROPOSE:
-      return "Suggested a change"
-    case HOST_FUNCTION_WRITE: {
-      const kind = typeof args.kind === "string" ? args.kind : ""
-      const what = kind ? lowerFirst(displayName(kind)) : "record"
-      const creates = args.op === "create" || (args.op === "put" && !args.id)
-      if (creates) {
-        return named
-          ? `Added ${named}${kind ? ` to your ${lowerFirst(displayPlural(kind))}` : ""}`
-          : `Added ${withArticle(what)}`
-      }
-      if (args.op === "put") return `Saved ${named ?? withArticle(what)}`
-      if (args.op === "delete") return `Deleted ${named ?? withArticle(what)}`
-      if (!kind) return "Made a change"
-      const fields = fieldsWords(writtenFields(args))
-      const target = named ?? withArticle(what)
-      return fields ? `Changed ${fields} of ${target}` : `Changed ${target}`
-    }
-    case HOST_FUNCTION_ASK:
-      return "Asked you some questions"
-    case HOST_FUNCTION_WAIT:
-      return "Waited for work running in the background"
-    case HOST_FUNCTION_EDIT: {
-      const kind = typeof args.kind === "string" ? args.kind : ""
-      const what = kind ? lowerFirst(displayName(kind)) : "record"
-      const target = named ?? withArticle(what)
-      const field =
-        typeof args.property === "string" && args.property
-          ? `${fieldWords(args.property)} of `
-          : ""
-      if (args.op === "view") return `Read part of ${field}${target}`
-      const edits = Array.isArray(args.edits) ? args.edits.length : 0
-      return edits > 1
-        ? `Edited ${field}${target} in ${edits} places`
-        : `Edited ${field}${target}`
-    }
-    case HOST_FUNCTION_VOCABULARY: {
-      const named = vocabularyKinds(args.documents)
-      const what = named.length ? ` (${joinWords(named)})` : ""
-      return args.plan === true
-        ? `Checked a change to your collections${what}`
-        : `Changed your collections${what}`
-    }
+      // A line that quotes the record's title already says which one.
+      return title && !said.endsWith("”") ? `, ${quoted(title)}` : ""
     case HOST_FUNCTION_SCHEDULE: {
+      const { count, status } = output
+      if (typeof count === "number") return `, found ${count}`
       // One without a label is titled by its id, which names nothing.
-      const what = title && title !== subject?.id ? named : undefined
-      if (args.op === "create") return `Scheduled ${what ?? "something"}`
-      const { count, status } = parseJSON(call.output)
-      if (args.op === "cancel") {
-        const which = what ?? "something scheduled"
-        return typeof status === "string" && status.startsWith("already ")
-          ? `Found that ${which} had already ended`
-          : `Stopped ${which}`
-      }
-      return typeof count === "number"
-        ? `Looked at what is scheduled, found ${count}`
-        : "Looked at what is scheduled"
+      const named = title && title !== subject?.id && !said.endsWith("”")
+      const late = typeof status === "string" && status.startsWith("already ")
+      return (
+        (named ? `, ${quoted(title)}` : "") +
+        (late ? ", which had already ended" : "")
+      )
     }
   }
-  // A function tool whose answer has a shape the console knows (a list of
-  // links, a page) is said from that shape.
-  const shaped = opts.function ? toolResultSummary(call) : undefined
-  if (shaped) return shaped
-  if (opts.description) return opts.description
-  if (call.name === CHOOSE_SANDBOX && !opts.function)
-    return call.ok === false
-      ? "Tried to choose an environment"
-      : "Chose an environment"
-  return `Used ${lowerFirst(toolName(opts.function ?? call.name))}`
+  const result = resolved.function ? toolResult(call) : undefined
+  if (result?.type !== "web-hits") return ""
+  return result.hits.length === 1
+    ? ", 1 result"
+    : `, ${result.hits.length} results`
 }
 
 // ── grants, in words ───────────────────────────────────────────────────────
@@ -1055,7 +887,6 @@ export function providerLabelName(label: string): string {
 export interface ResolvedTool {
   function?: string
   subagent?: string
-  description?: string
   /** What it does, where it went to an environment (sandboxCall). */
   sandbox?: SandboxAction
 }
@@ -1070,18 +901,15 @@ export function resolveTool(
   name: string,
   callable?: string
 ): ResolvedTool {
-  const tools = agentTools(agent)
   const stamped = callable ? callableRecord(callable) : undefined
   if (stamped?.kind === "agent") {
     return { subagent: stamped.id }
   }
   if (stamped?.kind === "function") {
-    const id = stamped.id
-    const tool = tools.find((t) => t.name === name && t.function === id)
-    return { function: id, description: tool?.description }
+    return { function: stamped.id }
   }
-  const tool = tools.find((t) => t.name === name)
-  if (tool) return { function: tool.function, description: tool.description }
+  const tool = agentTools(agent).find((t) => t.name === name)
+  if (tool) return { function: tool.function }
   const subagent = agentSubagents(agent).find(
     (id) => id.slice(id.lastIndexOf("/") + 1) === name
   )

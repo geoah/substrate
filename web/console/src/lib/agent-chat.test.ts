@@ -7,6 +7,8 @@ import { describe, expect, it } from "vitest"
 import {
   agentListing,
   agentName,
+  callToolLine,
+  callWords,
   agentOfferedTools,
   agentPurpose,
   byActivity,
@@ -31,7 +33,6 @@ import {
   providerName,
   requestThreadId,
   resolveTool,
-  runningToolWords,
   scheduledIdOf,
   sinceWords,
   tallyWords,
@@ -41,7 +42,6 @@ import {
   threadTitle,
   toolRoute,
   toolSubject,
-  toolSummary,
   verdictWords,
   withArticle,
 } from "./agent-chat"
@@ -98,6 +98,13 @@ const call = (over: Partial<ToolCallView>): ToolCallView => ({
   ok: true,
   ...over,
 })
+
+/** A call's row as the transcript reads it. */
+const reads = (
+  c: ToolCallView,
+  resolved: Parameters<typeof callToolLine>[1] = {},
+  title?: string
+) => callWords(c, callToolLine(c, resolved), resolved, title)
 
 describe("names", () => {
   it("reads an agent's local name as words", () => {
@@ -439,10 +446,7 @@ describe("what a tool call did", () => {
         "save",
         "substrate.reamde.dev/core/function/~/notes/savenote"
       )
-    ).toEqual({
-      function: "~/notes/savenote",
-      description: "Saves a note",
-    })
+    ).toEqual({ function: "~/notes/savenote" })
   })
 
   it("spells a call's callable the way its rows are stamped", () => {
@@ -458,35 +462,81 @@ describe("what a tool call did", () => {
     expect(callableOf(call({ name: "ghost" }), {})).toBe("ghost")
   })
 
-  it("says a read in words: a search, a list, one record, and what it found", () => {
+  it("reads a call by the line the server wrote on it", () => {
+    const line = {
+      icon: "web",
+      action: "Search the web for “vacuums”",
+      doing: "Searching the web for “vacuums”",
+      done: "Searched the web for “vacuums”",
+    }
+    const search = call({
+      name: "web_search",
+      callable: "substrate.reamde.dev/core/function/~/web/search",
+      line,
+    })
+    const known = { function: "~/web/search" }
+    expect(callToolLine(search, known)).toEqual(line)
+    expect(reads(search, known)).toBe(line.done)
+    expect(reads({ ...search, ok: undefined }, known)).toBe(line.doing)
+    expect(reads({ ...search, job: "working" }, known)).toBe(line.doing)
+    for (const over of [
+      { ok: false },
+      { job: "failed" as const },
+      { job: "canceled" as const },
+      {
+        changes: [
+          {
+            seq: 1,
+            op: "put",
+            kind: "substrate.reamde.dev/llm/approval",
+            id: "a1",
+          },
+        ],
+      },
+    ]) {
+      expect(reads({ ...search, ...over }, known)).toBe(line.action)
+    }
+    // How much came back is the console's to say, and only at the end.
+    const hits = (...urls: string[]) =>
+      JSON.stringify({
+        output: { results: urls.map((url) => ({ title: "", url })) },
+      })
+    const two = hits("https://a.example", "https://b.example")
+    expect(reads({ ...search, output: two }, known)).toBe(
+      `${line.done}, 2 results`
+    )
+    expect(reads({ ...search, output: hits("https://a.example") }, known)).toBe(
+      `${line.done}, 1 result`
+    )
+    expect(reads({ ...search, output: two, ok: false }, known)).toBe(
+      line.action
+    )
+  })
+
+  it("says what a read found after the line", () => {
     const query = { function: "substrate.reamde.dev/core/query" }
+    const search = call({
+      arguments: '{"q":"handover"}',
+      output:
+        '{"records":[{"kind":"a.b/c/d","id":"1"},{"kind":"a.b/c/d","id":"2"}]}',
+    })
+    expect(reads(search, query)).toBe(
+      "Searched your records for “handover”, found 2"
+    )
+    expect(reads({ ...search, ok: undefined }, query)).toBe(
+      "Searching your records for “handover”"
+    )
     expect(
-      toolSummary(
-        call({
-          arguments: '{"q":"handover"}',
-          output: '{"records":[{"kind":"a.b/c/d","id":"1"}]}',
-        }),
-        query
-      )
-    ).toBe("Searched for “handover”, found 1")
-    expect(
-      toolSummary(
+      reads(
         call({
           arguments: '{"filter":{"kinds":["~/tasks/task","~/notes/note"]}}',
         }),
         query
       )
-    ).toBe("Looked through your tasks and notes")
-    expect(
-      toolSummary(
-        call({ arguments: '{"kind":"~/people/person","id":"g"}' }),
-        query
-      )
-    ).toBe("Looked up a person")
-    expect(toolSummary(call({}), query)).toBe("Looked things up")
+    ).toBe("Looked through tasks and notes")
     // The one record found is named.
     expect(
-      toolSummary(
+      reads(
         call({
           arguments: '{"kind":"~/people/person","id":"g"}',
           output:
@@ -494,9 +544,9 @@ describe("what a tool call did", () => {
         }),
         query
       )
-    ).toBe("Looked up “Grace Hopper”")
+    ).toBe("Read a person, “Grace Hopper”")
     expect(
-      toolSummary(
+      reads(
         call({
           arguments: '{"q":"handover"}',
           output:
@@ -504,7 +554,7 @@ describe("what a tool call did", () => {
         }),
         query
       )
-    ).toBe("Searched for “handover”, found “The handover”")
+    ).toBe("Searched your records for “handover”, found “The handover”")
   })
 
   it("takes the article a word is said with, not the one its letter suggests", () => {
@@ -532,101 +582,52 @@ describe("what a tool call did", () => {
     }
   })
 
-  it("names the record a write or an edit worked on, and the fields it changed", () => {
+  it("names the record a write or an edit worked on, once", () => {
     const write = { function: "substrate.reamde.dev/core/write" }
-    const wrote = (args: object, title?: string) =>
-      call({
-        arguments: JSON.stringify(args),
-        output: JSON.stringify({
-          record: {
-            kind: "~/reading/book",
-            id: "b1",
-            properties: title ? { title } : {},
-          },
-        }),
-      })
     const book = { kind: "~/reading/book", id: "b1" }
-    const props = (...names: string[]) => ({
-      input: { properties: Object.fromEntries(names.map((n) => [n, "x"])) },
-    })
-    expect(
-      toolSummary(
-        wrote({ op: "patch", ...book, ...props("description") }, "Dune"),
-        write
-      )
-    ).toBe("Changed the description of “Dune”")
-    expect(
-      toolSummary(
-        wrote({ op: "patch", ...book, ...props("status", "notes") }, "Dune"),
-        write
-      )
-    ).toBe("Changed the status and notes of “Dune”")
-    expect(
-      toolSummary(
-        wrote({ op: "patch", ...book, ...props("a", "b", "c") }, "Dune"),
-        write
-      )
-    ).toBe("Changed 3 fields of “Dune”")
-    expect(
-      toolSummary(
-        wrote(
-          { op: "put", kind: book.kind, ...props("name") },
-          "Children of Dune"
-        ),
-        write
-      )
-    ).toBe("Added “Children of Dune” to your books")
-    expect(toolSummary(wrote({ op: "delete", ...book }, "Dune"), write)).toBe(
-      "Deleted “Dune”"
-    )
-    // No heading: the kind, with its article.
-    expect(
-      toolSummary(
-        call({
-          arguments: '{"op":"patch","kind":"~/reading/author"}',
+    const wrote = (title: string, over = {}) =>
+      call({
+        arguments: JSON.stringify({
+          op: "patch",
+          ...book,
+          input: { properties: { description: "x" } },
         }),
-        write
-      )
-    ).toBe("Changed an author")
+        output: JSON.stringify({ record: { ...book, properties: { title } } }),
+        ...over,
+      })
+    const line = callToolLine(wrote("Dune"), write)
+    expect(reads(wrote("Dune"), write)).toBe(`${line.done}, “Dune”`)
+    expect(reads(wrote("Dune", { ok: false }), write)).toBe(line.action)
+    // The line of a new record quotes its title already.
+    const added = { ...line, done: "Added a book “Dune”" }
+    expect(reads(wrote("Dune", { line: added }), write)).toBe(added.done)
     // A heading read for the line, and one too long to quote whole.
-    expect(
-      toolSummary(
-        call({
-          arguments:
-            '{"op":"replace","kind":"~/notes/note","id":"n1","property":"body","edits":[{},{}]}',
-          output: '{"kind":"~/notes/note","id":"n1","edits":2}',
-        }),
-        { function: "substrate.reamde.dev/core/edit", title: "Garden" }
-      )
-    ).toBe("Edited the body of “Garden” in 2 places")
+    const edit = { function: "substrate.reamde.dev/core/edit" }
+    const edited = call({
+      arguments:
+        '{"op":"replace","kind":"~/notes/note","id":"n1","property":"body","edits":[{},{}]}',
+      output: '{"kind":"~/notes/note","id":"n1","edits":2}',
+    })
+    expect(reads(edited, edit, "Garden")).toBe(
+      `${callToolLine(edited, edit).done}, “Garden”`
+    )
     const long =
       "A very long title that goes on and on about the garden and the weather"
-    expect(toolSummary(wrote({ op: "patch", ...book }, long), write)).toBe(
-      "Changed “A very long title that goes on and on about the garden and…”"
+    expect(reads(wrote(long), write)).toBe(
+      `${line.done}, “A very long title that goes on and on about the garden and…”`
     )
   })
 
-  it("says the other host functions and a sub-agent in words", () => {
-    expect(
-      toolSummary(call({}), { function: "substrate.reamde.dev/core/propose" })
-    ).toBe("Suggested a change")
-    expect(
-      toolSummary(
-        call({ arguments: '{"op":"patch","kind":"a.b/tasks/task"}' }),
-        {
-          function: "substrate.reamde.dev/core/write",
-        }
-      )
-    ).toBe("Changed a task")
-    expect(
-      toolSummary(call({}), { function: "substrate.reamde.dev/core/ask" })
-    ).toBe("Asked you some questions")
-    expect(toolSummary(call({}), { subagent: "~/notes/titler" })).toBe(
-      "Asked Titler"
+  it("asks a sub-agent by its name", () => {
+    const titler = { subagent: "~/notes/titler" }
+    const asked = call({ name: "titler", arguments: '{"input":"Name it"}' })
+    expect(reads(asked, titler)).toBe("Asked Titler: Name it")
+    expect(reads({ ...asked, ok: undefined }, titler)).toBe(
+      "Asking Titler: Name it"
     )
   })
 
-  it("says what it scheduled, stopped or looked up in words", () => {
+  it("says what it found scheduled, and which one it stopped", () => {
     const schedule = { function: "substrate.reamde.dev/core/schedule" }
     const did = (args: object, output: object, over = {}) =>
       call({
@@ -636,42 +637,31 @@ describe("what a tool call did", () => {
         ...over,
       })
     const made = did(
-      { op: "create", label: " Say what is due ", runAt: "2026-12-24" },
+      { op: "create", label: "Say what is due", runAt: "2026-12-24" },
       { id: "s1", state: "scheduled" }
     )
-    expect(toolSummary(made, schedule)).toBe("Scheduled “Say what is due”")
+    expect(reads(made, schedule)).toBe(callToolLine(made, schedule).done)
     expect(scheduledIdOf(made, schedule)).toBe("s1")
-    expect(toolSummary(did({ op: "create" }, { id: "s1" }), schedule)).toBe(
-      "Scheduled something"
-    )
 
     const stopped = did({ op: "cancel", actionId: "s1" }, { id: "s1" })
-    expect(toolSummary(stopped, schedule)).toBe("Stopped something scheduled")
-    expect(
-      toolSummary(stopped, { ...schedule, title: "Say what is due" })
-    ).toBe("Stopped “Say what is due”")
-    // A schedule without a label is titled by its id, which names nothing.
-    expect(toolSummary(stopped, { ...schedule, title: "s1" })).toBe(
-      "Stopped something scheduled"
+    const { done } = callToolLine(stopped, schedule)
+    expect(reads(stopped, schedule)).toBe(done)
+    expect(reads(stopped, schedule, "Say what is due")).toBe(
+      `${done}, “Say what is due”`
     )
+    // A schedule without a label is titled by its id, which names nothing.
+    expect(reads(stopped, schedule, "s1")).toBe(done)
     expect(scheduledIdOf(stopped, schedule)).toBe("s1")
     const late = did(
       { op: "cancel", actionId: "s1" },
       { id: "s1", state: "done", status: "already done" }
     )
-    expect(toolSummary(late, schedule)).toBe(
-      "Found that something scheduled had already ended"
-    )
-    expect(toolSummary(late, { ...schedule, title: "Say what is due" })).toBe(
-      "Found that “Say what is due” had already ended"
-    )
+    expect(reads(late, schedule)).toBe(`${done}, which had already ended`)
 
     const looked = did({ op: "list" }, { actions: [], count: 0 })
-    expect(toolSummary(looked, schedule)).toBe(
-      "Looked at what is scheduled, found 0"
-    )
-    expect(toolSummary(did({ op: "list" }, {}), schedule)).toBe(
-      "Looked at what is scheduled"
+    expect(reads(looked, schedule)).toBe("Checked what is scheduled, found 0")
+    expect(reads(did({ op: "list" }, {}), schedule)).toBe(
+      "Checked what is scheduled"
     )
     // A list names no one schedule, and another tool's record is none.
     expect(scheduledIdOf(looked, schedule)).toBeUndefined()
@@ -684,60 +674,40 @@ describe("what a tool call did", () => {
     expect(scheduledIdOf(read, query)).toBeUndefined()
   })
 
-  it("never says that something is scheduled or stopped before it is", () => {
+  it("never says that something is scheduled before it is", () => {
     const schedule = { function: "substrate.reamde.dev/core/schedule" }
-    const refused = (op: string) =>
-      call({
-        name: "schedule",
-        arguments: JSON.stringify({ op, label: "Say what is due" }),
-        output: '{"error":"runAt is required"}',
-        ok: false,
-      })
-    expect(toolSummary(refused("create"), schedule)).toBe(
-      "Requested to schedule something"
+    const refused = call({
+      name: "schedule",
+      arguments: '{"op":"create","label":"Say what is due"}',
+      output: '{"error":"runAt is required"}',
+      ok: false,
+    })
+    expect(reads(refused, schedule)).toBe(
+      callToolLine(refused, schedule).action
     )
-    expect(toolSummary(refused("cancel"), schedule)).toBe(
-      "Requested to stop something scheduled"
-    )
-    expect(scheduledIdOf(refused("create"), schedule)).toBeUndefined()
-
-    const running = (op: string) =>
-      runningToolWords("schedule", schedule, JSON.stringify({ op }))
-    expect(running("create")).toBe("Scheduling something…")
-    expect(running("cancel")).toBe("Stopping something scheduled…")
-    expect(running("list")).toBe("Checking what is scheduled…")
+    expect(scheduledIdOf(refused, schedule)).toBeUndefined()
   })
 
-  it("reads any other function by its description, else its name", () => {
+  it("words a call that carries no line", () => {
+    // An environment's tool reads by the console's own table.
+    const sandbox = {
+      action: "Search files",
+      doing: "Searching files",
+      done: "Searched files",
+    }
     expect(
-      toolSummary(call({}), {
-        function: "~/notes/savenote",
-        description: "Saved a note",
-      })
-    ).toBe("Saved a note")
-    expect(toolSummary(call({ name: "stats" }), {})).toBe("Used stats")
+      reads(call({ name: "e_1__search", ok: undefined }), { sandbox })
+    ).toBe("Searching files")
+    // Any other call reads by the name the model called.
+    expect(
+      reads(call({ name: "save_note" }), { function: "~/notes/savenote" })
+    ).toBe("Save note")
   })
 
   it("says that the agent chose the chat's environment", () => {
     const chose = call({ name: "choose_sandbox" })
-    expect(runningToolWords("choose_sandbox", {})).toBe(
-      "Choosing an environment…"
-    )
-    expect(toolSummary(chose, {})).toBe("Chose an environment")
-    expect(toolSummary({ ...chose, ok: false }, {})).toBe(
-      "Tried to choose an environment"
-    )
-  })
-
-  it("names a tool it used as the Tools page does", () => {
-    expect(
-      toolSummary(call({}), {
-        function: "providers.substrate.reamde.dev/google/synccalendar",
-      })
-    ).toBe("Used Google Calendar sync")
-    expect(toolSummary(call({}), { function: "~/notes/savenote" })).toBe(
-      "Used save note"
-    )
+    expect(reads(chose)).toBe("Chose an environment")
+    expect(reads({ ...chose, ok: false })).toBe("Choose an environment")
   })
 
   it("routes a tool", () => {

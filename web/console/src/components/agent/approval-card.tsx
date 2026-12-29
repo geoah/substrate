@@ -1,5 +1,3 @@
-import { describeQuery } from "@substrate/chat"
-import { HOST_FUNCTION_QUERY } from "@/lib/agent-grants"
 /** A call an agent wants to make that waits for the owner (decision record
  * 0254), in the conversation it was asked on: which agent asks, what would
  * run and with exactly what, and Approve or Decline while it waits. After
@@ -35,6 +33,8 @@ import {
   useReviewAddress,
 } from "@/hooks/use-proposed-change"
 import { useSandboxPlace } from "@/hooks/use-sandbox-place"
+import { callToolLine } from "@/lib/agent-chat"
+import { HOST_FUNCTION_QUERY } from "@/lib/agent-grants"
 import {
   agentWord,
   APPROVAL_NAME,
@@ -49,6 +49,7 @@ import {
   LLM_PACKAGE_NAME,
 } from "@/lib/api/http"
 import { recordQueryOptions } from "@/lib/api/records"
+import { lowerFirst } from "@/lib/kind-names"
 import { backgroundRun, sandboxAction } from "@/lib/sandbox"
 import { refId } from "@/lib/tools"
 import { parsePublishedPullRequest, publishWords } from "@/lib/workspace-diff"
@@ -161,7 +162,7 @@ export const ApprovalCard = memo(function ApprovalCard({
   const action = publishes
     ? publishWords(change?.updates).action
     : view.mcp?.sandbox
-      ? sandboxAction(view.mcp.tool)
+      ? (view.line?.action ?? sandboxAction(view.mcp.tool))
       : undefined
   const description =
     typeof fn.data?.properties.description === "string"
@@ -283,12 +284,23 @@ export const ApprovalCard = memo(function ApprovalCard({
       )}
       <div className="flex flex-col gap-0.5 text-[13px]">
         {query ? (
-          <span>{describeQuery(rawArgs)}</span>
+          <span>
+            {
+              callToolLine(
+                {
+                  name: view.tool,
+                  arguments: JSON.stringify(rawArgs ?? {}),
+                  line: view.line,
+                },
+                { function: HOST_FUNCTION_QUERY }
+              ).action
+            }
+          </span>
         ) : action && view.mcp ? (
           <>
             <span>
               {agentWord(view.agent)} {pending ? "wants" : "asked"} to{" "}
-              {action.toLowerCase()}.
+              {lowerFirst(action)}.
             </span>
             <span className="[overflow-wrap:anywhere] text-muted-foreground">
               Sandbox <StageTag stage="alpha" />

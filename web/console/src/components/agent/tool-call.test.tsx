@@ -138,7 +138,7 @@ describe("the tool line", () => {
       undefined,
       true
     )
-    fireEvent.click(screen.getByRole("button", { name: /Used fetch/ }))
+    fireEvent.click(screen.getByRole("button", { name: /Fetch/ }))
     expect(screen.getByText(/🌍$/)).toBeTruthy()
     expect(screen.queryByText("end")).toBeNull()
     fireEvent.click(screen.getByRole("button", { name: "Next page" }))
@@ -146,6 +146,32 @@ describe("the tool line", () => {
     fireEvent.click(screen.getByRole("button", { name: "Previous page" }))
     expect(screen.getByText(/🌍$/)).toBeTruthy()
   })
+  it("shows the line and the icon the server gave the call, by its state", () => {
+    const line = {
+      icon: "files",
+      action: "List pull request 12’s files",
+      doing: "Listing pull request 12’s files",
+      done: "Listed pull request 12’s files",
+    }
+    const shows = (over: Partial<ToolCallView>) => {
+      cleanup()
+      const { container } = renderCard(
+        call({ name: "pr_files", output: "{}", line, ...over })
+      )
+      return container
+    }
+    const done = shows({})
+    expect(screen.getByText(line.done)).toBeTruthy()
+    expect(done.querySelector('[data-icon="files"]')).toBeTruthy()
+    shows({ ok: undefined, output: undefined })
+    expect(screen.getByText(line.doing)).toBeTruthy()
+    shows({ ok: false })
+    expect(screen.getByText(line.action)).toBeTruthy()
+    // A word this console does not know draws the plain tool.
+    const later = shows({ line: { ...line, icon: "rocket" } })
+    expect(later.querySelector('[data-icon="tool"]')).toBeTruthy()
+  })
+
   it("never reports a canceled deletion as completed", () => {
     renderCard(
       call({
@@ -157,7 +183,7 @@ describe("the tool line", () => {
         output: '{"status":"canceled"}',
       })
     )
-    expect(screen.getByText("Requested a deletion")).toBeTruthy()
+    expect(screen.getByText("Delete a widget")).toBeTruthy()
     expect(screen.getByText("Canceled")).toBeTruthy()
     expect(screen.queryByLabelText("Done")).toBeNull()
   })
@@ -173,7 +199,7 @@ describe("the tool line", () => {
       })
     )
     expect(screen.getByRole("status").textContent).toContain(
-      "Searching for “lemon cake”"
+      "Searching your records for “lemon cake”"
     )
     expect(screen.getByText("Working in the background")).toBeTruthy()
     expect(screen.queryByLabelText("Done")).toBeNull()
@@ -273,7 +299,7 @@ describe("the tool line", () => {
 
   it("carries a settled propose's suggestion: the change in words and its decisions", () => {
     const { container } = renderCard(call(), request)
-    expect(screen.getByText("Suggested a change")).toBeTruthy()
+    expect(screen.getByText("Suggested a change to a widget")).toBeTruthy()
     expect(screen.getByLabelText("Done")).toBeTruthy()
     // The change itself, in words: the property's label and its new value.
     expect(screen.getByText("tidy")).toBeTruthy()
@@ -330,7 +356,9 @@ describe("the tool line", () => {
     expect(reviewLink(failed.container)).toBeNull()
     expect(screen.getByText("Didn’t work")).toBeTruthy()
     // Opened, it says why in words.
-    fireEvent.click(screen.getByRole("button", { name: /Suggested a change/ }))
+    fireEvent.click(
+      screen.getByRole("button", { name: /Suggest a change to a widget/ })
+    )
     expect(screen.getByText("It didn’t work: refused")).toBeTruthy()
   })
 
@@ -339,7 +367,9 @@ describe("the tool line", () => {
       call({ name: "query", arguments: '{"q":"handover"}' })
     )
     expect(reviewLink(container)).toBeNull()
-    expect(screen.getByText("Searched for “handover”")).toBeTruthy()
+    expect(
+      screen.getByText("Searched your records for “handover”")
+    ).toBeTruthy()
   })
 
   it("links a single change immediately and still opens its raw details", () => {
@@ -421,7 +451,7 @@ describe("the tool line", () => {
         ok: false,
       })
     )
-    screen.getByText("Requested to schedule something")
+    screen.getByText("Schedule “Say what is due”")
     expect(container.querySelector("a")).toBeNull()
     cleanup()
     const looked = renderCard(
@@ -431,7 +461,7 @@ describe("the tool line", () => {
         output: '{"actions":[],"count":0}',
       })
     )
-    screen.getByText("Looked at what is scheduled, found 0")
+    screen.getByText("Checked what is scheduled, found 0")
     expect(looked.container.querySelector("a")).toBeNull()
   })
 
@@ -443,7 +473,7 @@ describe("the tool line", () => {
         output: '{"record":{"id":"w2","kind":"crew.test.dev/crew/widget"}}',
       })
     )
-    expect(screen.getByText("Added a widget")).toBeTruthy()
+    expect(screen.getByText("Changed a record")).toBeTruthy()
     expect(screen.getByText("Saved")).toBeTruthy()
     const mark = container.querySelector(
       'a[data-to="/data/$authority/$pkg/$name/$id"]'
@@ -464,7 +494,9 @@ describe("the tool line", () => {
     )
     // Unopened: the records are under the line, and there is nothing more
     // to open.
-    expect(screen.getByText("Searched for “cups”, found 2")).toBeTruthy()
+    expect(
+      screen.getByText("Searched your records for “cups”, found 2")
+    ).toBeTruthy()
     expect(
       found.container.querySelectorAll(
         'a[data-to="/data/$authority/$pkg/$name/$id"]'
@@ -519,7 +551,9 @@ describe("the tool line", () => {
       })
     )
     expect(
-      screen.getByText("Changed the description of “Hannu Rajaniemi”")
+      screen.getByText(
+        "Changed the description of an author, “Hannu Rajaniemi”"
+      )
     ).toBeTruthy()
   })
 
@@ -580,7 +614,7 @@ describe("the tool line", () => {
       ok: undefined,
     })
     const { rerender } = render(tree(running))
-    fireEvent.click(screen.getByRole("button", { name: /Updating a record/ }))
+    fireEvent.click(screen.getByRole("button", { name: /Changing / }))
     expect(screen.getByText("Waiting for the result")).toBeTruthy()
     // The answer names its record without a heading, so the card reads one.
     rerender(
@@ -656,7 +690,7 @@ describe("the tool line", () => {
       false,
       agent
     )
-    fireEvent.click(screen.getByRole("button", { name: /Used fetch/ }))
+    fireEvent.click(screen.getByRole("button", { name: /Fetch/ }))
     expect(screen.getByText("What it returned")).toBeTruthy()
     expect(screen.getByText("<title>Example</title>")).toBeTruthy()
   })
@@ -742,7 +776,7 @@ describe("the tool line", () => {
           },
         })
       )
-      fireEvent.click(screen.getByRole("button", { name: /Asked Scout/ }))
+      fireEvent.click(screen.getByRole("button", { name: /Ask Scout/ }))
       expect(screen.getByText(/It didn’t work/)).toBeTruthy()
       expect(screen.getByText("Wrote 1 record of memo")).toBeTruthy()
       expect(links(container)).toHaveLength(1)
@@ -773,7 +807,7 @@ describe("the tool line", () => {
         "substrate.reamde.dev/core/function/substrate.reamde.dev/core/write"
       )
     ).toBeTruthy()
-    fireEvent.click(screen.getByRole("button", { name: /Made a change/ }))
+    fireEvent.click(screen.getByRole("button", { name: /Changed / }))
     expect(screen.getByText("patch · seq 202")).toBeTruthy()
     expect(screen.getByText("Request")).toBeTruthy()
     expect(screen.getByText("Response")).toBeTruthy()
@@ -811,7 +845,9 @@ describe("the tool line", () => {
       agent
     )
     // The words come from what ran, and the callable is shown whole.
-    expect(screen.getByText("Searched for “cups”, found 0")).toBeTruthy()
+    expect(
+      screen.getByText("Searched your records for “cups”, found 0")
+    ).toBeTruthy()
     expect(screen.getByText(stamped)).toBeTruthy()
     expect(screen.queryByText("lookup")).toBeNull()
   })
@@ -841,7 +877,7 @@ describe("a tool whose result has a known shape", () => {
   it("says the search in words and draws its hits as pills that open a new tab", () => {
     const { container } = renderCard(search)
     expect(
-      screen.getByText("Searched for “quiet robot vacuum”, 1 result")
+      screen.getByText("Web search: “quiet robot vacuum”, 1 result")
     ).toBeTruthy()
     const results = screen.getByRole("list", { name: "Results" })
     const links = results.querySelectorAll("a")

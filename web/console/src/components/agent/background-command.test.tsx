@@ -84,10 +84,10 @@ const call = (more?: Record<string, unknown>) => (
 
 it("follows a command from the line to its end on the line of its call", async () => {
   const becomes = show(call())
-  await screen.findByText("Waiting in line to run a command…")
+  await screen.findByText("Waiting in line to run a command")
   expect(screen.queryByLabelText("Done")).toBeNull()
   await becomes({ lastSummary: "Running in background (poll 3)" })
-  await screen.findByText("Running a command in the background…")
+  await screen.findByText("Running a command in the background")
   expect(screen.queryByLabelText("Done")).toBeNull()
   await becomes({ state: "completed", lastSummary: "Finished" })
   await screen.findByText("Ran a command")
@@ -96,7 +96,7 @@ it("follows a command from the line to its end on the line of its call", async (
 
 it("claims no success for a command that was canceled or did not run", async () => {
   const becomes = show(call())
-  await screen.findByText("Waiting in line to run a command…")
+  await screen.findByText("Waiting in line to run a command")
   await becomes({ state: "failed", lastSummary: "Did not run" })
   await screen.findByText("Didn’t work")
   cleanup()

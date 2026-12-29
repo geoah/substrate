@@ -8,6 +8,7 @@
  * what the decision sends is the state, and with a decline what the person
  * typed (decision record 0371), never anything derived from them. */
 
+import { serverToolLine, type ToolLine } from "@substrate/chat"
 import { queryOptions } from "@tanstack/react-query"
 
 import { walkPages } from "@/lib/api/compacted"
@@ -57,6 +58,8 @@ export interface ApprovalView {
   /** The thread whose agent asked, when it is not the conversation. */
   requestedIn?: string
   thread?: string
+  /** How the call reads, as it was when it was asked for. */
+  line?: ToolLine
   arguments: ApprovalArgument[]
   rawArguments?: Record<string, unknown>
   output?: string
@@ -165,6 +168,7 @@ export function approvalViewOf(record: SubstrateRecord): ApprovalView {
       ? (p.mcp as Record<string, unknown>)
       : undefined
   const server = readReference(mcp?.server)?.path
+  const line = serverToolLine(p.line)
   return {
     id: record.id,
     version: record.version,
@@ -185,6 +189,7 @@ export function approvalViewOf(record: SubstrateRecord): ApprovalView {
       : {}),
     ...(requestedIn ? { requestedIn } : {}),
     ...(thread ? { thread } : {}),
+    ...(line ? { line } : {}),
     arguments: Object.entries(args)
       .filter(([, v]) => v !== undefined)
       .map(([name, v]) => ({

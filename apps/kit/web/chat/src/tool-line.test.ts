@@ -100,12 +100,12 @@ it("draws an icon it does not know as a tool", () => {
 })
 
 it("calls a kind what the client knows it as", () => {
-  const kind = () => ({ singular: "PR review", plural: "Reviews" })
+  const kind = () => ({ singular: "PR review", plural: "PR reviews" })
   const line = (args: object) =>
     toolLine(
       { name: "query", callable: query, arguments: JSON.stringify(args) },
       { kind }
     ).done
   expect(line({ kind: "~/github/review", id: "1" })).toBe("Read a PR review")
-  expect(line({ kind: "~/github/review" })).toBe("Looked through reviews")
+  expect(line({ kind: "~/github/review" })).toBe("Looked through PR reviews")
 })

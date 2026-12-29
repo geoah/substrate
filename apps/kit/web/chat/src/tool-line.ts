@@ -42,8 +42,8 @@ export interface ToolLineCall {
   line?: unknown
 }
 
-/** Words that only a client with the owner's vocabulary has. Without them a
- * kind reads as its last word. */
+/** Words that only a client with the owner's vocabulary has, as they read
+ * inside a sentence. Without them a kind reads as its last word. */
 export interface ToolLineNames {
   kind?: (kind: string) => { singular: string; plural: string } | undefined
   environment?: (id: string) => string | undefined
@@ -417,22 +417,16 @@ function kindName(kind: unknown): string {
   return /^[a-z][a-z0-9]{0,30}$/.test(name) ? name : ""
 }
 
-/** What one record of a kind and its collection are called, or undefined for a
- * kind with neither a label nor a name. */
+/** What one record of a kind and its collection are called, or undefined for
+ * what names no kind. */
 function kindWords(
   kind: unknown,
   names: ToolLineNames
 ): { singular: string; plural: string } | undefined {
-  if (!isText(kind)) return undefined
-  const label = names.kind?.(kind)
-  if (label) {
-    return {
-      singular: lowerInitial(lineText(label.singular)),
-      plural: lowerInitial(lineText(label.plural)),
-    }
-  }
   const one = kindName(kind)
-  if (!one) return undefined
+  if (!isText(kind) || !one) return undefined
+  const known = names.kind?.(kind)
+  if (known) return known
   if (/[^aeiou]y$/.test(one)) {
     return { singular: one, plural: one.slice(0, -1) + "ies" }
   }
@@ -525,15 +519,6 @@ function cut(text: string, limit: number): string {
 function capitalized(text: string): string {
   const [first = "", ...rest] = Array.from(text)
   return first.toUpperCase() + rest.join("")
-}
-
-/** A label that fits the middle of a sentence. One that starts with an
- * acronym, "PR review", stays as it is. */
-function lowerInitial(text: string): string {
-  const [first = "", ...rest] = Array.from(text)
-  return /^\p{Lu}/u.test(rest[0] ?? "")
-    ? text
-    : first.toLowerCase() + rest.join("")
 }
 
 const quoted = (text: string) => (text ? ` “${text}”` : "")
