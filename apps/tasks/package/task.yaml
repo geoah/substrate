@@ -24,7 +24,7 @@
 # replayed from the outbox after the task was done never moves it back.
 # `completedAt` is stamped by the move to `done`. Reopening does not clear
 # it: the app's reopen patch names `completedAt: null` beside
-# `status: open`.
+# `status: open`, and so does one that puts a suggestion back (below).
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/tasks/task
@@ -126,7 +126,7 @@ data:
       type: state
       description: open until you mark it done or abandon it; either can be
         undone. A suggested task waits as proposed until you add or dismiss
-        it
+        it, and one that was closed can wait again
       states:
         - proposed
         - open
@@ -160,11 +160,30 @@ data:
           to: abandoned
         - from: abandoned
           to: open
+        # Version 9: a suggestion that was closed waits again, where it was
+        # dismissed by mistake, faded, or closed on a record that turned out
+        # to settle something else. Adding it as a task instead would say the
+        # owner took it on. The patch that puts a done one back names
+        # `completedAt: null`, as the one that reopens it does.
+        - from: abandoned
+          to: proposed
+          stamps:
+            putBackAt: now
+        - from: done
+          to: proposed
+          stamps:
+            putBackAt: now
     # Stamped by the move to `done`. Not managed: an importer creating a
     # task already done supplies its own time.
     completedAt:
       type: datetime
       description: when it was marked done
+    # `putBackAt` (version 9): what closed the suggestion before this was
+    # undone, so a rule that closes suggestions on what a record says reads
+    # nothing older than this as a reason to close it again.
+    putBackAt:
+      type: datetime
+      description: when a suggestion that had been closed was last put back
     # ---- where it came from, and who it involves --------------------------------
     # `origin` (version 3), as an observed row names the record it was built
     # from (decision record 0162). Unpinned: a task comes from a message, a

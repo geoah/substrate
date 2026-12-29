@@ -97,6 +97,7 @@ task ──origin (any kind)──► the record it was made from
 | `priority` | enum, default `none` | none, low, medium, high, urgent: the sample's ladder. |
 | `status` | state: `proposed`, `open`, `done`, `abandoned` | Born `open`; an agent's suggestion waits as `proposed`. |
 | `completedAt` | datetime | Stamped by the move to `done`. |
+| `putBackAt` | datetime | When a suggestion that had been closed was last put back; stamped by the moves to `proposed`. Version 9. |
 | `origin` | reference to any kind | The record the task was made from, such as a message or an issue. Version 3. |
 | `originAt` | datetime | When what the task was made from was said or happened, where its maker knows it. Version 5. |
 | `people` | repeated reference to `substrate.reamde.dev/core/contact`, `mustExist` | The people the task involves. Version 3. |
@@ -208,6 +209,12 @@ Notes:
 - **Reopening clears `completedAt` by hand.** The stamp is written on the
   way in and nothing removes it on the way out, so the app's reopen patch is
   `{"properties": {"status": "open", "completedAt": null}}`, one write.
+- **A closed suggestion can wait again (version 9).** `abandoned` and `done`
+  move back to `proposed`, with
+  `{"properties": {"status": "proposed", "completedAt": null}}`, one write.
+  The move stamps `putBackAt`: whatever closes suggestions on what a record
+  says takes nothing older than it as a reason to close this one again. The
+  app itself reopens a closed task as `open`, as before.
 - **`priority` keeps the sample's default**, so a filter on `priority: none`
   means the same in both packages. A declared default is stored into every
   record written without one.
