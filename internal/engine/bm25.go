@@ -83,6 +83,14 @@ const (
 	// records_created_at_idx, 0.3 ms for a word 5000 rows hold against 57 ms
 	// through the function.
 	indexedMatchMax = 500
+	// walkedKindRows is how many live rows the kinds of a list may hold
+	// together for its `search` filter to be matched on them, where the word
+	// is common in other kinds. In a table of 3.8 million rows, kinds of
+	// 34,000 short rows took 72 ms on the row and 163 ms through the function,
+	// and 1.8 s against 3.7 s with nothing cached; 13,000 long ones 0.2 s and
+	// 2.4 s. A kind of 990,000 took 1.5 s on the row and 0.04 s through the
+	// function.
+	walkedKindRows = 50_000
 	// statsTTL is how long one repository's collection statistics stand. They
 	// move only the length normalization and the IDF, both slowly, so a
 	// minutes-old average ranks the same as a fresh one.

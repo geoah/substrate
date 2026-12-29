@@ -615,6 +615,13 @@ func WithSearchMatchMax(n int) Option {
 	return func(o *options) { o.searchMatchMax, o.searchMatchMaxSet = n, true }
 }
 
+// WithSearchWalkMax sets how many live rows the kinds of a list may hold for
+// its search to match a common word on them (bm25.go walkedKindRows), so a test
+// can take a small fixture for a large kind.
+func WithSearchWalkMax(n int) Option {
+	return func(o *options) { o.searchWalkMax, o.searchWalkMaxSet = n, true }
+}
+
 // WithTestSemanticHook runs fn with the semantic arm's context and
 // transaction after its scan settings and before the candidate read (search.go
 // semantic). A hook that runs a slow statement on tx spends the arm's budget

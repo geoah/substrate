@@ -393,13 +393,20 @@ func identities(kinds []*vocabulary.Kind) []string {
 	return idents
 }
 
-// matchKinds is the kinds argument of records_matching_kinds for a list: NULL,
-// every kind, when the list names none.
-func matchKinds(b *builder, kinds []*vocabulary.Kind) string {
+// holdMoreThan reports whether the kinds hold more live records together than
+// n, counted no further: an index is read, and no row.
+func (ds *dataset) holdMoreThan(ctx context.Context, x dbx, kinds []*vocabulary.Kind, n int) (bool, error) {
 	if len(kinds) == 0 {
-		return "NULL"
+		return false, nil
 	}
-	return b.textArray(identities(kinds))
+	b := &builder{}
+	in, _ := b.kindIn(kinds)
+	var held int
+	if err := x.QueryRowContext(ctx, `SELECT count(*) FROM (
+		SELECT 1 FROM records WHERE `+in+` AND deleted_at IS NULL LIMIT `+b.arg(n+1)+`) held`, b.args...).Scan(&held); err != nil {
+		return false, fmt.Errorf("substrate/engine: count the records of the listed kinds: %w", err)
+	}
+	return held > n, nil
 }
 
 // clauses compiles one half of a split condition into b itself, so its
@@ -789,32 +796,48 @@ func (ds *dataset) buildFilter(ctx context.Context, x dbx, b *builder, f substra
 			return nil, err
 		}
 		// Under row level security `fts @@` on the row cannot probe the
-		// index, so a term few live rows of the listed kinds hold is read
-		// through records_matching_kinds (migration 0018), not
-		// records_matching, whose generic plan may scan the table. The kinds
-		// go in too: a word that is common elsewhere and rare in a large kind
-		// would otherwise be looked for in every row of it. A common term
-		// stays on the row:
+		// index, so a term few live rows hold is read through
+		// records_matching_kinds (migration 0018), not records_matching,
+		// whose generic plan may scan the table. A common term stays on the row:
 		// each identity the function returns is a probe back to its row, and
 		// the list's order finds a page of a common term's rows sooner. So
 		// does a search of tombstones, which the function does not answer.
-		few := false
+		//
+		// A term that is common elsewhere may be rare in the listed kinds, and
+		// then every row of them is looked at. Where they hold many, the
+		// function is given the kinds and only their matches count. Where they
+		// hold few, their rows are fewer than the term's in every other kind,
+		// which the function would read twice.
+		few, among := false, "NULL"
 		if f.Deleted == nil || !*f.Deleted {
-			limit := indexedMatchMax
+			limit, walked := indexedMatchMax, walkedKindRows
 			if ds.svc.searchMatchMax >= 0 {
 				limit = ds.svc.searchMatchMax
 			}
-			probe := &builder{}
+			if ds.svc.searchWalkMax >= 0 {
+				walked = ds.svc.searchWalkMax
+			}
+			many, err := ds.holdMoreThan(ctx, x, types, walked)
+			if err != nil {
+				return nil, err
+			}
+			probe, counted := &builder{}, "NULL"
 			ptq, err := searchExpr(probe, "filter.search", f.Search)
 			if err != nil {
 				return nil, err
 			}
-			if few, err = indexedMatch(ctx, x, probe, ptq, matchKinds(probe, types), limit); err != nil {
+			if many {
+				counted = probe.textArray(identities(types))
+			}
+			if few, err = indexedMatch(ctx, x, probe, ptq, counted, limit); err != nil {
 				return nil, err
+			}
+			if few && many {
+				among = b.textArray(identities(types))
 			}
 		}
 		if few {
-			b.add(`(kind, id) IN (SELECT m.kind, m.id FROM records_matching_kinds(` + tq + `, ` + matchKinds(b, types) + `, NULL) m)`)
+			b.add(`(kind, id) IN (SELECT m.kind, m.id FROM records_matching_kinds(` + tq + `, ` + among + `, NULL) m)`)
 		} else {
 			b.add(`fts @@ ` + tq)
 		}

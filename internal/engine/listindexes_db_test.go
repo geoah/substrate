@@ -157,6 +157,57 @@ func TestAListOfOneKindReadsItsOwnRows(t *testing.T) {
 	}
 }
 
+// A word many records of other kinds hold is looked for in the rows of the
+// listed kind while it holds few, and through the word's index, held to the
+// kind, once it holds many. The page is the same.
+func TestASearchReadsTheRowsOfAKindThatHoldsFew(t *testing.T) {
+	t.Parallel()
+	const few, many = 30, 1200
+	ctx := context.Background()
+	// The word matches the 30 contacts and 100 of the things.
+	const word, matchMax = "n00*", 50
+	var pages [][]string
+	for _, tc := range []struct {
+		name      string
+		walkMax   int
+		kinds     []string
+		on, notOn string
+	}{
+		{name: "few rows, a word common elsewhere", walkMax: few, kinds: []string{shapesContact}, on: "fts @@", notOn: "records_matching_kinds"},
+		{name: "many rows, a word rare among them", walkMax: few - 1, kinds: []string{shapesContact}, on: "records_matching_kinds", notOn: ", NULL, NULL)"},
+		{name: "many rows, a word common among them", walkMax: few, kinds: []string{shapesContact, shapesThing}, on: "fts @@", notOn: "records_matching_kinds"},
+	} {
+		log := &queryLog{}
+		ds := openInternalDataset(t, WithTestQueryTracer(log), WithSearchMatchMax(matchMax), WithSearchWalkMax(tc.walkMax))
+		rareAmongMany(t, ds, few, many)
+		var ids []string
+		sent := log.sent(t, "ORDER BY created_at", func() {
+			page, err := ds.List(ctx, substrate.Query{Filter: substrate.Filter{Kinds: tc.kinds, Search: word}, First: 200})
+			if err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			for _, r := range page.Records {
+				if r.Kind == shapesContact {
+					ids = append(ids, r.ID)
+				}
+			}
+		})
+		if !strings.Contains(sent.sql, tc.on) || strings.Contains(sent.sql, tc.notOn) {
+			t.Errorf("%s: want %q and no %q in\n%s", tc.name, tc.on, tc.notOn, sent.sql)
+		}
+		slices.Sort(ids)
+		if len(ids) != few {
+			t.Errorf("%s: found %d contacts, want %d", tc.name, len(ids), few)
+		}
+		pages = append(pages, ids)
+	}
+	for _, ids := range pages[1:] {
+		if !slices.Equal(ids, pages[0]) {
+			t.Errorf("found %v and %v", pages[0], ids)
+		}
+	}
+}
+
 // A page of a window over one kind is read from the window's end, not sorted out
 // of every row in the window, on the first page and past a key.
 func TestAWindowOfOneKindReadsItsPageInOrder(t *testing.T) {
@@ -234,7 +285,7 @@ func TestAWindowOfOneKindReadsItsPageInOrder(t *testing.T) {
 func TestASearchOfOneKindCountsThatKindsMatches(t *testing.T) {
 	t.Parallel()
 	log := &queryLog{}
-	ds := openInternalDataset(t, WithTestQueryTracer(log), WithSearchMatchMax(5))
+	ds := openInternalDataset(t, WithTestQueryTracer(log), WithSearchMatchMax(5), WithSearchWalkMax(0))
 	installShapes(t, ds)
 	if err := ds.inTx(context.Background(), substrate.ActorPerson, false, func(tx *txn) error {
 		for i := range 23 {

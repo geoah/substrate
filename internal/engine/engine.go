@@ -150,6 +150,10 @@ type options struct {
 	// (export_test.go), to put a small fixture on the row path.
 	searchMatchMax    int
 	searchMatchMaxSet bool
+	// searchWalkMax, when set, replaces walkedKindRows (bm25.go), so a test can
+	// make a small fixture's kind a large one.
+	searchWalkMax    int
+	searchWalkMaxSet bool
 	// searchBudget is the wall clock one lexical search may spend
 	// (WithSearchBudget); DefaultSearchBudget when not positive.
 	searchBudget time.Duration
@@ -899,6 +903,8 @@ type service struct {
 	valuesBudget int
 	// searchMatchMax replaces the search match caps; negative keeps them.
 	searchMatchMax int
+	// searchWalkMax replaces walkedKindRows; negative keeps it.
+	searchWalkMax int
 	// searchBudget is one lexical search's wall clock, always positive.
 	searchBudget time.Duration
 	// searchReadMax is what one candidate pass reads, always positive.
@@ -1298,6 +1304,9 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 	if !o.searchMatchMaxSet {
 		o.searchMatchMax = -1
 	}
+	if !o.searchWalkMaxSet {
+		o.searchWalkMax = -1
+	}
 	if o.searchBudget <= 0 {
 		o.searchBudget = DefaultSearchBudget
 	}
@@ -1391,6 +1400,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		blobs:           o.blobs,
 
 		searchMatchMax: o.searchMatchMax,
+		searchWalkMax:  o.searchWalkMax,
 		searchBudget:   o.searchBudget,
 		searchReadMax:  o.searchReadMax,
 
