@@ -64,5 +64,21 @@ class DecimalTest(unittest.TestCase):
         self.assertIs(casts["widthRatio"], BODY["_decimal"])
 
 
+class NothingSharedTest(unittest.TestCase):
+    def _search(self, answer, **props):
+        cur = {"stage": "search", "stages": ["search"], "floor": ""}
+        BODY["_call"] = lambda *_, **__: answer
+        BODY["_sync_account"](types.SimpleNamespace(), "", "t", {}, "a", props, cur, ["a"])
+
+    def test_an_integration_nothing_is_shared_with_is_a_fault(self):
+        empty = {"results": [], "has_more": False}
+        with self.assertRaises(BODY["_Refusal"]) as said:
+            self._search(empty, lastCompletedAt="2026-03-01T10:00:00Z")
+        words = BODY["_err_msg"](said.exception)
+        self.assertIn("Share the pages and databases", words)
+        self.assertIn("2026-03-01 10:00 UTC", words)
+        self.assertLessEqual(len(words), BODY["MAX_TEXT"])
+
+
 if __name__ == "__main__":
     unittest.main()

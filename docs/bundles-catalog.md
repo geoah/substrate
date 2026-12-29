@@ -666,19 +666,26 @@ its `syncFrequency` says; that run drains the backlog, resumes the walk there,
 and clears `syncWalk` when the walk completes. A pull request's `url` is its
 own `/pulls/{n}` address from the search hit and the pull read alike.
 
-**A restricted organization is a counted skip.** An organization that has not
+**A restricted organization is skipped, and the account says so.** An organization that has not
 approved the OAuth app, or whose SAML session the token has not authorised,
 answers every read of its resources with a 403 while the search still lists its
 items. The sync skips that item, mints nothing for it, and counts it against
 the organization on `syncSkipped`, which holds the count, one repository of
 that organization and when it was last refused. The organization is asked once
 per run, so a search page full of its items costs one refused request rather
-than one per item, and the run ends `ok` with the count and the advice on
-`syncStatus` and `syncMessage`. The next run re-asks one
+than one per item. The rest of the account is read, and the run then ends
+`erroring`: `syncError` names the organization, what to do (authorize single
+sign-on, or have an owner approve the app) and since when nothing of it was
+read. The organization's repositories, and their open pull requests and issues,
+carry the same instant as `refusedSince`, "Not refreshed since". To leave an
+organization out for good, name it in the account's `ignoredOrganizations`: its
+refusal is no fault then
+([decision 0922](decisions/0922-an-organization-that-refuses-an-account-is-a-fault-of-the-account.md)).
+The next run re-asks one
 remembered repository per organization (at most eight); once the owner has
 approved the app the search watermarks are dropped and the window the refusal
 hid is re-walked from the backfill floor, which under `backfillDepth: none` is
-empty by definition.
+empty by definition, and `refusedSince` is taken off its records.
 
 **Errors report on the account.** `syncState` is `never`, `running`, `ok`,
 `erroring` or `throttled`; a rate limit is `throttled`, with the retry instant
@@ -1351,7 +1358,8 @@ connection's** ([connections](bundles.md#connections)). `syncState` is `ok` only
 where the drain ran out of work, `running` while a round left a backlog behind,
 `throttled` where Notion answered 429 (the instant from its `Retry-After` lands
 on `retryNotBefore` and holds every path, "sync now" included, until it passes),
-and `erroring` on a failure, which also writes `syncError` and `syncErrorAt`.
+and `erroring` on a failure, which also writes `syncError` and `syncErrorAt`; a
+token that no page or database is shared with is one.
 `syncMessage` is the one human line, the sentence the older `syncStatus` carries
 without its `erroring:` prefix; both truncate at 400 characters. `syncProgress`
 is `{phase, done, total, pending}` over the run's own queue. `syncStreams` is

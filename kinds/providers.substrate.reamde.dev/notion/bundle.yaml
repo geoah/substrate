@@ -148,7 +148,9 @@ data:
   # 28: an hourly or daily account is due up to five minutes early. The due
   #    check measured from the end of the last run, so the next hourly tick
   #    skipped it and "hourly" ran every two hours.
-  version: 28
+  # 29: an integration nothing is shared with any more makes the account
+  #    `erroring` with what to do, where it read `ok` (decision record 0922).
+  version: 29
 ---
 # ---- the bundle document: the install unit --------------------------------
 # NO `oauth2:` block: an oauth2 block demands a client input wearing the
@@ -3554,6 +3556,12 @@ data:
             if cursor:
                 payload["start_cursor"] = cursor
             resp = _call(base, token, "POST", "/v1/search", payload=payload)
+            if not cursor and not resp.get("results") and not resp.get("has_more"):
+                read = props.get("lastCompletedAt")
+                raise _Refusal("Nothing in Notion is shared with the integration, "
+                               "so nothing can be synced. " + UNSHARED + (
+                                   " What is stored is from %s or before."
+                                   % _when(read) if read else ""))
             floor = cur.get("floor") or ""
             stop = False
             walked = 0

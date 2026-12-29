@@ -117,7 +117,8 @@ func TestBodyHelpersSlack(t *testing.T) {
 
 // TestBodyHelpersNotion runs internal/providertest/py/test_notion_blocks.py
 // over the shipped notionsync body: a block payload declared as an object is
-// written in the shapes its declaration admits, a decimal as a string.
+// written in the shapes its declaration admits, a decimal as a string, and an
+// integration nothing is shared with fails its sync with what to do.
 func TestBodyHelpersNotion(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -178,10 +179,11 @@ func TestBodyHelpersFirecrawl(t *testing.T) {
 	runBodyCases(t, bodyPython(t, dir), "py/test_firecrawl_api.py", dir)
 }
 
-// TestBodyHelpersGitHub runs internal/providertest/py/test_github_pulls_open.py
-// over the shipped githubsync body: open PR reconciliation (`pullsOpen`)
-// enqueues open records without duplicating search hits and respects the page
-// and recheck cap.
+// TestBodyHelpersGitHub runs two files over the shipped githubsync body.
+// test_github_pulls_open.py: open PR reconciliation (`pullsOpen`) enqueues open
+// records without duplicating search hits and respects the page and recheck
+// cap. test_github_refused.py: an organization that refuses the account is
+// named with what to do, and its records say since when they are not refreshed.
 func TestBodyHelpersGitHub(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -191,7 +193,9 @@ func TestBodyHelpersGitHub(t *testing.T) {
 	if written != 1 {
 		t.Fatalf("wrote %d github bodies, want githubsync alone", written)
 	}
-	runBodyCases(t, bodyPython(t, dir), "py/test_github_pulls_open.py", dir)
+	python := bodyPython(t, dir)
+	runBodyCases(t, python, "py/test_github_pulls_open.py", dir)
+	runBodyCases(t, python, "py/test_github_refused.py", dir)
 }
 
 // TestBodyHelpersProviderOrigins runs internal/providertest/py/test_provider_origins.py
