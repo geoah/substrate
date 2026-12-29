@@ -130,7 +130,7 @@ metadata:
 data:
   authority: providers.substrate.reamde.dev
   package: beeper
-  dialect: 6
+  dialect: 10
   # 13 — T-084, the core `sync` trait: the account kind binds
   # `[accountconfig, sync]` and declares the trait's twelve properties with
   # their writers, and the sync body writes them beside the legacy
@@ -205,7 +205,9 @@ data:
   #    like `sendmessage`; each waits for the owner when an agent calls it and
   #    none is offered to agents. All seven send the token through the
   #    `beeper_api` module.
-  version: 35
+  # 36: `sendmessage` declares how a call of it reads (`line`, decision
+  #    record 0381), which needs dialect 10.
+  version: 36
 ---
 # ---- the bundle document: the install unit --------------------------------
 # NO `oauth2:` block: an oauth2 block demands a client input wearing the
@@ -4551,6 +4553,11 @@ data:
       description: >-
         the id of the message to reply to, the messageId of a mirrored beeper/message
         in the same chat; leave it out for a plain message
+  line:
+    icon: message
+    action: Send a message on Beeper
+    doing: Sending a message on Beeper
+    done: Sent a message on Beeper
   returns:
     - name: chat
       type: string

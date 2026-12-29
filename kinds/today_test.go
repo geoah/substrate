@@ -567,8 +567,9 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	// Version 19 gives preparer and checker one more turn and call, to load the tools of a connected server that waits.
 	// Version 20 lists GPT-6.2 Sol in place of GPT-5.
 	// Version 21 isolates pairs and retries missing advice on a settled delivery.
-	if version != 21 {
-		t.Errorf("the today package is at version %v, want 21", version)
+	// Version 22 declares how a call of its agents' functions reads.
+	if version != 22 {
+		t.Errorf("the today package is at version %v, want 22", version)
 	}
 	property := func(kind, name string) map[string]any {
 		t.Helper()

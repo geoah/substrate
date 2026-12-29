@@ -3,7 +3,9 @@ package vocabulary_test
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 	"github.com/geoah/substrate/kinds"
+	"github.com/geoah/substrate/samples"
 )
 
 // lineCases is the shared cases file: what each rule of a tool line gives, for
@@ -263,4 +266,54 @@ func FuzzLineHoldsItsBounds(f *testing.F) {
 			}
 		}
 	})
+}
+
+// Every tool an agent is shipped with, or that a package offers to agents,
+// says how a call of it reads.
+func TestEveryShippedToolOfAnAgentDeclaresALine(t *testing.T) {
+	worded, tools := map[string]bool{}, map[string]string{}
+	for _, tree := range []fs.FS{kinds.All(), samples.Samples()} {
+		err := fs.WalkDir(tree, ".", func(file string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || path.Ext(file) != ".yaml" {
+				return err
+			}
+			raw, err := fs.ReadFile(tree, file)
+			if err != nil {
+				return err
+			}
+			docs, err := vocabulary.ParseStream(raw)
+			if err != nil {
+				return nil // a bundle's delivery wiring, not a declaration
+			}
+			for _, doc := range docs {
+				switch doc.Kind {
+				case vocabulary.DocFunction:
+					worded[doc.ID] = doc.Data["line"] != nil
+					offer, _ := doc.Data["offer"].(map[string]any)
+					if doc.Data["runtime"] == "host" || offer["agents"] == true {
+						tools[doc.ID] = file
+					}
+				case vocabulary.DocAgent:
+					list, _ := doc.Data["tools"].([]any)
+					for _, item := range list {
+						if tool, _ := item.(map[string]any); tool["function"] != nil {
+							tools[fmt.Sprint(tool["function"])] = file
+						}
+					}
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(tools) < 36 {
+		t.Fatalf("found only %d tools of the shipped agents", len(tools))
+	}
+	for id, file := range tools {
+		if !worded[id] {
+			t.Errorf("%s: %s declares no line", file, id)
+		}
+	}
 }

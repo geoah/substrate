@@ -77,7 +77,7 @@ metadata:
 data:
   authority: providers.substrate.reamde.dev
   package: github
-  dialect: 6
+  dialect: 10
   # 25, #644: the `submitreview` function, the bundle's first write to GitHub.
   # 26, #710: the `pullsReviewed` search, `type:pr reviewed-by:<login>`.
   #
@@ -127,7 +127,9 @@ data:
   # review-requested PRs merged by others) via pullsOpen before pullsFetch.
   # 44: require http/https schemes on loopback origin checks and disable non-HTTP(S) urllib handlers.
   # 45: pullsOpen keeps its 1,000 row and 64 call share per invocation, counts fallback lookups, and carries one page cursor plus the stage's queued total (80 cap) across continuations.
-  version: 45
+  # 46: `submitreview` declares how a call of it reads (`line`, decision
+  #    record 0381), which needs dialect 10.
+  version: 46
 ---
 # ---- the bundle document: the install unit --------------------------------
 # `installs:` names EXACTLY the package's schema members. No mapping: this
@@ -6512,6 +6514,11 @@ data:
       description: >-
         the id of the github/account whose token to use; leave it out when
         one account is connected
+  line:
+    icon: tool
+    action: 'Review {repository}#{number}: {event}'
+    doing: 'Reviewing {repository}#{number}: {event}'
+    done: 'Reviewed {repository}#{number}: {event}'
   returns:
     - name: id
       type: int

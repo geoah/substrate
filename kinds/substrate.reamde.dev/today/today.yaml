@@ -294,7 +294,9 @@ data:
   # 21: each checker run serves at most two tasks from the day's batch.
   # Only the evidence and advice tools are available. A settled delivery
   # with missing advice counts as a try even when it wrote nothing.
-  version: 21
+  # 22: the four functions its agents call declare how a call reads
+  # (`line`, decision record 0381).
+  version: 22
 ---
 # ---- the bundle document: the install unit ------------------------------------
 # Thirteen kinds, eight functions and three agents. The triggers (triggers.yaml)
