@@ -7017,28 +7017,28 @@ assert evidence.said_of("Harbor is out of scope.", {"harbor", "encryp"}, set(), 
 # The requester names only the topic. The owner's next turn gives one of the choices in the direct question.
 choice = copy.deepcopy(apart)
 asked_at, decided_at = "2026-11-12T10:00:00Z", "2026-11-13T10:00:00Z"
-choice[SLACK]["colour"] = said_("colour", asked_at, "u-cleo", "Can you decide the logo colour? Green or blue", "d-cleo", channelType="im")
-choice[TASK]["colour"] = task_("colour", asked_at, "Decide the logo colour", "proposed", origin=ref(SLACK, "colour"),
+choice[SLACK]["color"] = said_("color", asked_at, "u-cleo", "Can you decide the logo color? Green or blue", "d-cleo", channelType="im")
+choice[TASK]["color"] = task_("color", asked_at, "Decide the logo color", "proposed", origin=ref(SLACK, "color"),
                                originAt=asked_at, people=[ref(CONTACT, "c-cleo")])
 choice[EVENT]["brand"] = meeting("brand", decided_at, attendees=[ME, CLEO_AT])
-decided = "Cleo Vance: Then the colour.\nAda Park: Green. Final."
+decided = "Cleo Vance: Then the color.\nAda Park: Green. Final."
 choice[TRANSCRIPT]["brand"] = record(TRANSCRIPT, "brand", decided_at, at=decided_at, text=decided, meeting=ref(EVENT, "brand"))
-got, host = packet_of("colour", choice)
+got, host = packet_of("color", choice)
 assert [(e["path"], e["text"]) for e in got["later"]] == [(TRANSCRIPT + "/brand", decided)], got["later"]
-assert advised_("colour", choice, verdict="settled", reason="You chose green on Friday 13 November.",
+assert advised_("color", choice, verdict="settled", reason="You chose green on Friday 13 November.",
                 evidence=TRANSCRIPT + "/brand", quote="Green. Final.")[0] == {"written": "settled"}
 for text in (decided.replace("Green.", "Red."), decided.replace("Green.", "Green?"), decided.replace("Green.", "Green or blue."), decided.replace("Final.", "Blue."),
-             decided.replace("Ada Park", "Ben Ortiz"), decided.replace("Cleo Vance", "Ben Ortiz"), decided.replace("colour", "van colour"),
-             decided.replace("colour", "other"), decided.replace("Ada Park:", "Cleo Vance: The budget.\nAda Park:")):
+             decided.replace("Ada Park", "Ben Ortiz"), decided.replace("Cleo Vance", "Ben Ortiz"), decided.replace("color", "van color"),
+             decided.replace("color", "other"), decided.replace("Ada Park:", "Cleo Vance: The budget.\nAda Park:")):
     unrelated = copy.deepcopy(choice)
     unrelated[TRANSCRIPT]["brand"]["properties"]["text"] = text
-    assert not packet_of("colour", unrelated)[0]["later"], text
-for kind, id, changes in ((EVENT, "brand", {"attendees": [ME, CLEO_AT, BEN_AT]}), (SLACK, "colour", {"channelType": "channel"}),
-                          (SLACK, "colour", {"user": ref(SLACK_USER, "u-ben")}), (SLACK, "colour", {"text": "Choose the logo colour?\n> Green or blue"}),
-                          (SLACK, "colour", {"text": "Which shirt? Green or blue"})):
+    assert not packet_of("color", unrelated)[0]["later"], text
+for kind, id, changes in ((EVENT, "brand", {"attendees": [ME, CLEO_AT, BEN_AT]}), (SLACK, "color", {"channelType": "channel"}),
+                          (SLACK, "color", {"user": ref(SLACK_USER, "u-ben")}), (SLACK, "color", {"text": "Choose the logo color?\n> Green or blue"}),
+                          (SLACK, "color", {"text": "Which shirt? Green or blue"})):
     unrelated = copy.deepcopy(choice)
     unrelated[kind][id]["properties"].update(changes)
-    assert not packet_of("colour", unrelated)[0]["later"], changes
+    assert not packet_of("color", unrelated)[0]["later"], changes
 
 # A LATER MAIL OF THE SAME SENDER: the next state of an alert, a receipt after
 # a failed payment. Another subject, another shop and an earlier mail are none.
