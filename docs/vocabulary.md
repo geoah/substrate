@@ -397,7 +397,7 @@ which amends [0020](decisions/0020-dialect-keys-are-reserved-not-tolerated.md)).
 It is 10 today. A server refuses a document carrying a key it does not know,
 so every key added to a declaration, removed from one or moved between two
 raises the number, in the release that admits it. Dialect 10 added `line`
-on a function declaration
+on a function and an agent declaration
 ([0381](decisions/0381-a-tool-declares-how-a-call-of-it-reads-and-the-engine-writes-the-line.md));
 dialect 6 added
 `retention` on a kind and a package header

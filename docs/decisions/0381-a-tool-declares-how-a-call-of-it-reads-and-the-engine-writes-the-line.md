@@ -33,13 +33,15 @@ Chosen: the tool declares it, and the engine writes it once. A function
 declares `line`: an `icon` from a closed list, and one sentence in three
 forms, `action`, `doing` and `done`, in which `{argument}` places a
 top-level argument and `[brackets]` hold a phrase that goes when its
-argument is missing. A remote MCP tool declares the same object under
+argument is missing. An agent that others call declares the same, over its one
+argument, `{input}`. A remote MCP tool declares the same object under
 `_meta["substrate.reamde.dev/line"]`. The engine renders the three forms
 from the call's arguments before the call runs, stores them on the call's
 `toolCalls` entry, and sends the same object on `toolStarted`, on
 `toolFinished`, on the approval that holds the call and on the voice
-progress frame. A client picks the form by the call's state and adds
-nothing.
+progress frame. A client picks the form by the call's state, and by the state
+of its approval for a call that was held. It may add what the result says,
+such as how many were found, after the line.
 
 **Three forms, because the row is written before the call ends.** A stored
 call is never rewritten, so it carries what the call would do, is doing and
@@ -52,8 +54,13 @@ each placeholder names a declared argument of a text or number type, one
 outside brackets names a required argument, and each form is one line of at
 most 100 characters. The engine shows text and numbers only: the first
 line, without control characters, 60 characters of a value and 100 of a
-line, and a web address as its host. An argument whose schema says
-`format: password` is never shown. Nothing of a result is ever shown.
+line, and an address as its host. Nothing of a result is ever shown.
+
+**A secret argument is never shown.** One is an argument whose schema says
+`format: password` or `writeOnly`, itself or in a choice, or refers to another
+schema. Discovery removes some of these marks from the schema that a model
+gets, so the connection keeps the names of the marked arguments. Where the
+marks are unknown, a tool that declares nothing shows its name alone.
 
 **A tool that declares nothing still reads.** Its line is its title, or its
 name in words, and its first text argument from a fixed list of names:
@@ -64,12 +71,14 @@ and the engine says `query`, `write`, `edit`, `propose`, `vocabulary`,
 `schedule` and `threadtask` more closely from their arguments, with a
 kind's declared label
 ([0117](0117-a-kind-may-declare-its-display-label.md)): a flat template
-cannot read `input.properties` or let `op` choose the verb. A sub-agent
-reads "Ask Helper" and the first line of what it is asked, so an agent
-declares nothing.
+cannot read `input.properties` or let `op` choose the verb. A kind without a
+label reads by its name split into known words, "calendar events" for
+`calendarevent`. A sub-agent that declares nothing reads "Ask Helper" and the
+first line of what it is asked.
 
-**The line is for people.** No model is sent it: it is not replayed with
-the call, and the rows a model reads carry none.
+**The line is for people.** It is not replayed to a model with the call. It is
+stored, so an agent that may read messages or approvals reads it there. It
+says nothing that the arguments beside it do not.
 
 The shared table was rejected because each client in each language repeats
 it, and none can know the tools of an installed package or of a remote
@@ -93,6 +102,8 @@ declaration does, so the live and the stored view of one call could differ.
 - Bad, because a call stored before has no line, so a client keeps a
   fallback: the same rules for the engine's tools and the name for the
   rest, and the console keeps its words for the sandbox tools of such calls.
+- Neutral, because the app builder says "the program" for a call on an app's
+  draft, whose record its owner never sees.
 - Bad, because a remote server chooses its own words, as it chooses its
   tools' names and descriptions. They never lead an approval card, except
   those of the sandbox worker that ships with the substrate.
@@ -106,8 +117,9 @@ and `tool-line.test.ts` (the chat package).
 `TestFunctionLineIsCheckedAtApply` holds the checks,
 `TestEveryShippedToolOfAnAgentDeclaresALine` the shipped tree,
 `TestEveryWorkToolDeclaresATitleAndALine` the sandbox worker,
-`TestToolCallsCarryTheirLine` and `TestToolEventsCarryTheLine` the wire, and
-`TestALineNeverReachesTheModel` the last rule.
+`TestToolCallsCarryTheirLine` and `TestToolEventsCarryTheLine` the wire,
+`TestDiscoveryKeepsATitleAndALine` the secret arguments of a remote tool, and
+`TestALineIsNotReplayedToTheModel` the last rule.
 
 ## More Information
 

@@ -207,6 +207,12 @@ data:
   works for another agent or a trigger, `internal` machinery such as a
   policy's judge. Nothing on the server acts on it: the console lists the
   primary agents first and keeps the rest behind **Show more agents**.
+- optional **`line:`**, how a call of the agent by another one reads
+  ([how a call reads](#how-a-call-reads)): a function's `line`
+  ([functions](functions.md#how-a-call-reads)) over one argument, `{input}`,
+  what the agent is asked. Without it a call of `~/notes/titler` reads "Ask
+  Titler: " and the first line of what it is asked. It needs vocabulary
+  dialect 10.
 - optional **`resume:`**, `always` or `never`; absent means `always`. It says
   whether a resolution reported into this agent's thread (a decided proposal,
   an answered interaction) also resumes the thread. The `system` row lands
@@ -629,23 +635,31 @@ word of its own:
 
 A call that is held follows its approval: `action` while it is `pending`,
 `doing` once `approved` or `running`, `done` when `done`, `action` when
-`denied` or `failed`. The line never says that a call failed or waits. Show
-that beside it.
+`denied` or `failed`. Read the approval for its state: the stored call is not
+written again. The line never says that a call failed or waits. Show that
+beside it.
 
-The words come from the tool. A function declares them as `line`
+The words come from the tool. A function and an agent declare them as `line`
 ([functions](functions.md#how-a-call-reads)), a remote MCP tool under
 `_meta` ([remote MCP tools](#remote-mcp-tools)), and the engine words its
-own tools and sub-agents. A tool that declares nothing reads as its title,
-or its name in words, and its first text argument:
-`Search meetings: “budget review”`.
+own tools and a sub-agent that declares none. A tool that declares nothing
+reads as its title, or its name in words, and its first text argument:
+`Search meetings: “budget review”`. A kind reads by its declared label, or by
+its name in words: `calendarevent` is "calendar events".
 
 A line is made from the call's arguments alone, never from its result. A
 declared line shows only the arguments its tool placed. A tool that declares
 nothing shows one: its first text argument named `query`, `q`, `search`,
 `title`, `name`, `subject`, `goal`, `path`, `repository` or `url`. A value is
 text or a number: its first line, without control characters, at most 60
-characters, and a web address as its host. A line is at most 100 characters.
-An argument whose schema says `format: password` is never shown.
+characters. An address of any scheme, or of none, shows its host alone. A line
+is at most 100 characters.
+
+An argument that its tool's schema marks as a secret is never shown:
+`format: password` or `writeOnly`, on the argument or in one of its choices
+(`anyOf`, `oneOf`, `allOf`), or a `$ref`, which is not followed. A remote tool
+whose schema was read before `mcpClients` revision 3 shows its name alone until
+its connection is refreshed, because the marks were not kept.
 
 `icon` is one of `web`, `records`, `write`, `command`, `files`, `agent`,
 `plan`, `tools`, `message`, `time` and `tool`. Draw a word you do not know
@@ -657,7 +671,9 @@ sends none. A client then words the call itself. The chat package's
 tool by its name. `apps/kit/web/chat/cases/tool-lines.json` holds what each
 rule gives, for a client in any language to run.
 
-The line is for people. It is never sent to a model.
+The line is for people, so no call is replayed to a model with it. It is
+stored on the message and on the approval, and an agent that may read those
+kinds reads it there, beside the arguments it was made from.
 
 ### Remote MCP tools
 

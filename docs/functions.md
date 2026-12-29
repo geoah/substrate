@@ -289,8 +289,8 @@ argument: an optional one goes in a bracketed phrase, so a line never has a
 hole.
 
 A placed value is text or a number: its first line, without control
-characters, at most 60 characters, and a web address as its host. A rendered
-form is at most 100 characters.
+characters, at most 60 characters. An address in it shows its host alone. A
+rendered form is at most 100 characters.
 
 **An argument has no secret mark**, so do not place one that can hold a
 secret, and do not place the words of a message somebody sends: say "Send a
@@ -300,7 +300,9 @@ A package that declares a `line` needs vocabulary dialect 10. State it in the
 header (`dialect: 10`), so an older server answers with the dialect it lacks
 ([the dialect](vocabulary.md#vocabulary-evolution-and-the-dialect-contract)).
 A function without a `line` reads as its tool name in words and its first
-text argument: `Search meetings: “budget review”`.
+text argument: `Search meetings: “budget review”`. An agent that others call
+may declare a `line` too, over its one argument `{input}`
+([agents](agents.md#the-manifest)).
 
 ## Host functions
 

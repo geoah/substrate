@@ -13,7 +13,8 @@ a distinct label, tool prefix and bearer. Use the connection id on the tool
 card to keep operations together, even when two workers have the same tools.
 The worker declares a title and [a line](agents.md#how-a-call-reads) for each of
 its tools, and a chat shows those words. A connection keeps the words of its
-last refresh.
+last refresh. The server supplies the same words for a worker of an earlier
+release, which declares none.
 The [environment plan](plans/agent-environments.md) covers longer builds,
 live service access and warm workers.
 
