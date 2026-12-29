@@ -1189,7 +1189,8 @@ read is not charged to `reads.budgets`; `first` and `maxBytes` bound it.
 standing facts: `text`, `active` (default `true`) and `source` (`owner`,
 `agent` or `import`, default `owner`). It is the one `primary` kind of the
 `llm` package, so its rows list and edit in the console like any record. The
-shipped assistant, Moss, pins the active ones, ordered by id. When the owner
+shipped assistant, Moss, pins the active ones, the last changed first, so
+where they do not all fit the oldest are left out. When the owner
 states a fact about themselves or corrects how Moss works, Moss writes an
 `llm/memory` with `source: agent` in the same turn, without an approval
 ([0934](decisions/0934-an-assistant-saves-what-its-owner-tells-it-to-remember-at-once.md)),

@@ -7,6 +7,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -129,11 +130,16 @@ func TestAnAgentChangesHowItWorksOnlyThroughTheOwner(t *testing.T) {
 }
 
 // What the owner tells Moss to remember needs no accept (decision record
-// 0934): Moss's write of a memory lands, and the next thread reads it.
+// 0934): Moss's write of a memory lands, and the next thread reads it, also
+// where the owner has more memories than the pinned block holds.
 func TestAnAssistantSavesAMemoryWithoutTheOwner(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	ds, fake, _ := openMossDataset(t)
+	for i := range 100 {
+		// Their ids come before the new one's, so an order by id leaves it out.
+		putMemory(t, ds, "000"+fid(fmt.Sprintf("kept%03d", i))[3:], fmt.Sprintf("Shopping list %03d is sorted by the aisles of the shop at the corner.", i), nil)
+	}
 	const text = "Keep drafts to three lines."
 	fake.script(mossModel,
 		fakeTurn{calls: []fakeCall{{"write", writeArgs(t, "put", kindMemory, "", map[string]any{"text": text, "source": "agent"})}}},
@@ -152,7 +158,11 @@ func TestAnAssistantSavesAMemoryWithoutTheOwner(t *testing.T) {
 	}
 	reqs := fake.requestsOf(mossModel)
 	system := pinnedSystemOf(t, reqs[len(reqs)-1])
-	if pinned := system[strings.Index(system, pinnedOpen):]; !strings.Contains(pinned, text) {
+	pinned := system[strings.Index(system, pinnedOpen):]
+	if !strings.Contains(pinned, "more pinned records left out") {
+		t.Fatalf("the memories all fit, so the test says nothing about which are left out:\n%s", pinned)
+	}
+	if !strings.Contains(pinned, text) {
 		t.Fatalf("the memory is not in the next thread's prompt:\n%s", pinned)
 	}
 }

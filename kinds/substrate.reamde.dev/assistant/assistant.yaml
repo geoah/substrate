@@ -113,7 +113,8 @@ data:
   #     0391), so Moss is not told what to do when one took the time.
   # 60: Moss saves what the owner corrects as a memory at once, sets a task
   #     they call finished or unwanted without a proposal, opens with a
-  #     sentence before longer work, and says what it searched.
+  #     sentence before longer work, and says what it searched. The pinned
+  #     memories are the newest, where not all fit.
   version: 60
 ---
 # ---- Moss: the owner's assistant, with a name and a temperament ------------
@@ -475,7 +476,7 @@ data:
     pinned:
       - kind: substrate.reamde.dev/llm/memory
         filter: '{"properties": {"active": {"eq": true}}}'
-        orderBy: id
+        orderBy: updatedAt:desc,id
         first: 200
         fields:
           - text
@@ -826,7 +827,7 @@ data:
     pinned:
       - kind: substrate.reamde.dev/llm/memory
         filter: '{"properties": {"active": {"eq": true}}}'
-        orderBy: id
+        orderBy: updatedAt:desc,id
         first: 200
         fields:
           - text
@@ -905,7 +906,7 @@ data:
     pinned:
       - kind: substrate.reamde.dev/llm/memory
         filter: '{"properties": {"active": {"eq": true}}}'
-        orderBy: id
+        orderBy: updatedAt:desc,id
         first: 200
         fields:
           - text
