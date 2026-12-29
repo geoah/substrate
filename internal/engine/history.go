@@ -16,6 +16,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/geoah/substrate/internal/archive"
@@ -367,47 +368,62 @@ func (a *archiveSource) CopyFiles(ctx context.Context, local blobbytes.Store, sp
 	return nil
 }
 
-// pieceCursor reads an archive's chain one piece at a time.
+// pieceCursor reads an archive's chain in batches. Every pass of the archiver
+// writes a piece, however few lines it has, so a batch runs across pieces: an
+// import makes as many transactions as its history has batches of lines, not
+// one for each pass that wrote it.
 type pieceCursor struct {
-	ctx     context.Context
-	src     *archiveSource
+	ctx context.Context
+	src *archiveSource
+	// after is the last seq the cursor has read, which pending may still hold.
 	after   int64
 	pending []changelogfile.Entry
 }
 
 func (c *pieceCursor) Next(n int) ([]changelogfile.Entry, error) {
-	for len(c.pending) == 0 {
-		var piece *changelogfile.Piece
-		for i, p := range c.src.chain {
-			if p.First <= c.after+1 && c.after+1 <= p.Last {
-				piece = &c.src.chain[i]
-				break
-			}
-		}
-		if piece == nil {
-			return nil, nil
-		}
-		body, err := archive.ReadAll(c.ctx, c.src.store, piece.Key)
+	for len(c.pending) < n {
+		more, err := c.readPiece()
 		if err != nil {
 			return nil, err
 		}
-		if changelogfile.SumText(sha256.Sum256(body)) != c.src.sums[piece.Key] {
-			return nil, fmt.Errorf("%w: %s is not the piece its manifest selects", ErrChangelogDiverged, piece.Key)
-		}
-		if err := changelogfile.ReadPiece(bytes.NewReader(body), piece.First, piece.Last, func(e changelogfile.Entry, _ []byte, _ [32]byte) error {
-			if e.Seq > c.after {
-				c.pending = append(c.pending, e)
-			}
-			return nil
-		}); err != nil {
-			return nil, fmt.Errorf("%w: %s: %w", ErrChangelogDiverged, piece.Key, err)
+		if !more {
+			break
 		}
 	}
 	n = min(n, len(c.pending))
+	if n == 0 {
+		return nil, nil
+	}
 	out := c.pending[:n:n]
 	c.pending = c.pending[n:]
-	c.after = out[n-1].Seq
 	return out, nil
+}
+
+// readPiece adds the lines past c.after of the piece that holds them, and
+// says whether there was one.
+func (c *pieceCursor) readPiece() (bool, error) {
+	i := slices.IndexFunc(c.src.chain, func(p changelogfile.Piece) bool { return p.First <= c.after+1 && c.after+1 <= p.Last })
+	if i < 0 {
+		return false, nil
+	}
+	piece := c.src.chain[i]
+	body, err := archive.ReadAll(c.ctx, c.src.store, piece.Key)
+	if err != nil {
+		return false, err
+	}
+	if changelogfile.SumText(sha256.Sum256(body)) != c.src.sums[piece.Key] {
+		return false, fmt.Errorf("%w: %s is not the piece its manifest selects", ErrChangelogDiverged, piece.Key)
+	}
+	if err := changelogfile.ReadPiece(bytes.NewReader(body), piece.First, piece.Last, func(e changelogfile.Entry, _ []byte, _ [32]byte) error {
+		if e.Seq > c.after {
+			c.pending = append(c.pending, e)
+		}
+		return nil
+	}); err != nil {
+		return false, fmt.Errorf("%w: %s: %w", ErrChangelogDiverged, piece.Key, err)
+	}
+	c.after = piece.Last
+	return true, nil
 }
 
 func (c *pieceCursor) Close() error { return nil }
