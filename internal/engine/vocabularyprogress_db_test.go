@@ -63,8 +63,8 @@ func TestVocabularyApplyLogsEachStepAsItStarts(t *testing.T) {
 	)
 	wantSteps(t, lines,
 		[]string{applyLog + `"holding the registry lock, checking the batch against the stored records"`, "documents=5", "packages=2"},
-		[]string{applyLog + `"writing the declarations of one package"`, "package=" + depot, "declarations=2", "index=1", "packages=2"},
-		[]string{applyLog + `"writing the declarations of one package"`, "package=" + shop, "declarations=3", "index=2", "packages=2"},
+		[]string{applyLog + `"writing the declarations of one package"`, "package=" + depot, "declarations=2", "number=1", "of=2"},
+		[]string{applyLog + `"writing the declarations of one package"`, "package=" + shop, "declarations=3", "number=2", "of=2"},
 		[]string{applyLog + `committed`, "took="},
 	)
 
@@ -81,7 +81,7 @@ func TestVocabularyApplyLogsEachStepAsItStarts(t *testing.T) {
 	}))
 	wantSteps(t, lines,
 		[]string{applyLog + `"holding the registry lock, checking the batch against the stored records"`, "documents=1", "packages=1"},
-		[]string{applyLog + `"writing the declarations of one package"`, "package=" + shop, "index=1", "packages=1"},
+		[]string{applyLog + `"writing the declarations of one package"`, "package=" + shop, "number=1", "of=1"},
 		[]string{applyLog + `"rewriting records for the declared conversions"`},
 		[]string{applyLog + `"requesting the search and observed index re-derivation behind the commit"`, "kinds=1"},
 		[]string{applyLog + `committed`, "took="},
@@ -140,7 +140,7 @@ func TestVocabularyApplyLogsEachStepAsItStarts(t *testing.T) {
 	wantSteps(t, linesWith(logs.String()[before:], applyLog),
 		[]string{waiting},
 		[]string{applyLog + `"holding the registry lock, checking the batch against the stored records"`, "documents=1", "packages=1"},
-		[]string{applyLog + `"writing the declarations of one package"`, "package=" + shop, "index=1", "packages=1"},
+		[]string{applyLog + `"writing the declarations of one package"`, "package=" + shop, "number=1", "of=1"},
 		[]string{applyLog + `committed`, "took="},
 	)
 }
