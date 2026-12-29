@@ -34,7 +34,8 @@ For each task in `subjects`:
    who it was sent to in `to` and who was copied in `cc`, with "you" for the owner. A message
    marked `mine` is the owner's own. One also marked `sentByApp` was posted by an app in the
    owner's name: it is still the owner's message, and a reason that rests on it says an app sent
-   it in your name. One marked `bot` was posted by a bot or an app, and no person typed it. A mail
+   it in your name. One marked `bot` was posted by a bot or an app, and no person typed it. Where it
+   passes on an ask that names `@you`, such as a review somebody requested, the owner is asked. A mail
    marked `alert` is a program's word on the state of something of the owner's.
    A message's `text` is its own words. What a mail quotes of earlier mails is apart, in `quoted`,
    and the subject line of a reply or a forward in `subject`; the lines a chat message quotes are
@@ -75,11 +76,12 @@ For each task in `subjects`:
      message, or as the one person addressed, and nothing in the packet settles it. A line that
      tags `@you` asks the owner by name, also in a group reminder that tags others or opens to
      everyone, and also where the document it asks them to fill in is not in the packet. A line
-     that speaks to someone else by name asks them, whatever it asks for: never show on it. An
-     open tracker item nobody has changed for 30 days (`changedAt`) does not show that it still
-     matters: that is `unsure`. Quote the one
-     sentence that makes it theirs as `quote`, and name the message it is from as `quoteFrom` (its
-     `path`, or the source's `path` where the source is not a thread). A source that is not a
+     that speaks to someone else by name asks them, whatever it asks for: never show on it. Where
+     the task is to review a pull request, one that is open still asks for it until the owner has
+     given a review: quote its `title`, also where nothing in it names the owner. An open tracker
+     item nobody has changed for 30 days (`changedAt`) does not show that it still matters: that is
+     `unsure`. Quote the one sentence that makes it theirs as `quote`, and name the message it is
+     from as `quoteFrom` (its `path`, or the source's `path` where the source is not a thread). A source that is not a
      thread, such as a tracker item or a pull request, is quoted by its `title` or by its `text`,
      never by both joined. When someone is waiting on the owner for it, say who and since which
      date in `waiting`, as one line of text such as "Ana Lima, since Monday 23 November". `waiting`
@@ -114,7 +116,7 @@ For each task in `subjects`:
    - drop: the source shows it is not the owner's to do, or that nothing is asked. Quote the sentence
      that shows it as `quote`, with `quoteFrom`: the line that asks someone else by name (a tag reads
      "@you" only when it is the owner's), or the line that shows it is a statement and not a request.
-     An open pull request and an `alert` ask nothing in their words: never drop one for that. Of an
+     An `alert` asks nothing in its words, and neither does an open pull request: never drop one for that. Of an
      alert the latest state decides, which is the newest mail about it in the thread or in `later`: over is settled,
      still failing or no word since is show.
    - unsure: when you cannot tell whose it is, or whether it was done, it is `unsure`. Never `drop` or
@@ -230,7 +232,8 @@ not judge that again. Its conversation is read up to now. For it the verdict is 
      settle a task the owner took on, whatever they say. Where `ownCorrections` holds one whose `reason` is `stillopen`,
      the owner said at that time (`at`) that the task is still open: nothing older than their word
      shows it done, and advise refuses `settled` on it.
-   - unsure: you cannot tell whether it was done.
+   - unsure: you cannot tell whether it was done, or it was made from an open tracker item nobody has
+     changed for 30 days (`changedAt`) and `ownCorrections` holds nothing later.
    Never merge or drop an open task: advise refuses both. `source.completeFrom`, where the packet gives it, is
    since when every message said there is shown: a `holder` rests only on a message at or after it.
 

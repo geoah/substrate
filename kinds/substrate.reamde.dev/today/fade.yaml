@@ -27,9 +27,11 @@
 #
 # AGE ENDS NOTHING THAT STILL MATTERS (today 22, decision 0910). It leaves a
 # suggestion of priority high or urgent, one whose advice says it is the
-# owner's and still open (`show`), and one age ended before that somebody put
-# back. Until then a suggestion went after a week whatever its check had
-# found, and nothing said that age had ended it.
+# owner's and still open (`show`), one whose check could not tell because
+# its pull request is still open or not all of it could be read
+# (`unsureWhy`), and one age ended before that somebody put back. Until then
+# a suggestion went after a week whatever its check had found, and nothing
+# said that age had ended it.
 #
 # WHAT IT ENDS SAYS SO on the suggestion's own `advice`, made where no check
 # wrote one: `fadedAt` and `fadedAfterDays`, in the same write as the status.
@@ -94,11 +96,11 @@ data:
     newest message of the thread it was made in (`quietSince` on its advice),
     from the end of the day it is for (`dueDay`), from when it comes back
     where it was put off (`notBefore`) and from when it was put back where it
-    had been closed (`putBackAt`), whichever is latest. It leaves one that is high or urgent,
-    one its check says still stands, and one age ended before. Each is
-    abandoned under the version it read, and its advice says that age ended
-    it, in the same write: a task the owner answers while this runs is
-    left alone (`on_conflict="yield"` settles the whole fire as a skip, and
+    had been closed (`putBackAt`), whichever is latest. It leaves one that is
+    high or urgent, one its check says still stands or had no way to tell,
+    and one age ended before. Each is abandoned under the version it read,
+    and its advice says that age ended it, in the same write: a task the
+    owner answers while this runs is left alone (`on_conflict="yield"` settles the whole fire as a skip, and
     the next day's fire takes what is left). It also deletes this package's
     own `preparation` records written more than ASKED_AFTER ago. It does
     neither until the owner's `preference` record exists.
@@ -184,10 +186,12 @@ data:
 
     def stands(task, advice):
         """Whether a suggestion is none of age's to end: it is pressing, its
-        check says it is the owner's and still open, or age ended it before
-        and somebody put it back."""
+        check says it is the owner's and still open, or could not tell for a
+        reason that says nothing against it (`unsureWhy`), or age ended it
+        before and somebody put it back."""
         pressing = (task.get("properties") or {}).get("priority") in PRESSING
-        return pressing or advice.get("verdict") == "show" or bool(advice.get("fadedAt"))
+        held = advice.get("verdict") == "show" or (advice.get("verdict") == "unsure" and bool(advice.get("unsureWhy")))
+        return pressing or held or bool(advice.get("fadedAt"))
 
 
     def quiet_since(host, task, advice, now):

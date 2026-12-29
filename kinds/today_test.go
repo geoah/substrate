@@ -538,7 +538,7 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 			want := map[string][2]int{
 				// `prepare` reads one row for each of forty whole conversations
 				// since its second review, and its budget grew by that and a little.
-				todayRef + "/prepare": {130, 4200}, todayRef + "/evidence": {160, 3000}, todayRef + "/advise": {8, 8},
+				todayRef + "/prepare": {130, 5400}, todayRef + "/evidence": {160, 3000}, todayRef + "/advise": {8, 8},
 				// Called by hand, `stamporigin` reads every live task made from a
 				// meeting (today 9); a delivery still reads three records.
 				todayRef + "/stamporigin": {300, 1200},
@@ -587,7 +587,7 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	for name, want := range map[string]string{
 		"step": "enum", "question": "string", "facts": "json", "brief": "text", "asker": "string", "askedAt": "datetime",
 		"holder": "enum", "holderName": "string", "holderSince": "datetime", "holderQuote": "string", "holderFrom": "reference",
-		"holderWhy": "enum", "checkedAs": "enum", "fadedAt": "datetime", "fadedAfterDays": "int",
+		"holderWhy": "enum", "checkedAs": "enum", "fadedAt": "datetime", "fadedAfterDays": "int", "unsureWhy": "enum",
 	} {
 		if p := property("advice", name); p["type"] != want || p["required"] == true || p["default"] != nil {
 			t.Errorf("advice.%s: type %v, required %v, default %v; want an optional %s with no default", name, p["type"], p["required"], p["default"], want)
@@ -1080,7 +1080,9 @@ class Records:
             out.sort(key=lambda r: (r.get("createdAt") or "", r.get("id") or ""), reverse=True)
         elif order and order.startswith("at"):
             out.sort(key=lambda r: instant(r["properties"]["at"]), reverse=order.startswith("at:desc"))
-        return {"records": out[:first] if first else out}
+        start = int(after or 0)
+        rest = out[start:]
+        return {"records": rest[:first] if first else rest, "cursor": str(start + first) if first and len(rest) > first else None}
 
     def search(self, q, kinds, k=None, mode=None):
         """A ranked read that answers every record holding one of the
@@ -1248,6 +1250,9 @@ store = {
         "high": record(TASK, "high", "2026-10-02T09:00:00Z", status="proposed", name="pressing", priority="high"),
         "urgent": record(TASK, "urgent", "2026-10-03T09:00:00Z", status="proposed", name="more pressing", priority="urgent"),
         "stands": record(TASK, "stands", "2026-10-04T09:00:00Z", status="proposed", name="its check says so", priority="medium"),
+        # So does one whose check could not tell, because its pull request is still open or not all was read.
+        "pull": record(TASK, "pull", "2026-10-07T09:00:00Z", status="proposed", name="a review"),
+        "unread": record(TASK, "unread", "2026-10-08T09:00:00Z", status="proposed", name="half read"),
         "again": record(TASK, "again", "2026-10-05T09:00:00Z", status="proposed", name="faded once", putBackAt="2026-11-01T09:00:00Z"),
         "putback": record(TASK, "putback", "2026-10-06T09:00:00Z", status="proposed", name="closed by mistake", putBackAt="2026-11-17T09:00:00Z"),
         "leftagain": record(TASK, "leftagain", "2026-11-01T14:00:00Z", status="proposed", name="put back and left", putBackAt="2026-11-10T09:00:00Z"),
@@ -1258,6 +1263,8 @@ store = {
         "later": record(ADVICE, "later", "2026-11-05T09:00:00Z", task=ref(TASK, "later"), verdict="settled", quietSince="2026-12-05T09:00:00Z"),
         "stands": record(ADVICE, "stands", "2026-11-05T09:00:00Z", task=ref(TASK, "stands"), verdict="show", quietSince="2026-10-04T09:00:00Z"),
         "again": record(ADVICE, "again", "2026-11-05T09:00:00Z", task=ref(TASK, "again"), verdict="unsure", fadedAt="2026-10-20T03:10:00Z"),
+        "pull": record(ADVICE, "pull", "2026-11-05T09:00:00Z", task=ref(TASK, "pull"), verdict="unsure", unsureWhy="openpull", quietSince="2026-10-07T09:00:00Z"),
+        "unread": record(ADVICE, "unread", "2026-11-05T09:00:00Z", task=ref(TASK, "unread"), verdict="unsure", unsureWhy="incomplete", quietSince="2026-10-08T09:00:00Z"),
         # Advice written before version 7 says nothing of its thread.
         "old": record(ADVICE, "old", "2026-11-02T09:00:00Z", task=ref(TASK, "old"), verdict="unsure"),
         "new": record(ADVICE, "new", "2026-11-15T09:00:00Z", task=ref(TASK, "new"), verdict="show", quietSince="2026-11-15T09:00:00Z"),
@@ -1301,12 +1308,12 @@ for days, ended in ((12, ["carried", "ahead", "old", "silent", "later"]), (0, []
     out = fade.main(fire("2026-11-21T03:10:00Z"), host)["output"]
     assert [e[2] for e in host.effects.staged if e[0] == "patch"] == ended and out["deleted"] == 3, (days, host.effects.staged)
 # Where there is no advice to read, a suggestion's own words and its day are
-# all there is: the one whose thread goes on is taken with the rest, and so are the two whose
+# all there is: the one whose thread goes on is taken with the rest, and so are the four whose
 # advice kept them.
 host = Host(dict(store, **{ADVICE: {}}))
-assert fade.main(fire("2026-11-21T03:10:00Z"), host)["output"]["abandoned"] == 12
+assert fade.main(fire("2026-11-21T03:10:00Z"), host)["output"]["abandoned"] == 14
 assert [e[2] for e in host.effects.staged if e[0] == "patch"] == [
-    "stands", "again", "carried", "ahead", "old", "passed", "unanswered", "leftagain", "answered", "silent", "later", "edge"]
+    "stands", "again", "pull", "unread", "carried", "ahead", "old", "passed", "unanswered", "leftagain", "answered", "silent", "later", "edge"]
 
 # Adding the package alone abandons nothing: the same old suggestions, and no
 # preference record because no app was ever opened here.
@@ -1374,6 +1381,19 @@ def open_batches(host):
 
 
 LONDON = {"timezone": "Europe/London"}
+# HOWEVER OLD IT IS, A SUGGESTION IS CHECKED AGAIN: one its check calls standing never ends by age, so past the
+# newest 400 it would keep that verdict for good.
+crowd, held = {}, {}
+for i in range(450):
+    id, at = "n%03d" % i, prepare._instant(instant("2026-11-10T09:00:00Z") + datetime.timedelta(minutes=i))
+    old = i < 50
+    crowd[id] = record(TASK, id, at if not old else at.replace("2026-11", "2026-10"), name="Thing %d" % i, status="proposed")
+    crowd[id]["updatedAt"] = crowd[id]["createdAt"]
+    held[id] = record(ADVICE, id, crowd[id]["createdAt"], task=ref(TASK, id), verdict="show", quietSince=crowd[id]["createdAt"], checkedAs="proposed",
+                      checkedAt="2026-10-22T09:00:00Z" if old else "2026-11-21T08:00:00Z")
+host = Host(day(LONDON, tasks=crowd, advice=held))
+prepare.main(fire(NOW), host)
+assert [s.rpartition("/")[2] for s in subjects(host)] == ["n%03d" % i for i in range(6)], subjects(host)
 # The owner's switch turns all of it off.
 host = Host(day({"timezone": "Europe/London", "assistantPrepares": False}, events=[meeting("a", "2026-11-21T10:00:00Z")]))
 assert prepare.main(fire(NOW), host) == {"output": {"skipped": "the owner turned preparing off"}}
@@ -2717,7 +2737,7 @@ assert got["quietSince"] == "2026-11-18T10:00:00Z", got["quietSince"]
 assert evidence.main(tool(preparation=asked, task=TASK + "/p1", asOf="2026-11-18T10:30:00Z"), Host(checking, BODIES))["output"]["now"] == NOW
 
 # A direct message has no thread: what was said in the same conversation from
-# two hours before it to ten days after, and no further than now.
+# two hours before it, and no further than now.
 got, host = packet_of("p2")
 source = got["source"]
 assert source["where"] == "a direct message", source
@@ -3846,16 +3866,12 @@ assert [r[1] for r in host.records.reads if r[0] == (CORRECTION,)] == [
     None, {"subject": {"eq": TASK + "/os2"}}, {"subject": {"eq": TASK + "/os2"}, "reason": {"in": ["waiting", "withme"]}}], host.records.reads
 assert packet_of("os1", gh)[0]["ownCorrections"] == [] and packet_of("os1", gh)[0]["ownerSays"] is None
 
-# THE CONVERSATION UP TO NOW, NOT TEN DAYS FROM THE ASK. A suggestion made
-# from a direct message of two months ago is read ten days on; an open task
-# made from the same message is read to this moment.
-got, host = packet_of("ps0", gh)
-assert [m["path"].rpartition("/")[2] for m in got["source"]["messages"]] == ["d0"], got["source"]["messages"]
-# What was said after those ten days is not shown, so nobody's silence since can be claimed.
-assert got["source"]["completeFrom"] == NOW, got["source"]
-got, host = packet_of("os0", gh)
-assert [m["path"].rpartition("/")[2] for m in got["source"]["messages"]] == ["d0", "d9", "d3", "d5", "d1", "d2", "d4"], got["source"]["messages"]
-assert "completeFrom" not in got["source"] and got["incomplete"] == [], (got["source"].get("completeFrom"), got["incomplete"])
+# THE CONVERSATION UP TO NOW, NOT TEN DAYS FROM THE ASK, for a suggestion made
+# from a direct message of two months ago as for an open task.
+for id in ("ps0", "os0"):
+    got, host = packet_of(id, gh)
+    assert [m["path"].rpartition("/")[2] for m in got["source"]["messages"]] == ["d0", "d9", "d3", "d5", "d1", "d2", "d4"], got["source"]["messages"]
+    assert "completeFrom" not in got["source"] and got["incomplete"] == [], (got["source"].get("completeFrom"), got["incomplete"])
 # A long one: the twelve said right after the ask, and the newest twenty-eight,
 # with a word that more was said between. From the oldest of that newest run
 # on, everything said is shown.
@@ -6886,15 +6902,15 @@ def texted(id, at, text, sender=None, room="r", **more):
     return record(CHAT, id, at, at=at, text=text, chat=ref(ROOM, room), **who, **more)
 
 
-# A CHAT OF ANY MIRROR IS READ AROUND ITS MESSAGE: from two hours before to ten
-# days after, the owner's own told by the row, a link by its words, and what
-# another chat holds left out.
+# A CHAT OF ANY MIRROR IS READ AROUND ITS MESSAGE: from two hours before up to
+# now, the owner's own told by the row, a link by its words, and what another
+# chat holds left out.
 apart[CHAT] = {m["id"]: m for m in [
     texted("e0", "2026-11-05T07:00:00Z", "Too early to matter.", "Dana Reyes"),
     texted("e1", "2026-11-05T10:00:00Z", 'Ada, did you look at <a href="https://ropes.example.com/x">the ropes</a> &amp; the bags?', "Dana Reyes"),
     texted("e2", "2026-11-05T10:02:00Z", "I looked, we need neither.", linkedMessage=ref(CHAT, "e1")),
     texted("e3", "2026-11-14T10:00:00Z", "See you on Sunday.", "Dana Reyes"),
-    texted("e4", "2026-11-16T10:00:00Z", "Later than ten days.", "Dana Reyes"),
+    texted("e4", "2026-11-16T10:00:00Z", "Later than ten days."),
     texted("e5", "2026-11-05T10:01:00Z", "In another chat.", "Dana Reyes", "one"),
 ]}
 apart[TASK]["w1"] = task_("w1", "2026-11-05T22:00:00Z", "Look at the ropes", "proposed", origin=ref(CHAT, "e1"), originAt="2026-11-05T10:00:00Z")
@@ -6902,13 +6918,16 @@ got, host = packet_of("w1", apart)
 source = got["source"]
 assert source["where"] == "a group chat: Climbing" and got["incomplete"] == [] and host.lines == [], (source["where"], got["incomplete"], host.lines)
 assert [(m["path"], m["by"], m["mine"]) for m in source["messages"]] == [
-    (CHAT + "/e1", "Dana Reyes", False), (CHAT + "/e2", "the owner", True), (CHAT + "/e3", "Dana Reyes", False)], source["messages"]
+    (CHAT + "/e1", "Dana Reyes", False), (CHAT + "/e2", "the owner", True), (CHAT + "/e3", "Dana Reyes", False), (CHAT + "/e4", "the owner", True)], source["messages"]
 assert source["messages"][0]["text"] == "Ada, did you look at the ropes & the bags?" and source["messages"][1]["answers"] == CHAT + "/e1", source["messages"]
 assert got["quietSince"] == got["task"]["said"], got["quietSince"]
 # And the owner's reply there settles it, by its line.
 out, host = advised_("w1", apart, verdict="settled", reason="You told Dana on Thursday 5 November that neither is needed.",
                      evidence=CHAT + "/e2", quote="I looked, we need neither.")
 assert out == {"written": "settled"} and written(host, "w1")["evidence"] == ref(CHAT, "e2"), out
+# So does one the owner gave on day eleven.
+out, host = advised_("w1", apart, verdict="settled", reason="You said so on Monday 16 November.", evidence=CHAT + "/e4", quote="Later than ten days.")
+assert out == {"written": "settled"}, out
 apart[TASK]["w2"] = task_("w2", "2026-11-05T22:00:00Z", "Answer Dana", "proposed", origin=ref(CHAT, "e5"), originAt="2026-11-05T10:01:00Z")
 assert packet_of("w2", apart)[0]["source"]["where"] == "a direct message"
 # What the owner wrote after the ask is kept in a busy chat, also in its middle.
@@ -6918,7 +6937,7 @@ for i in range(90):
     busy[CHAT]["b%02d" % i] = texted("b%02d" % i, at, "Number %d." % i, None if i == 40 else "Dana Reyes")
 got, host = packet_of("w1", busy)
 shown = [m["path"].rpartition("/")[2] for m in got["source"]["messages"]]
-assert shown[:2] == ["e1", "e2"] and "b40" in shown and shown[-1] == "e3" and "b30" not in shown and len(shown) <= evidence.DIRECT + 1, shown
+assert shown[:2] == ["e1", "e2"] and "b40" in shown and shown[-1] == "e4" and "b30" not in shown and len(shown) <= evidence.DIRECT + 1, shown
 assert got["incomplete"] == ["conversation: not everything said between the ask and %s is shown" % got["source"]["messages"][-27]["at"]], got["incomplete"]
 
 # A CHANNEL MESSAGE NOBODY ANSWERED IN A THREAD is read with what was said in
@@ -6930,6 +6949,13 @@ for m in (said("t1", "2026-11-12T10:00:00Z", "u-cleo", "Ada, can you book the ha
 channel[TASK]["w3"] = task_("w3", "2026-11-12T22:00:00Z", "Book the hall", "proposed", origin=ref(SLACK, "t1"), originAt="2026-11-12T10:00:00Z")
 got, host = packet_of("w3", channel)
 assert (got["source"]["where"], [m["path"].rpartition("/")[2] for m in got["source"]["messages"]]) == ("a channel", ["t1", "t2"]), got["source"]
+# However many replies other threads have, the places go to the messages of the channel itself, and none of it is missing.
+threads = copy.deepcopy(channel)
+for i in range(60):
+    at = prepare._instant(instant("2026-11-12T10:01:00Z") + datetime.timedelta(minutes=i))
+    threads[SLACK]["r%02d" % i] = said("r%02d" % i, at, "u-cleo", "In a thread.", "c-hall", parent=ref(SLACK, "old"))
+got, host = packet_of("w3", threads)
+assert [m["path"].rpartition("/")[2] for m in got["source"]["messages"]] == ["t1", "t2"] and got["incomplete"] == [], (got["source"]["messages"], got["incomplete"])
 
 # A TASK MADE FROM A CALENDAR EVENT IS READ FROM ITS TRANSCRIPT, and the
 # meetings held since with the same people are searched for what it is called.
@@ -6949,6 +6975,14 @@ assert (got["source"]["path"], got["source"]["meeting"]) == (TRANSCRIPT + "/m1",
 assert [(e["path"], e["where"], e["at"]) for e in got["later"]] == [
     (TRANSCRIPT + "/m4", "a later meeting: Suppliers", "2026-11-13T14:00:00Z"), (TRANSCRIPT + "/m2", "a later meeting: Launch", "2026-11-13T10:00:00Z")], got["later"]
 assert all("shared the supplier matrix" in e["text"] and "Point 3 of" not in e["text"] and len(e["text"]) <= evidence.LATER_TEXT for e in got["later"]), got["later"]
+# One held after the first ten days counts too, and however many of those there are, the first ten days are searched by themselves.
+many = copy.deepcopy(held_)
+for i in range(evidence.MEETINGS_READ + 5):
+    id, at = "n%02d" % i, prepare._instant(instant("2026-12-01T09:00:00Z") + datetime.timedelta(hours=i))
+    many[EVENT][id] = meeting(id, at, title="Launch", attendees=[ME, CLEO_AT])
+    many[TRANSCRIPT][id] = record(TRANSCRIPT, id, at, at=at, title="Launch", text=NEXT if i == 24 else "**Ada Park:** The supplier list grew.", meeting=ref(EVENT, id))
+got = evidence.main(replayed("2026-12-20T09:00:00Z", task=TASK + "/w4"), Host(many, BODIES))["output"]
+assert {e["path"] for e in got["later"]} == {TRANSCRIPT + "/" + id for id in ("m4", "m2", "n24")}, got["later"]
 # What it says settles the suggestion by its line, compared as speech is heard.
 SHARED = dict(verdict="settled", reason="Cleo said on Friday 13 November that you shared it.", evidence=TRANSCRIPT + "/m2", quote="Ada shared the supplier matrix, the whole of it, this morning.")
 out, host = advised_("w4", held_, **SHARED)
@@ -6982,7 +7016,7 @@ for id, at, sender, subject, body in (
         ("b1", "2026-11-12T10:00:00Z", [{"name": "Lumen", "value": "failed" + SHOP}], "Payment to Lumen failed", "We could not charge your card."),
         ("b2", "2026-11-13T10:00:00Z", [{"name": "Lumen", "value": "receipt" + SHOP}], "Your receipt from Lumen", "Amount paid 25."),
         ("b3", "2026-11-13T10:00:00Z", [{"name": "Quill", "value": "receipt" + SHOP}], "Your payment to Quill", "Amount paid 25.")):
-    apart[MAIL][id] = record(MAIL, id, at, at=at, thread=ref(THREAD, id), subject=subject, body=body, labelIds=["INBOX"], **{"from": sender})
+    apart[MAIL][id] = record(MAIL, id, at, at=at, thread=ref(THREAD, id), subject=subject, body=body, labelIds=["SENT", "INBOX"] if sender is GRID else ["INBOX"], to=[ME], **{"from": sender})
 apart[TASK]["w5"] = task_("w5", "2026-11-12T22:00:00Z", "Look into the late backup", "proposed", origin=ref(MAIL, "a1"), originAt="2026-11-12T10:00:00Z")
 apart[TASK]["w6"] = task_("w6", "2026-11-12T22:00:00Z", "Update the card for Lumen", "proposed", origin=ref(MAIL, "b1"), originAt="2026-11-12T10:00:00Z")
 got, host = packet_of("w5", apart)
@@ -6996,6 +7030,73 @@ out, host = advised_("w5", apart, verdict="drop", reason="It asks nothing.", quo
 assert "that mail is an alert" in out["refused"] and host.effects.staged == [], out
 out, host = advised_("w5", apart, verdict="settled", reason="The backup finished on Friday 13 November.", evidence=MAIL + "/a2", quote="A backup finished.")
 assert out == {"written": "settled"}, out
+
+# WHICH MAIL IS AN ALERT: one from the owner's address to that address alone, under a name that is
+# not theirs or with an alert's subject, whatever its labels; one whose subject gives a state in
+# brackets, also with both counts; and "Urgent:" or "Fixed:" from an address no person has.
+def mailed(store, id, sender, subject, body="The disk of node 3 is full.", at="2026-11-12T10:00:00Z", labels=("INBOX",), to=(ME,), **more):
+    store[MAIL][id] = record(MAIL, id, at, at=at, thread=ref(THREAD, id), subject=subject, body=body, labelIds=list(labels), to=list(to), **{"from": [sender]}, **more)
+
+
+def matter(store, id, name, **more):
+    store[TASK][id] = task_(id, "2026-11-12T22:00:00Z", name, "proposed", origin=ref(MAIL, id), originAt=store[MAIL][id]["properties"]["at"], **more)
+
+
+alerts = copy.deepcopy(desk)
+SELF, WATCH, PERSON = {"value": "ada@example.com"}, {"name": "Watch", "value": "alerts@watch.example.com"}, {"name": "Cleo Vance", "value": "cleo@example.com"}
+for n, (sender, subject, labels, to, alert, own) in enumerate((
+        (dict(SELF, name="Grid"), "Urgent: node 3 is full", ("SENT", "INBOX"), (ME,), True, False),
+        (dict(SELF, name="Grid"), "[FIRING:1, RESOLVED:2] Disk is full", ("INBOX",), (ME,), True, False),
+        (SELF, "[FIRING:1] Disk is full", ("SENT", "INBOX"), (ME,), True, False),
+        (WATCH, "[FIRING:1, RESOLVED:2] Disk is full", ("INBOX",), (ME,), True, False),
+        (WATCH, "Fixed: node 3 is full", ("INBOX",), (ME,), True, False),
+        # The owner's own mail as a second mailbox of theirs got it, a note to self, and what a person calls urgent.
+        (dict(SELF, name="Ada Park"), "Sheet", ("INBOX",), (ME,), None, True),
+        (SELF, "Buy a disk", ("SENT", "INBOX"), (ME,), None, True),
+        (dict(SELF, name="Grid"), "Sheet", ("SENT",), (CLEO_AT,), None, True),
+        (PERSON, "Urgent: the contract", ("INBOX",), (ME,), None, False))):
+    id = "al%d" % n
+    mailed(alerts, id, sender, subject, labels=labels, to=to)
+    matter(alerts, id, "Look into it")
+    message = packet_of(id, alerts)[0]["source"]["messages"][0]
+    assert (message.get("alert"), message["mine"]) == (alert, own), (n, message)
+    out = advised_(id, alerts, verdict="drop", reason="The mail asks nothing.", quoteFrom=MAIL + "/" + id, quote="The disk of node 3 is full.")[0]
+    assert ("that mail is an alert" in out.get("refused", "")) == bool(alert), (n, out)
+
+# TWO MAILS WHOSE SUBJECTS NAME ANOTHER NUMBER ARE ABOUT TWO MATTERS, and the
+# alert's own newer state is what is shown.
+for id, at, subject, body in (
+        ("n0", "2026-11-12T10:00:00Z", "[FIRING:1] Disk is full on node 3", "The disk of node 3 is full."), ("n1", "2026-11-12T12:00:00Z", "[FIRING:1] Disk is full on node 3", "It is still full."),
+        ("n2", "2026-11-13T10:00:00Z", "[FIRING:1] Disk is full on node 5", "The disk of node 5 is full."), ("n3", "2026-11-13T11:00:00Z", "[RESOLVED] Disk is full on node 5", "The disk has room again."),
+        ("n4", "2026-11-13T12:00:00Z", "[RESOLVED] Disk is full on node 7", "The disk has room again."), ("n5", "2026-11-13T13:00:00Z", "Node 7 has room", "The disk has room again.")):
+    mailed(alerts, id, WATCH, subject, body, at)
+matter(alerts, "n0", "Free the disk")
+got, host = packet_of("n0", alerts)
+assert [m["path"] for m in got["later"]] == [MAIL + "/n1"], got["later"]
+out = advised_("n0", alerts, verdict="settled", reason="It has room again.", evidence=MAIL + "/n4", quote="The disk has room again.")[0]
+assert "names a record of the packet" in out["refused"], out
+# It is found among many newer ones of other nodes, and comes before newer mails that only share a word with it.
+flood = copy.deepcopy(alerts)
+for i in range(35):
+    mailed(flood, "f%02d" % i, WATCH, "[FIRING:1] Disk is full on node 5", "The disk of node 5 is full.", prepare._instant(instant("2026-11-14T10:00:00Z") + datetime.timedelta(minutes=i)))
+for i in range(3):
+    mailed(flood, "g%d" % i, WATCH, "Disk report", "All disks.", "2026-11-15T1%d:00:00Z" % i)
+got, host = packet_of("n0", flood)
+assert [m["path"] for m in got["later"]] == [MAIL + "/n1", MAIL + "/g2", MAIL + "/g1"], got["later"]
+# How long or how much is no name: the same alert says another number each time. A receipt has a number of its own.
+for one, other, same in (("Backup is late for 36 hours", "Backup is late for 48 hours", True), ("Disk is 91% full on db03", "Disk is 95% full on db03", True), ("Disk is full on db03", "Disk is full on db05", False),
+                         ("Bump 2 images (PR #453)", "Re: Bump 4 images (PR #453)", True), ("Bump 2 images (PR #453)", "Re: Bump 2 images (PR #467)", False),
+                         ("Fleet scaled to 3 nodes", "Fleet scaled to 5 nodes", True),
+                         ("Payment of invoice #1001 failed", "Your receipt #2044-1234", True), ("Payment of invoice #1001 failed", "Your receipt #2044", True), ("Invoice #1001", "Invoice #1002", False)):
+    assert evidence._matter(evidence._subject(one)[1], evidence._subject(other)[1]) == same, (one, other)
+# A mail that says of one change what a task asks of another settles nothing, whatever its own subject.
+HUB = {"name": "Harbor", "value": "robot@code.example.com"}
+mailed(alerts, "q0", HUB, "[harbor/app] Bump the images (PR #453)", "Please review this pull request.")
+mailed(alerts, "q1", HUB, "[harbor/app] Images of this week", "Merged #467 into main. Merged #453 into main.", "2026-11-14T10:00:00Z")
+matter(alerts, "q0", "Review the images")
+LANDED = dict(verdict="settled", reason="It was merged on Saturday 14 November.", evidence=MAIL + "/q1")
+assert "it settles another matter" in advised_("q0", alerts, quote="Merged #467 into main.", **LANDED)[0]["refused"]
+assert advised_("q0", alerts, quote="Merged #453 into main.", **LANDED)[0] == {"written": "settled"}
 
 # A LONG MESSAGE IS CUT AROUND THE ASK, and only an ask that is not in what is shown is missing.
 FILL = "Numbers of the week follow here. " * 60
@@ -7042,6 +7143,43 @@ for id, quote in (("v1", "can you renew the certificate?"), ("v1", "It ends on F
 for id, quote in (("v3", "can you renew the certificate?"), ("v4", "can you renew the certificate?"), ("v5", "I will renew the certificate."),
                   ("v6", "Can somebody renew the certificate?"), ("v7", "can you renew the certificate?")):
     assert shown_(id, quote)[0] == {"written": "show"}, (id, shown_(id, quote)[0])
+# The name need not open the line: a list's mark before it, at the end of the sentence, between "could" and
+# what is asked, or right before the ask. Where the name is only what the sentence is about, it still stands.
+CHAT_ASKS = [
+    ("%s<@UBEN> to provide the revised delivery dates" % mark, None) for mark in ("- ", "* ", "\u2022 ", "\u25e6 ", "1. ", "[ ] ", "- [ ] ")
+] + [("Can you send the draft to legal, Ben?", None), ("Could <@UBEN> review the runbook before Friday?", None), ("I need this by Friday <@UBEN>", None),
+     ("Folks: Ben can you renew the certificate?", None), ("It ends on Friday, <@UBEN> can you do it?", None),
+     ("Can you send Ben the draft?", "show"), ("Can you send the draft to <@UBEN>?", "show"), ("I spoke to Ben, can you send it?", "show"), ("Can you unblock <@UBEN>?", "show"),
+     ("Please invite <@UANA>, <@UBEN>.", "show"), ("<@UBEN> asked for the dates, please send them", "show"), ("When will Ben be back, can you ask?", "show")]
+asked_[SLACK_USER]["u-ana"] = record(SLACK_USER, "u-ana", NOW, name="ana", realName="Ana Lima", userId="UANA")
+for n, (text, verdict) in enumerate(CHAT_ASKS):
+    id = "vs%d" % n
+    asked_[SLACK][id] = said_(id, "2026-11-18T13:00:00Z", "u-cleo", "Recap of today:\n" + text, "c-" + id)
+    asked_[TASK][id] = task_(id, "2026-11-18T23:00:00Z", "Renew the certificate", "proposed", origin=ref(SLACK, id), originAt="2026-11-18T13:00:00Z", people=[ref(CONTACT, "c-ben")])
+    out, host = shown_(id, text.replace("<@UBEN>", "@Ben Ortiz").replace("<@UANA>", "@Ana Lima"))
+    assert out["written"] == (verdict or "unsure"), (text, out)
+    assert verdict or re.fullmatch("This is asked of Ben( Ortiz)?, not of you by name[.]", written(host, id)["reason"]), (text, host.effects.staged)
+
+# A MAIL THAT OPENS WITH ITS SENDER'S NAME is not asked of its sender, and one to the owner alone is asked of
+# them, but for a tag. An address that takes no reply is nobody.
+for n, (sender, to, cc, subject, quote, verdict) in enumerate((
+        ({"name": "Acme", "value": "billing@acme.example.com"}, (ME,), (), "Acme: your card was declined", "Please update the card before Friday or the account closes.", "show"),
+        ({"name": "Harbor Clinic", "value": "desk@clinic.example.com"}, (ME,), (), "Harbor Clinic, appointment on Monday", "Please confirm the appointment by replying to this mail.", "show"),
+        ({"value": "renewals@example.org"}, (ME,), (), "Renewals: domain ends Friday", "Please renew the domain.", "show"),
+        ({"name": "Acme", "value": "billing@acme.example.com"}, (ME, CLEO_AT), (), "Acme: your card was declined", "Please update the card before Friday or the account closes.", "show"),
+        ({"name": "benortiz", "value": "notifications@code.example.com"}, ({"name": "harbor/app", "value": "app@noreply.code.example.com"},),
+         (ME, {"name": "Review requested", "value": "review_requested@noreply.code.example.com"}), "Re: Fix login", "@benortiz requested your review on: harbor/app#12 Fix login.", "show"),
+        ({"name": "robot", "value": "notifications@code.example.com"}, ({"name": "harbor/app", "value": "app@noreply.code.example.com"},), (ME,), "Re: Fix login", "harbor/app: please review this change.", "show"),
+        ({"name": "Cleo Vance", "value": "cleo@example.com"}, (ME,), (), "Certificate", "Ben: please send him the certificate.", "show"),
+        ({"name": "robot", "value": "notifications@code.example.com"}, (ME, dict(BEN_AT, name="benortiz")), (), "Re: Fix login", "@benortiz requested your review on: harbor/app#12 Fix login.", "show"),
+        ({"name": "Cleo Vance", "value": "cleo@example.com"}, (ME, dict(BEN_AT, name="Ben Ortiz")), (), "Certificate", "Ben, please renew the certificate.", "unsure"),
+        ({"name": "Cleo Vance", "value": "cleo@example.com"}, (ME, dict(BEN_AT, name="Ben Ortiz")), (), "Re: Certificate", "@Ben Ortiz can you rebase it?", "unsure"))):
+    id = "ml%d" % n
+    mailed(asked_, id, sender, subject, quote, to=to, cc=list(cc))
+    matter(asked_, id, "Do what it asks", people=[ref(CONTACT, "c-ben")])
+    out = advised_(id, asked_, verdict="show", reason="You are asked to do it.", quoteFrom=MAIL + "/" + id, quote=quote)[0]
+    assert out["written"] == verdict, (subject, out)
+
 # A task the owner took on is theirs, whoever was asked.
 mine_ = copy.deepcopy(asked_)
 mine_[TASK]["v1"]["properties"]["status"] = "open"
@@ -7058,6 +7196,18 @@ STILL = dict(verdict="show", reason="The item is still open.", quote="Ada renews
 out, host = advised_("old", asked_, **STILL)
 assert out["written"] == "unsure" and written(host, "old")["reason"] == "Nobody has changed this item since Tuesday 20 October, so it cannot be told whether it still matters.", out
 assert advised_("new", asked_, **STILL)[0] == {"written": "show"}
+# The same of a task the owner took on, unless they said something of it since. A comment moves with its issue.
+kept_ = copy.deepcopy(asked_)
+kept_[TASK]["old"]["properties"]["status"] = "open"
+out, host = advised_("old", kept_, **STILL)
+assert out["written"] == "unsure" and "Nobody has changed this item since" in written(host, "old")["reason"], out
+kept_[CORRECTION] = {"k": record(CORRECTION, "k", "2026-11-10T09:00:00Z", subject=ref(TASK, "old"), text="Still open", reason="stillopen")}
+assert advised_("old", kept_, **STILL)[0]["written"] == "show"
+del kept_[CORRECTION]
+kept_[NOTE]["c1"] = record(NOTE, "c1", "2026-10-10T09:00:00Z", at="2026-10-10T09:00:00Z", updatedAt="2026-10-10T09:00:00Z", body="Ada, can you renew the certificate?", issue=ref(NOTE, "new"))
+kept_[TASK]["old"]["properties"].update(status="proposed", origin=ref(NOTE, "c1"))
+assert packet_of("old", kept_)[0]["source"]["changedAt"] == "2026-10-25T09:00:00Z"
+assert advised_("old", kept_, verdict="show", reason="You are asked to renew it.", quote="Ada, can you renew the certificate?")[0]["written"] == "show"
 
 # A RECORD NAMED BY ITS RIGHT ID UNDER A MISSPELLED KIND is that record; an id the packet does not hold is none.
 SENT_ = dict(verdict="settled", reason="You sent it on Wednesday 18 November.", quote="Sent it to finance just now.")
@@ -7088,4 +7238,14 @@ dep = copy.deepcopy(asked_)
 dep.setdefault(PULL, {})["dep"] = record(PULL, "dep", "2026-11-17T09:00:00Z", at="2026-11-17T09:00:00Z", number=9, pullRequestTitle="Bump a library", state="open")
 dep[TASK]["dep"] = task_("dep", "2026-11-18T23:00:00Z", "Review #9", "proposed", origin=ref(PULL, "dep"))
 assert "open pull request" in advised_("dep", dep, verdict="drop", reason="It asks nothing.", quote="Bump a library")[0]["refused"]
+# A check that cannot tell says why, where that is an open pull request or a read that was not whole: age then
+# leaves the suggestion. A later one that can tell clears it, and any other doubt says nothing.
+out, host = advised_("dep", dep, verdict="unsure", reason="Nobody asked you by name.")
+assert written(host, "dep")["unsureWhy"] == "openpull", host.effects.staged
+out, host = advised_("dep", dep, verdict="show", reason="Its review is still asked for.", quote="Bump a library")
+assert (written(host, "dep")["verdict"], written(host, "dep")["unsureWhy"]) == ("show", None), host.effects.staged
+out, host = advised_("w1", busy, verdict="unsure", reason="It cannot be told what came of it.")
+assert written(host, "w1")["unsureWhy"] == "incomplete", host.effects.staged
+out, host = advised_("p1", verdict="unsure", reason="It cannot be told whose it is.")
+assert written(host, "p1")["unsureWhy"] is None, host.effects.staged
 `

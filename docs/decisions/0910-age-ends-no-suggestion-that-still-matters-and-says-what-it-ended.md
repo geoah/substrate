@@ -30,6 +30,10 @@ priority and its `today/advice`, are already kept.
 
 - A suggestion of priority `high` or `urgent` is not ended by age, and
   neither is one whose advice has the verdict `show`.
+- Neither is one whose check could not tell for a reason that says nothing
+  against it, which `advise` writes as `unsureWhy`: what it was made from is
+  a pull request that is still open (`openpull`), or not all of what was
+  said about it could be read (`incomplete`).
 - `quietDays` on `today/preference` is the number of days: 7 where nothing
   is set, 0 for never.
 - What age ends says so on the suggestion's own advice, which is created
@@ -38,7 +42,8 @@ priority and its `today/advice`, are already kept.
 - `fadedAt` stays when the suggestion is put back
   ([0911](0911-a-suggestion-that-was-closed-can-wait-again.md)), and age does
   not end that one again. Age is why a task is closed while it is abandoned
-  and `fadedAt` is later than its `putBackAt`.
+  and `fadedAt` is later than its `putBackAt`. Reopening it as a task stamps
+  `putBackAt` as well, so one the owner drops after that is not listed.
 
 ### Consequences
 
@@ -47,6 +52,11 @@ priority and its `today/advice`, are already kept.
 - Good, because an app can list what age ended and undo each with one write.
 - Bad, because a check that says `show` by mistake now keeps a suggestion
   for as long as it repeats it. Each check is a new read.
+- Bad, because each suggestion that stands is checked again about once a
+  day, before any open task, under the checker's one daily limit of spend.
+- Bad, because the version cannot be stepped back without losing what it
+  recorded: a package without the properties is refused as a lossy change.
+  The rule is switched off by its trigger, or by `quietDays` 0.
 - Bad, because a reader of `today/advice` meets advice with neither a
   verdict nor a reason, where no check had read the suggestion.
 
@@ -54,7 +64,7 @@ priority and its `today/advice`, are already kept.
 
 `TestTodayBodiesHoldTheirRules` runs `fade` over suggestions of each sort,
 the owner's own number of days and a repository with no advice.
-`TestTodayVersionEightIsAdditive` holds the three properties.
+`TestTodayVersionEightIsAdditive` holds the properties.
 
 ## More Information
 

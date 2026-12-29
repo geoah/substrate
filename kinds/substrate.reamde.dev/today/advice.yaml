@@ -20,6 +20,10 @@
 # with `quoteFrom`), and a later check that cannot confirm it turns it to
 # `unsure` (advise.yaml).
 #
+# `unsureWhy` (today 22) is code's, not the checker's: an `unsure` about a
+# pull request that is still open, or on a read that was not whole, says
+# nothing against the suggestion, and `fade` does not end it by age.
+#
 # AN OPEN TASK IS CHECKED TOO (today 8), within limits `prepare` holds. The
 # owner already took it on, so its verdict is `show`, `unsure`, or `settled`
 # on one of three grounds, never `merge` or `drop`, and it carries no
@@ -138,6 +142,15 @@ data:
           label: A record shows it done
         - value: drop
           label: The source shows it is not yours, or asks nothing
+    unsureWhy:
+      type: enum
+      description: for unsure, why the check could not tell, where that says
+        nothing against the suggestion; age then leaves it
+      values:
+        - value: openpull
+          label: The pull request it was made from is still open
+        - value: incomplete
+          label: Not all of what was said about it could be read
     mergeInto:
       type: reference
       trait: substrate.reamde.dev/core/lifecycle

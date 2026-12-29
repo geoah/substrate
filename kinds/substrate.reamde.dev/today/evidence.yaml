@@ -50,27 +50,27 @@
 # ended them (decision record 0912):
 #
 #   - a chat message of any mirror whose row names its conversation is read
-#     with what was said there from two hours before it to ten days after:
-#     Slack channels and direct messages alike, and every other chat
+#     with what was said there from two hours before it up to now: Slack
+#     channels and direct messages alike, and every other chat
 #   - a task made from a calendar event is read as one made from that
 #     meeting's transcript, where one is held (`source.meeting` keeps the
 #     event)
-#   - `later` holds the passages of meetings in the ten days after it was
-#     said that hold the words of the task's name, where one of its people
+#   - `later` holds the passages of meetings held since it was said that hold the words of the task's name, where one of its people
 #     or half of those who were there was in the meeting, or it is the next
-#     of its series; and later mails of the same sender on the same subject,
-#     such as a receipt after a failed payment
+#     of its series; and later mails of the same sender with the same
+#     subject or a telling word of it, such as a receipt after a failed
+#     payment. A mail whose subject names another number ("node 5" for
+#     "node 3", "#15" for "#12") is about another matter
 #   - a message longer than its share is cut around the words the task
 #     quotes, the owner's name and the task's own words, not at its start;
 #     only where none is found in it does `incomplete` say it is cut
 #   - a mail a program wrote to say a state is marked `alert`: its subject
-#     opens with a state ("[FIRING:1]", "Resolved:"), or it came from the
-#     owner's own address without having been sent from it
+#     opens with a state ("[FIRING:1]", "Resolved:"), or it is from the
+#     owner's own address to that address, under a name that is not theirs
 #
-# AN OPEN TASK IS READ UP TO NOW (today 8). A suggestion's
-# conversation is read ten days on from the ask; a task the owner took on
-# may be answered, or handed to someone, any day after, so its conversation
-# is read to this moment. Where a conversation holds more than forty messages
+# A CONVERSATION IS READ UP TO NOW: an open task's since today 8, a
+# suggestion's since today 22. Either may be answered any day after the ask,
+# and age no longer ends a suggestion that its check calls standing. Where a conversation holds more than forty messages
 # the twelve said right after the ask and the owner's next eight are kept
 # with the newest twenty: an ask is most often answered by the next thing
 # said, or by the owner later, and who has been silent since is told at its
@@ -321,8 +321,8 @@ data:
     `advise` refuses `settled` on anything older than it); `sentByApp` on a message of the owner's
     that an app posted in their name; and, where a part of the thread is not shown, `source.completeFrom`:
     every message said there from that moment on is in the packet, so a claim that someone has been silent
-    since a message stands only for a message at or after it. For an OPEN task a conversation is
-    read up to now, not ten days from the ask: what was said right after the ask, and the newest end.
+    since a message stands only for a message at or after it. A conversation is read up to now: what was
+    said right after the ask, and the newest end.
 
     A MESSAGE'S `text` IS ITS OWN WORDS, AND NOTHING IT QUOTES. A mail carries what it quotes of earlier
     mails apart, in `quoted`: every line that starts with ">", and everything from the line that introduces
@@ -338,7 +338,8 @@ data:
     passages of later meetings (`later_meetings`) and the later mails of the same sender (`later_mails`)
     that bear on the task, three of each at most. A text longer than its share is cut around what the task
     rests on (`around`), not at its start. And a mail that a program wrote to say a state is marked
-    `alert`: such a mail asks for nothing, and what it says is over only when a later one says so.
+    `alert`: such a mail asks for nothing, and what it says is over only when a later one says so. Two mails
+    whose subjects differ in a number they name ("node 3", "node 5") are about two matters (`_matter`).
 
     A MAIL STORED ONLY AS ITS OPENING HAS NO LINES LEFT. Where the store holds the opening a provider
     shows and not the body, everything stands in one line, and "Thanks! > Done" kept "Done" among its
@@ -434,7 +435,7 @@ data:
     MAILS = 20               # the newest mails of a thread
     SHOWN = 20000            # characters of one thread's messages that are shown, the newest kept
     BEFORE = datetime.timedelta(hours=2)
-    AFTER = datetime.timedelta(days=10)
+    SOON = datetime.timedelta(days=10)   # the meetings held this soon after it are searched before any later one
     # What a chat's row calls the conversation it was said in, whichever provider mirrors it.
     ROOMS = ("chat", "channel", "conversation", "room")
     MEETINGS_READ = 20       # records of meetings held since that are searched
@@ -481,8 +482,11 @@ data:
     # What a task's own words quote: between straight quotation marks, or curly ones.
     SAID = re.compile(r"\"([^\"\n]{1,300})\"|\u201c([^\u201d\n]{1,300})\u201d")
     # The subject an alert has, whichever program sends it: its state in brackets or before a colon.
-    ALERT = re.compile(r"(?i)^\s*(?:\[(?:firing|resolved|alert|alerting|warning|critical|error|ok|recovery|problem)(?:[:\s]\s*\d+)?\]|"
+    ALERT = re.compile(r"(?i)^\s*(?:\[(?:firing|resolved|alert|alerting|warning|critical|error|ok|recovery|problem)(?:[:\s]\s*\d+)?(?:,\s*[a-z]+:\s*\d+)*\]|"
                        r"(?:alert|warning|critical|resolved|problem|recovery):)|:\s*alerts?\s*$")
+    # A state people write before a colon too: it makes an alert only of a mail from an address no person has.
+    STATE = re.compile(r"(?i)^\s*(?:urgent|fixed|error|ok|down|up):")
+    MACHINE = re.compile(r"(?i)^[^@]*(?:alert|monitor|no-?reply|notif)[^@]*@")
     # Words a task's name is made of that say nothing of what it is about.
     COMMON = frozenset(("about after also answer approve before check confirm create does done down from give have into just look make need "
                         "meeting next notes over please prepare provide reply review send share some take that the them then there these they this today tomorrow "
@@ -881,21 +885,19 @@ data:
         return _iso(since if since is not None else as_of)
 
 
-    def said_around(host, kind, name, origin, owners, as_of, to_now):
+    def said_around(host, kind, name, origin, owners, as_of, only=None):
         """What was said in the conversation a chat message is in (`name`, what its row calls it), from
-        two hours before it to ten days after, or up to now for an open task (`to_now`). Where that is
-        more than DIRECT, the FIRST said right after the ask and the owner's own OWN_SAID after it
-        (`owners`, how the rows tell them) are kept with the newest: an ask is most often answered by
-        the next thing said, or by the owner some time later, and who has been silent since is told at
-        its end. Answers the rows, the newest of them as they were read, the ones to keep, whether more
-        was said, and until when it was read."""
-        room, at = {"eq": _ref(origin["properties"].get(name))}, _at(host, origin["properties"].get("at"))
-        until = as_of if to_now else min(at + AFTER, as_of)
-        window = _list(host, [kind], {name: room, "at": {"gte": _iso(at - BEFORE), "lt": _iso(until)}}, limit=DIRECT + 1, order="at:desc")
+        two hours before it up to now, of the messages `only` holds. Where that is more than DIRECT, the
+        FIRST said right after the ask and the owner's own OWN_SAID after it (`owners`, how the rows tell
+        them) are kept with the newest: an ask is most often answered by the next thing said, or by the
+        owner some time later, and who has been silent since is told at its end. Answers the rows, the
+        newest of them as they were read, the ones to keep, and whether more was said."""
+        room, at = dict(only or {}, **{name: {"eq": _ref(origin["properties"].get(name))}}), _at(host, origin["properties"].get("at"))
+        window = _list(host, [kind], dict(room, at={"gte": _iso(at - BEFORE), "lt": _iso(as_of)}), limit=DIRECT + 1, order="at:desc")
         if len(window) <= DIRECT:
-            return window, window, [], False, until
+            return window, window, [], False
         newest = window[:DIRECT - FIRST - OWN_SAID]
-        held, since, kept = {r["id"] for r in newest} | {origin["id"]}, {name: room, "at": {"gte": _iso(at), "lt": _iso(until)}}, []
+        held, since, kept = {r["id"] for r in newest} | {origin["id"]}, dict(room, at={"gte": _iso(at), "lt": _iso(as_of)}), []
         for where, most in [(since, FIRST)] + ([(dict(since, **owners), OWN_SAID)] if owners else []):
             # One more than are kept, since the ask itself may be the first of them.
             rows = [r for r in _list(host, [kind], where, limit=most + 1, order="at") if r["id"] not in held][:most]
@@ -904,10 +906,10 @@ data:
         # Room neither of them takes goes to the newest.
         newest = window[:DIRECT - len(kept)]
         kept = [r for r in kept if r["id"] not in {row["id"] for row in newest}]
-        return newest + kept, newest, kept, True, until
+        return newest + kept, newest, kept, True
 
 
-    def slack_thread(host, origin, cache, owner, as_of, to_now=False, spots=()):
+    def slack_thread(host, origin, cache, owner, as_of, spots=()):
         """The thread a Slack message is in: its first message, the message the task was made from, and
         the newest REPLIES of it, in time order. Where nobody answered it in a thread, what was said in
         the same conversation around it (`said_around`). Answers where it was said, the messages, how
@@ -919,7 +921,7 @@ data:
         root = _ref(props.get("parent")) or path
         opener = _get(host, root, cache) if root != path else origin
         first = opener or origin
-        rows, unread, notes, newest, kept, more, until = [], 0, [], [], [], False, as_of
+        rows, unread, notes, newest, kept, more = [], 0, [], [], [], False
         threaded = bool((first.get("properties") or {}).get("replyCount")) or root != path
         if threaded:
             # The newest end is read: what settles a thread is said at its end, not at its start.
@@ -932,9 +934,8 @@ data:
                 notes.append("thread: its first message could not be read")
         elif _ref(props.get("channel")) and at is not None:
             owners = {"user": {"in": sorted(owner["users"])}} if owner["users"] else None
-            rows, newest, kept, more, until = said_around(host, SLACK, "channel", origin, owners, as_of, to_now)
             # A reply in somebody else's thread is no part of the conversation around this message.
-            rows = [r for r in rows if _ref((r.get("properties") or {}).get("parent")) in (None, SLACK + "/" + r["id"])]
+            rows, newest, kept, more = said_around(host, SLACK, "channel", origin, owners, as_of, {"parent": {"exists": False}})
         have = {r["id"] for r in rows}
         for must in (first, origin):
             if must["id"] not in have:
@@ -944,9 +945,8 @@ data:
                     unread = max(unread - 1, 0)  # a reply past the ones read, shown all the same
         shown = _fit(rows, {first["id"], origin["id"]}, {r["id"] for r in kept})
         omitted = unread + len(rows) - len(shown)
-        # A suggestion's conversation is read ten days on from the ask: past that, nothing is shown.
-        since = _iso(as_of) if until < as_of else _whole_from(host, newest, shown, bool(omitted) or more, as_of)
-        notes += missing(host, at, _whole_from(host, newest, shown, bool(omitted) or more, until), "thread" if threaded else "conversation")
+        since = _whole_from(host, newest, shown, bool(omitted) or more, as_of)
+        notes += missing(host, at, since, "thread" if threaded else "conversation")
         where = "a direct message" if props.get("channelType") == "im" else "a group direct message" if props.get("channelType") == "mpim" else "a channel"
         return where, [_message(host, r, cache, owner, spots) for r in shown], omitted, notes, threaded, since
 
@@ -960,20 +960,20 @@ data:
         return ["%s: not everything said between the ask and %s is shown" % (what, since)]
 
 
-    def chat_around(host, origin, name, cache, owner, as_of, to_now=False, spots=()):
+    def chat_around(host, origin, name, cache, owner, as_of, spots=()):
         """What was said around a message of any chat whose row names its conversation (`name`), in the
         shape `slack_thread` answers. Such a chat has no threads: `threaded` is always false."""
         kind, props = origin["kind"], origin.get("properties") or {}
         owners = {"isSender": {"eq": True}} if isinstance(props.get("isSender"), bool) else None
-        rows, newest, kept, more, until = said_around(host, kind, name, origin, owners, as_of, to_now)
+        rows, newest, kept, more = said_around(host, kind, name, origin, owners, as_of)
         rows = [r for r in rows if (r.get("properties") or {}).get("text") and not r["properties"].get("isDeleted")]
         if origin["id"] not in {r["id"] for r in rows}:
             rows.append(origin)
         shown = _fit(rows, {origin["id"]}, {r["id"] for r in kept})
         partial = more or len(shown) < len(rows)
         newest = [r for r in newest if r["id"] in {row["id"] for row in rows}]
-        since = _iso(as_of) if until < as_of else _whole_from(host, newest, shown, partial, as_of)
-        notes = missing(host, _at(host, props.get("at")), _whole_from(host, newest, shown, partial, until), "conversation")
+        since = _whole_from(host, newest, shown, partial, as_of)
+        notes = missing(host, _at(host, props.get("at")), since, "conversation")
         room = (_get(host, _ref(props.get(name)), cache) or {}).get("properties") or {}
         title = next((room.get(key) for key in ("chatTitle", "title", "name") if isinstance(room.get(key), str) and room.get(key).strip()), "")
         where = "a direct message" if room.get("type") in ("single", "direct", "dm", "im") else ("a group chat: " + _clean(title, 80)).rstrip(": ")
@@ -981,12 +981,13 @@ data:
 
 
     def _names(entries, owner):
-        """Who a mail was sent or copied to, by name, and "you" for the owner."""
+        """Who a mail was sent or copied to, by name, and "you" for the owner. An address that takes no
+        reply is nobody: a code host copies its mails to "Review requested <review_requested@noreply...>"."""
         out = []
         for entry in entries or []:
-            if not isinstance(entry, dict):
+            value = (entry.get("value") or "") if isinstance(entry, dict) else ""
+            if not isinstance(entry, dict) or (isinstance(value, str) and re.search(r"(?i)no-?reply", value)):
                 continue
-            value = entry.get("value") or ""
             out.append("you" if isinstance(value, str) and value.lower() in owner["emails"] else (entry.get("name") or value or "someone"))
         return out[:12]
 
@@ -1013,10 +1014,12 @@ data:
         address = sender.get("value") or ""
         labels = {_label(host, label, cache) for label in p.get("labels") or p.get("labelIds") or []}
         owners = isinstance(address, str) and address.lower() in owner["emails"]
-        # A mail from the owner's own address that was filed and never sent from it is a program's: an
-        # alert a server of theirs mails them.
-        program = owners and bool(labels) and "SENT" not in labels
         subject = (p.get("subject") or "").strip()
+        # A mail from the owner's own address to that address alone is a program's where it is under a
+        # name that is not the owner's, or under none and with an alert's subject: a server of theirs
+        # that mails them through their account.
+        shown, sent_to = (sender.get("name") or "").strip(), _names((p.get("to") or []) + (p.get("cc") or []), owner)
+        program = owners and set(sent_to) <= {"you"} and (not _one_person(shown, owner["name"]) if shown and owner["name"] else bool(ALERT.search(subject)))
         own, quoted = split_quoted(p.get("body") or p.get("snippet") or "")
         carried = bool(REPLY.match(subject))
         whole = _clean(("" if carried else subject + "\n") + own, 10 ** 9)
@@ -1032,7 +1035,7 @@ data:
         # What it quotes is shown in the room its own words leave, and in a little whatever they leave.
         if _clean(quoted):
             mail["quoted"] = _clean(quoted, max(cap - len(text), 400))
-        if program or ALERT.search(subject):
+        if program or ALERT.search(subject) or (STATE.match(subject) and isinstance(address, str) and MACHINE.match(address)):
             mail["alert"] = True
         return mail
 
@@ -1546,10 +1549,14 @@ data:
         if not kinds or not words:
             return []
         title = ((_get(host, meeting, cache) or {}).get("properties") or {}).get("title")
-        window = {"at": {"gt": _iso(said), "lte": _iso(min(as_of, said + AFTER))}}
-        page = _read(host, host.list, filter={"kinds": kinds, "search": " OR ".join('"%s"' % w for w in words), "properties": window}, first=MEETINGS_READ, orderBy="at:desc") or {}
-        found = {}
-        for row in page.get("records") or []:
+        soon, rows, found = min(as_of, said + SOON), [], {}
+        # The ones held soon after it are read by themselves: a task of two months has more than fit since.
+        for after, until in ((said, soon), (soon, as_of)):
+            if after < until:
+                page = _read(host, host.list, filter={"kinds": kinds, "search": " OR ".join('"%s"' % w for w in words),
+                                                      "properties": {"at": {"gt": _iso(after), "lte": _iso(until)}}}, first=MEETINGS_READ, orderBy="at:desc")
+                rows += (page or {}).get("records") or []
+        for row in rows:
             p = row.get("properties") or {}
             path = _ref(p.get("meeting"))
             held = _get(host, path, cache) if path and path != meeting else None
@@ -1573,17 +1580,30 @@ data:
 
 
     def _subject(text):
-        """A mail's subject as two are compared: without a reply's mark, an alert's state and its
-        count in square brackets, and digits."""
-        text = re.sub(r"^(?:\s*(?:%s|\[[^\]]*\]|resolved:|firing:))+" % REPLY.pattern[len("(?i)^"):], "", text or "", flags=re.IGNORECASE)
-        return re.sub(r"[^a-z]+", " ", text.lower()).strip()
+        """A mail's subject as two are compared: without a reply's mark and an alert's state, with or
+        without its count, as (its words, its numbers by the word before each). A number that says how
+        much or how long ("for 36 hours", "91% full") is none: an alert says another one each time."""
+        text = re.sub(r"^(?:\s*(?:%s|\[[^\]]*\]|(?:%s):))+" % (REPLY.pattern[len("(?i)^"):], STATES), "", text or "", flags=re.IGNORECASE).lower()
+        numbers = {}
+        for word, number in re.findall(r"([^\W\d_]*)[\s#:_-]*(?<![\d.,])(\d+)(?![\d.,]*\d)(?!\s*(?:%|(?:percent|x|times|[smhdkgt]b?|mins?|minutes?|hours?|days?|weeks?)\b))", text):
+            if word not in COUNTS:
+                numbers.setdefault(word, set()).add(number)
+        changes = set(re.findall(r"(?:#|/pull/|\b(?:pr|pull request)\s+)(\d+)(?![-\d])", BILLS.sub("", text)))
+        return re.sub(r"[^a-z]+", " ", text).strip(), {"#": changes} if changes else numbers
+
+
+    def _matter(one, other):
+        """Whether two subjects' numbers may be of one matter: "node 3" and "node 5" are of two, and so
+        are "#12" and "#15"."""
+        return not any(word in other and one[word].isdisjoint(other[word]) for word in one)
 
 
     def later_mails(host, origin, task, thread, said, as_of, cache, owner):
-        """Later mails of the same sender outside the thread on the same subject, or about the same
-        thing by a word of it: the next mail of an alert, a receipt after a failed payment. At most
-        LATER_MAILS, the ones with the same subject first and the newest first among them. A sender is
-        the same by address, or by name and domain: a payment processor writes for one shop from
+        """Later mails of the same sender outside the thread on the same subject, or with a telling word
+        of it or of the task's name in theirs: the next mail of an alert, a receipt after a failed
+        payment. One that names another number is about another matter (`_matter`) and is left out. At
+        most LATER_MAILS, the ones with the same subject first and the newest first among them. A sender
+        is the same by address, or by name and domain: a payment processor writes for one shop from
         several addresses."""
         def sender(props):
             entry = (props.get("from") or [{}])[0]
@@ -1591,19 +1611,22 @@ data:
             return address, ((entry.get("name") or "").strip().lower(), address.rpartition("@")[2])
 
         p = origin.get("properties") or {}
-        subject = _subject(p.get("subject"))
+        subject, numbers = _subject(p.get("subject"))
         about = telling(subject) | telling(task.get("name"))
         (address, named), words = sender(p), [w for w in subject.split() if len(w) > 3 and w not in COMMON][:3]
         if not address or not words:
             return []
         found = {}
-        for query in (" ".join(words), '"%s"' % (named[0] or address).replace('"', "")):
+        # A number is searched for with the words: a busy alert's newest mails are about its other nodes.
+        named_by = sorted(n for held in numbers.values() for n in held)[:1]
+        for query in (" ".join(words + named_by), '"%s"' % (named[0] or address).replace('"', "")):
             page = _read(host, host.list, filter={"kinds": [MAIL], "search": query, "properties": {"at": {"gt": _iso(said), "lte": _iso(as_of)}}}, first=30, orderBy="at:desc") or {}
             for row in page.get("records") or []:
                 q = row.get("properties") or {}
-                theirs, same = sender(q), _subject(q.get("subject")) == subject
-                if (theirs[0] == address or (named[0] and theirs[1] == named)) and MAIL + "/" + row["id"] not in thread and (same or telling(_subject(q.get("subject"))) & about):
-                    found[row["id"]] = (same, q.get("at") or "", row)
+                theirs, (words_of, numbers_of) = sender(q), _subject(q.get("subject"))
+                if (theirs[0] == address or (named[0] and theirs[1] == named)) and MAIL + "/" + row["id"] not in thread and _matter(numbers, numbers_of) \
+                        and (words_of == subject or telling(words_of) & about):
+                    found[row["id"]] = (words_of == subject, q.get("at") or "", row)
         return [dict(_mail(host, row, cache, owner, spots_of(task, owner), LATER_TEXT), where="a later mail of the same sender", subject=_clean(row["properties"].get("subject"), 200))
                 for _, _, row in sorted(found.values(), key=lambda e: e[:2], reverse=True)[:LATER_MAILS]]
 
@@ -1763,6 +1786,12 @@ data:
         r"|(?:From|Von|De|Da|Van|Από):[^\n]*\n(?:[^\n]*\n){0,2}?[ \t>]*(?:Sent|Date|Gesendet|Datum|Envoyé|Enviado|Fecha|Inviato|Verzonden|Στάλθηκε):"
         r")")
     # A subject line that is the thread's, carried by a reply or a forward, and not that mail's own words.
+    # The states an alert's subject begins with, before a colon.
+    STATES = "firing|resolved|alert|alerting|warning|critical|error|ok|recovery|problem|urgent|fixed"
+    # Before a number, the words after which it counts something and names nothing.
+    COUNTS = frozenset(("", "a", "an", "and", "at", "after", "by", "for", "from", "in", "is", "of", "on", "over", "since", "than", "the", "to", "under", "with"))
+    # A number that names what was paid or ordered, and no change to review.
+    BILLS = re.compile(r"(?i)\b(?:invoice|receipt|order|payment|booking|ticket)s?\s+#\d+")
     REPLY = re.compile(r"(?i)^\s*(?:re|aw|sv|vs|antw|odp|fwd?|wg|tr|rv|enc|απ|πρθ|σχετ)\s*(?:\[\d+\])?\s*:")
 
 
@@ -1836,6 +1865,12 @@ data:
         if isinstance(number, str) and number.startswith("#") and number.endswith(".0"):
             number = number[:-2]
         return ("%s %s" % (number if isinstance(number, str) else "", name)).strip()
+
+
+    def _changed(host, props, cache):
+        """When a tracker item last changed. A comment moves with the issue it stands on."""
+        issue = ((_get(host, _ref(props.get("issue")), cache) or {}).get("properties") or {}).get("updatedAt")
+        return max((at for at in (props.get("updatedAt"), issue) if _at(host, at) is not None), key=lambda at: _at(host, at), default=None)
 
 
     def pulls(host, origin, texts, said, as_of):
@@ -1921,8 +1956,6 @@ data:
         heard = props.get("originAt") or task.get("createdAt")
         source = {"path": origin_path, "kind": (origin_path or "").split("/")[-2] if origin_path else None}
         thread_paths = {origin_path} if origin_path else set()
-        # A task the owner took on is read up to now: what settles it, or who has it, may be said any day.
-        taken = props.get("status") == "open"
         # The origin's own words, whole, which are searched for the pull requests it names.
         words, since, quoted = "", None, None
         # What of the read is not whole. A checker that reads it does not settle, merge or drop on it.
@@ -1957,9 +1990,9 @@ data:
             room = next((name for name in ROOMS if _ref(oprops.get(name)) and isinstance(oprops.get("text"), str) and _at(host, oprops.get("at")) is not None), None)
             if origin["kind"] == SLACK or room:
                 if origin["kind"] == SLACK:
-                    where, messages, omitted, notes, threaded, since = slack_thread(host, origin, cache, owner, as_of, taken, spots)
+                    where, messages, omitted, notes, threaded, since = slack_thread(host, origin, cache, owner, as_of, spots)
                 else:
-                    where, messages, omitted, notes, threaded, since = chat_around(host, origin, room, cache, owner, as_of, taken, spots)
+                    where, messages, omitted, notes, threaded, since = chat_around(host, origin, room, cache, owner, as_of, spots)
                 words = oprops.get("text") or ""
                 source.update({"where": where, "messages": messages})
                 thread = messages if threaded else []
@@ -2006,7 +2039,8 @@ data:
                 # A tracker item or a pull request: what it is called, what it says of its state now
                 # (a time it was once closed at is not that: an item can be opened again), when it was
                 # closed, and its words.
-                source.update({"where": origin["kind"].split("/")[-1], "at": oprops.get("at"), "title": _title(oprops) or None, "state": _state(host, oprops, cache), "changedAt": oprops.get("updatedAt"),
+                source.update({"where": origin["kind"].split("/")[-1], "at": oprops.get("at"), "title": _title(oprops) or None, "state": _state(host, oprops, cache),
+                               "changedAt": _changed(host, oprops, cache),
                                "closedAt": oprops.get("closedAt") or oprops.get("mergedAt") or oprops.get("completedAt") or oprops.get("canceledAt"), "text": _clean(oprops.get("body") or oprops.get("description") or oprops.get("text"))})
                 words = oprops.get("body") or oprops.get("description") or oprops.get("text") or ""
             if since is not None:

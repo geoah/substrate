@@ -32,13 +32,18 @@ Chosen: hold them in code and write `unsure` for the two that concern
 `show`, because a refusal leaves the earlier advice in place, and because
 the record does show something: whom it asks, or since when nothing changed.
 
-- A `show` whose quoted sentence, or whose message, opens by speaking to
-  another person by tag or name, and names the owner nowhere, is written as
-  `unsure`. So is one that rests on a step a meeting's notes give to others.
-  A direct message, a line of the owner's own and an ask that names nobody
-  are left to the checker.
+- A `show` whose quoted sentence speaks to another person by tag or name, or
+  whose message opens so, and which names the owner nowhere, is written as
+  `unsure`. The name may open the sentence, end it after a comma, or stand
+  right before the ask. A name the sentence only speaks of ("can you send
+  Ben the draft") changes nothing, and neither does the sender's own. So is
+  one that rests on a step a meeting's notes give to others. A direct
+  message, a line of the owner's own and an ask that names nobody are left
+  to the checker. In a mail to the owner alone only a tag counts.
 - A `show` that rests on an open tracker item that nobody has changed for 30
-  days is written as `unsure`, with the date of the last change.
+  days is written as `unsure`, with the date of the last change. A comment
+  counts as changed when its issue is. The rule holds for a task the owner
+  took on too, from the last thing they said of it.
 - A `drop` that quotes an alert, or whose origin is an open pull request, is
   refused. An alert is judged by its latest state, which may be a later mail.
 

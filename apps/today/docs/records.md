@@ -262,12 +262,15 @@ The package also holds:
   alone abandons nothing. Since version 22 ([decision
   0910](../../../docs/decisions/0910-age-ends-no-suggestion-that-still-matters-and-says-what-it-ended.md)):
   - The number of days is `quietDays` on `today/preference`: 7 where it is not set, 0 for never.
-  - It leaves a suggestion of priority `high` or `urgent`, and one whose advice has the verdict `show`.
+  - It leaves a suggestion of priority `high` or `urgent`, one whose advice has the verdict `show`, and one
+    whose check could not tell because its pull request is still open or not all of it could be read
+    (`unsureWhy` on its advice).
   - What it ends says so on the suggestion's `today/advice`, made where there was none: `fadedAt`, and in
     `fadedAfterDays` how many whole days nothing had been said. An app lists what age ended as the
     `abandoned` tasks whose advice has a `fadedAt` later than their `putBackAt`, and puts one back with
-    `status: proposed` (version 9 of the `tasks` package allows the move). `fadedAt` stays, so age does
-    not end that one a second time.
+    `status: proposed` (version 9 of the `tasks` package allows the move, and stamps `putBackAt` on
+    `abandoned` to `open` too, so one the owner reopened and later dropped is not listed). `fadedAt`
+    stays, so age does not end that one a second time.
   - A suggestion put back after anything else closed it counts its quiet days from `putBackAt`.
 - **Function `prepare`**, every fifteen minutes, when a calendar event is written, and when an urgent mark
   arrives that nobody has checked. It calls no model. It works out what has not been prepared and asks for
@@ -530,6 +533,7 @@ Kept: `task`, `answer`, `reason`, `evidence`, `objectedAt`, `objection`. Added i
 | `quietSince`     | datetime                       | When anything was last said where the task was made: its thread's newest message, or else when it was said. `fade` abandons an unanswered suggestion seven days after (version 7), or the owner's `quietDays`|
 | `fadedAt`        | datetime                       | When `fade` ended the suggestion. It stays where the suggestion is put back (version 22)                                                                          |
 | `fadedAfterDays` | int                            | How many whole days nothing had been said when it did (version 22)                                                                                                |
+| `unsureWhy`      | enum `openpull incomplete`     | For `unsure`, where the doubt says nothing against the suggestion: its pull request is still open, or not all of it could be read. `fade` leaves it (version 22)  |
 
 `answer` is written too, for a reader that knows only it: `show` is `task`, `settled` is `done`, `merge`
 and `drop` are `dismiss`. `unsure` writes none (version 7): a reader that selects the advised option above
@@ -675,10 +679,9 @@ suggested, with the line that says so. **A task is with someone else only once t
 
    "No check ever read it as an open task" covers **advice from before**. A task the owner took on may
    still carry the advice it got as a suggestion: a verdict to settle, merge or drop on grounds an open
-   task does not take, the `answer` a suggestion's advice carries, a conversation read ten days on and
-   no further; or an `unsure`, which carries no answer and a verdict an open task may have too. Every
-   check writes as what it checked the task, `checkedAs` (`proposed` or `open`), so an open task counts
-   as unchecked while its advice does not say `checkedAs: open`. **A reader ignores, on an open task,
+   task does not take, the `answer` a suggestion's advice carries, or an `unsure`, which carries no
+   answer and a verdict an open task may have too. Every check writes as what it checked the task,
+   `checkedAs` (`proposed` or `open`), so an open task counts as unchecked while its advice does not say `checkedAs: open`. **A reader ignores, on an open task,
    any advice that does not say `checkedAs: open`**: it was written about a suggestion, and the next
    check writes over it.
 2. **What moved is asked place by place, and never guessed.** The read that lists the open tasks
@@ -785,11 +788,10 @@ repeats the handle is no name. A mail that gives no name for its sender is named
 address maps to, else by the address. `asker`, and `holderName` where someone took a task, are read off
 these.
 
-For an open task a conversation is read up to now, not ten days from the ask. Where it holds more than
+A conversation is read up to now, for a suggestion as well since version 22. Where it holds more than
 forty messages, the twelve said right after the ask and the owner's next eight are kept with the newest
 twenty, and `incomplete` says since when not everything is shown: an ask is most often answered by the
-next thing said, or by the owner later, and what was said last is at its end. A suggestion's conversation is still read ten days on, and past those ten days
-`completeFrom` is the moment of the read.
+next thing said, or by the owner later, and what was said last is at its end.
 
 #### What advise takes for an open task
 
@@ -1927,7 +1929,7 @@ two more drawn finished, and leaving the app writes it at once.
   open ("9 open") is of open tasks, as before.
 - **Unchanged**: a suggested task is in Next only by rule 2 and three at most, the suggested tasks' page
   answers every one, and `fade` abandons one nobody answered once nothing new was said for the owner's
-  `quietDays`, unless it is pressing or its check says it still stands.
+  `quietDays`, unless it is one `fade` leaves.
 
 ## Next: what the day reads to say what to work on
 

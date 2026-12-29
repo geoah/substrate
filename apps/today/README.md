@@ -362,8 +362,10 @@ owner's task, in the same write: its priority, its project, a step of its
 own, or "Today" under When. It then no longer fades. Putting it off answers
 nothing: it is out of sight until its day, is suggested again then, and its
 week with nothing new counts from there. The week is `quietDays` on the
-day's preference, and a suggestion that is high or urgent, or that its check
-says still stands, does not fade. Meanwhile the page of every open
+day's preference, 0 for never, and a suggestion that is high or urgent, that
+its check says still stands or could not judge, or that faded once before does
+not fade. The page counts down the last days of one that does, and says
+nothing of the others. Meanwhile the page of every open
 task lists it, and says when it comes back.
 
 **A long press on a task's row** opens the system's menu, which a right click
@@ -914,7 +916,7 @@ then the mark of what the line is, its words, and what ends it.
 - **Heard means said.** A suggestion says "Heard" only with the time its
   words were said; one whose record does not say is "Suggested", with the
   time it was written. It is gone after a week with nothing new said
-  about it.
+  about it, unless it is one that does not fade.
 - **A project stands once, in its place.** A project inside another is under
   it in the list of projects, which is a tree, as one compact row, and on
   its page behind one line, "2 projects inside"; where it stands alone on a

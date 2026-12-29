@@ -360,14 +360,14 @@ and "Heard" is said with `originAt`, which is now the meeting's start, or not sa
 
 The packet: the task; its `source` (the thread it was made from: its first message, the message the
 task was made from, and its newest 60 replies, in time order; for a message of a chat the newest 40 said
-around it and in the ten days after; for a mail the newest 20 of its thread, each with who it was sent and copied to; for a
+around it and since; for a mail the newest 20 of its thread, each with who it was sent and copied to; for a
 meeting a passage that always holds the turns that name the owner); `calendar` (events made strictly
 after the task was said that have its people in them); `similar` (tasks made from the same thread, or
 named alike for the same person); `corrections` (ten of the owner's newest, each with the name of the
 task it was about; since version 18 every wording comes once before the same words again); and
 `incomplete`, which says in words that the message the task rests on, or something said after it, is
 missing ("the origin could not be read"). Since version 22 also `later`: passages of up to three later
-meetings with the same people and up to three later mails of the same sender on the same subject. A
+meetings with the same people and up to three later mails of the same sender about the same thing. A
 task made from a calendar event is read as one made from that meeting's transcript, and a long message
 is cut around the ask. Since version 8 also `pulls` (the pull
 requests the origin is or names, each with the owner's own reviews since the task was said),
@@ -393,7 +393,8 @@ reason "The earlier advice could not be confirmed on re-check." and clears what 
 
 Since version 22 a `show` is written as `unsure`, and the answer says `corrected`, where the quoted
 sentence asks somebody else, or where it rests on an open tracker item that nobody has changed for 30
-days. A `drop` is refused where it quotes an `alert` (a mail a program wrote to say a state) or where the
+days. An `unsure` about a pull request that is still open, or on a read that was not whole, says so in
+`unsureWhy` (`openpull`, `incomplete`), and `fade` leaves that suggestion. A `drop` is refused where it quotes an `alert` (a mail a program wrote to say a state) or where the
 origin is an open pull request. A suggestion the owner put back (`putBackAt` on the task) is settled only
 by something newer than that, and never merged or dropped.
 

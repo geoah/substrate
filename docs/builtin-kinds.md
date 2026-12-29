@@ -261,8 +261,9 @@ other meeting or task than that record names.
   night from the day's messages, is as old as its words. It also deletes
   `preparation` records older than three days. Since version 22 the number
   of days is `quietDays` on the `preference` (7, or 0 for never), a
-  suggestion that is high or urgent or whose advice says `show` is left, and
-  one that ends says so on its advice (`fadedAt`, `fadedAfterDays`)
+  suggestion that is high or urgent, whose advice says `show`, or whose
+  check could not tell because its pull request is open or not all could be
+  read (`unsureWhy`) is left, and one that ends says so on its advice (`fadedAt`, `fadedAfterDays`)
   ([decision 0910](decisions/0910-age-ends-no-suggestion-that-still-matters-and-says-what-it-ended.md)).
   It does nothing until an app
   has written the owner's `preference`, so adding the package alone
