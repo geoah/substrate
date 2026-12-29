@@ -529,9 +529,17 @@ needs attention, with **Reconnect**, as does any account whose grant lacks a
 switch it has on. `gmail.modify` is
 restricted, like `gmail.readonly`, so a published client needs no further
 verification for it, and the operator's client must list both write scopes
-on its consent screen. A tool takes `account`, the address to act as, which
-may be left out when one connected account can; with several it is refused
-naming them.
+on its consent screen.
+
+**Which account.** A tool takes `account`, the address to act as. Left out
+with several accounts connected
+([0935](decisions/0935-a-tool-of-several-accounts-goes-to-the-one-that-has-what-it-names.md)),
+`gmail_search`, `drive_search` and `calendar_free_busy` read every account
+that can, each row naming its own, and list the ones that failed in
+`notSearched`. Any other tool goes to the account that has the thread,
+message, event, calendar or file it names. A call that names none of these,
+or a change of something that two accounts have, is refused with the
+addresses to choose from.
 
 **Ids are Google's.** Each takes the ids a mirror row carries:
 `gmailthread.threadId`, `gmailmessage.messageId`, `calendar.calendarId`
