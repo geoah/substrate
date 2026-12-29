@@ -366,7 +366,9 @@ data:
   #    fields independently. Both mirrors keep their previous defaults.
   # 62: require http/https schemes on apiBase and disable non-HTTP(S) urllib
   #    handlers across Google tools and sync bodies.
-  version: 62
+  # 63: `account` says when its newest item is from (`newestItemAt`, decision
+  #    record 0923).
+  version: 63
 ---
 kind: substrate.reamde.dev/core/bundle
 metadata:
@@ -1544,6 +1546,12 @@ data:
       displayName: Last synced
       description: the account-level rollup — when ANY of this account's streams
         last finished
+    newestItemAt:
+      type: datetime
+      writer: [function, agent]
+      displayName: Newest item
+      description: when the newest item this account brought is from; the
+        substrate keeps it as items arrive
     # THE OUTCOME IS AN ENUM; THE REASON IS TEXT. One string carrying both
     # ("erroring: 403 insufficient scope") is a closed set with a sentence
     # glued to it, and nothing can filter on it. `*SyncState` is the state a

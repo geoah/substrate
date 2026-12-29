@@ -1975,8 +1975,12 @@ however many deliveries park: a park within five minutes of the alert's last
 write changes nothing, and a later one rewrites `lastSeenAt`, `count` and
 `detail`. A retry that delivers or skips, a forget, and a settled schedule
 fire's or sync's retirement recount it, and set `state` to `resolved` once
-nothing of the trigger stands parked; the next park reopens it. The owner may
-put `resolved` by hand. The next dispatcher pass after a trigger is deleted
+nothing of the trigger stands parked. A trigger that works again closes it too:
+once the newest park is older than `SUBSTRATE_HEALTH_FAILING_AFTER` and a later
+run settled `ok`, the next dispatcher pass resolves the alert, while the parked
+deliveries stay on the trigger to retry or forget
+([decision 0920](decisions/0920-a-parked-deliveries-alert-ends-when-its-trigger-works-again.md)).
+The next park reopens it. The owner may put `resolved` by hand. The next dispatcher pass after a trigger is deleted
 resolves its alerts
 ([decision 0177](decisions/0177-a-failing-alert-needs-a-standing-park-and-ends-with-the-last-one-or-its-trigger.md)). The alert is
 written under the callable's actor, so a record trigger over `core/alert`
@@ -2017,7 +2021,8 @@ callable is still broken reads `ok` until a new park outlives the window.
 that uses up its turns, its tool calls, its time or its model's output ends
 before its work is finished. Its delivery still settles `ok`, because what the
 run wrote stands and nothing retries it, so neither alert above opens. When a
-limit ended the last three runs of a trigger's agent, the same pass opens an
+limit ended the last three runs of a trigger's agent, or as few as its
+schedule fires in a week (the first one of a weekly job), the same pass opens an
 alert keyed `trigger.unfinished/<trigger id>` at level `error`: `detail` names
 the limit the newest run hit and what to change, `count` is the runs in a row,
 and `about` references the trigger, the agent and the newest run's thread,
@@ -2026,7 +2031,7 @@ pass reads it, so one that somebody continued and that then finished is a
 finished run. Parked runs, and threads that run again or were stopped, neither
 count nor end the streak. The pass that finds a finished run resolves the
 alert, and so does the one after the trigger is disabled or deleted. The owner
-who resolves it by hand hears again after three more such runs. It
+who resolves it by hand hears again after as many more such runs. It
 counts for `health` and `failingSince` as the failing alert does.
 
 **A direct call of a networked function writes a run row.** A call through

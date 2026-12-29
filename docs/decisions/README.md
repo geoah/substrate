@@ -523,3 +523,7 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0911](0911-a-suggestion-that-was-closed-can-wait-again.md) | A suggestion that was closed can wait again | accepted |
 | [0912](0912-a-check-reads-what-was-said-after-a-suggestion-wherever-it-was-said.md) | A check reads what was said after a suggestion, wherever it was said | accepted |
 | [0913](0913-a-suggestion-does-not-stand-on-an-ask-of-somebody-else.md) | A suggestion does not stand on an ask of somebody else | accepted |
+| [0920](0920-a-parked-deliveries-alert-ends-when-its-trigger-works-again.md) | A parked-deliveries alert ends when its trigger works again | accepted |
+| [0921](0921-a-beeper-message-is-named-by-its-chat-sort-key-and-time.md) | A Beeper message is named by its chat, sort key and time | accepted |
+| [0922](0922-an-organization-that-refuses-an-account-is-a-fault-of-the-account.md) | An organization that refuses an account is a fault of the account | accepted |
+| [0923](0923-an-account-says-when-its-newest-item-is-from.md) | An account says when its newest item is from | accepted |

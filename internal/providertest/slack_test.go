@@ -110,7 +110,7 @@ func newFakeSlack(t *testing.T) *fakeSlack {
 				"url": "https://example.slack.com/",
 			})
 		case "team.info":
-			writeJSON(w, map[string]any{"ok": true, "team": map[string]any{"id": slackTeam, "name": "Example"}})
+			writeJSON(w, map[string]any{"ok": true, "team": map[string]any{"id": slackTeam, "name": "Example", "url": "https://example.slack.com/"}})
 		case "users.list":
 			members := []any{slackUser(slackOwner)}
 			for _, u := range f.users {

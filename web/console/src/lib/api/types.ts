@@ -1989,6 +1989,11 @@ export interface SyncStatus {
   lastSyncedAt?: string
   lastSyncStartedAt?: string
   lastSyncDurationMs?: number
+  /** When the newest item the account brought is from, to within five
+   * minutes; absent until one came. `quietSince` is when a warning was raised
+   * that nothing new came for much longer than usual for the account. */
+  newestItemAt?: string
+  quietSince?: string
   /** The request pair: the owner stamps `requestedAt`, the sync answers with
    * `requestedAck` equal to it once the requested run finished. */
   requestedAt?: string

@@ -48,6 +48,28 @@ func TestSyncStatusRendersTheAccountLine(t *testing.T) {
 	}
 }
 
+// LAST says the runs end; NEWEST says how old what they brought is, and that
+// the source has gone quiet.
+func TestSyncStatusShowsHowOldTheNewestItemIs(t *testing.T) {
+	h := newHarness(t)
+	h.writeConfig()
+
+	out, _ := h.mustRun("sync", "status")
+	for _, want := range []string{"NEWEST", "9d (quiet)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("sync status output lacks %q:\n%s", want, out)
+		}
+	}
+	a := &app{now: func() time.Time { return testNow }}
+	newest := testNow.Add(-2 * time.Hour)
+	if got := a.newestItem(substrate.SyncStatus{NewestItemAt: &newest}); got != "2h" {
+		t.Errorf("newest item = %q, want 2h", got)
+	}
+	if got := a.newestItem(substrate.SyncStatus{}); got != "" {
+		t.Errorf("an account without an item renders %q, want nothing", got)
+	}
+}
+
 // A park older than the account's last completed run leaves the account's
 // state standing, so the line names the newest park itself: when it parked
 // and the first line of why, never the traceback under it.

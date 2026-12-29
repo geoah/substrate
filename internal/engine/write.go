@@ -1566,6 +1566,7 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 	// A write that changed nothing writes no changelog row: re-syncing
 	// identical data must stay silent.
 	if changed {
+		t.noteNewestItem(sp.ty, row)
 		// The manager, vector and sealed rows follow what the restore
 		// rewrote, as a conversion's follow a live record's (restore.go).
 		if err := t.settleRestoreShape(sp.ref(), sp, shape); err != nil {

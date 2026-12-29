@@ -45,6 +45,13 @@ type SyncStatus struct {
 	LastSyncedAt       *time.Time `json:"lastSyncedAt,omitempty"`
 	LastSyncStartedAt  *time.Time `json:"lastSyncStartedAt,omitempty"`
 	LastSyncDurationMs int64      `json:"lastSyncDurationMs,omitempty"`
+	// NewestItemAt is when the newest item the account brought is from: its
+	// own time, or its arrival where that is earlier, to within five minutes.
+	// Absent on a kind that does not declare `newestItemAt`, and until an item
+	// came. QuietSince is when a warning was raised that nothing new came for
+	// much longer than usual for the account; absent while there is none.
+	NewestItemAt *time.Time `json:"newestItemAt,omitempty"`
+	QuietSince   *time.Time `json:"quietSince,omitempty"`
 	// The request pair: the owner stamps RequestedAt, the sync answers with
 	// RequestedAck equal to it once the requested run has finished.
 	RequestedAt  *time.Time `json:"requestedAt,omitempty"`

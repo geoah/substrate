@@ -127,7 +127,16 @@ data:
   # review-requested PRs merged by others) via pullsOpen before pullsFetch.
   # 44: require http/https schemes on loopback origin checks and disable non-HTTP(S) urllib handlers.
   # 45: pullsOpen keeps its 1,000 row and 64 call share per invocation, counts fallback lookups, and carries one page cursor plus the stage's queued total (80 cap) across continuations.
-  version: 45
+  # 46: an hourly or daily account is due up to five minutes early. The due
+  #    check measured from the end of the last run, so the next hourly tick
+  #    skipped it and "hourly" ran every two hours.
+  # 47: an organization that refuses the app or the sign-in makes the account
+  #    `erroring` with what to do, while the rest still syncs; its repositories
+  #    and their open pull requests and issues say since when they are not
+  #    refreshed (`refusedSince`). `ignoredOrganizations` names the ones to
+  #    leave out (decision record 0922).
+  #    `account` says when its newest item is from (`newestItemAt`, 0923).
+  version: 47
 ---
 # ---- the bundle document: the install unit --------------------------------
 # `installs:` names EXACTLY the package's schema members. No mapping: this
@@ -385,6 +394,14 @@ data:
       displayName: Pull requests
       description: mirror every pull request the connected user is involved
         in, review-requested on or has reviewed, with its reviews
+    ignoredOrganizations:
+      type: string
+      repeated: true
+      writer: person
+      displayName: Organizations to leave out
+      description: >-
+        organizations whose refusal is no problem to you, by their GitHub
+        login; the account does not fail over them
     syncFrequency:
       type: enum
       values:
@@ -490,13 +507,15 @@ data:
       type: json
       writer: [function, agent]
       displayName: Skipped by GitHub
-      # `{"restricted": {"<org>": {"items": n, "repo": "<org>/<name>", "at":
-      # <when>}}}` — the organizations that answered a read with GitHub's
-      # OAuth-app or SAML refusal (T-077), how many items each has cost since
-      # the last clean walk, and one repository the next run re-asks to learn
-      # whether the owner has approved the app. An org is dropped when its
-      # probe answers, and the search window the refusal hid is re-walked
-      # from the backfill floor. Version 20.
+      # `{"restricted": {"<org>": {"items": n, "repo": "<org>/<name>", "since":
+      # <when>, "at": <when>, "sso": bool}}, "lifted": ["<org>"]}` — the
+      # organizations that answered a read with GitHub's OAuth-app or SAML
+      # refusal (T-077), how many items each has cost since the last clean
+      # walk, the first and the last refusal, whether single sign-on is the
+      # reason, and one repository the next run re-asks. An org is dropped
+      # when its probe answers, and the search window the refusal hid is
+      # re-walked from the backfill floor; `lifted` holds it until its
+      # records have lost their `refusedSince`. Version 20.
       description: the items GitHub refused per restricted organization, with
         one repository the next run probes for the approval
     lastSyncedAt:
@@ -505,6 +524,12 @@ data:
       displayName: Last synced
       description: when the last sync attempt finished (ok or erroring) —
         the cadence anchor and completion marker
+    newestItemAt:
+      type: datetime
+      writer: [function, agent]
+      displayName: Newest item
+      description: when the newest item this account brought is from; the
+        substrate keeps it as items arrive
     syncStatus:
       type: string
       writer: [function, agent]
@@ -1356,6 +1381,13 @@ data:
       type: datetime
       displayName: Updated
       description: when the repository record last changed
+    refusedSince:
+      type: datetime
+      writer: [function, agent]
+      displayName: Not refreshed since
+      description: >-
+        since when GitHub has refused this account this repository, so it
+        may be out of date; absent while it can be read
 ---
 # ---- mirror: one team -------------------------------------------------------
 # Teams arrive embedded in a pull request's `requested_teams`, each with an
@@ -2080,6 +2112,14 @@ data:
       type: datetime
       displayName: Closed
       description: when the issue was closed, absent while open
+    refusedSince:
+      type: datetime
+      writer: [function, agent]
+      displayName: Not refreshed since
+      description: >-
+        since when GitHub has refused this account the issue's repository
+        while it was open, so it may be out of date; absent while it can be
+        read
 ---
 # ---- mirror: one pull request ------------------------------------------------
 # The same posture as `issue`, over the REST v3 `pull-request` schema: every
@@ -2611,6 +2651,14 @@ data:
       type: datetime
       displayName: Merged
       description: when the pull request was merged, absent unless merged
+    refusedSince:
+      type: datetime
+      writer: [function, agent]
+      displayName: Not refreshed since
+      description: >-
+        since when GitHub has refused this account the pull request's repository
+        while it was open, so it may be out of date; absent while it can be
+        read
 ---
 # ---- mirror: one review ------------------------------------------------------
 # `GET /repos/{o}/{r}/pulls/{n}/reviews` returns objects with their own ids,
@@ -2768,6 +2816,7 @@ data:
   permissions:
     reads:
       kinds:
+        - providers.substrate.reamde.dev/github/issue
         - providers.substrate.reamde.dev/github/pullrequest
         - providers.substrate.reamde.dev/github/repository
       budgets:
@@ -2826,8 +2875,10 @@ data:
     mirror (T-077). `_get` raises `_Restricted` for that class, every per-item
     read catches it: the item is not minted, it is counted per org on the
     cursor and cumulatively on `account.syncSkipped`, the owner is remembered
-    for the rest of the run so the org is asked ONCE, and the run ends
-    `ok (N items skipped: the <org> organization restricts the OAuth app — …)`.
+    for the rest of the run so the org is asked ONCE, and the rest of the
+    account is read. The run then ends `erroring` with what the owner can do
+    about the org, unless `ignoredOrganizations` names it, and the `refused`
+    stage writes `refusedSince` on what the mirror holds of it (0922).
     The next run probes one remembered repository per org; when the owner has
     approved the app the search watermarks are dropped and the window the
     restriction hid is re-walked from the backfill floor.
@@ -2917,6 +2968,8 @@ data:
     # a page that starts late gets only what is left of it. 45 seconds of
     # headroom covers one request's 20-second timeout past the check.
     DRAIN_SECONDS = 75
+    # How early a scheduled tick may find an account due (see `_due`).
+    DUE_SLACK = _dt.timedelta(minutes=5)
     # The hydration QUEUES, in the order their stages drain them.
     QUEUES = ("repos", "licenses", "pulls", "reviews", "issues", "graph", "users")
     HYDRATION_STAGES = ("reposFetch", "licensesFetch", "pullsFetch", "reviewsFetch",
@@ -2955,9 +3008,11 @@ data:
     RESTRICTION_MARKS = ("oauth app access restrictions", "saml enforcement")
     RESTRICTION_DOCS = ("oauth-app-access-restrictions",
                         "restricting-access-to-your-organization")
-    RESTRICTION_ADVICE = ("an owner of the organization can approve it in the "
-                          "organization's third-party access settings")
     MAX_RESTRICTED_PROBES = 8   # remembered repositories re-asked per run
+    # One page of the `refused` stage: two lists per repository keep it inside
+    # the engine's 64 calls, and the rows of a page inside its 1,000.
+    MARK_REPOS = 25
+    MARK_ROWS = 600
 
 
     # --------------------------------------------------------------- plumbing
@@ -2990,8 +3045,12 @@ data:
             seen = _dt.datetime.fromisoformat(str(last).replace("Z", "+00:00"))
         except ValueError:
             return True
-        hours = 1 if freq == "hourly" else 24
-        return _dt.datetime.now(_dt.timezone.utc) - seen >= _dt.timedelta(hours=hours)
+        # The stamp lands when a run FINISHES, seconds after the tick that
+        # started it, so a tick is due once all but DUE_SLACK of the period has
+        # passed; waiting for all of it ran "hourly" every two hours.
+        period = _dt.timedelta(hours=1 if freq == "hourly" else 24)
+        return (_dt.datetime.now(_dt.timezone.utc) - seen
+                >= period - DUE_SLACK)
 
 
     def _resumable(props):
@@ -3111,9 +3170,11 @@ data:
                 "sched": bool(sched), "startedAt": _now(), "hydrateTotal": 0,
                 # T-077: the organizations that refused this run (asked once
                 # each), one repository per org to probe next run, the items
-                # skipped per org, and the orgs whose refusal LIFTED this run.
+                # skipped per org, the ones that ask for single sign-on, the
+                # orgs whose refusal LIFTED this run, and the orgs whose
+                # records the `refused` stage is done with.
                 "restricted": [], "restrictedRepos": {}, "restrictedSkipped": {},
-                "lifted": [],
+                "restrictedSso": [], "lifted": [], "marked": [],
                 # The ordinary walk a backlog run continues with once the backlog
                 # is drained (version 21); empty on a run that started clean.
                 "walk": []}
@@ -3319,6 +3380,23 @@ data:
         return ""
 
 
+    def _wants_sso(e):
+        """Is it a single sign-on session that is missing, not an approval?"""
+        return "saml" in str(e).lower()
+
+
+    def _refusal_line(org, sso):
+        """What an organization's refusal means and what to do about it."""
+        named = ("The %s organization" % org) if org else "An organization"
+        if sso:
+            return ("%s requires single sign-on, and this account's GitHub "
+                    "sign-in is not authorized for it. Authorize it at GitHub "
+                    "(Settings, Applications), or reconnect the account." % named)
+        return ("%s has not approved this substrate's GitHub app, so its data "
+                "cannot be read. An owner of the organization can approve the "
+                "app in its third-party access settings." % named)
+
+
     def _note_restricted(cur, e):
         """Remember the org for the rest of the run, and one of its repositories
         to probe next run. Idempotent: the pre-check in `fetch` raises the same
@@ -3327,6 +3405,8 @@ data:
         orgs = list(cur.get("restricted") or [])
         if owner not in orgs:
             orgs.append(owner)
+            if _wants_sso(e):
+                cur["restrictedSso"] = [*(cur.get("restrictedSso") or []), owner]
         cur["restricted"] = orgs
         probes = dict(cur.get("restrictedRepos") or {})
         if e.full and not probes.get(owner):
@@ -3344,7 +3424,7 @@ data:
 
 
     def _restricted_held(props):
-        """`account.syncSkipped.restricted` — org -> {items, repo, at}."""
+        """`account.syncSkipped.restricted` — org -> {items, repo, since, at, sso}."""
         held = props.get("syncSkipped")
         if not isinstance(held, dict):
             return {}
@@ -3354,14 +3434,6 @@ data:
         return {str(k): dict(v) for k, v in rows.items() if isinstance(v, dict)}
 
 
-    def _orgs_phrase(orgs):
-        names = sorted(orgs)
-        if len(names) == 1:
-            return "the %s organization restricts" % names[0]
-        return "the %s and %s organizations restrict" % (
-            ", ".join(names[:-1]), names[-1])
-
-
     def _orgs_named(orgs):
         names = sorted(orgs)
         if len(names) == 1:
@@ -3369,39 +3441,94 @@ data:
         return "the %s and %s organizations" % (", ".join(names[:-1]), names[-1])
 
 
-    def _restricted_note(props, cur):
-        """The status clause for a run that met (or still carries) a refusal."""
-        orgs = list(cur.get("restricted") or [])
-        if not orgs:
+    def _refused_text(props, skipped):
+        """What the owner has to do about the organizations that refuse this
+        account, or "": the ones named in `ignoredOrganizations` are no fault."""
+        ignored = {str(o).strip().lower() for o in props.get("ignoredOrganizations") or []}
+        held = (skipped or {}).get("restricted") or {}
+        rows = sorted((str(row.get("since") or ""), org) for org, row in held.items()
+                      if org.lower() not in ignored)
+        if not rows:
             return ""
-        run = sum(int(v) for v in (cur.get("restrictedSkipped") or {}).values())
-        if run:
-            return ("%d items skipped: %s this substrate's GitHub app, so they "
-                    "were not read; %s" % (run, _orgs_phrase(orgs),
-                                           RESTRICTION_ADVICE))
-        # Probed and still refused, but nothing of the org's turned up in this
-        # window: the mirror is still short of what earlier runs skipped.
-        before = sum(int(r.get("items") or 0)
-                     for o, r in _restricted_held(props).items() if o in orgs)
-        return ("%s this substrate's GitHub app (%d items skipped in earlier "
-                "runs); %s" % (_orgs_phrase(orgs), before, RESTRICTION_ADVICE))
+        since, org = rows[0]
+        line = "%s What is stored of it is from %s or before." % (
+            _refusal_line(org, held[org].get("sso")), _clock(since))
+        if rows[1:]:
+            line += " GitHub refuses %s too." % _orgs_named([o for _, o in rows[1:]])
+        return line
 
 
     def _skipped_after(props, cur, now):
         """`syncSkipped` after this run: the account's tally, minus the orgs whose
-        refusal lifted, plus what this run skipped per org."""
+        refusal lifted, plus what this run skipped per org, and the lifted orgs
+        whose records still say `refusedSince`."""
         held = _restricted_held(props)
+        for org, row in held.items():
+            # Version 46 kept the last refusal alone, and moved it every run.
+            row.setdefault("since", (cur.get("heldSince") or {}).get(org) or row.get("at") or now)
+        lifted = set((props.get("syncSkipped") or {}).get("lifted") or [])
+        lifted.update(cur.get("lifted") or [])
         for org in cur.get("lifted") or []:
             held.pop(org, None)
         tally = cur.get("restrictedSkipped") or {}
         probes = cur.get("restrictedRepos") or {}
         for org in cur.get("restricted") or []:
-            row = dict(held.get(org) or {})
+            row = dict(held.get(org) or {"since": now})
             row["items"] = int(row.get("items") or 0) + int(tally.get(org) or 0)
             row["repo"] = probes.get(org) or row.get("repo") or ""
             row["at"] = now
+            row["sso"] = org in (cur.get("restrictedSso") or [])
             held[org] = row
-        return {"restricted": held} if held else None
+        lifted -= set(held) | set(cur.get("marked") or [])
+        out = {"restricted": held, "lifted": sorted(lifted)}
+        return {k: v for k, v in out.items() if v} or None
+
+
+    def _newest_of(host, aid, org):
+        """When GitHub last changed the newest pull request or issue the mirror
+        holds of an organization, or None: a refusal is no older than that."""
+        repos = (host.records.list(REPO_TYPE, first=50, where={
+            "account": {"eq": aid}, "fullName": {"prefix": org + "/"},
+        }) or {}).get("records") or []
+        if not repos:
+            return None
+        where = {"repository": {"in": [r["id"] for r in repos]}}
+        rows = []
+        for kind in (PULL_TYPE, ISSUE_TYPE):
+            rows += (host.records.list(kind, where=where, order="updatedAt:desc", first=20)
+                     or {}).get("records") or []
+        return max((str((r.get("properties") or {}).get("updatedAt") or "") for r in rows),
+                   default="") or None
+
+
+    def _mark_org(host, aid, org, since):
+        """`refusedSince` on what the mirror holds of an organization: its
+        repositories and their open pull requests and issues, or off all of them
+        when `since` is None. A repository is marked after its items, so a run
+        that stops in between carries on there. True when nothing is left."""
+        unmarked = {"refusedSince": {"exists": since is None}}
+        repos = (host.records.list(REPO_TYPE, first=MARK_REPOS, where={
+            "account": {"eq": aid}, "fullName": {"prefix": org + "/"}, **unmarked,
+        }) or {}).get("records") or []
+        marked = 0
+        for repo in repos:
+            if marked >= MARK_ROWS:
+                return False
+            where = {"repository": {"eq": repo["id"]}, **unmarked}
+            if since:
+                where["state"] = {"eq": "open"}
+            whole = True
+            for kind in (PULL_TYPE, ISSUE_TYPE):
+                rows = (host.records.list(kind, where=where, first=PAGE_SIZE)
+                        or {}).get("records") or []
+                for row in rows:
+                    host.effects.patch(kind, row["id"], properties={"refusedSince": since})
+                marked += len(rows)
+                whole = whole and len(rows) < PAGE_SIZE
+            if not whole:
+                return False
+            host.effects.patch(REPO_TYPE, repo["id"], properties={"refusedSince": since})
+        return len(repos) < MARK_REPOS
 
 
     def _get(token, url, params=None, allow_404=False):
@@ -3551,19 +3678,7 @@ data:
         if isinstance(e, _Restricted):
             # Only a NON-item read reaches here (a listing, a search): the
             # per-item ones are skipped and counted where they happen.
-            org = ("the %s organization" % e.owner) if e.owner \
-                else "an organization"
-            if "saml" in str(e).lower():
-                line = ("%s requires single sign-on, and this account's GitHub "
-                        "sign-in is not authorized for it. Authorize it at GitHub "
-                        "(Settings, Applications), or reconnect the account."
-                        % (org[0].upper() + org[1:]))
-            else:
-                line = ("%s has not approved this substrate's GitHub app, so its "
-                        "data cannot be read. An owner of the organization can "
-                        "approve the app in its third-party access settings."
-                        % (org[0].upper() + org[1:]))
-            return _detailed(line, "GitHub: " + str(e))
+            return _detailed(_refusal_line(e.owner, _wants_sso(e)), "GitHub: " + str(e))
         if isinstance(e, requests.HTTPError) and e.response is not None:
             code = e.response.status_code
             # GitHub's own `message` says WHICH 403 this is — "Resource protected
@@ -4944,29 +5059,34 @@ data:
             if cur.get("missing"):
                 notes.append("%d items GitHub would not return (%s)"
                              % (len(cur["missing"]), ", ".join(cur["missing"][:4])))
-            # T-077: a restricted org is named with what to do about it, and the
-            # run it happened in still ends `ok` — the rest of the mirror landed.
-            props = acct.get("properties") or {}
-            restricted = _restricted_note(props, cur)
-            if restricted:
-                notes.append(restricted)
             if cur.get("lifted"):
                 notes.append("%s now allows the app, so its data was read "
                              "again" % _orgs_named(cur["lifted"]))
             if walk:
                 notes.append("paused to keep this run short; %s next run"
                              % _resume_phrase(walk))
-            status = ("ok" if not notes
-                      else "ok (" + "; ".join(notes) + ")")[:400]
-            patch["syncStatus"] = status
+            # An org that refuses this account is a fault the OWNER can mend, so
+            # the run ends `erroring` with what to do, though the rest of the
+            # mirror landed and its positions are kept (0922).
+            props = acct.get("properties") or {}
+            skipped = _skipped_after(props, cur, now)
+            refused = _refused_text(props, skipped)
+            if refused:
+                status = _detailed(refused, "; ".join(notes))
+                patch["syncStatus"] = ("erroring: " + status)[:400]
+            else:
+                status = ("ok" if not notes
+                          else "ok (" + "; ".join(notes) + ")")[:400]
+                patch["syncStatus"] = status
             patch["syncPending"] = pending or None
             patch["syncWalk"] = walk or None
-            if cur.get("restricted") or cur.get("lifted"):
-                patch["syncSkipped"] = _skipped_after(props, cur, now)
+            if skipped != props.get("syncSkipped"):
+                patch["syncSkipped"] = skipped
             # The trait's message is the SAME sentence, without the legacy
             # prefix grammar; the state is plain `ok` even with a backlog, and
             # `syncProgress.pending` is what says there is more to do.
-            patch.update(_trait(cur, "ok", status, now,
+            patch.update(_trait(cur, "erroring" if refused else "ok", status, now,
+                                error=status if refused else None,
                                 phase=None if pending else "idle"))
             # The watermark is NOT held back by a backlog any more: the backlog is
             # durable, so "seen in search" and "fully hydrated" are two separate
@@ -5017,6 +5137,8 @@ data:
             host.log("github: %s backlog drained; walking %s" % (aid, ", ".join(walk)))
             return _more(host, cur, stages=walk, walk=[], stage=nxt,
                          **_entry(cur, nxt, True))
+        if stage != "refused" and _skipped_after(acct.get("properties") or {}, cur, _now()):
+            return _more(host, cur, stages=[*order, "refused"], stage="refused")
         _stamp(host, acct, aid, cur, error=None)
         rest = queue[1:]
         if rest:
@@ -5057,7 +5179,8 @@ data:
             if stage in SEARCH_STAGES and at["page"] > 1 and not at["prepo"] \
                     and boundary > at["pfloor"]:
                 at.update(page=1, pfloor=boundary)
-        if not rest:
+        # `refused` finds what it left by itself, at the end of the next walk.
+        if not rest or rest == ["refused"]:
             return None
         return {"stages": rest, "at": at, "login": cur.get("login") or "",
                 "runStart": cur.get("runStart") or "",
@@ -5308,8 +5431,8 @@ data:
             # item: the same refusal is raised here, without a request (T-077).
             owner = _owner_of(path)
             if owner and owner in (cur.get("restricted") or []):
-                raise _Restricted(api + path, "%s the OAuth app"
-                                  % _orgs_phrase([owner]))
+                raise _Restricted(api + path, "%s refused this run already"
+                                  % _orgs_named([owner]))
             budget.spend()
             try:
                 return _get(token, api + path, allow_404=allow_404)
@@ -5348,6 +5471,9 @@ data:
             # a fresh update would surface them again.
             lifted = []
             for org, row in sorted(_restricted_held(props).items())[:MAX_RESTRICTED_PROBES]:
+                if not row.get("since"):
+                    cur["heldSince"] = {**(cur.get("heldSince") or {}),
+                                        org: _newest_of(host, aid, org)}
                 full = str(row.get("repo") or "")
                 if not full or "/" not in full:
                     continue
@@ -5365,17 +5491,13 @@ data:
                 # parks before the stamp left the org held, so every later run
                 # probed it again, dropped the watermarks the last run saved
                 # and re-walked from the floor, forever (#649).
-                remaining = _restricted_held(props)
-                for org in lifted:
-                    remaining.pop(org, None)
                 # A saved walk goes too: its position sits past the window
                 # the refusal hid.
                 host.effects.patch((acct.get("kind") or ACCOUNT_TYPE), aid,
                                    properties={
                                        "syncCursors": None,
                                        "syncWalk": None,
-                                       "syncSkipped": ({"restricted": remaining}
-                                                       if remaining else None)})
+                                       "syncSkipped": _skipped_after(props, cur, _now())})
                 host.log("github: %s: the %s organization(s) approved the app; "
                          "re-walking from the backfill floor"
                          % (aid, ", ".join(lifted)))
@@ -5805,6 +5927,19 @@ data:
             cur.pop("openAfter", None)
             cur.pop("openAdded", None)
             return _advance(host, acct, aid, cur, queue)
+
+        if stage == "refused":
+            skipped = _skipped_after(props, cur, _now()) or {}
+            left = [(org, row["since"])
+                    for org, row in sorted((skipped.get("restricted") or {}).items())]
+            left += [(org, None) for org in skipped.get("lifted") or []]
+            marked = list(cur.get("marked") or [])
+            left = [(org, since) for org, since in left if org not in marked]
+            if not left:
+                return _advance(host, acct, aid, cur, queue)
+            if _mark_org(host, aid, *left[0]):
+                cur["marked"] = [*marked, left[0][0]]
+            return _more(host, cur)
 
         # issues | pulls | pullsReview | pullsReviewed: the four searches.
         # Ascending by update time, so a partition boundary is the page's

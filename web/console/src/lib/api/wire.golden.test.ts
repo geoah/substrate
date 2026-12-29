@@ -1554,6 +1554,8 @@ const syncStatus: Shape<SyncStatus> = {
   lastSyncedAt: false,
   lastSyncStartedAt: false,
   lastSyncDurationMs: false,
+  newestItemAt: false,
+  quietSince: false,
   requestedAt: false,
   requestedAck: false,
   progress: false,

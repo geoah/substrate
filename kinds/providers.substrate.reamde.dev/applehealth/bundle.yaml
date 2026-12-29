@@ -41,7 +41,9 @@ data:
   #    reads as (decision record 0333).
   #    The adapter's stamp follows the package to `applehealth@9`; what it
   #    writes is unchanged.
-  version: 9
+  # 10: `account` says when its newest item is from (`newestItemAt`, decision
+  #    record 0923). The adapter's stamp follows: `applehealth@10`.
+  version: 10
 ---
 # No inputs and no OAuth: the app authenticates with the key the owner sets
 # on the webhook trigger, and the accounts are records the owner writes.
@@ -232,6 +234,12 @@ data:
       writer: [function, agent]
       displayName: Last synced
       description: "when the last delivery finished writing"
+    newestItemAt:
+      type: datetime
+      writer: [function, agent]
+      displayName: Newest item
+      description: when the newest item this account brought is from; the
+        substrate keeps it as items arrive
     lastSyncStartedAt:
       type: datetime
       writer: [function, agent]
@@ -2945,7 +2953,7 @@ data:
     # what a mirror row becomes: the new package version is what offers
     # a repository the upgrade. Then replay `applehealth-to-health` from 0:
     # every output is rewritten at the revision it already holds.
-    ADAPTER = "applehealth@9"
+    ADAPTER = "applehealth@10"
 
     PROVIDER = "providers.substrate.reamde.dev/applehealth/"
     BATCH = PROVIDER + "metricbatch"

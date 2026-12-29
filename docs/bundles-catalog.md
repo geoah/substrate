@@ -666,19 +666,26 @@ its `syncFrequency` says; that run drains the backlog, resumes the walk there,
 and clears `syncWalk` when the walk completes. A pull request's `url` is its
 own `/pulls/{n}` address from the search hit and the pull read alike.
 
-**A restricted organization is a counted skip.** An organization that has not
+**A restricted organization is skipped, and the account says so.** An organization that has not
 approved the OAuth app, or whose SAML session the token has not authorised,
 answers every read of its resources with a 403 while the search still lists its
 items. The sync skips that item, mints nothing for it, and counts it against
 the organization on `syncSkipped`, which holds the count, one repository of
 that organization and when it was last refused. The organization is asked once
 per run, so a search page full of its items costs one refused request rather
-than one per item, and the run ends `ok` with the count and the advice on
-`syncStatus` and `syncMessage`. The next run re-asks one
+than one per item. The rest of the account is read, and the run then ends
+`erroring`: `syncError` names the organization, what to do (authorize single
+sign-on, or have an owner approve the app) and from when the stored records of
+it are. The organization's repositories, and their open pull requests and issues,
+carry the same instant as `refusedSince`, "Not refreshed since". To leave an
+organization out for good, name it in the account's `ignoredOrganizations`: its
+refusal is no fault then
+([decision 0922](decisions/0922-an-organization-that-refuses-an-account-is-a-fault-of-the-account.md)).
+The next run re-asks one
 remembered repository per organization (at most eight); once the owner has
 approved the app the search watermarks are dropped and the window the refusal
 hid is re-walked from the backfill floor, which under `backfillDepth: none` is
-empty by definition.
+empty by definition, and `refusedSince` is taken off its records.
 
 **Errors report on the account.** `syncState` is `never`, `running`, `ok`,
 `erroring` or `throttled`; a rate limit is `throttled`, with the retry instant
@@ -1338,8 +1345,11 @@ runs no search: it is hydration until the queue is clear.
 `last_edited_time` and breaks at the first object below the floor, so a narrow
 `backfillDepth` never scans the whole workspace; where the first page of the
 walk stops on its first item the status says
-`ok (backfill window admitted nothing: floor …, newest object …)` rather than a
-bare zero. A page's block tree is skipped when its `pagesync.blocksEditedTime`
+`ok (backfill window admitted nothing: …)` with the newest object's time and what
+to do, rather than a bare zero. That time also goes to the account's
+`newestItemAt`, so a workspace whose shared pages nobody edits any more has a
+[quiet warning](traits.md#the-newest-item). A page's block tree is skipped when
+its `pagesync.blocksEditedTime`
 is at or past the page's `last_edited_time`, its `blocksCursor` is absent and
 its `blocksStatus` is `ok`: Notion bumps a page's instant for any edit anywhere
 in it, so nothing has changed to re-read. The sync never calls
@@ -1351,7 +1361,8 @@ connection's** ([connections](bundles.md#connections)). `syncState` is `ok` only
 where the drain ran out of work, `running` while a round left a backlog behind,
 `throttled` where Notion answered 429 (the instant from its `Retry-After` lands
 on `retryNotBefore` and holds every path, "sync now" included, until it passes),
-and `erroring` on a failure, which also writes `syncError` and `syncErrorAt`.
+and `erroring` on a failure, which also writes `syncError` and `syncErrorAt`; a
+token that no page or database is shared with is one.
 `syncMessage` is the one human line, the sentence the older `syncStatus` carries
 without its `erroring:` prefix; both truncate at 400 characters. `syncProgress`
 is `{phase, done, total, pending}` over the run's own queue. `syncStreams` is
@@ -1408,8 +1419,9 @@ The optional [socket bridge](../cmd/beeper-socket/README.md) refreshes
 individual chats through a keyed webhook on `messagessync`. It runs alongside
 the history walk and uses the same chat, message and sender records.
 
-- **Functions (8)**: the history walk in `messagessync` makes at most one
-  Beeper HTTP call per invocation and pages through eight phases:
+- **Functions (8)**: the history walk in `messagessync` makes one Beeper HTTP
+  call per invocation, and in the last phase one more for each reply whose
+  original is not at hand, and pages through eight phases:
   `info`, `accounts`, `bridges`, `labels`, `contacts`, `chats`, `whole` (the
   authoritative `GET /v1/chats/{id}` read, with `maxParticipantCount=-1`, which
   is the only one that returns every participant) and `messages`. The seven
@@ -1460,10 +1472,9 @@ time to sync now, whatever the cadence says; the walk copies it to
 `syncRequestedAck` once it has run out of work. `syncPaused` stops the
 scheduled walk, and work already queued stays queued.
 
-One history invocation makes one Beeper call, and the drain stops at 75
-seconds and 300 calls, inside the engine's 512 invocations and two minutes. A
-cold walk of a large inbox therefore stops cleanly and leaves its queues on the
-account, and because an account with pending work is due whatever its cadence
+The drain stops at 75 seconds and 300 calls, inside the engine's 512
+invocations and two minutes. A cold walk of a large inbox therefore stops
+cleanly and leaves its queues on the account, and because an account with pending work is due whatever its cadence
 says, the 15-minute tick is also the continuation.
 
 The cursors live in two places. The chat-list cursor, the queue of chats still
@@ -1476,6 +1487,43 @@ authoritative chat read again only while the list says the roster is still
 truncated, and pages each chat's messages `direction=after` from its stored
 `newestCursor`, so it sees only what has arrived since. A chat whose backfill
 has not reached its floor keeps paging `direction=before` instead.
+
+**A message's `messageId` is not its name.** It is the message's number in the
+Beeper Desktop that answered, and a Desktop whose local data was rebuilt (a
+reinstall, another computer) hands the numbers out again. The record id is made
+of the chat, the message's `sortKey` and its time, which every Desktop reads from
+Beeper, so a message read again lands on its record whatever its number is now,
+an edit and a late delivery included, and `messageId` then takes the new number.
+Up to version 36 the record id was made of the chat and the number, so a new
+message could replace an old one and was never read as new. Those records keep
+their ids and references to them still resolve
+([decision 0921](decisions/0921-a-beeper-message-is-named-by-its-chat-sort-key-and-time.md)).
+Nothing announces the new numbers. So when Beeper no longer has a number, the
+live refresh marks a message deleted only if a record written no later still
+answers to its own number.
+
+To read messages again, the ones an older version replaced among them, set
+`rereadMessagesFrom` on the account to the time to go back to:
+
+```bash
+substratectl patch 'providers.substrate.reamde.dev/beeper/account' <id> \
+  --prop rereadMessagesFrom=2026-01-01T00:00:00Z
+```
+
+The next walk reads every chat from its newest message back to that time, or to
+where the chat's first walk ended if that is later. It adds the messages that are
+missing, writes the stored ones as Beeper has them, and sets `rereadMessagesDone`
+to the same time once it has been through every chat.
+A long history takes several runs. An added message is a new record, so a trigger
+over created messages fires for it. To spare that, set `enabled: false` on such a
+trigger first; when the re-read is done, move its cursor to the head
+`substratectl trigger status` prints with `substratectl trigger replay <id>
+--from <head>`, and enable it again.
+
+The re-read cannot make the newer messages new: one that replaced another has kept
+its record and that record's creation time. Whatever finds messages by when their
+record was made has never seen it, and has to read the affected chats once by the
+message's own time, `at`.
 
 The `account` binds the core `sync` trait beside `accountconfig`, and that is
 where failures are reported. `syncState` is `ok`, `erroring` or `throttled`
@@ -1534,7 +1582,9 @@ off the account onto `chatsync`.
 Seven functions act in Beeper as the owner, on whatever network a chat is
 bridged to. Each takes Beeper's own ids, which the mirror carries: `chat` is a
 mirrored chat's `chatId` (a Matrix room id), `message` the `messageId` of a
-mirrored message in that chat, and `reactionKey` is spelled the way the
+mirrored message in that chat (a number of the Beeper Desktop in use, so of a
+record the sync has not read since that Desktop was rebuilt it may name another
+message), and `reactionKey` is spelled the way the
 message's `reactions[].reactionKey` spells it: the emoji itself, or the
 network's own key. Beeper does not turn a name into an emoji, so a reaction of
 `thumbsup` can arrive as that text.

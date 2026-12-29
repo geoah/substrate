@@ -1,0 +1,17 @@
+{
+ "id": "362032",
+ "chatID": "!rU1RmkbGOHn3Ub7GFSRX:beeper.local",
+ "accountID": "signal",
+ "senderID": "@signal_4411992a-sr04-5r87-484j-pnpf368mz226:beeper.local",
+ "senderName": "Hollis Innsbrook",
+ "timestamp": "2026-09-16T00:34:01.089Z",
+ "sortKey": "778107",
+ "type": "TEXT",
+ "text": "Heads up — The new index is waiting on the earlier draft, pending one more read. The new index depends on the agreed cutoff, after the handover.",
+ "isSender": false,
+ "isDeleted": false,
+ "mentions": [
+  "@adalovelace:beeper.com"
+ ],
+ "isUnread": false
+}

@@ -109,7 +109,10 @@ func (ds *dataset) healthDue(now time.Time) bool {
 // and one whose callable no longer resolves, runs nothing and raises
 // nothing. The same read resolves the alerts nothing holds open any longer
 // (decision 0177): a trigger with no park standing, a disabled trigger, and
-// a trigger that is gone, whose parked-deliveries alert resolves with it.
+// a trigger that is gone, whose parked-deliveries alert resolves with it. The
+// same pass resolves the parked-deliveries alert of a trigger that works again
+// (resolveRecoveredParkAlerts) and settles the warnings about synced accounts
+// that bring nothing new (settleQuietAlerts).
 func (ds *dataset) raiseFailingAlerts(ctx context.Context, triggers []loadedTrigger) error {
 	now := ds.svc.healthNow().UTC()
 	if !ds.healthDue(now) {
@@ -169,11 +172,83 @@ func (ds *dataset) raiseFailingAlerts(ctx context.Context, triggers []loadedTrig
 		if err := ds.settleUnfinishedAlerts(ctx, active, enabled); err != nil {
 			errs = append(errs, err)
 		}
+		if err := ds.resolveRecoveredParkAlerts(ctx, enabled, now.Add(-window)); err != nil {
+			errs = append(errs, err)
+		}
 		if err := ds.resolveGoneTriggerAlerts(ctx, enabled); err != nil {
+			errs = append(errs, err)
+		}
+		if err := ds.settleQuietAlerts(ctx, now); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// resolveRecoveredParkAlerts resolves the parked-deliveries alert of every
+// trigger that works again: its newest park is older than before, and a run
+// after that park settled ok (decision 0920). The parked deliveries stay on
+// the trigger, for a person to retry or forget; the next park reopens the
+// alert. A trigger that parks now and then keeps one alert open instead of
+// opening one per park, since before is the health window ago.
+func (ds *dataset) resolveRecoveredParkAlerts(ctx context.Context, loaded map[string]bool, before time.Time) error {
+	open, err := openAlerts(ctx, ds.db, alertKeyTriggerParked)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for id := range open {
+		if ctx.Err() != nil {
+			break
+		}
+		// A gone trigger's is resolveGoneTriggerAlerts's.
+		if _, ok := loaded[id]; !ok {
+			continue
+		}
+		recovered, err := worksSinceItsParks(ctx, ds.db, id, before)
+		if err == nil && recovered {
+			err = ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error {
+				// Again under the changelog lock, which every park takes.
+				recovered, err := worksSinceItsParks(t.ctx, t.tx, id, before)
+				if err != nil || !recovered {
+					return err
+				}
+				actor, err := t.alertActorOfTrigger(id)
+				if err != nil {
+					return err
+				}
+				return t.resolveAlert(actor, parkedAlertKey(id), nil)
+			})
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("trigger %s: %w", id, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// worksSinceItsParks reports whether the trigger's newest park is older than
+// before and a run that settled ok is newer than it.
+func worksSinceItsParks(ctx context.Context, q dbx, triggerID string, before time.Time) (bool, error) {
+	viaRefs, err := runsViaRefs(ctx, q)
+	if err != nil {
+		return false, err
+	}
+	args := []any{typeTriggerRun, vocabulary.RecordPath(typeTrigger, triggerID), runStatusOK, triggerID, pendingWebhookError, before}
+	if viaRefs {
+		args[1] = triggerID
+		args = append(args, typeTrigger)
+	}
+	var recovered bool
+	err = q.QueryRowContext(ctx, `
+		WITH park AS (
+			SELECT max(parked_at) AS at FROM trigger_failures WHERE trigger_id = $4 AND last_error <> $5
+		)
+		SELECT EXISTS (
+			SELECT 1 FROM park WHERE park.at < $6 AND park.at < (
+				SELECT max((run.props->>'finishedAt')::timestamptz) `+triggerRunsSQL(viaRefs, "$1", "$7", "$2", "$2")+`
+				  AND run.props->>'status' = $3))`, args...).Scan(&recovered)
+	return recovered, err
 }
 
 // resolveStaleFailing resolves one trigger's failing alert in a transaction
