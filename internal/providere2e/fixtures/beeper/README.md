@@ -109,11 +109,11 @@ The read-back's message and its two people are made up; the other ten carry
 nothing but values the pulled recordings already hold. `audit.py` reads the
 `GET_` recordings, the read-back and the lookups among them.
 
-## The originals of two replies
+## The messages other messages name
 
-`GET_v1_chats_JSpry…_messages_362004.json` and
-`GET_v1_chats_rU1Rm…_messages_362020.json` answer the walk's read of a message
-that a reply names before its own page was read. Each is that message as its
+Four lookups answer the walk's read of the message a reply or a reaction
+names: `362004` and `362062` in `!JSpry…`, `362020` and `362032` in `!rU1Rm…`
+(`GET_v1_chats_<chat>_messages_<number>.json`). Each is that message as its
 history page holds it.
 
 ## What this set does NOT cover

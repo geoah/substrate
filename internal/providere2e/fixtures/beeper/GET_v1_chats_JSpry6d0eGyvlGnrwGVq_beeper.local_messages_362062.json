@@ -1,0 +1,23 @@
+{
+ "id": "362062",
+ "chatID": "!JSpry6d0eGyvlGnrwGVq:beeper.local",
+ "accountID": "telegram",
+ "senderID": "@telegram_471595742:beeper.local",
+ "senderName": "Oriel Zenner",
+ "timestamp": "2026-09-16T07:17:29.000Z",
+ "sortKey": "778148",
+ "type": "TEXT",
+ "text": "The new index landed ahead of the shared doc, either way. The.",
+ "isSender": false,
+ "isDeleted": false,
+ "mentions": [],
+ "reactions": [
+  {
+   "id": "@adalovelace:beeper.com",
+   "participantID": "@adalovelace:beeper.com",
+   "emoji": true,
+   "reactionKey": "🎃"
+  }
+ ],
+ "isUnread": false
+}

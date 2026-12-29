@@ -2512,12 +2512,14 @@ def live_events():
        % (len(moved), moved[:3]))
     _st, acct_after = api("GET", "/api/v1/%s/%s" % (ACCOUNT_KIND, ACCOUNT_ID))
     acct_after = acct_after or {}
-    ok(version(acct_after) == version(acct_before),
-       "the account moved from version %s to %s under the events"
-       % (version(acct_before), version(acct_after)))
-    for key in ("lastSyncedAt", "streamCursors", "syncStatus", "syncRequestedAck"):
-        ok(props(acct_after).get(key) == props(acct_before).get(key),
-           "the events changed the account's %s" % key)
+    # The substrate itself writes when the account's newest item is from, as
+    # the messages land. Everything else on the account stays.
+    was, now = props(acct_before), props(acct_after)
+    changed = sorted(k for k in was.keys() | now.keys()
+                     if was.get(k) != now.get(k))
+    ok(changed == ["newestItemAt"],
+       "the events changed %s on the account, want newestItemAt alone"
+       % changed)
     try:
         with urllib.request.urlopen(MOCK + "/__mock/requests", timeout=20) as r:
             log = json.loads(r.read())
