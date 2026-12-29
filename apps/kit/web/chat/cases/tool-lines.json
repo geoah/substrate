@@ -1,5 +1,5 @@
 {
-  "about": "Cases for tool lines (decision record 0381). `icons` is the closed list of icons, `plainNames` the arguments a plain line may show, in order, and `limits` the bounds. `render` is a declared line and a call's arguments, `plain` the line of a tool that declares none, `form` which form a call shows, `approval` which form a held call shows by its approval's state, and `engine` the engine's own tools with kinds that declare no label. The server's Go tests run `render`, `plain` and `engine`. A client runs `plain`, `form` and `approval`, and `engine` where it words calls of the engine's tools itself.",
+  "about": "Cases for tool lines (decision record 0381). `icons` is the closed list of icons, `plainNames` the arguments a plain line may show, in order, `limits` the bounds, and `names` the words that names of kinds and tools are split into. `render` is a declared line and a call's arguments, `plain` the line of a tool that declares none, `address` a text and what a line shows of it, `form` which form a call shows, `approval` which form a held call shows by its approval's state, `kinds` what a kind is called inside a sentence, and `engine` the engine's own tools with kinds that declare no label. In `render` and `plain`, `input` holds the properties of the tool's input schema and is absent where nobody knows them. The server's Go tests run all but `form` and `approval`. A client runs `plain`, `address`, `form` and `approval`, and `kinds` and `engine` where it words calls of the engine's tools itself.",
   "icons": [
     "web",
     "records",
@@ -31,6 +31,40 @@
     "form": 100,
     "number": 20,
     "argumentsBytes": 65536
+  },
+  "names": {
+    "words": "account action actor address advice agent alert allergy analyte api app appointment approval artifact attachment authority balance batch blob block book bot bridge budget bundle calendar chat check client code collection comment communication condition conduct config connection console contact conversation conversion correction counterparty credential cycle data database device dictation digest dispense document dossier drive ecg email encounter environment event export file financial function gmail grant group health heart html id immunization ink institution instruction interaction issue item key kind lab label license link list llm log mapping mark markup mcp medication memory merge message metric milestone mind model note notification oauth observation occurrence of order organization override package page patch patient person plan point policy preference preparation project property provider pull rate reaction reading receipt record recording recovery referral release reminder report repository request result retention return review role routine rule run schedule scheduled scrape scratchpad search secret series server session setting share sleep source split state status store symptom sync task team thread token tool trace trait transaction transcript trigger type unit urgent url user view visit voice watch web workflow workout workspace",
+    "verbs": "archive classify count create delete export fetch find get import list make mark merge save search send set summarize sync tag update",
+    "spelling": {
+      "api": "API",
+      "ecg": "ECG",
+      "hrv": "HRV",
+      "html": "HTML",
+      "id": "ID",
+      "iq": "IQ",
+      "json": "JSON",
+      "llm": "LLM",
+      "mcp": "MCP",
+      "oauth": "OAuth",
+      "url": "URL",
+      "applehealth": "Apple Health",
+      "beeper": "Beeper",
+      "drive": "Drive",
+      "github": "GitHub",
+      "gmail": "Gmail",
+      "google": "Google",
+      "linear": "Linear",
+      "notion": "Notion",
+      "slack": "Slack",
+      "synci": "Synci",
+      "whoop": "WHOOP"
+    },
+    "plurals": {
+      "child": "children",
+      "data": "data",
+      "person": "people",
+      "series": "series"
+    }
   },
   "render": [
     {
@@ -612,20 +646,23 @@
       "name": "a name in words and the first text argument",
       "tool": "search_meetings",
       "arguments": "{\"query\":\"budget review\",\"limit\":3}",
-      "want": "Search meetings: “budget review”"
+      "want": "Search meetings: “budget review”",
+      "input": {}
     },
     {
       "name": "a camel case name is split",
       "tool": "searchMeetings",
       "arguments": "{\"q\":\"budget\"}",
-      "want": "Search meetings: “budget”"
+      "want": "Search meetings: “budget”",
+      "input": {}
     },
     {
       "name": "a title wins over the name",
       "tool": "issues_create",
       "arguments": "{\"title\":\"Fix the login redirect\",\"body\":\"Long text\"}",
       "title": "Create issue",
-      "want": "Create issue: “Fix the login redirect”"
+      "want": "Create issue: “Fix the login redirect”",
+      "input": {}
     },
     {
       "name": "a title starts with a capital",
@@ -638,19 +675,22 @@
       "name": "the list decides the order, not the arguments",
       "tool": "lookup",
       "arguments": "{\"name\":\"Ada\",\"query\":\"lovelace\"}",
-      "want": "Lookup: “lovelace”"
+      "want": "Lookup: “lovelace”",
+      "input": {}
     },
     {
       "name": "an address reads as its host",
       "tool": "fetch_page",
       "arguments": "{\"url\":\"https://www.example.com/a/b?c=d\"}",
-      "want": "Fetch page: “example.com”"
+      "want": "Fetch page: “example.com”",
+      "input": {}
     },
     {
       "name": "a value that is not text is passed over",
       "tool": "lookup",
       "arguments": "{\"query\":7,\"name\":\"Ada\"}",
-      "want": "Lookup: “Ada”"
+      "want": "Lookup: “Ada”",
+      "input": {}
     },
     {
       "name": "nothing to show leaves the name alone",
@@ -669,7 +709,8 @@
       "tool": "github_list_repositories",
       "arguments": "{\"repository\":\"acme/widgets\"}",
       "callable": "mcp:01JABCDEF/list_repositories",
-      "want": "List repositories: “acme/widgets”"
+      "want": "List repositories: “acme/widgets”",
+      "input": {}
     },
     {
       "name": "a name with a path is named by its last part",
@@ -681,13 +722,15 @@
       "name": "a long value is cut at a word",
       "tool": "search_notes",
       "arguments": "{\"query\":\"how to replace the battery of a first generation robot vacuum cleaner at home\"}",
-      "want": "Search notes: “how to replace the battery of a first generation robot…”"
+      "want": "Search notes: “how to replace the battery of a first generation robot…”",
+      "input": {}
     },
     {
       "name": "only the first line is shown",
       "tool": "ask_helper",
       "arguments": "{\"goal\":\"Review the change\\nThen run the tests\"}",
-      "want": "Ask helper: “Review the change”"
+      "want": "Ask helper: “Review the change”",
+      "input": {}
     },
     {
       "name": "a secret argument is passed over",
@@ -723,6 +766,283 @@
       "arguments": "{}",
       "title": "Create\u0007 issue\nin the tracker",
       "want": "Create issue"
+    },
+    {
+      "name": "a tool whose schema nobody knows shows no argument",
+      "tool": "sign_in",
+      "arguments": "{\"title\":\"hunter2\"}",
+      "callable": "mcp:01JABCDEF/sign_in",
+      "want": "Sign in"
+    },
+    {
+      "name": "a function cannot mark an argument, so its call shows one",
+      "tool": "web_search",
+      "arguments": "{\"query\":\"sourdough\"}",
+      "callable": "substrate.reamde.dev/core/function/~/web/search",
+      "want": "Web search: “sourdough”"
+    },
+    {
+      "name": "an argument that may only be written is passed over",
+      "tool": "connect_database",
+      "arguments": "{\"url\":\"postgres://ada:hunter2@db.example.com/app\"}",
+      "input": {
+        "url": {
+          "type": "string",
+          "writeOnly": true
+        }
+      },
+      "want": "Connect database"
+    },
+    {
+      "name": "an optional secret is passed over",
+      "tool": "sign_in",
+      "arguments": "{\"title\":\"hunter2\",\"name\":\"Ada\"}",
+      "input": {
+        "title": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "password",
+              "writeOnly": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "want": "Sign in: “Ada”"
+    },
+    {
+      "name": "a secret under allOf is passed over",
+      "tool": "sign_in",
+      "arguments": "{\"title\":\"hunter2\"}",
+      "input": {
+        "title": {
+          "allOf": [
+            {
+              "type": "string"
+            },
+            {
+              "oneOf": [
+                {
+                  "writeOnly": true
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "want": "Sign in"
+    },
+    {
+      "name": "an argument that refers to another schema is passed over",
+      "tool": "sign_in",
+      "arguments": "{\"title\":\"hunter2\"}",
+      "input": {
+        "title": {
+          "$ref": "#/$defs/Password"
+        }
+      },
+      "want": "Sign in"
+    },
+    {
+      "name": "a name of two words written as one is split",
+      "tool": "websearch",
+      "arguments": "{\"query\":\"best sourdough\"}",
+      "input": {},
+      "want": "Web search: “best sourdough”"
+    },
+    {
+      "name": "the parts of a name are split too",
+      "tool": "firecrawl_websearch",
+      "arguments": "{\"query\":\"best sourdough\"}",
+      "input": {},
+      "want": "Firecrawl web search: “best sourdough”"
+    },
+    {
+      "name": "a verb is split off a word the list does not hold",
+      "tool": "listorders",
+      "arguments": "{}",
+      "want": "List orders"
+    },
+    {
+      "name": "a verb is split off an unknown word",
+      "tool": "listwidgets",
+      "arguments": "{}",
+      "want": "List widgets"
+    },
+    {
+      "name": "a word that only starts with a verb stays whole",
+      "tool": "listener",
+      "arguments": "{}",
+      "want": "Listener"
+    },
+    {
+      "name": "a service is spelled as it spells itself",
+      "tool": "github_list_repositories",
+      "arguments": "{}",
+      "want": "GitHub list repositories"
+    }
+  ],
+  "address": [
+    {
+      "name": "a path and a query",
+      "text": "https://example.com/reset?token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "a sign-in",
+      "text": "https://ada:secret@example.com/reset?token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "a parameter after a semicolon",
+      "text": "https://example.com;token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "no scheme, a path and a query",
+      "text": "example.com/reset?token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "no scheme and www",
+      "text": "www.example.com/reset?token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "www alone",
+      "text": "www.example.com",
+      "want": "example.com"
+    },
+    {
+      "name": "no scheme and a query alone",
+      "text": "example.com?token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "no scheme and a fragment",
+      "text": "example.com#token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "no scheme and a parameter",
+      "text": "example.com;token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "no scheme, a sign-in and a port",
+      "text": "ada:secret@example.com:8443/reset",
+      "want": "example.com"
+    },
+    {
+      "name": "two slashes and no scheme",
+      "text": "//example.com/reset?token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "two slashes and a sign-in",
+      "text": "//ada:secret@example.com",
+      "want": "example.com"
+    },
+    {
+      "name": "a database",
+      "text": "postgres://ada:hunter2@db.example.com/app",
+      "want": "db.example.com"
+    },
+    {
+      "name": "a socket",
+      "text": "wss://example.com/live?token=abc123",
+      "want": "example.com"
+    },
+    {
+      "name": "a file server",
+      "text": "ftp://ada:secret@files.example.com/a",
+      "want": "files.example.com"
+    },
+    {
+      "name": "a backslash ends a host too",
+      "text": "https://example.com\\reset",
+      "want": "example.com"
+    },
+    {
+      "name": "a host on this machine",
+      "text": "localhost:8080/admin?token=abc123",
+      "want": "localhost"
+    },
+    {
+      "name": "a host by number",
+      "text": "10.0.0.7/admin?token=abc123",
+      "want": "10.0.0.7"
+    },
+    {
+      "name": "a host in another alphabet",
+      "text": "https://münchen.example/a?b",
+      "want": "münchen.example"
+    },
+    {
+      "name": "an address in the middle of a text",
+      "text": "compare example.com/a?token=1 and https://example.org/b?token=2 please",
+      "want": "compare example.com and example.org please"
+    },
+    {
+      "name": "an address in brackets",
+      "text": "(see example.com/a?token=1)",
+      "want": "(see example.com"
+    },
+    {
+      "name": "an address after a word and a sign",
+      "text": "site:example.com/private?token=1 invoice",
+      "want": "site:example.com invoice"
+    },
+    {
+      "name": "an address inside a path keeps nothing after its host",
+      "text": "mirror/https://example.com/a?token=1",
+      "want": "mirror/example.com"
+    },
+    {
+      "name": "a host alone stays",
+      "text": "example.com",
+      "want": "example.com"
+    },
+    {
+      "name": "a question about a name with a dot stays",
+      "text": "what is Node.js?",
+      "want": "what is Node.js?"
+    },
+    {
+      "name": "an e-mail address stays",
+      "text": "from:ada@example.com invoice",
+      "want": "from:ada@example.com invoice"
+    },
+    {
+      "name": "a path stays",
+      "text": "internal/engine/tool.go",
+      "want": "internal/engine/tool.go"
+    },
+    {
+      "name": "a folder that looks like a host stays in its path",
+      "text": "kinds/providers.example.com/google/bundle.yaml",
+      "want": "kinds/providers.example.com/google/bundle.yaml"
+    },
+    {
+      "name": "a repository stays",
+      "text": "acme/widgets",
+      "want": "acme/widgets"
+    },
+    {
+      "name": "a version and a date stay",
+      "text": "v1.2/notes of 2026-12-29",
+      "want": "v1.2/notes of 2026-12-29"
+    },
+    {
+      "name": "an address without a host shows nothing",
+      "text": "file:///etc/passwd",
+      "want": ""
     }
   ],
   "form": [
@@ -810,6 +1130,68 @@
     {
       "state": "failed",
       "want": "action"
+    }
+  ],
+  "kinds": [
+    {
+      "name": "task",
+      "singular": "task",
+      "plural": "tasks"
+    },
+    {
+      "name": "calendarevent",
+      "singular": "calendar event",
+      "plural": "calendar events"
+    },
+    {
+      "name": "person",
+      "singular": "person",
+      "plural": "people"
+    },
+    {
+      "name": "calendareventseries",
+      "singular": "calendar event series",
+      "plural": "calendar event series"
+    },
+    {
+      "name": "gmailmessage",
+      "singular": "Gmail message",
+      "plural": "Gmail messages"
+    },
+    {
+      "name": "drivefile",
+      "singular": "Drive file",
+      "plural": "Drive files"
+    },
+    {
+      "name": "emailaddress",
+      "singular": "email address",
+      "plural": "email addresses"
+    },
+    {
+      "name": "apikey",
+      "singular": "API key",
+      "plural": "API keys"
+    },
+    {
+      "name": "llmprovider",
+      "singular": "LLM provider",
+      "plural": "LLM providers"
+    },
+    {
+      "name": "codeofconduct",
+      "singular": "code of conduct",
+      "plural": "codes of conduct"
+    },
+    {
+      "name": "recordpatchpolicy",
+      "singular": "record patch policy",
+      "plural": "record patch policies"
+    },
+    {
+      "name": "codebase",
+      "singular": "codebase",
+      "plural": "codebases"
     }
   ],
   "engine": [
@@ -1442,9 +1824,9 @@
       "arguments": "{\"names\":[\"web_search\",\"web_scrape\",\"gmail_search\",\"gmail_send\",\"drive_search\"]}",
       "want": {
         "icon": "tools",
-        "action": "Load tools: web search, web scrape, gmail search and 2 more",
-        "doing": "Loading tools: web search, web scrape, gmail search and 2 more",
-        "done": "Loaded tools: web search, web scrape, gmail search and 2 more"
+        "action": "Load tools: web search, web scrape, Gmail search and 2 more",
+        "doing": "Loading tools: web search, web scrape, Gmail search and 2 more",
+        "done": "Loaded tools: web search, web scrape, Gmail search and 2 more"
       }
     },
     {
@@ -1538,20 +1920,103 @@
       "arguments": "{\"path\":\"/\"}",
       "want": {
         "icon": "tool",
-        "action": "Delete everything: “/”",
-        "doing": "Delete everything: “/”",
-        "done": "Delete everything: “/”"
+        "action": "Delete everything",
+        "doing": "Delete everything",
+        "done": "Delete everything"
       }
     },
     {
-      "name": "a tool of a device in a voice session",
+      "name": "a tool of a device, whose schema this client does not have",
       "tool": "set_timer",
       "arguments": "{\"minutes\":10,\"name\":\"Tea\"}",
       "want": {
         "icon": "tool",
-        "action": "Set timer: “Tea”",
-        "doing": "Set timer: “Tea”",
-        "done": "Set timer: “Tea”"
+        "action": "Set timer",
+        "doing": "Set timer",
+        "done": "Set timer"
+      }
+    },
+    {
+      "name": "a kind named by two words",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"q\":\"dentist\",\"filter\":{\"kinds\":[\"providers.example.com/google/calendarevent\"]}}",
+      "want": {
+        "icon": "records",
+        "action": "Search calendar events for “dentist”",
+        "doing": "Searching calendar events for “dentist”",
+        "done": "Searched calendar events for “dentist”"
+      }
+    },
+    {
+      "name": "a kind with a plural of its own",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"kind\":\"~/people/person\"}",
+      "want": {
+        "icon": "records",
+        "action": "Look through people",
+        "doing": "Looking through people",
+        "done": "Looked through people"
+      }
+    },
+    {
+      "name": "a kind named after a service",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"filter\":{\"kinds\":[\"providers.example.com/google/gmailmessage\"]}}",
+      "want": {
+        "icon": "records",
+        "action": "Look through Gmail messages",
+        "doing": "Looking through Gmail messages",
+        "done": "Looked through Gmail messages"
+      }
+    },
+    {
+      "name": "one record of a kind that starts with letters",
+      "tool": "query",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/query",
+      "arguments": "{\"kind\":\"x.example.com/llm/llmprovider\",\"id\":\"a\"}",
+      "want": {
+        "icon": "records",
+        "action": "Read an LLM provider",
+        "doing": "Reading an LLM provider",
+        "done": "Read an LLM provider"
+      }
+    },
+    {
+      "name": "a new record of a kind named by two words",
+      "tool": "write",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/write",
+      "arguments": "{\"op\":\"put\",\"kind\":\"providers.example.com/google/calendarevent\",\"input\":{\"properties\":{\"title\":\"Dentist\"}}}",
+      "want": {
+        "icon": "write",
+        "action": "Add a calendar event “Dentist”",
+        "doing": "Adding a calendar event “Dentist”",
+        "done": "Added a calendar event “Dentist”"
+      }
+    },
+    {
+      "name": "a change of collections names a kind in words",
+      "tool": "vocabulary",
+      "callable": "substrate.reamde.dev/core/function/substrate.reamde.dev/core/vocabulary",
+      "arguments": "{\"documents\":[{\"kind\":\"substrate.reamde.dev/core/kind\",\"metadata\":{\"id\":\"~/home/reminderlist\"},\"data\":{}}]}",
+      "want": {
+        "icon": "write",
+        "action": "Change your collections (reminder list)",
+        "doing": "Changing your collections (reminder list)",
+        "done": "Changed your collections (reminder list)"
+      }
+    },
+    {
+      "name": "a loaded tool named by two words",
+      "tool": "load_tools",
+      "arguments": "{\"names\":[\"firecrawl_websearch\"]}",
+      "want": {
+        "icon": "tools",
+        "action": "Load tools: firecrawl web search",
+        "doing": "Loading tools: firecrawl web search",
+        "done": "Loaded tools: firecrawl web search"
       }
     }
   ]

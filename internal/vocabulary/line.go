@@ -264,8 +264,10 @@ type LineCall struct {
 	Callable string
 	// Arguments is the call's arguments as the model wrote them.
 	Arguments string
-	// Input is the tool's input schema, which marks the secret arguments.
-	Input map[string]any
+	// Input is the tool's input schema, nil where nobody knows it, and Secrets
+	// the arguments it marked as secrets before it was cleaned (LineSecrets).
+	Input   map[string]any
+	Secrets []string
 }
 
 // Render places the call's arguments. When a placeholder outside brackets has
@@ -273,7 +275,7 @@ type LineCall struct {
 func (ln *Line) Render(call LineCall) substrate.ToolLine {
 	args := LineArguments(call.Arguments)
 	place := func(name string) string {
-		if lineSecret(call.Input, name) {
+		if call.secret(name) {
 			return ""
 		}
 		return LineValue(args[name])
@@ -321,7 +323,8 @@ func (f lineForm) render(place func(string) string) (string, bool) {
 }
 
 // PlainLine is the line of a tool that declares none: its title, or its name
-// in words, and its first text argument of LinePlainNames.
+// in words, and its first text argument of LinePlainNames. Where nobody knows
+// which arguments are secret, it shows none.
 func PlainLine(call LineCall) substrate.ToolLine {
 	head := capitalized(LineText(call.Title))
 	if head == "" {
@@ -329,12 +332,17 @@ func PlainLine(call LineCall) substrate.ToolLine {
 		if strings.HasPrefix(call.Callable, "mcp:") {
 			name = call.Callable
 		}
-		head = NameInWords(name)
+		if head = capitalized(ToolWords(name)); head == "" {
+			head = "Tool"
+		}
 	}
 	args := LineArguments(call.Arguments)
+	if !call.marksKnown() {
+		args = nil
+	}
 	for _, name := range LinePlainNames {
 		text, isText := args[name].(string)
-		if !isText || lineSecret(call.Input, name) {
+		if !isText || call.secret(name) {
 			continue
 		}
 		if value := LineText(text); value != "" {
@@ -346,12 +354,64 @@ func PlainLine(call LineCall) substrate.ToolLine {
 	return substrate.ToolLine{Icon: LineIconTool, Action: line, Doing: line, Done: line}
 }
 
-// lineSecret reports whether the input schema marks an argument as a secret,
-// which no line shows.
+// marksKnown reports whether the call says which of its arguments are secret:
+// a function's cannot be marked, and every other tool brings its schema.
+func (call LineCall) marksKnown() bool {
+	return call.Input != nil || strings.HasPrefix(call.Callable, CoreKind(DocFunction)+"/")
+}
+
+// secret reports whether an argument is marked as a secret, which no line
+// shows.
+func (call LineCall) secret(name string) bool {
+	return slices.Contains(call.Secrets, name) || lineSecret(call.Input, name)
+}
+
+// LineSecrets are the top-level arguments an input schema marks as secrets. A
+// schema that is cleaned for a model loses some of the marks, so they are read
+// from the schema as its tool sent it.
+func LineSecrets(input map[string]any) []string {
+	names := []string{}
+	for _, schema := range append(schemaChoices(input), input) {
+		props, _ := schema["properties"].(map[string]any)
+		for name := range props {
+			if lineSecret(input, name) && !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// lineSecret reports whether an input schema marks an argument as a secret, in
+// its own properties or in those of a choice.
 func lineSecret(input map[string]any, name string) bool {
 	props, _ := input["properties"].(map[string]any)
 	prop, _ := props[name].(map[string]any)
-	return prop["format"] == "password"
+	return marksSecret(prop) ||
+		slices.ContainsFunc(schemaChoices(input), func(choice map[string]any) bool { return lineSecret(choice, name) })
+}
+
+// marksSecret reports whether a value's schema, or one of its choices, is a
+// password or may only be written. A reference to another schema is not
+// followed, and counts as a secret.
+func marksSecret(schema map[string]any) bool {
+	return schema["format"] == "password" || schema["writeOnly"] == true || schema["$ref"] != nil ||
+		slices.ContainsFunc(schemaChoices(schema), marksSecret)
+}
+
+// schemaChoices are the schemas under `anyOf`, `oneOf` and `allOf`.
+func schemaChoices(schema map[string]any) []map[string]any {
+	var out []map[string]any
+	for _, key := range []string{"anyOf", "oneOf", "allOf"} {
+		list, _ := schema[key].([]any)
+		for _, item := range list {
+			if choice, isMap := item.(map[string]any); isMap {
+				out = append(out, choice)
+			}
+		}
+	}
+	return out
 }
 
 // LineArguments decodes a call's arguments for a line: an object with its
@@ -386,10 +446,19 @@ func LineValue(v any) string {
 	return ""
 }
 
-var reLineAddress = regexp.MustCompile(`(?i)https?://[^ ]+`)
+// reLineAddress finds an address with everything that hangs on it, up to the
+// next space: after a scheme, after `//` or `www.`, and a host alone that a
+// path, a query or a fragment follows. The last three start where a word does,
+// so the folders of a path are none.
+var reLineAddress = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^ ]*` +
+	`|(^|[^\p{L}\p{N}._/@%+~-])(?:` +
+	`//(?:[^ /?#]*@[^ ]+|[^ /?#;:]+(?:[./?#;]|:[0-9])[^ ]*)` +
+	`|www\.[^ ]+` +
+	`|(?:[^ /?#]*@)?(?:(?:[\p{L}\p{N}_-]+\.)+\p{L}[\p{L}\p{N}-]+|localhost|(?:[0-9]{1,3}\.){3}[0-9]{1,3}|\[[0-9a-f:.]+\])\.?(?::[0-9]+)?(?:[/\\][^ ]*|[?#;][^ ]+)` +
+	`)`)
 
 // LineText is a text as a line shows it: its first line that says something,
-// without control characters, a web address as its host, 60 characters.
+// without control characters, an address as its host, 60 characters.
 func LineText(s string) string {
 	s = strings.Map(func(r rune) rune {
 		switch {
@@ -402,49 +471,43 @@ func LineText(s string) string {
 	}, s)
 	for line := range strings.SplitSeq(s, "\n") {
 		if line = collapseSpaces(line); line != "" {
-			return cutCharacters(collapseSpaces(reLineAddress.ReplaceAllStringFunc(line, addressHost)), LineValueMax)
+			return cutCharacters(collapseSpaces(hostsOnly(line)), LineValueMax)
 		}
 	}
 	return ""
 }
 
-var reLinePort = regexp.MustCompile(`:[0-9]*$`)
-
-// addressHost is a web address's host alone: its path, its query and its
-// sign-in can hold a token.
-func addressHost(address string) string {
-	_, rest, _ := strings.Cut(address, "://")
-	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
-		rest = rest[:end]
+// hostsOnly is a text with each address in it cut to its host.
+func hostsOnly(text string) string {
+	var out strings.Builder
+	end := 0
+	for _, at := range reLineAddress.FindAllStringSubmatchIndex(text, -1) {
+		start := at[0]
+		if at[3] > start { // the character before an address without a scheme
+			start = at[3]
+		}
+		out.WriteString(text[end:start])
+		out.WriteString(addressHost(text[start:at[1]]))
+		end = at[1]
 	}
-	rest = rest[strings.LastIndexByte(rest, '@')+1:]
-	if end := strings.IndexByte(rest, ']'); strings.HasPrefix(rest, "[") && end > 0 {
-		return strings.ToLower(rest[:end+1])
-	}
-	host := strings.TrimRight(strings.ToLower(reLinePort.ReplaceAllString(rest, "")), ".,;:!?)]}>\"'”’")
-	return strings.TrimPrefix(host, "www.")
+	return out.String() + text[end:]
 }
 
 var (
-	reNameHump = regexp.MustCompile(`([a-z0-9])([A-Z])`)
-	reNameGap  = regexp.MustCompile(`[\s\p{Z}_.\-]+`)
+	reLineScheme = regexp.MustCompile(`(?i)^(?:[a-z][a-z0-9+.-]*:)?//`)
+	reLineHost   = regexp.MustCompile(`^(?:\[[^\]]*\]|[\p{L}\p{N}._-]*)`)
 )
 
-// NameInWords is a tool's or an agent's name as words: `search_meetings`,
-// `searchMeetings` and `mcp:01J/search-meetings` all read "Search meetings".
-func NameInWords(name string) string {
-	name = name[strings.LastIndexAny(name, "/:")+1:]
-	name = reNameGap.ReplaceAllString(reNameHump.ReplaceAllString(name, "$1 $2"), " ")
-	name = strings.Map(func(r rune) rune {
-		if isLineControl(r) {
-			return -1
-		}
-		return r
-	}, name)
-	if name = strings.TrimSpace(strings.ToLower(name)); name == "" {
-		return "Tool"
+// addressHost is an address's host alone: its sign-in, its path and what
+// follows can hold a token.
+func addressHost(address string) string {
+	rest := reLineScheme.ReplaceAllString(address, "")
+	if end := strings.IndexAny(rest, `/?#\`); end >= 0 {
+		rest = rest[:end]
 	}
-	return capitalized(name)
+	rest = rest[strings.LastIndexByte(rest, '@')+1:]
+	host := strings.TrimRight(strings.ToLower(reLineHost.FindString(rest)), ".")
+	return strings.TrimPrefix(host, "www.")
 }
 
 // CutLine cuts a line to LineMax characters.

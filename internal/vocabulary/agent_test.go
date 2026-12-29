@@ -282,6 +282,36 @@ func TestAgentBuiltinsAndHiddenFromChat(t *testing.T) {
 	}
 }
 
+// An agent says how a call of it by another one reads, and may place what it
+// is asked and nothing else.
+func TestAgentDeclaresALine(t *testing.T) {
+	load := func(line string) (*vocabulary.Registry, error) {
+		return loadAgAuthorityWithCore(t, agAuthority(`  description: sorts widgets
+  prompt: You sort widgets.
+  provider: default
+  model: claude-opus-5
+`+line))
+	}
+	r, err := load("  line: {icon: records, action: Sort widgets, doing: \"Sorting widgets: {input}\", done: Sorted widgets}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ag, err := r.ResolveAgent("ag.example.com/ag/classifier")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ag.Line == nil || ag.Line.Icon != "records" || ag.Line.Doing != "Sorting widgets: {input}" {
+		t.Fatalf("line %+v", ag.Line)
+	}
+	if g, _ := r.PackageByName("ag.example.com/ag"); g.NeedsDialect != 10 {
+		t.Fatalf("the package needs dialect %d, want 10", g.NeedsDialect)
+	}
+	_, err = load("  line: {action: Sort, doing: \"Sorting in {thread}\", done: Sorted}\n")
+	wantContains(t, err, "data.line: doing: {thread} is not a declared argument")
+	_, err = load("  line: {action: Sort, doing: Sorting, done: Sorted, failed: Failed}\n")
+	wantContains(t, err, `unknown key "failed"`)
+}
+
 // An agent's purpose takes a kind's three words and nothing else, and an
 // absent key stays absent: the reader takes it as primary, the declaration
 // never gains it.

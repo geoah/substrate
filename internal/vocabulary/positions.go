@@ -106,12 +106,12 @@ var declarationPositions = map[string]map[string]keyClass{
 	"functionDataKeys": {
 		"authority": atAuthority, "package": atWord, "description": atText, "approval": atWord,
 		"arguments": atObject("functionArgKeys"), "confirmation": atText, "effect": atWord,
-		"execution": atWord, "line": atObject("functionLineKeys"), "offer": atObject("functionOfferKeys"),
+		"execution": atWord, "line": atObject("lineKeys"), "offer": atObject("functionOfferKeys"),
 		"permissions": atObject("functionPermissionKeys"), "returns": atObject("functionArgKeys"),
 		"runtime": atWord, "source": atCode, "stream": atWord, "timeout": atWord,
 	},
 	"functionArgKeys":   {"description": atText, "name": atWord, "repeated": atWord, "required": atWord, "type": atRef, "values": atText},
-	"functionLineKeys":  {"action": atText, "doing": atText, "done": atText, "icon": atWord},
+	"lineKeys":          {"action": atText, "doing": atText, "done": atText, "icon": atWord},
 	"functionOfferKeys": {"agents": atRef, "name": atWord},
 	"functionPermissionKeys": {
 		"agents": atRef, "call": atRef, "mutations": atWord, "network": atText,
@@ -123,6 +123,7 @@ var declarationPositions = map[string]map[string]keyClass{
 		"authority": atAuthority, "package": atWord, "description": atText,
 		"budgets": atObject("agentBudgetKeys"), "compaction": atObject("agentCompactionKeys"),
 		"context": atObject("agentContextKeys"), "hiddenFromChat": atWord,
+		"line": atObject("lineKeys"),
 		// A model is the provider's string, never a name of this substrate's.
 		"model": atWord, "models": atWord,
 		"params": atText, "permissions": atObject("agentPermissionKeys"), "prompt": atPrompt,

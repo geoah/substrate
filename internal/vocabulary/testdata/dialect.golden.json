@@ -30,6 +30,7 @@
       "context",
       "description",
       "hiddenFromChat",
+      "line",
       "model",
       "models",
       "package",
@@ -174,12 +175,6 @@
       "stream",
       "timeout"
     ],
-    "functionLineKeys": [
-      "action",
-      "doing",
-      "done",
-      "icon"
-    ],
     "functionOfferKeys": [
       "agents",
       "name"
@@ -210,6 +205,12 @@
     "labelKeys": [
       "plural",
       "singular"
+    ],
+    "lineKeys": [
+      "action",
+      "doing",
+      "done",
+      "icon"
     ],
     "linkPropKeys": [
       "comparator",
@@ -406,6 +407,7 @@
       "highEffortMaxTurns": 9
     },
     "agentDataKeys": {
+      "line": 10,
       "voice": 8
     },
     "agentToolsFromKeys": {
@@ -427,7 +429,7 @@
     "functionDataKeys": {
       "line": 10
     },
-    "functionLineKeys": {
+    "lineKeys": {
       "action": 10,
       "doing": 10,
       "done": 10,

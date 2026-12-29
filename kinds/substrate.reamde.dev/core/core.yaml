@@ -147,7 +147,7 @@ data:
   # version 78: threadtask's card says one request keeps one plan.
   # version 79: a secret may take its value from one of the owner's own.
   # version 80: a trigger's run names the thread its agent ran on.
-  # version 81: a function says how a call of it reads (`line`).
+  # version 81: a function and an agent say how a call of it reads (`line`).
   version: 81
   # `run` became `triggerrun` (2026-09-12). The old name is NOT retired here:
   # the boot upgrade never prunes, so a header retiring a kind an existing

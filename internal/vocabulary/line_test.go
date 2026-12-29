@@ -38,6 +38,16 @@ type lineCases struct {
 		Name, Tool, Title, Callable, Arguments, Want string
 		Input                                        map[string]any
 	} `json:"plain"`
+	Address []struct{ Name, Text, Want string } `json:"address"`
+	Kinds   []struct{ Name, Singular, Plural string }
+}
+
+// lineInput is the input schema of a case, nil where the case has none.
+func lineInput(properties map[string]any) map[string]any {
+	if properties == nil {
+		return nil
+	}
+	return map[string]any{"properties": properties}
 }
 
 func readLineCases(t *testing.T) lineCases {
@@ -80,7 +90,7 @@ func TestLineCasesRender(t *testing.T) {
 			}
 			got := line.Render(vocabulary.LineCall{
 				Name: c.Tool, Title: c.Title, Callable: c.Callable, Arguments: c.Arguments,
-				Input: map[string]any{"properties": c.Input},
+				Input: lineInput(c.Input),
 			})
 			if got != c.Want {
 				t.Fatalf("got  %+v\nwant %+v", got, c.Want)
@@ -94,12 +104,59 @@ func TestLineCasesPlain(t *testing.T) {
 		t.Run(c.Name, func(t *testing.T) {
 			got := vocabulary.PlainLine(vocabulary.LineCall{
 				Name: c.Tool, Title: c.Title, Callable: c.Callable, Arguments: c.Arguments,
-				Input: map[string]any{"properties": c.Input},
+				Input: lineInput(c.Input),
 			})
 			if want := (substrate.ToolLine{Icon: "tool", Action: c.Want, Doing: c.Want, Done: c.Want}); got != want {
 				t.Fatalf("got  %+v\nwant %+v", got, want)
 			}
 		})
+	}
+}
+
+func TestLineCasesAddress(t *testing.T) {
+	cases := readLineCases(t).Address
+	if len(cases) == 0 {
+		t.Fatal("the cases file has no address cases")
+	}
+	for _, c := range cases {
+		if got := vocabulary.LineText(c.Text); got != c.Want {
+			t.Errorf("%s: %q shows as %q, want %q", c.Name, c.Text, got, c.Want)
+		}
+	}
+}
+
+func TestLineCasesKinds(t *testing.T) {
+	cases := readLineCases(t).Kinds
+	if len(cases) == 0 {
+		t.Fatal("the cases file has no kinds cases")
+	}
+	for _, c := range cases {
+		if one, many := vocabulary.KindWords(c.Name); one != c.Singular || many != c.Plural {
+			t.Errorf("%s reads %q and %q, want %q and %q", c.Name, one, many, c.Singular, c.Plural)
+		}
+	}
+}
+
+// A schema that is cleaned for a model loses `writeOnly`, so discovery keeps
+// the names of the secret arguments from the one the server sent.
+func TestLineSecretsAreReadFromTheSchemaAsSent(t *testing.T) {
+	var sent map[string]any
+	if err := json.Unmarshal([]byte(`{
+		"properties": {
+			"url": {"type": "string", "writeOnly": true},
+			"pin": {"anyOf": [{"type": "string", "format": "password"}, {"type": "null"}]},
+			"name": {"type": "string"},
+			"size": {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+		},
+		"allOf": [{"properties": {"title": {"format": "password"}}}]
+	}`), &sent); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := vocabulary.LineSecrets(sent), []string{"pin", "title", "url"}; !slices.Equal(got, want) {
+		t.Fatalf("secrets %v, want %v", got, want)
+	}
+	if got := vocabulary.LineSecrets(nil); got == nil || len(got) != 0 {
+		t.Fatalf("secrets of no schema %#v, want an empty list that says so", got)
 	}
 }
 
@@ -208,23 +265,25 @@ func TestFunctionLineIsCheckedAtApply(t *testing.T) {
 	}
 }
 
-// A line's icon is checked twice: by the loader's list, and by the function
-// kind's enum on the stored row.
-func TestFunctionKindListsTheLineIcons(t *testing.T) {
+// A line's icon is checked twice: by the loader's list, and by the kind's enum
+// on the stored row.
+func TestTheDeclarationKindsListTheLineIcons(t *testing.T) {
 	r, err := vocabulary.LoadFS(kinds.Seed())
 	if err != nil {
 		t.Fatal(err)
 	}
-	kind, err := r.Resolve("substrate.reamde.dev/core/function")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for _, v := range kind.Props["line"].Fields["icon"].Values {
-		got = append(got, v.Value)
-	}
-	if !slices.Equal(got, vocabulary.LineIcons) {
-		t.Fatalf("the function kind admits %v, the loader %v", got, vocabulary.LineIcons)
+	for _, name := range []string{vocabulary.DocFunction, vocabulary.DocAgent} {
+		kind, err := r.Resolve(vocabulary.CoreKind(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, v := range kind.Props["line"].Fields["icon"].Values {
+			got = append(got, v.Value)
+		}
+		if !slices.Equal(got, vocabulary.LineIcons) {
+			t.Errorf("the %s kind admits %v, the loader %v", name, got, vocabulary.LineIcons)
+		}
 	}
 }
 
