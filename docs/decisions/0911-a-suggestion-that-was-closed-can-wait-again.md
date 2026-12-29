@@ -30,7 +30,7 @@ suggestion that was put back from one that never left.
 
 - `substrate.reamde.dev/tasks/task` version 9 declares `abandoned` to
   `proposed` and `done` to `proposed`. Both stamp the new optional
-  `putBackAt`.
+  `putBackAt`, and so does `abandoned` to `open`, which was allowed before.
 - The patch names `completedAt: null` beside `status: proposed`, as the one
   that reopens a task does: a transition stamps a time and clears none.
 - What closes suggestions takes nothing from before `putBackAt` as a reason
@@ -50,7 +50,7 @@ suggestion that was put back from one that never left.
 
 `TestTodayBodiesHoldTheirRules` puts suggestions back and runs `fade` and
 `advise` over them. `TestAClosedSuggestionWaitsAgain` holds the two moves and
-their stamp in the package's declaration.
+the three stamps in the package's declaration.
 
 ## More Information
 

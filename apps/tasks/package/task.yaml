@@ -158,8 +158,13 @@ data:
           to: open
         - from: open
           to: abandoned
+        # Version 9: taking up again what was abandoned is stamped too, so a
+        # reader of why a task is closed (`fadedAt` on its `today` advice)
+        # tells an older reason from the one it is closed for now.
         - from: abandoned
           to: open
+          stamps:
+            putBackAt: now
         # Version 9: a suggestion that was closed waits again, where it was
         # dismissed by mistake, faded, or closed on a record that turned out
         # to settle something else. Adding it as a task instead would say the
@@ -178,12 +183,13 @@ data:
     completedAt:
       type: datetime
       description: when it was marked done
-    # `putBackAt` (version 9): what closed the suggestion before this was
-    # undone, so a rule that closes suggestions on what a record says reads
-    # nothing older than this as a reason to close it again.
+    # `putBackAt` (version 9): what closed the task before this was undone,
+    # so a rule that closes suggestions on what a record says reads nothing
+    # older than this as a reason to close one again.
     putBackAt:
       type: datetime
-      description: when a suggestion that had been closed was last put back
+      description: when it was last put back, as a suggestion or as a task
+        to do, after it had been closed as a suggestion or abandoned
     # ---- where it came from, and who it involves --------------------------------
     # `origin` (version 3), as an observed row names the record it was built
     # from (decision record 0162). Unpinned: a task comes from a message, a

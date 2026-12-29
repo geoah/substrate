@@ -217,6 +217,11 @@ SUBSTRATE_INSECURE_AUTHORITY_DOCS="substrate.reamde.dev=$PWD/.dev/authority/auth
 mise run console:build && mise run dev:restart   # the approval page is the console's
 ```
 
+A repository that already holds an earlier version, such as 8 beside a tree
+at 9, takes the new one only from a document that lists both. Run the same
+`--out` line first from a checkout of the published version, into the same
+folder: the second run lists every closure the folder holds.
+
 Register a repository, run the app, give the connect screen
 `http://localhost:8080`, sign in on the approval page, and approve: it reads
 "Install Tasks", and the app's Settings then say "Tasks package", "Version 3",

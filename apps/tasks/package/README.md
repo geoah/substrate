@@ -97,7 +97,7 @@ task ──origin (any kind)──► the record it was made from
 | `priority` | enum, default `none` | none, low, medium, high, urgent: the sample's ladder. |
 | `status` | state: `proposed`, `open`, `done`, `abandoned` | Born `open`; an agent's suggestion waits as `proposed`. |
 | `completedAt` | datetime | Stamped by the move to `done`. |
-| `putBackAt` | datetime | When a suggestion that had been closed was last put back; stamped by the moves to `proposed`. Version 9. |
+| `putBackAt` | datetime | When it was last put back after it had been closed; stamped by the moves to `proposed` and by `abandoned` to `open`. Version 9. |
 | `origin` | reference to any kind | The record the task was made from, such as a message or an issue. Version 3. |
 | `originAt` | datetime | When what the task was made from was said or happened, where its maker knows it. Version 5. |
 | `people` | repeated reference to `substrate.reamde.dev/core/contact`, `mustExist` | The people the task involves. Version 3. |

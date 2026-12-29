@@ -817,7 +817,10 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 
 // A SUGGESTION THAT WAS CLOSED CAN WAIT AGAIN (decision 0911). The `tasks`
 // package is an app's, published from apps/tasks, and `fade` and `advise` read
-// `putBackAt` off its task: the two moves back to `proposed` stamp it.
+// `putBackAt` off its task: the two moves back to `proposed` stamp it. So does
+// taking up again what was abandoned: a list of what age ended names a task
+// abandoned since its `fadedAt`, and one the owner reopened and then dropped
+// is theirs.
 func TestAClosedSuggestionWaitsAgain(t *testing.T) {
 	raw, err := os.ReadFile("../apps/tasks/package/task.yaml")
 	if err != nil {
@@ -833,13 +836,13 @@ func TestAClosedSuggestionWaitsAgain(t *testing.T) {
 	}
 	back := map[string]bool{}
 	for _, m := range asList(asMapping(properties["status"])["transitions"]) {
-		if move := asMapping(m); move["to"] == "proposed" {
-			from, _ := move["from"].(string)
-			back[from] = asMapping(move["stamps"])["putBackAt"] == "now"
+		move := asMapping(m)
+		if asMapping(move["stamps"])["putBackAt"] == "now" {
+			back[fmt.Sprintf("%v to %v", move["from"], move["to"])] = true
 		}
 	}
-	if len(back) != 2 || !back["abandoned"] || !back["done"] {
-		t.Errorf("the moves back to proposed that stamp putBackAt are %v, want those from abandoned and done", back)
+	if len(back) != 3 || !back["abandoned to proposed"] || !back["done to proposed"] || !back["abandoned to open"] {
+		t.Errorf("the moves that stamp putBackAt are %v, want those from abandoned and from done to proposed, and from abandoned to open", back)
 	}
 }
 
