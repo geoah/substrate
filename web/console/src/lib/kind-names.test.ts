@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest"
 
+import { pluralWord, splitWords } from "@substrate/chat"
 import type { KindInfo } from "@/lib/api/types"
 import {
   displayName,
@@ -7,8 +8,6 @@ import {
   lowerFirst,
   packageDisplayName,
   rememberKindLabels,
-  pluralWord,
-  splitWords,
   untitled,
 } from "./kind-names"
 

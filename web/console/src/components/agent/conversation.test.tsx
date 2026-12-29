@@ -3461,7 +3461,8 @@ describe("calls that wait for the owner", () => {
     await screen.findByRole("button", { name: "Approve" })
     state = "denied"
     act(() => moved("own"))
-    expect(await screen.findByText("Declined")).toBeTruthy()
+    // On the call's line and on its card.
+    expect(await screen.findAllByText("Declined")).toHaveLength(2)
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
   })
 

@@ -85,7 +85,9 @@ const SHAPES: ((output: Record<string, unknown>) => ToolResult | undefined)[] =
 /** A function tool's settled result in a known shape, read from the
  * `{output, effects}` its function answered; undefined while it runs, when
  * it failed, or for an output of no known shape. */
-export function toolResult(call: ToolCallView): ToolResult | undefined {
+export function toolResult(
+  call: Pick<ToolCallView, "ok" | "output">
+): ToolResult | undefined {
   if (call.ok !== true) return undefined
   const output = object(object(parse(call.output)).output)
   for (const read of SHAPES) {

@@ -37,7 +37,8 @@ import { callToolLine } from "@/lib/agent-chat"
 import { HOST_FUNCTION_QUERY } from "@/lib/agent-grants"
 import {
   agentWord,
-  APPROVAL_NAME,
+  approvalMoves,
+  approvalQueryOptions,
   approvalViewOf,
   isOpenApproval,
   variablesSentence,
@@ -101,10 +102,8 @@ export const ApprovalCard = memo(function ApprovalCard({
   const [expanded, setExpanded] = useState(false)
   const shownBelow = useShownBelow(id) && !below
   const record = useQuery({
-    ...recordQueryOptions(CORE_AUTHORITY, LLM_PACKAGE_NAME, APPROVAL_NAME, id),
-    // An ended call is never read again: nothing about it changes.
-    enabled: ({ state: { data } }) =>
-      !data || isOpenApproval(approvalViewOf(data).state),
+    ...approvalQueryOptions(id),
+    enabled: approvalMoves,
   })
   const view = record.data && approvalViewOf(record.data)
   const change = useProposedChange(view)

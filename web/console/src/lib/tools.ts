@@ -5,6 +5,8 @@
  * went. The function reference stays the identity; every name here is a
  * label. */
 
+import { splitVerb } from "@substrate/chat"
+
 import {
   CORE_AUTHORITY,
   CORE_PACKAGE,
@@ -26,7 +28,6 @@ import {
   displayPlural,
   lowerFirst,
   packageDisplayName,
-  splitWords,
 } from "@/lib/kind-names"
 
 /** The four host functions core ships. */
@@ -271,33 +272,6 @@ const HOST_NAMES: Record<string, string> = {
   [HOST_ASK]: "Ask you a question",
 }
 
-/** Verbs a function name commonly opens with; the kind-name word list has
- * nouns only. */
-const VERBS = [
-  "archive",
-  "classify",
-  "count",
-  "create",
-  "delete",
-  "export",
-  "fetch",
-  "find",
-  "get",
-  "import",
-  "list",
-  "make",
-  "mark",
-  "merge",
-  "save",
-  "search",
-  "send",
-  "set",
-  "sync",
-  "summarize",
-  "tag",
-  "update",
-]
-
 /** A function's local name in words: `savenote` → ["save", "note"],
  * `noteTitle` → ["note", "title"]. A name that does not split reads whole. */
 export function nameWords(name: string): string[] {
@@ -307,15 +281,7 @@ export function nameWords(name: string): string[] {
     .split(/[\s_-]+/)
     .filter(Boolean)
   if (cased.length > 1) return cased
-  const word = cased[0] ?? name
-  const verb = VERBS.filter(
-    (v) => word.startsWith(v) && word.length > v.length
-  ).sort((a, b) => b.length - a.length)[0]
-  if (verb) {
-    const rest = word.slice(verb.length)
-    return [verb, ...(splitWords(rest) ?? [rest])]
-  }
-  return splitWords(word) ?? [word]
+  return splitVerb(cased[0] ?? name)
 }
 
 /** The name a person reads: core's four in words, a provider's sync named as

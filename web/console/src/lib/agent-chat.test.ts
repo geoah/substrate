@@ -513,6 +513,35 @@ describe("what a tool call did", () => {
     )
   })
 
+  it("reads a search and a page of a call without a line from what came back", () => {
+    const known = { function: "~/web/fetch" }
+    const page = call({
+      name: "web_read",
+      arguments: '{"url":"https://www.bbc.example/news?token=abc"}',
+      output: JSON.stringify({
+        output: { url: "https://www.bbc.example/news", content: "News." },
+      }),
+    })
+    expect(reads(page, known)).toBe("Read bbc.example")
+    // Something it made also has an address and a title.
+    const made = call({
+      name: "create_issue",
+      output: '{"output":{"url":"https://a.example/1","title":"Bug"}}',
+    })
+    expect(reads(made, known)).toBe("Create issue")
+    const search = call({
+      name: "web_search",
+      arguments: '{"query":"best sourdough"}',
+      output: JSON.stringify({
+        output: { results: [{ title: "", url: "https://a.example" }] },
+      }),
+    })
+    expect(reads(search, known)).toBe("Searched for “best sourdough”, 1 result")
+    expect(reads({ ...search, ok: false }, known)).toBe(
+      "Web search: “best sourdough”"
+    )
+  })
+
   it("says what a read found after the line", () => {
     const query = { function: "substrate.reamde.dev/core/query" }
     const search = call({

@@ -17,7 +17,7 @@
  * change and a batch of questions. */
 
 import { memo, useState } from "react"
-import { toolIcon, type ToolIcon } from "@substrate/chat"
+import { approvalLineForm, toolIcon, type ToolIcon } from "@substrate/chat"
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import {
@@ -55,7 +55,10 @@ import { KindPath } from "@/components/identity/kind-ref"
 import { RecordRef } from "@/components/identity/record-ref"
 import { Spinner } from "@/components/ui/spinner"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
-import { useBackgroundRun } from "@/hooks/use-background-run"
+import {
+  useBackgroundRun,
+  type BackgroundState,
+} from "@/hooks/use-background-run"
 import { useHasQueryClient } from "@/hooks/use-has-query-client"
 import {
   agentName,
@@ -74,8 +77,11 @@ import {
   type ToolSubject,
 } from "@/lib/agent-chat"
 import {
+  approvalMoves,
+  approvalQueryOptions,
   approvalViewOf,
   isOpenApproval,
+  type ApprovalState,
   subagentApprovalsQueryOptions,
   type ApprovalView,
 } from "@/lib/api/approvals"
@@ -291,6 +297,17 @@ export const ToolCallCard = memo(function ToolCallCard({
       />
     )
   }
+  if (approvalIdOf(call) && client) {
+    return (
+      <HeldCall
+        id={approvalIdOf(call) ?? ""}
+        call={call}
+        resolved={resolved}
+        open={open}
+        onOpen={setOpen}
+      />
+    )
+  }
   if (call.child && client) {
     return (
       <BackgroundSubagentCall
@@ -319,6 +336,13 @@ export const ToolCallCard = memo(function ToolCallCard({
   )
 })
 
+/** A call that answered while its work went on: whether that still runs or
+ * waits. */
+interface Background {
+  goesOn: boolean
+  waits: boolean
+}
+
 /** A check or a command that its sandbox goes on with after it answered the
  * call. The line says so until the watch hears its end. */
 function BackgroundCommand({
@@ -333,22 +357,56 @@ function BackgroundCommand({
 }) {
   const { call } = rest
   const state = useBackgroundRun(run)
-  const goesOn = state === "waits" || state === "runs"
   return (
     <ToolCall
       {...rest}
-      background={
-        goesOn
-          ? { goesOn, waits: state === "waits" }
-          : state === "unwatched"
-            ? { goesOn, waits: false }
-            : undefined
-      }
+      background={wentOn(state)}
       call={
         state === "failed" || state === "canceled"
           ? { ...call, job: state }
           : call
       }
+    />
+  )
+}
+
+/** Whether a call's work went on after it answered, and whether it still
+ * does. */
+function wentOn(state: BackgroundState | undefined): Background | undefined {
+  const goesOn = state === "waits" || state === "runs"
+  return goesOn || state === "unwatched"
+    ? { goesOn, waits: state === "waits" }
+    : undefined
+}
+
+/** A call that was held for the owner's approval, which says where it is now
+ * (decision record 0254). */
+function HeldCall({
+  id,
+  ...rest
+}: {
+  id: string
+  call: ToolCallView
+  resolved: ResolvedTool
+  open: boolean
+  onOpen: (open: boolean) => void
+}) {
+  const record = useQuery({
+    ...approvalQueryOptions(id),
+    enabled: approvalMoves,
+  })
+  const view = record.data && approvalViewOf(record.data)
+  const run = useBackgroundRun(
+    view?.state === "done" && view.mcp?.sandbox
+      ? backgroundRun(view.output)
+      : undefined
+  )
+  const ended = run === "failed" || run === "canceled"
+  return (
+    <ToolCall
+      {...rest}
+      approvalState={ended ? "failed" : view?.state}
+      background={wentOn(run)}
     />
   )
 }
@@ -443,6 +501,7 @@ function ToolCall({
   waits,
   decided,
   background,
+  approvalState = "pending",
   open,
   onOpen,
 }: {
@@ -454,8 +513,9 @@ function ToolCall({
   waits?: boolean
   /** What its sub-agent asked for and the owner decided. */
   decided?: ApprovalView[]
-  /** It answered while its work went on: whether that still runs or waits. */
-  background?: { goesOn: boolean; waits: boolean }
+  background?: Background
+  /** Where the approval that held it is, once that is read. */
+  approvalState?: ApprovalState
   open: boolean
   onOpen: (open: boolean) => void
 }) {
@@ -464,7 +524,13 @@ function ToolCall({
   // A background job still working reads as a running call: its handle is
   // not its result.
   const working = call.job === "working"
-  const running = call.ok === undefined || working || background?.goesOn
+  // A call held for the owner's approval did not run: its card says what
+  // would, and where it ended once decided (decision record 0254).
+  const approval = approvalIdOf(call)
+  const approved =
+    Boolean(approval) && approvalLineForm(approvalState) === "doing"
+  const running =
+    call.ok === undefined || working || background?.goesOn || approved
   const failed =
     call.ok === false || call.job === "failed" || call.job === "canceled"
   const written = callToolLine(call, resolved)
@@ -473,16 +539,13 @@ function ToolCall({
     : written
   const summary = background?.goesOn
     ? toolLine.doing
-    : callWords(call, toolLine, resolved, title)
+    : callWords(call, toolLine, resolved, title, approvalState)
   const Icon = TOOL_ICONS[toolIcon(toolLine)]
   // A propose lands a row somebody has to decide: the change is NOT applied
   // until then, so the call carries the suggestion itself.
   const proposed = requestIdOf(call)
   // An ask's interaction renders as the form card, the same live-state rule.
   const asked = interactionIdOf(call)
-  // A call held for the owner's approval did not run: its card says what
-  // would, and where it ended once decided (decision record 0254).
-  const approval = approvalIdOf(call)
   // A function whose result has a shape the console knows draws it under
   // the line, so its payload is not shown again as raw output. The host
   // functions and sub-agents have details of their own.
@@ -559,12 +622,17 @@ function ToolCall({
             <HourglassIcon className="size-3.5" />
             Waiting for you
           </span>
-        ) : approval ? (
+        ) : approval && approvalState === "pending" ? (
           <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
             <HourglassIcon className="size-3.5" />
             Asked for your approval
           </span>
-        ) : failed ? (
+        ) : approval && approvalState === "denied" ? (
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
+            <XIcon className="size-3.5" />
+            Declined
+          </span>
+        ) : failed || (approval && approvalState === "failed") ? (
           <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-destructive">
             <CircleAlertIcon className="size-3.5" />
             {call.job === "canceled" ? "Canceled" : "Didn’t work"}

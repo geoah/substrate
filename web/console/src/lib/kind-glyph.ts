@@ -3,6 +3,7 @@
  * name; the hue from the same words where they have one, else from a hash of
  * the full reference, which never changes while the kind exists. */
 
+import { splitWords } from "@substrate/chat"
 import {
   AtSign,
   BookOpen,
@@ -28,7 +29,6 @@ import {
 
 import { splitKind } from "@/lib/api/http"
 import type { KindInfo } from "@/lib/api/types"
-import { splitWords } from "@/lib/kind-names"
 
 export const KIND_HUES = [
   "gray",

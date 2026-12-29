@@ -6,6 +6,7 @@
  * Nothing here is sent to the API: display names are the console's own. */
 
 import {
+  approvalLineForm,
   serverToolLine,
   toolLine,
   toolLineForm,
@@ -55,7 +56,7 @@ import {
   type PropSpec,
 } from "@/lib/record-schema"
 import type { SandboxAction } from "@/lib/sandbox"
-import { toolResult } from "@/lib/tool-views"
+import { toolResult, webHost } from "@/lib/tool-views"
 import { kindPatternWords } from "@/lib/tools"
 
 const FUNCTION_PREFIX = `${FUNCTION_KIND}/`
@@ -689,9 +690,10 @@ export function scheduledIdOf(
 }
 
 /** A call's line: the server's where it sent one, else the console's words for
- * an environment's tool, else what the chat package makes of the call. */
+ * an environment's tool or for a call that brought links or a page, else what
+ * the chat package makes of the call. */
 export function callToolLine(
-  call: ToolLineCall,
+  call: ToolLineCall & { output?: string; ok?: boolean },
   resolved: ResolvedTool
 ): ToolLine {
   const { function: fn, subagent, sandbox } = resolved
@@ -702,9 +704,37 @@ export function callToolLine(
       : call.callable
   return (
     serverToolLine(call.line) ??
-    (sandbox && { icon: "tool", ...sandbox }) ??
+    (sandbox ? { icon: "tool", ...sandbox } : undefined) ??
+    (fn ? webLine(call) : undefined) ??
     toolLine({ ...call, callable }, { kind: kindInSentence })
   )
+}
+
+/** The line of a call that carries none, from what it brought: a list of links
+ * is a search, and a page that the call named was read. */
+function webLine(
+  call: ToolLineCall & { output?: string; ok?: boolean }
+): ToolLine | undefined {
+  const result = toolResult(call)
+  const { query, url } = parseJSON(call.arguments)
+  if (result?.type === "web-page" && typeof url === "string") {
+    const host = webHost(result.page.url)
+    return {
+      icon: "web",
+      action: `Read ${host}`,
+      doing: `Reading ${host}`,
+      done: `Read ${host}`,
+    }
+  }
+  if (result?.type !== "web-hits" || typeof query !== "string" || !query.trim())
+    return undefined
+  const phrase = quoted(query)
+  return {
+    icon: "web",
+    action: `Search for ${phrase}`,
+    doing: `Searching for ${phrase}`,
+    done: `Searched for ${phrase}`,
+  }
 }
 
 const kindInSentence = (kind: string) => ({
@@ -715,14 +745,18 @@ const kindInSentence = (kind: string) => ({
 /** A call's line as the transcript shows it: in the form of the call's state,
  * and after a call that ended well what its result adds. `title` is the
  * heading of the one record the call worked on (toolSubject), read for it when
- * its answer did not carry it. */
+ * its answer did not carry it. `approval` is the state of the approval of a
+ * call that was held for one. */
 export function callWords(
   call: ToolCallView,
   line: ToolLine,
   resolved: ResolvedTool,
-  title?: string
+  title?: string,
+  approval = "pending"
 ): string {
-  const form = toolLineForm({ ...call, held: Boolean(approvalIdOf(call)) })
+  const form = approvalIdOf(call)
+    ? approvalLineForm(approval)
+    : toolLineForm(call)
   if (form !== "done") return line[form]
   return line.done + resultWords(call, line.done, resolved, title)
 }

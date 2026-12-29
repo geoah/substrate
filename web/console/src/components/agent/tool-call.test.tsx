@@ -7,6 +7,7 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { NuqsTestingAdapter } from "nuqs/adapters/testing"
 import type { ReactNode } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -35,7 +36,10 @@ vi.mock("@tanstack/react-router", () => ({
 }))
 
 import { ConsolePreferencesContext } from "@/hooks/use-console-preferences"
-import { subagentApprovalsQueryOptions } from "@/lib/api/approvals"
+import {
+  approvalQueryOptions,
+  subagentApprovalsQueryOptions,
+} from "@/lib/api/approvals"
 import type { SubstrateRecord } from "@/lib/api/types"
 import { DEFAULT_SETTINGS } from "@/lib/console-preferences"
 import type { ToolCallView } from "@/lib/api/transcript"
@@ -59,7 +63,8 @@ function renderCard(
   request?: SubstrateRecord,
   technical = false,
   agent?: SubstrateRecord,
-  asked?: SubstrateRecord[]
+  asked?: SubstrateRecord[],
+  approval?: SubstrateRecord
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -76,6 +81,8 @@ function renderCard(
       request
     )
   }
+  if (approval)
+    client.setQueryData(approvalQueryOptions(approval.id).queryKey, approval)
   if (asked && view.child) {
     client.setQueryData(
       subagentApprovalsQueryOptions(view.child.thread).queryKey,
@@ -98,7 +105,9 @@ function renderCard(
       }}
     >
       <QueryClientProvider client={client}>
-        <ToolCallCard call={view} agent={agent} />
+        <NuqsTestingAdapter>
+          <ToolCallCard call={view} agent={agent} />
+        </NuqsTestingAdapter>
       </QueryClientProvider>
     </ConsolePreferencesContext.Provider>
   )
@@ -294,6 +303,64 @@ describe("the tool line", () => {
       expect(screen.getByLabelText("Done")).toBeTruthy()
       expect(screen.queryByText("Waiting for you")).toBeNull()
       expect(screen.getAllByText(/^You /)).toHaveLength(1)
+    })
+  })
+
+  describe("a call held for the owner's approval", () => {
+    const line = {
+      icon: "message",
+      action: "Send mail to ada@example.com",
+      doing: "Sending mail to ada@example.com",
+      done: "Sent mail to ada@example.com",
+    }
+    const heldLine = (state?: string) => {
+      const { container } = renderCard(
+        call({
+          name: "sendmail",
+          callable: "function:test.example:mail:sendmail",
+          arguments: '{"to":"ada@example.com"}',
+          output: '{"approval":"ap1","status":"waiting"}',
+          changes: [
+            {
+              seq: 1,
+              kind: "substrate.reamde.dev/llm/approval",
+              id: "ap1",
+              op: "put",
+            },
+          ],
+          line,
+        }),
+        undefined,
+        false,
+        undefined,
+        undefined,
+        state
+          ? {
+              id: "ap1",
+              kind: "substrate.reamde.dev/llm/approval",
+              properties: { state, tool: "sendmail" },
+              labels: {},
+              version: 1,
+              createdAt: "2026-08-13T10:00:00Z",
+              updatedAt: "2026-08-13T10:00:00Z",
+            }
+          : undefined
+      )
+      const shown = container.querySelector(".rounded-lg.border")
+      const done = shown?.querySelector('[aria-label="Done"]') ? " (done)" : ""
+      return (shown?.textContent ?? "") + done
+    }
+
+    it.each([
+      [undefined, `${line.action}Asked for your approval`],
+      ["pending", `${line.action}Asked for your approval`],
+      ["approved", line.doing],
+      ["running", line.doing],
+      ["done", `${line.done} (done)`],
+      ["failed", `${line.action}Didn’t work`],
+      ["denied", `${line.action}Declined`],
+    ])("says where it is when its approval is %s", (state, want) => {
+      expect(heldLine(state)).toBe(want)
     })
   })
 
@@ -877,7 +944,7 @@ describe("a tool whose result has a known shape", () => {
   it("says the search in words and draws its hits as pills that open a new tab", () => {
     const { container } = renderCard(search)
     expect(
-      screen.getByText("Web search: “quiet robot vacuum”, 1 result")
+      screen.getByText("Searched for “quiet robot vacuum”, 1 result")
     ).toBeTruthy()
     const results = screen.getByRole("list", { name: "Results" })
     const links = results.querySelectorAll("a")
