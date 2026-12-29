@@ -595,6 +595,7 @@ type launches struct {
 // (TestEveryBackgroundPassIsClassedForARetake).
 var directGoroutines = map[string]launches{
 	"archive.go (*dataset).waitArchiveConn":                   {1, "measures the archive's delay while its pass waits, which ends it and waits for it; it writes nothing"},
+	"indexkeep.go (*service).sayIndexWaits":                   {1, "logs whom an index build waits for until the pass ends, which waits for it; it writes nothing"},
 	"machinelinks.go (*machineLinks).start":                   {1, "a cancel when the service shuts down"},
 	"machinelinks.go (*machineWorker).dial":                   {1, "says on the machine's record that one try takes long; each write reads the records it changes"},
 	"agentparallel.go (*agentLoop).dispatchRun":               {2, "the launcher and the tool calls of one agent turn, which the turn waits for inside its own task (chat turn, judge, …)"},
