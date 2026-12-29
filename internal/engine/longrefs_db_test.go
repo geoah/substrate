@@ -61,3 +61,32 @@ func TestALongRepeatedReferenceIsReportedOnceADay(t *testing.T) {
 		t.Error("the list is due again before a day has passed, or not after it")
 	}
 }
+
+// References inside an object or a list of objects are reported as one at the
+// top is, by the dotted path of their property.
+func TestALongRepeatedReferenceInsideAnObjectIsReported(t *testing.T) {
+	t.Parallel()
+	var logs lockedBuffer
+	ds := mappedDataset(t, WithLogger(slog.New(slog.NewTextHandler(&logs, nil))))
+	plain, rows := make([]any, longRefEntries+1), make([]any, longRefEntries+1)
+	for i := range plain {
+		plain[i] = mappedPerson + "/" + fid(fmt.Sprintf("item%04d", i))
+		rows[i] = map[string]any{"about": plain[i]}
+	}
+	put := func(props map[string]any) {
+		t.Helper()
+		if _, err := ds.Put(context.Background(), substrate.ActorPerson, substrate.PutInput{Kind: mappedTeam, ID: fid("team"), Properties: props}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(map[string]any{"deep": map[string]any{"people": plain[1:]}, "rows": rows[1:]})
+	if got := logs.String(); strings.Contains(got, "long repeated reference") {
+		t.Fatalf("%d entries are reported: %s", longRefEntries, got)
+	}
+	put(map[string]any{"deep": map[string]any{"people": plain}, "rows": rows})
+	for _, property := range []string{"deep.people", "rows.about"} {
+		if want := fmt.Sprintf("kind=%s property=%s entries=%d", mappedTeam, property, longRefEntries+1); strings.Count(logs.String(), want) != 1 {
+			t.Errorf("%s is not reported once: %s", property, logs.String())
+		}
+	}
+}

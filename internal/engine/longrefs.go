@@ -40,19 +40,26 @@ func (l *longRefs) due(ref eref, property string, now time.Time) bool {
 	return true
 }
 
-// noteLongRefs reports, once the write is committed, a repeated reference it
-// wrote with more than longRefEntries entries. The line names the kind and
-// the property, which a declaration's author can act on, and no record.
+// noteLongRefs reports, once the write is committed, each reference it wrote
+// more than longRefEntries times in one property, a reference inside an
+// object or a list of them by its dotted path. The line names the kind and
+// the path, which a declaration's author can act on, and no record.
 func (t *txn) noteLongRefs(ref eref, name string, p *vocabulary.Property, value any) {
-	list, _ := value.([]any)
-	if len(list) <= longRefEntries || p.Datatype != vocabulary.DatatypeReference || !p.Repeated {
+	if !holdsReference(p) {
 		return
 	}
-	entries := len(list)
-	t.afterCommit = append(t.afterCommit, func() {
-		if t.ds.longRefs.due(ref, name, t.now) {
-			t.ds.svc.log.Warn("substrate: long repeated reference", "repository", t.ds.scope.Repository,
-				"kind", ref.Kind, "property", name, "entries", entries)
+	entries := map[string]int{}
+	eachReference(p, value, name, func(_ *vocabulary.Property, _ any, path string) { entries[path]++ })
+	for _, path := range sortedKeys(entries) {
+		n := entries[path]
+		if n <= longRefEntries {
+			continue
 		}
-	})
+		t.afterCommit = append(t.afterCommit, func() {
+			if t.ds.longRefs.due(ref, path, t.now) {
+				t.ds.svc.log.Warn("substrate: long repeated reference", "repository", t.ds.scope.Repository,
+					"kind", ref.Kind, "property", path, "entries", n)
+			}
+		})
+	}
 }
