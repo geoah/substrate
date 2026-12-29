@@ -381,12 +381,32 @@ func (b *builder) kindIn(kinds []*vocabulary.Kind) (in, notIn string) {
 		k := b.arg(kinds[0].Identity)
 		return `kind = ` + k, `kind <> ` + k
 	}
+	k := b.textArray(identities(kinds))
+	return `kind = ANY(` + k + `)`, `kind <> ALL(` + k + `)`
+}
+
+func identities(kinds []*vocabulary.Kind) []string {
 	idents := make([]string, 0, len(kinds))
 	for _, t := range kinds {
 		idents = append(idents, t.Identity)
 	}
-	k := b.textArray(idents)
-	return `kind = ANY(` + k + `)`, `kind <> ALL(` + k + `)`
+	return idents
+}
+
+// holdMoreThan reports whether the kinds hold more live records together than
+// n, counted no further: an index is read, and no row.
+func (ds *dataset) holdMoreThan(ctx context.Context, x dbx, kinds []*vocabulary.Kind, n int) (bool, error) {
+	if len(kinds) == 0 {
+		return false, nil
+	}
+	b := &builder{}
+	in, _ := b.kindIn(kinds)
+	var held int
+	if err := x.QueryRowContext(ctx, `SELECT count(*) FROM (
+		SELECT 1 FROM records WHERE `+in+` AND deleted_at IS NULL LIMIT `+b.arg(n+1)+`) held`, b.args...).Scan(&held); err != nil {
+		return false, fmt.Errorf("substrate/engine: count the records of the listed kinds: %w", err)
+	}
+	return held > n, nil
 }
 
 // clauses compiles one half of a split condition into b itself, so its
@@ -436,6 +456,13 @@ func (ds *dataset) List(ctx context.Context, q substrate.Query) (*substrate.Page
 	terms, err := ds.orderTerms(ctx, tx, b, types, q.OrderBy)
 	if err != nil {
 		return nil, err
+	}
+	// records_kind_at_idx is newest first with the nulls last. Walked
+	// backwards it is oldest first with the nulls first, which only a read of
+	// one kind that has no nulls may ask for.
+	if at := q.Filter.Properties[substrate.PropAt]; len(types) == 1 && terms[0].expr == "at" &&
+		(at.Gt != nil || at.Gte != nil || at.Lt != nil || at.Lte != nil) {
+		terms[0].bounded = true
 	}
 	order := renderOrder(terms)
 	// The cursor is stamped with the order AND the filter it was minted under:
@@ -775,23 +802,42 @@ func (ds *dataset) buildFilter(ctx context.Context, x dbx, b *builder, f substra
 		// each identity the function returns is a probe back to its row, and
 		// the list's order finds a page of a common term's rows sooner. So
 		// does a search of tombstones, which the function does not answer.
-		few := false
+		//
+		// A term that is common elsewhere may be rare in the listed kinds, and
+		// then every row of them is looked at. Where they hold many, the
+		// function is given the kinds and only their matches count. Where they
+		// hold few, their rows are fewer than the term's in every other kind,
+		// which the function would read twice.
+		few, among := false, "NULL"
 		if f.Deleted == nil || !*f.Deleted {
-			limit := indexedMatchMax
+			limit, walked := indexedMatchMax, walkedKindRows
 			if ds.svc.searchMatchMax >= 0 {
 				limit = ds.svc.searchMatchMax
 			}
-			probe := &builder{}
+			if ds.svc.searchWalkMax >= 0 {
+				walked = ds.svc.searchWalkMax
+			}
+			many, err := ds.holdMoreThan(ctx, x, types, walked)
+			if err != nil {
+				return nil, err
+			}
+			probe, counted := &builder{}, "NULL"
 			ptq, err := searchExpr(probe, "filter.search", f.Search)
 			if err != nil {
 				return nil, err
 			}
-			if few, err = indexedMatch(ctx, x, probe, ptq, "NULL", limit); err != nil {
+			if many {
+				counted = probe.textArray(identities(types))
+			}
+			if few, err = indexedMatch(ctx, x, probe, ptq, counted, limit); err != nil {
 				return nil, err
+			}
+			if few && many {
+				among = b.textArray(identities(types))
 			}
 		}
 		if few {
-			b.add(`(kind, id) IN (SELECT m.kind, m.id FROM records_matching_kinds(` + tq + `, NULL, NULL) m)`)
+			b.add(`(kind, id) IN (SELECT m.kind, m.id FROM records_matching_kinds(` + tq + `, ` + among + `, NULL) m)`)
 		} else {
 			b.add(`fts @@ ` + tq)
 		}
@@ -2031,6 +2077,8 @@ func likePrefix(p string) string {
 type orderTerm struct {
 	expr string
 	desc bool
+	// bounded: the filter compares the column, so no row it admits is null.
+	bounded bool
 }
 
 // nonNullColumns are the records columns declared NOT NULL that an order can
@@ -2216,7 +2264,8 @@ func (ds *dataset) orderTerms(ctx context.Context, x dbx, b *builder, types []*v
 
 // renderOrder renders the ORDER BY clause. Nullable keys sort NULLS LAST (the
 // keyset seek is built to match); NOT NULL columns carry no null ordering
-// (nonNullColumns says why).
+// (nonNullColumns says why), and a bounded one oldest first carries the one its
+// index has.
 func renderOrder(terms []orderTerm) string {
 	parts := make([]string, len(terms))
 	for i, t := range terms {
@@ -2224,9 +2273,12 @@ func renderOrder(terms []orderTerm) string {
 		if t.desc {
 			dir = "DESC"
 		}
-		if t.nonNull() {
+		switch {
+		case t.nonNull():
 			parts[i] = t.expr + " " + dir
-		} else {
+		case t.bounded && !t.desc:
+			parts[i] = t.expr + " ASC NULLS FIRST"
+		default:
 			parts[i] = t.expr + " " + dir + " NULLS LAST"
 		}
 	}

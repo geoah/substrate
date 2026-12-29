@@ -1,6 +1,7 @@
 package scope
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -69,12 +70,27 @@ func TestARequestDropsDuplicatesAndOfflineAccessAndNamesSomething(t *testing.T) 
 	if _, err := ParseRequest(strings.Repeat("read:a.example.com/p/k ", 400)); err == nil {
 		t.Error("an oversized scope parameter was admitted")
 	}
-	many := make([]string, 0, 40)
-	for i := range 40 {
-		many = append(many, "read:a.example.com/p/k"+strings.Repeat("x", i))
+}
+
+// A reader of several packages can name the kinds it needs individually.
+// The limit is on distinct scopes, after the server drops duplicates.
+func TestARequestCanName64Kinds(t *testing.T) {
+	var names []string
+	for i := range 64 {
+		names = append(names, "read:a.example.com/p/k"+strconv.Itoa(i))
 	}
-	if _, err := ParseRequest(strings.Join(many, " ")); err == nil {
-		t.Error("forty scopes were admitted")
+	param := strings.Join(names, " ")
+	got, err := ParseRequest(param + " " + names[0])
+	if err != nil || len(got) != 64 {
+		t.Fatalf("got %d scopes, want 64: %v", len(got), err)
+	}
+	for i, name := range names {
+		if got[i].String() != name {
+			t.Errorf("got %q, want %q", got[i], name)
+		}
+	}
+	if _, err := ParseRequest(param + " read:a.example.com/p/another"); err == nil {
+		t.Error("accepted a 65th scope")
 	}
 }
 

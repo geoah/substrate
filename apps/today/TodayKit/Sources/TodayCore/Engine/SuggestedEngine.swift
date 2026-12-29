@@ -22,8 +22,9 @@ extension DayEngine {
     /// Since when nothing new was said about a suggestion, as the `fade`
     /// function counts it (today 7): the latest of when it was heard, the
     /// newest message of the thread it was made in where a check read one,
-    /// the end of the day it is for, and when it comes back where the
-    /// owner put it off (today 18).
+    /// the end of the day it is for, when it comes back where the owner
+    /// put it off (today 18), and when it was put back where it had been
+    /// closed (today 22).
     func quietSince(_ task: TaskItem) -> Date {
         var at = heard(task)
         if let last = advice(task)?.quietSince, last > at, last <= now { at = last }
@@ -31,31 +32,43 @@ extension DayEngine {
             let end = due.adding(days: 1, in: calendar).start(in: calendar)
             if end > at { at = end }
         }
-        if let back = task.notBefore, back > at { at = back }
+        for back in [task.notBefore, task.putBackAt] { if let back, back > at { at = back } }
         return at
+    }
+
+    /// Whether age ends a suggestion nobody answers, as the `fade` function
+    /// decides it (today 22): never a pressing one, one its check says
+    /// still stands or could not judge, or one it ended before, and none
+    /// where the owner set no quiet days.
+    func fades(_ task: TaskItem) -> Bool {
+        day.preference.quietDays > 0 && !task.urgent && task.flag != .high && advice(task)?.staysHoweverOld != true
     }
 
     /// How far a suggestion has faded, by the days nothing new was said
     /// about it. A thread still answered in keeps it, and so does a day it
     /// is for that has not passed. Its age is said from when it was heard,
-    /// so one written late is as old as its words.
+    /// so one written late is as old as its words, and one that age never
+    /// ends says that alone.
     func fade(_ task: TaskItem) -> SuggestedItem.Fade {
         func days(since at: Date) -> Int {
             max(0, calendar.dateComponents([.day], from: calendar.startOfDay(for: at), to: day.startOfToday).day ?? 0)
         }
+        let age = days(since: heard(task))
+        let old = age == 0 ? "New today." : age == 1 ? "Since yesterday." : "\(Words.num(age)) days old."
+        guard fades(task) else { return .init(level: 0, label: old) }
+        let last = day.preference.quietDays
+        let span = last == 7 ? "a week" : last == 1 ? "a day" : "\(Words.num(last).lowercased()) days"
         let quiet = days(since: quietSince(task))
-        if quiet >= 7 {
-            return .init(
-                level: 3, label: (quiet == 7 ? "A week with nothing new." : "Over a week with nothing new.") + " It is gone tonight unless you answer.")
+        if quiet >= last {
+            let passed = quiet == last ? span.prefix(1).uppercased() + span.dropFirst() : "Over \(span)"
+            return .init(level: 3, label: "\(passed) with nothing new. It is gone tonight unless you answer.")
         }
-        if quiet >= 5 {
-            let gone = calendar.date(byAdding: .day, value: 7 - quiet, to: day.startOfToday) ?? now
+        if quiet >= last - 2 {
+            let gone = calendar.date(byAdding: .day, value: last - quiet, to: day.startOfToday) ?? now
             return .init(level: 2, label: "Fading. Gone \(dated(gone)).")
         }
-        if quiet == 4 { return .init(level: 1, label: "Starts to fade tomorrow.") }
-        let age = days(since: heard(task))
-        return .init(
-            level: 0, label: age == 0 ? "New today." : age == 1 ? "Since yesterday." : "\(Words.num(age)) days old. It is gone after a week with nothing new.")
+        if quiet == last - 3 { return .init(level: 1, label: "Starts to fade tomorrow.") }
+        return .init(level: 0, label: age < 2 ? old : "\(old) It is gone after \(span) with nothing new.")
     }
 
     /// Where a suggestion came from, in one phrase. "Heard" only where the

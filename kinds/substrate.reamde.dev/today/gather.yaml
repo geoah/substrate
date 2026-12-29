@@ -96,6 +96,11 @@ data:
       required: true
       description: when the occurrence starts, as the preparation's `slot`
         gives it
+  line:
+    icon: records
+    action: Read what a meeting rests on
+    doing: Reading what a meeting rests on
+    done: Read what a meeting rests on
   permissions:
     reads:
       kinds:

@@ -60,6 +60,9 @@ export function ConnectionDetails({ accounts }: { accounts: AccountView[] }) {
         const byID = new Map(
           statusesOnKind(statuses.data ?? [], sources).map((s) => [s.id, s])
         )
+        const status = syncStatuses.data?.find(
+          (s) => s.kind === account.record.kind && s.id === account.record.id
+        )
         return (
           <div
             key={account.record.id}
@@ -77,13 +80,8 @@ export function ConnectionDetails({ accounts }: { accounts: AccountView[] }) {
               <SyncSummary
                 fields={account.sync}
                 legacyStatus={account.legacySyncStatus}
-                parked={syncParkedOf(
-                  syncStatuses.data?.find(
-                    (s) =>
-                      s.kind === account.record.kind &&
-                      s.id === account.record.id
-                  )
-                )}
+                parked={syncParkedOf(status)}
+                quiet={Boolean(status?.quietSince)}
               />
             ) : (
               <p className="text-[12.5px] text-muted-foreground">

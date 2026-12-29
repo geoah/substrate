@@ -57,7 +57,10 @@ data:
   # on task and list enables semantic indexing (`embed: true`).
   # 8: list gains optional `people`, `keywords` and `exclusions` for project
   # routing and attribution.
-  version: 8
+  # 9: a suggestion that was closed can wait again: the moves `abandoned` to
+  # `proposed` and `done` to `proposed`, which stamp the new `putBackAt`, as
+  # `abandoned` to `open` now does.
+  version: 9
 ---
 # ---- the bundle document -----------------------------------------------------
 #

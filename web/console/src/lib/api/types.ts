@@ -1989,6 +1989,11 @@ export interface SyncStatus {
   lastSyncedAt?: string
   lastSyncStartedAt?: string
   lastSyncDurationMs?: number
+  /** When the newest item the account brought is from, to within five
+   * minutes; absent until one came. `quietSince` is when a warning was raised
+   * that nothing new came for much longer than usual for the account. */
+  newestItemAt?: string
+  quietSince?: string
   /** The request pair: the owner stamps `requestedAt`, the sync answers with
    * `requestedAck` equal to it once the requested run finished. */
   requestedAt?: string
@@ -2660,14 +2665,29 @@ export interface MCPServerInfo {
   protocolVersion?: string
 }
 
+/** How one tool call reads to a person: an icon and one sentence in three
+ * forms, written by the engine when the call is made (decision record 0381).
+ * `doing` is for a running call, `done` for one that ended well, and `action`
+ * for one that waits, failed, was canceled or was declined. */
+export interface ToolLine {
+  /** One word of a closed list that may grow: draw an unknown one as `tool`. */
+  icon: string
+  action: string
+  doing: string
+  done: string
+}
+
 export interface MCPDiscoveredTool {
   name: string
+  title?: string
   description?: string
   inputSchema?: Record<string, unknown>
   readOnlyHint?: boolean
   destructiveHint?: boolean
   idempotentHint?: boolean
   openWorldHint?: boolean
+  /** The line its server declares, with its placeholders. */
+  line?: ToolLine
 }
 
 export interface MCPServerRefresh {

@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest"
 import type { SubstrateRecord } from "@/lib/api/types"
 import {
   backgroundRun,
+  inBackground,
+  isSandboxCall,
   liveWorkspace,
+  sandboxCall,
   sandboxStanding,
   taskStatus,
   watchStatus,
@@ -154,5 +157,34 @@ describe("withoutWrapper", () => {
       )
     ).toBe("tool failed: no room")
     expect(withoutWrapper("plain words")).toBe("plain words")
+  })
+})
+
+describe("a call to an environment", () => {
+  const sandboxes = new Set(["shop"])
+
+  it("is known by its connection, whatever the tool", () => {
+    expect(isSandboxCall("mcp:shop/workspace_exec", sandboxes)).toBe(true)
+    expect(isSandboxCall("mcp:other/workspace_exec", sandboxes)).toBe(false)
+    // One this console has no words for is still an environment's.
+    expect(isSandboxCall("mcp:shop/a_later_tool", sandboxes)).toBe(true)
+    expect(sandboxCall("mcp:shop/a_later_tool", sandboxes)).toBeUndefined()
+  })
+
+  it("says in its line that it goes on in the background", () => {
+    const line = {
+      icon: "command",
+      action: "Run “make test”",
+      doing: "Running “make test”",
+      done: "Ran “make test”",
+    }
+    expect(inBackground(line, true)).toEqual({
+      ...line,
+      doing: "Waiting in line to run “make test”",
+      done: "Asked to run “make test” in the background",
+    })
+    expect(inBackground(line, false).doing).toBe(
+      "Running “make test” in the background"
+    )
   })
 })

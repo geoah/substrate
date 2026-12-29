@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@substrate/auth": "workspace:*",
+    "@substrate/chat": "workspace:*",
     "@substrate/client": "workspace:*",
     "@substrate/react": "workspace:*",
     "lucide-react": "^1.49.0",

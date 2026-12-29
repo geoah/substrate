@@ -56,7 +56,9 @@ type agentJob struct {
 	callID   string
 	tool     string
 	callable string
-	turn     int
+	// line is how the call reads, sent again when the job ends.
+	line substrate.ToolLine
+	turn int
 	// root is the conversation the job belongs to, thread's own at the root,
 	// and sub says that the call runs a sub-agent.
 	root string
@@ -294,11 +296,12 @@ func (l *agentLoop) jobLoop(hub *turnHub, sub bool) *agentLoop {
 }
 
 // startJob runs a job the loop accepted, once its tool row (row) landed.
-func (l *agentLoop) startJob(tc llm.ToolCall, turn int, row string, started time.Time, p *pendingJob) {
+func (l *agentLoop) startJob(c *toolRun, row string, started time.Time) {
+	p := c.job
 	j := &agentJob{
-		thread: l.threadID, callID: tc.ID, tool: tc.Name, callable: p.tool.callable(),
+		thread: l.threadID, callID: c.call.ID, tool: c.call.Name, callable: p.tool.callable(), line: c.line,
 		root: l.rootThread(), sub: p.tool.sub != nil,
-		turn: turn, row: row, startedAt: started,
+		turn: c.turn, row: row, startedAt: started,
 		hub: newTurnHub(), done: make(chan struct{}),
 	}
 	jl := l.jobLoop(j.hub, p.tool.sub != nil)
@@ -542,7 +545,7 @@ func (ds *dataset) deliverJob(j *agentJob, content string) {
 				started, finished := j.startedAt, j.finishedAt
 				l.hub.publish(substrate.AgentEvent{
 					Kind: substrate.AgentEventToolFinished, ID: j.callID, Tool: j.tool, Callable: j.callable,
-					OK: &okv, Output: j.output, Turn: j.turn, Job: j.state,
+					OK: &okv, Output: j.output, Line: &j.line, Turn: j.turn, Job: j.state,
 					StartedAt: &started, FinishedAt: &finished,
 				})
 			}

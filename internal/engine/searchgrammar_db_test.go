@@ -143,8 +143,9 @@ func TestSearchAnswersTheSameOnEitherMatchPath(t *testing.T) {
 	ctx := context.Background()
 	paths := map[string]substrate.Dataset{}
 	for name, opts := range map[string][]engine.Option{
-		"through the index": nil,
-		"on the row":        {engine.WithSearchMatchMax(0)},
+		"through the index":                     nil,
+		"through the index, of the kinds alone": {engine.WithSearchWalkMax(0)},
+		"on the row":                            {engine.WithSearchMatchMax(0)},
 	} {
 		_, ds := newCoreDataset(t, opts...)
 		importVocabulary(t, ds, "calendar")

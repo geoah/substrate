@@ -145,7 +145,13 @@ data:
   #    a bare number, which the engine refuses for a decimal, so a page with a
   #    sized column parked the whole sync.
   # 27: require http/https schemes on loopback origin checks.
-  version: 27
+  # 28: an hourly or daily account is due up to five minutes early. The due
+  #    check measured from the end of the last run, so the next hourly tick
+  #    skipped it and "hourly" ran every two hours.
+  # 29: an integration nothing is shared with any more makes the account
+  #    `erroring` with what to do, where it read `ok` (decision record 0389).
+  #    `account` says when its newest item is from (`newestItemAt`, 0390).
+  version: 29
 ---
 # ---- the bundle document: the install unit --------------------------------
 # NO `oauth2:` block: an oauth2 block demands a client input wearing the
@@ -381,6 +387,12 @@ data:
         when the sync last ATTEMPTED a walk — the cadence anchor. A bounded
         drain and a rate-limited one both move it, which is why it is not
         evidence that anything finished; lastCompletedAt is
+    newestItemAt:
+      type: datetime
+      writer: [function, agent]
+      displayName: Newest item
+      description: when the newest item this account brought is from; the
+        substrate keeps it as items arrive
     lastCompletedAt:
       type: datetime
       writer: [function, agent]
@@ -2147,6 +2159,8 @@ data:
     HYDRATE_BATCH = 400  # a loop ceiling; `_Budget` is the real bound
     QUEUES = ("databases", "blocks")
     BACKFILL_DAYS = {"last30d": 30, "last90d": 90, "last1y": 365}
+    # How early a scheduled tick may find an account due (see `_due`).
+    DUE_SLACK = _dt.timedelta(minutes=5)
     TOGGLES = ("enabledPages", "enabledBlocks")
 
     # THE search request, spelled once, because a mock names a JSON body by the
@@ -2266,8 +2280,12 @@ data:
             seen = _dt.datetime.fromisoformat(str(last).replace("Z", "+00:00"))
         except ValueError:
             return True
-        hours = 1 if freq == "hourly" else 24
-        return _dt.datetime.now(_dt.timezone.utc) - seen >= _dt.timedelta(hours=hours)
+        # The stamp lands when a run FINISHES, seconds after the tick that
+        # started it, so a tick is due once all but DUE_SLACK of the period has
+        # passed; waiting for all of it ran "hourly" every two hours.
+        period = _dt.timedelta(hours=1 if freq == "hourly" else 24)
+        return (_dt.datetime.now(_dt.timezone.utc) - seen
+                >= period - DUE_SLACK)
 
 
     def _now():
@@ -3545,6 +3563,17 @@ data:
             if cursor:
                 payload["start_cursor"] = cursor
             resp = _call(base, token, "POST", "/v1/search", payload=payload)
+            if not cursor and not resp.get("results") and not resp.get("has_more"):
+                newest = props.get("newestItemAt")
+                raise _Refusal("Nothing in Notion is shared with the integration, "
+                               "so nothing can be synced. " + UNSHARED + (
+                                   " The newest item stored is from %s."
+                                   % _when(newest) if newest else ""))
+            newest = str(((resp.get("results") or [{}])[0] or {}).get("last_edited_time") or "")
+            if not cursor and _when(newest) > _when(props.get("newestItemAt") or ""):
+                # The first of a descending walk, said even where the window lets
+                # nothing in: an account that stores nothing would never go quiet.
+                host.effects.patch(_acct_kind(acct), aid, properties={"newestItemAt": newest})
             floor = cur.get("floor") or ""
             stop = False
             walked = 0
@@ -3593,12 +3622,11 @@ data:
             if stop and not walked and not cursor and (resp.get("results") or []):
                 # The FIRST page of the walk stopped on its FIRST item: every
                 # object this account can see is older than its window.
-                newest = str((resp["results"][0] or {}).get(
-                    "last_edited_time") or "?")
                 note = ("backfill window admitted nothing: everything the "
                         "integration can see was last edited before %s (the "
-                        "newest on %s); widen the backfill depth to bring it in"
-                        % (_when(floor), _when(newest)))
+                        "newest on %s). Share the pages you use now with the "
+                        "integration, or widen the backfill depth to bring in "
+                        "the older ones" % (_when(floor), _when(newest or "?")))
                 if note not in (cur.get("notes") or []):
                     cur["notes"] = list(cur.get("notes") or []) + [note]
             nxt = resp.get("next_cursor") or ""

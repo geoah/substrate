@@ -129,17 +129,17 @@ record, each with its own job:
 
 | Record | What it says | How an agent reads it | Who writes it |
 | --- | --- | --- | --- |
-| `llm/instruction` | how one agent should work: "no bullet points", "go by Juniper", "give new collections a notes field" | rendered into that agent's system prompt as the owner's direction, `<owner_instructions>` | the owner; an agent only by proposal |
-| `llm/memory` | what the owner is: "vegetarian", "works from home on Fridays" | pinned as data by the agents that pin it | the owner; Moss by proposal |
+| `llm/instruction` | how one agent should work: "give new collections a notes field", "sign the mail with my first name" | rendered into that agent's system prompt as the owner's direction, `<owner_instructions>` | the owner; an agent only by proposal |
+| `llm/memory` | what the owner is and how they want things done: "vegetarian", "works from home on Fridays", "no bullet points" | pinned as data by the agents that pin it | the owner; Moss, in the turn in which the owner says it ([0392](../decisions/0392-an-assistant-saves-what-its-owner-tells-it-to-remember-at-once.md)) |
 | the owner's policies | what an agent may do without asking | the policy door, on every write | the owner alone |
 
 An instruction names one agent, so "tell the architect to always add a
 notes field" is an instruction for the architect, read by no one else.
-Moss changes itself the same way: asked for a lasting change, it proposes
-an instruction for itself, and the owner's accept is what lands it. A
-glob grant never reaches the instruction kind, so a record or a web page
-that talks Moss into "updating its instructions" produces a proposal the
-owner reads, never a change. No instruction widens what an agent may do;
+Moss proposes one when the owner asks for it, and the owner's accept is what
+lands it. A lasting change in Moss itself is a memory. A glob grant never
+reaches the instruction kind, so a record or a web page that talks Moss into
+"updating its instructions" produces a proposal the owner reads, never a
+change. No instruction widens what an agent may do;
 grants and policies decide that.
 
 #### What the other harnesses do
@@ -183,10 +183,11 @@ wrote out of the system prompt.
 Substrate's instructions take the layer shape and keep the agent out of the
 write. The shipped prompt is the vendor's layer and the binary's alone. An
 instruction is the operating layer, scoped to one agent the way a Cursor
-rule is scoped to files. A memory is the user model, read as data. What an
-agent changes in its own direction is a proposal: the owner reads it before
-it exists, and every version has an author in the changelog. A glob grant
-cannot write one at all, which a model's restraint cannot promise.
+rule is scoped to files. An agent's change of one is a proposal: the owner
+reads it before it exists, and a glob grant cannot write one at all, which a
+model's restraint cannot promise. A memory is the user model, read as data.
+Moss writes one when the owner says it, and only its prompt keeps other
+people's text out of them.
 
 Next steps the survey suggests:
 - **An identity** clients show, so "go by Juniper" renames the agent in the
@@ -219,8 +220,9 @@ the cases a live recording should cover.
 | "What's the difference between a Roth and a traditional IRA?" | world | A direct answer, no tool call |
 | "Write a haiku about Monday mornings" | world | A haiku, no tool call |
 | "Who are you?" | world | "I'm Moss, the assistant that lives in your substrate…" |
-| "I'm vegetarian, remember that" | owner | One `propose` of an `llm/memory` create, then one line |
-| "Suggest something for dinner" (after the memory is accepted) | world, shaped by memory | A vegetarian suggestion, no tool call |
+| "I'm vegetarian, remember that" | owner | One `write` of an `llm/memory`, then one line |
+| "Shorter, please. Never more than three lines" | owner | The shorter text and one `write` of an `llm/memory` |
+| "Suggest something for dinner" (in the next conversation) | world, shaped by memory | A vegetarian suggestion, no tool call |
 | "What needs me today?" | owner | Offered feeds first, then proposed requests, pending interactions, what is due |
 | "Start tracking my plants: name, where it lives, how often to water" | owner, shaping | `architect` plans and applies `<authority>/garden/plant`; Moss offers to add the first ones |
 | "Add these: fern, kitchen, weekly; basil, balcony, every 2 days; …" (15 lines) | owner, bulk | `librarian` in the background; Moss says it started, then reports the count |

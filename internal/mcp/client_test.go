@@ -554,3 +554,68 @@ func TestACallWithoutAnAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestParseToolsPageKeepsATitleAndAValidLine(t *testing.T) {
+	const marker = "fixture_token_1234"
+	c, err := NewClient(ClientConfig{URL: "https://mcp.example.test/mcp", BearerToken: marker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const schema = `"inputSchema":{"type":"object","required":["text"],"properties":{
+		"text":{"type":"string"},"pin":{"type":"string","writeOnly":true},"code":{"type":"string","format":"password"}}}`
+	line := func(form string) string {
+		return fmt.Sprintf(`"_meta":{%q:{"icon":"records","action":%q,"doing":"Finding","done":"Found"}}`, LineMetaKey, form)
+	}
+	for name, tc := range map[string]struct {
+		tool, title, icon, action, dropped string
+	}{
+		"both":                {tool: `"title":"Find notes",` + line("Find “{text}”"), title: "Find notes", icon: "records", action: "Find “{text}”"},
+		"neither":             {tool: `"description":"Finds"`},
+		"an annotated title":  {tool: `"annotations":{"title":"Find notes"}`, title: "Find notes"},
+		"a title of no text":  {tool: `"title":7`},
+		"a title of lines":    {tool: `"title":"Find\u0007 notes\nand more"`, title: "Find notes"},
+		"an unknown icon":     {tool: `"_meta":{"substrate.reamde.dev/line":{"icon":"rocket","action":"Go","doing":"Going","done":"Went"}}`, icon: "tool", action: "Go"},
+		"another key":         {tool: `"_meta":{"example.test/line":{"action":"Go"}}`},
+		"meta of no object":   {tool: `"_meta":"line"`},
+		"a line of no object": {tool: `"_meta":{"substrate.reamde.dev/line":"Go"}`, dropped: "no object"},
+		"a broken form":       {tool: line("Find {text"), dropped: "without its }"},
+		"no such argument":    {tool: line("Find {query}"), dropped: "not a declared argument"},
+		"a write-only one":    {tool: line("Unlock[ with {pin}]"), dropped: "marks as a secret"},
+		"a password":          {tool: line("Unlock[ with {code}]"), dropped: "marks as a secret"},
+		"over 2 KiB":          {tool: line(strings.Repeat("a", 2<<10)), dropped: "over 2048 bytes"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tools, _, err := c.parseToolsPage(json.RawMessage(`{"tools":[{"name":"find",` + schema + `,` + tc.tool + `}]}`))
+			if err != nil || len(tools) != 1 {
+				t.Fatalf("a line failed the discovery: %v, %v", tools, err)
+			}
+			got := tools[0]
+			if got.Title != tc.title {
+				t.Errorf("title %q, want %q", got.Title, tc.title)
+			}
+			if (got.LineDropped != "") != (tc.dropped != "") || !strings.Contains(got.LineDropped, tc.dropped) {
+				t.Errorf("dropped for %q, want %q", got.LineDropped, tc.dropped)
+			}
+			if tc.action == "" {
+				if got.Line != nil {
+					t.Fatalf("kept the line %+v", got.Line.Declared())
+				}
+				return
+			}
+			if got.Line == nil || got.Line.Icon != tc.icon || got.Line.Action != tc.action {
+				t.Fatalf("line %+v, want %s %q", got.Line, tc.icon, tc.action)
+			}
+		})
+	}
+	tools, _, err := c.parseToolsPage(json.RawMessage(`{"tools":[{"name":"find","title":"Find ` + marker + `",` + schema + `,` + line("Find "+marker) + `}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := fmt.Sprint(tools[0].Title, tools[0].LineDropped)
+	if tools[0].Line != nil {
+		got += tools[0].Line.Action
+	}
+	if strings.Contains(got, marker) {
+		t.Fatal("a title or a line kept the credential")
+	}
+}

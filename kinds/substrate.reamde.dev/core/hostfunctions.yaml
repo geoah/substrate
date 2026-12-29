@@ -16,6 +16,12 @@
 # admissible from a SHIPPED build: the engine can implement only what the engine
 # ships, so the loader refuses the runtime from any installed package.
 #
+# THE LINE IS HOW A CALL READS TO A PERSON (decision record 0381). `query`,
+# `write`, `edit`, `propose`, `vocabulary`, `schedule` and `threadtask` are
+# worded more closely by the engine, whose verb follows `op` and whose noun
+# follows `kind` (internal/engine/toolline_engine.go); their `line` here is what
+# a call reads as when the engine cannot word its arguments.
+#
 # THE GRANT IS THE CALLER'S. A host function declares no `reads:` and (except
 # propose and ask) no `emit:`, because the grant that scopes it belongs to
 # whoever called it: `query` is held to the calling agent's `reads:`, `write`
@@ -113,6 +119,11 @@ data:
         beside aggregate (a metric and a range, no bucket or reducers): {points:
         N} cuts the range into N columns, each answering first, last, min
         and max
+  line:
+    icon: records
+    action: Search your records[ for “{q}”]
+    doing: Searching your records[ for “{q}”]
+    done: Searched your records[ for “{q}”]
 ---
 # ---- write: the agent-scoped write ------------------------------------------
 # No `emit:` of its own, and that is the point: the ceiling is the CALLING
@@ -158,6 +169,11 @@ data:
     - name: ifVersion
       type: int
       description: apply only if the record is still at this version
+  line:
+    icon: write
+    action: Change a record
+    doing: Changing a record
+    done: Changed a record
 ---
 # ---- propose: the reviewed write -------------------------------------------
 # The one host function with a write permission, because it writes one kind and
@@ -211,6 +227,11 @@ data:
     - name: rationale
       type: string
       description: why you propose this
+  line:
+    icon: write
+    action: Suggest a change
+    doing: Suggesting a change
+    done: Suggested a change
   permissions:
     writes:
       - substrate.reamde.dev/core/recordpatchrequest
@@ -239,6 +260,11 @@ data:
       required: true
       description: 'a list of {id, prompt, options?: [{value, label?, description?}],
         multi?: bool}; omit options for a yes/no question'
+  line:
+    icon: message
+    action: Ask you some questions
+    doing: Asking you some questions
+    done: Asked you some questions
   permissions:
     writes:
       - substrate.reamde.dev/llm/interaction
@@ -274,6 +300,11 @@ data:
       type: int
       description: how long to wait at most; the run's remaining time bounds
         it, and absent waits as long as that allows
+  line:
+    icon: time
+    action: Wait for background work
+    doing: Waiting for background work
+    done: Waited for background work
 ---
 # ---- vocabulary: declare or change kinds -------------------------------------
 # The apply door as a tool (decision record 0239): a batch of declaration
@@ -308,6 +339,11 @@ data:
     - name: plan
       type: bool
       description: preview only; nothing is written
+  line:
+    icon: write
+    action: Change your collections
+    doing: Changing your collections
+    done: Changed your collections
 ---
 # ---- edit: change long text by exact replacement -----------------------------
 # A function's source, a bundle module, an agent's prompt, a long markdown
@@ -366,6 +402,11 @@ data:
     - name: ifVersion
       type: int
       description: 'replace: the version a view answered; required'
+  line:
+    icon: write
+    action: Edit a record
+    doing: Editing a record
+    done: Edited a record
 ---
 # ---- neighborhood: 1- or 2-hop temporal subgraph --------------------------
 # Expands seeds (explicit record paths and/or bounded Search) across 1-2 hops
@@ -423,6 +464,11 @@ data:
       type: string
       description: RFC 3339 reference timestamp for temporal validity filtering
         (default now)
+  line:
+    icon: records
+    action: Check related records[ for “{q}”]
+    doing: Checking related records[ for “{q}”]
+    done: Checked related records[ for “{q}”]
 ---
 # ---- schedule: deferred or recurring actions -------------------------------
 # Lets an agent schedule a deterministic zero-LLM record patch or a budgeted
@@ -488,6 +534,11 @@ data:
     - name: state
       type: string
       description: optional state filter for op list (e.g. scheduled)
+  line:
+    icon: time
+    action: Use the schedule
+    doing: Using the schedule
+    done: Used the schedule
 ---
 kind: substrate.reamde.dev/core/function
 metadata:
@@ -548,3 +599,8 @@ data:
     - name: artifact
       type: string
       description: a short text result to keep with the task
+  line:
+    icon: plan
+    action: Update the plan[ “{name}”]
+    doing: Updating the plan[ “{name}”]
+    done: Updated the plan[ “{name}”]

@@ -120,7 +120,7 @@ func parseSearch(q string) searchPlan {
 // word no row holds still finds the rows holding the others. A query that
 // already says OR is its own relaxation: the person wrote the logic.
 func (p searchPlan) expr(b *builder, relaxed bool) string {
-	if relaxed && !p.hasOr && len(p.groups) == 1 {
+	if relaxed && p.relaxes() {
 		var pos, neg []string
 		for _, op := range p.groups[0] {
 			if op.negated {
@@ -129,9 +129,7 @@ func (p searchPlan) expr(b *builder, relaxed bool) string {
 				pos = append(pos, op.sql(b))
 			}
 		}
-		if len(pos) > 0 {
-			return "(" + strings.Join(append([]string{"(" + strings.Join(pos, " || ") + ")"}, neg...), " && ") + ")"
-		}
+		return "(" + strings.Join(append([]string{"(" + strings.Join(pos, " || ") + ")"}, neg...), " && ") + ")"
 	}
 	groups := make([]string, 0, len(p.groups))
 	for _, g := range p.groups {

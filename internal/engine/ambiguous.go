@@ -32,6 +32,10 @@ import (
 // decided. The UPDATE touches the derived column alone: no version, no
 // updated_at, no changelog entry, for the reason `orphaned_at` gives.
 func (t *txn) markAmbiguous(src eref, parked bool) error {
+	if d, known := t.reads.derivedOf(src); known && d.ambiguous == parked {
+		return nil
+	}
+	t.reads.forgetDerived(src)
 	if parked {
 		_, err := t.exec(
 			`UPDATE records SET ambiguous_at = $3 WHERE kind = $1 AND id = $2 AND deleted_at IS NULL AND ambiguous_at IS NULL`,

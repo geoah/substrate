@@ -3,7 +3,9 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -266,5 +268,63 @@ func TestObservedReindexRepairsTheIndex(t *testing.T) {
 	engine.DrainIndexReprojection(t, ds)
 	if got := observedTables(t, db); got != want {
 		t.Fatalf("the re-derived index is not the one the records derive\n%s", firstDifference([]byte(want), []byte(got)))
+	}
+}
+
+// `repository reindex --references` brings back the refs rows that a fault
+// lost: a filter on a reference leaves out the records without them, though
+// each holds the value, and finds them again once the pass has run.
+func TestReferenceReindexRepairsTheIndex(t *testing.T) {
+	t.Parallel()
+	svc, ds, dsn := newDatasetWithDSN(t)
+	ctx := context.Background()
+	const project, task = "samples.substrate.reamde.dev/tasks/project", "samples.substrate.reamde.dev/tasks/task"
+	home := mustPut(t, ds, substrate.ActorPerson, substrate.PutInput{Kind: project, Properties: map[string]any{"name": "Home"}})
+	for _, name := range []string{"Water the plants", "Fix the gate"} {
+		mustPut(t, ds, substrate.ActorPerson, substrate.PutInput{Kind: task, Properties: map[string]any{"name": name, "project": project + "/" + home.ID}})
+	}
+	found := func(filter substrate.Filter) int {
+		t.Helper()
+		filter.Kinds = []string{task}
+		page, err := ds.List(ctx, substrate.Query{Filter: filter})
+		if err != nil {
+			t.Fatalf("list: %v", err)
+		}
+		return len(page.Records)
+	}
+	eq := substrate.Filter{Properties: map[string]substrate.Cond{"project": {Eq: project + "/" + home.ID}}}
+	referencing := substrate.Filter{Referencing: &substrate.Referencing{Ref: project + "/" + home.ID}}
+	if _, err := rawDB(t, dsn).Exec(`DELETE FROM refs WHERE src_kind = $1`, task); err != nil {
+		t.Fatalf("lose the refs rows: %v", err)
+	}
+	if a, b := found(eq), found(referencing); a != 0 || b != 0 {
+		t.Fatalf("without refs rows the filters found %d and %d tasks, want none: the test proves nothing", a, b)
+	}
+	op := svc.(engine.Operator)
+	for _, wrong := range []string{"samples.substrate.reamde.dev/tasks/tas", "samples.substrate.reamde.dev/task"} {
+		if report, err := op.ReindexReferences(ctx, testdb.Repository(t), task, wrong); !errors.Is(err, substrate.ErrValidation) || !strings.Contains(err.Error(), wrong) {
+			t.Errorf("reindex of %s queued %v (%v), want a refusal that names it", wrong, report.Kinds, err)
+		}
+	}
+	for only, want := range map[string][]string{
+		task:                                 {task},
+		"samples.substrate.reamde.dev/tasks": {project, task},
+		"samples.substrate.reamde.dev/":      {project, task},
+	} {
+		report, err := op.ReindexReferences(ctx, testdb.Repository(t), only)
+		if err != nil || !slices.Equal(report.Kinds, want) {
+			t.Errorf("reindex of %s queued %v (%v), want %v", only, report.Kinds, err, want)
+		}
+	}
+	report, err := op.ReindexReferences(ctx, testdb.Repository(t))
+	if err != nil {
+		t.Fatalf("reindex: %v", err)
+	}
+	if !slices.Contains(report.Kinds, task) || len(report.Kinds) < 3 {
+		t.Errorf("reindex queued %+v, want every kind with a reference, the tasks among them", report)
+	}
+	engine.DrainIndexReprojection(t, ds)
+	if a, b := found(eq), found(referencing); a != 2 || b != 2 {
+		t.Fatalf("after the pass the filters found %d and %d tasks, want both", a, b)
 	}
 }

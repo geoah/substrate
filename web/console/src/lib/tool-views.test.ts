@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 
 import type { ToolCallView } from "@/lib/api/transcript"
 
-import { toolResult, toolResultSummary, webHost } from "./tool-views"
+import { toolResult, webHost } from "./tool-views"
 
 function call(over: Partial<ToolCallView>): ToolCallView {
   return { id: "c1", name: "search", arguments: "{}", ok: true, ...over }
@@ -42,19 +42,6 @@ describe("a list of links", () => {
     })
   })
 
-  it("says what it searched for and how much it found", () => {
-    const args = JSON.stringify({ query: "quiet robot vacuum" })
-    expect(
-      toolResultSummary(call({ arguments: args, output: SEARCH_OUTPUT }))
-    ).toBe("Searched for “quiet robot vacuum”, 2 results")
-    expect(toolResultSummary(call({ arguments: args, ok: undefined }))).toBe(
-      "Searched for “quiet robot vacuum”"
-    )
-    expect(toolResultSummary(call({ output: SEARCH_OUTPUT }))).toBe(
-      "Found 2 results"
-    )
-  })
-
   it("draws nothing for a failed call or a list of something else", () => {
     expect(
       toolResult(call({ ok: false, output: SEARCH_OUTPUT }))
@@ -66,7 +53,7 @@ describe("a list of links", () => {
 })
 
 describe("a page", () => {
-  it("reads the page and its length, and says where it read", () => {
+  it("reads the page and its length", () => {
     const output = JSON.stringify({
       output: {
         url: "https://www.formula1.com/en/latest",
@@ -83,7 +70,6 @@ describe("a page", () => {
         characters: 1200,
       },
     })
-    expect(toolResultSummary(call({ output }))).toBe("Read formula1.com")
   })
 
   it("is not any output that merely carries a url", () => {

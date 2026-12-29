@@ -44,6 +44,7 @@ import {
   type Page,
   type ServerErrorCode,
   type SubstrateRecord,
+  type ToolLine,
 } from "./types"
 import {
   AGENT_OVERRIDE_KIND,
@@ -598,6 +599,9 @@ export interface AgentEvent extends AllowanceLimit {
   tool?: string
   callable?: string
   args?: string
+  /** How the call reads to a person, the same on both sides, rendered from its
+   * arguments and never from its result. */
+  line?: ToolLine
   ok?: boolean
   output?: string
   /** Ride the compacted event: the loop folded older turns into a `summary`

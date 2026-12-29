@@ -203,7 +203,7 @@ a full `<kind>/<id>` path, such as `substrate.reamde.dev/tasks/list/<id>`, and a
 
 | Kind                | Id                          | Properties                                                                                                                                                                                                                                                                                                                                                                          | Written by                        |
 | ------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `today/preference`  | `default`                   | `timezone` (timezone), `prepareAt` (string `HH:MM`, default `06:30`; no longer read since version 5), `lastActiveAt` (datetime), `nightReadAt` (datetime), `urgentWait` (duration, an ISO 8601 string, default `PT2M`), `assistantPrepares` (bool, default true), `quietProjects` (reference at `lifecycle`, repeated); since version 8 `recipe` (text: what the owner adds to every brief) which Settings edits under "Added to every brief". The legacy `sessionStart` property is ignored by Today. | the app                           |
+| `today/preference`  | `default`                   | `timezone` (timezone), `prepareAt` (string `HH:MM`, default `06:30`; no longer read since version 5), `lastActiveAt` (datetime), `nightReadAt` (datetime), `urgentWait` (duration, an ISO 8601 string, default `PT2M`), `assistantPrepares` (bool, default true), `quietProjects` (reference at `lifecycle`, repeated), since version 22 `quietDays` (int, default 7: after how many quiet days `fade` ends an unanswered suggestion, 0 for never); since version 8 `recipe` (text: what the owner adds to every brief) which Settings edits under "Added to every brief". The legacy `sessionStart` property is ignored by Today. | the app                           |
 | `today/plan`        | `d<YYYYMMDD>`               | `day` (date, required), `picked` (reference, any, repeated), `overlaps` (json: `[{events: [path, path, …], chosen: path, several paths joined by "+", or "both", at: datetime, message: text, sentAt: datetime}]`; `events` are the meetings that share time, two or a chain of more where each overlaps the next, and `chosen` the ones the owner goes to; `at` is when it was chosen), `sends` (json: `[{to: path, text, sentAt}]`), `moves` (json: `[{task: path, to: date or "dropped"}]`: where the wrap sent each thing that carried over, `"dropped"` for one closed as not done), `savedAt` (datetime), `wrapSavedAt` (datetime)                                                                                 | the app, and nothing else         |
 | `today/advice`      | the task's id               | `task` (reference at `lifecycle`, required, `mustExist`, cascade), `answer` (enum `task done dismiss`, required), `reason` (string), `evidence` (reference, any), `objectedAt` (datetime), `objection` (string); since version 5 `verdict` (enum `show unsure merge settled drop`), `mergeInto` (reference at `lifecycle`), `quote` (string), `quoteFrom` (reference, any), `waiting` (string), `checkedAt` (datetime), `checkedThrough` (datetime); since version 7 `quietSince` (datetime); since version 8 `step` (enum `answer check open none`), `question` (string), `facts` (json), `brief` (text, declared and not written), `asker` (string), `askedAt` (datetime), `holder` (enum `owner person`: a suggestion, never a state), `holderName` (string), `holderSince` (datetime), `holderQuote` (string), `holderFrom` (reference, any), `holderWhy` (enum `asked taken`), `checkedAs` (enum `proposed open`), and no `answer` for an open task ([what the app does with each](#what-an-advice-says-of-a-task)) | the `advise` function, for the checker |
 | `today/digest`      | the list's id, or `unfiled` | `project` (reference at `lifecycle`, `mustExist`, cascade; absent on `unfiled`), `since` (datetime), `until` (datetime), `line` (string: the latest thing, in one sentence), `count` (int), `items` (json: `[{at: datetime, text, sources: [path], people: [path]}]`, newest first, at most 30), `needsOwner` (bool), `needsOwnerReason` (string), `sources` (reference, any, repeated) | whatever keeps the owner's memory |
@@ -259,7 +259,19 @@ The package also holds:
   (`notBefore`). Until version 7 it was two weeks from when it was said. It is abandoned under the version it read, so a task the owner answers meanwhile is left alone. It also
   deletes `today/preparation` records older than three days (two, until `prepare` counted a task's tries over three). An automation carrying out the owner's rule,
   not the assistant. It does nothing until the app has written `today/preference`, so adding the package
-  alone abandons nothing.
+  alone abandons nothing. Since version 22 ([decision
+  0383](../../../docs/decisions/0383-age-ends-no-suggestion-that-still-matters-and-says-what-it-ended.md)):
+  - The number of days is `quietDays` on `today/preference`: 7 where it is not set, 0 for never.
+  - It leaves a suggestion of priority `high` or `urgent`, one whose advice has the verdict `show`, and one
+    whose check could not tell, unless it says that what it read does not tell (`unsureWhy` is `undecided`):
+    its pull request is still open, not all of it could be read, or it was checked before version 22.
+  - What it ends says so on the suggestion's `today/advice`, made where there was none: `fadedAt`, and in
+    `fadedAfterDays` how many whole days nothing had been said. An app lists what age ended as the
+    `abandoned` tasks whose advice has a `fadedAt` later than their `putBackAt`, and puts one back with
+    `status: proposed` (version 9 of the `tasks` package allows the move, and stamps `putBackAt` on
+    `abandoned` to `open` too, so one the owner reopened and later dropped is not listed). `fadedAt`
+    stays, so age does not end that one a second time.
+  - A suggestion put back after anything else closed it counts its quiet days from `putBackAt`.
 - **Function `prepare`**, every fifteen minutes, when a calendar event is written, and when an urgent mark
   arrives that nobody has checked. It calls no model. It works out what has not been prepared and asks for
   it by writing a `today/preparation` record, whose id is derived from what is asked, so asking twice is
@@ -468,19 +480,23 @@ What the app draws of a dossier:
    refuse a task it does not list. A task that is no longer `proposed` is skipped.
 
    The packet: the task; its origin (a thread's first message, the message the task was made from and
-   its newest 60 replies, in time order; a direct conversation's newest 40 around the message; a mail
+   its newest 60 replies, in time order; a chat's newest 40 around the message; a mail
    thread's newest 20, each with who it was sent and copied to; the passage of a meeting, which always
    holds the turns that name the owner); calendar events made strictly after the task was said that
    have its people in them; similar tasks; ten of the owner's newest corrections, every wording once
    before the same words again (version 18), each with the name of the task it was about; and
-   `incomplete`, what of the read is missing or cut. A message's `text` is its
+   `incomplete`, which says that the message the task rests on, or something said after it, is
+   missing. Since version 22 also `later`, passages of up to three later meetings with the same people
+   and up to three later mails from the same sender or sent directly back to that person
+   ([the decision](../../../docs/decisions/0385-a-check-reads-what-was-said-after-a-suggestion-wherever-it-was-said.md)). A message's `text` is its
    own words: what a mail quotes of earlier mails, and the lines a chat message quotes, are apart in
    `quoted` (version 8, [below](#a-messages-own-words-and-what-it-quotes)).
 
    The verdicts: a `show` or a `drop` quotes one contiguous passage of the record `quoteFrom` names (a
    message of the source, or the source itself): the sentence that makes it the owner's, or the one
    that shows it is someone else's or asks nothing. A `settled` names a message of the thread strictly
-   later than the one the task was made from, with the line of it that answers quoted; or a calendar
+   later than the one the task was made from, with the line of it that answers quoted; or an
+   entry of `later`, with its line quoted (version 22); or a calendar
    event made strictly after the task was said; or the origin itself, where it is a tracker item closed
    at or after the task was said; or a similar task that is done. A `merge` names a similar task that
    is open, or one suggested strictly earlier. An `unsure` needs a reason alone. A time that is missing
@@ -495,6 +511,13 @@ What the app draws of a dossier:
    someone in a room, is written as `unsure` with who the record gives it to, and the answer says
    `corrected`.
 
+   **An ask of somebody else is not the owner's** (version 22,
+   [the decision](../../../docs/decisions/0386-a-suggestion-does-not-stand-on-an-ask-of-somebody-else.md)).
+   A `show` whose quoted sentence speaks to another person by name is written as `unsure` too, and so is
+   one that rests on an open tracker item nobody has changed for 30 days. A `drop` of an alert or of an
+   open pull request is refused. A suggestion the owner put back is settled only by something newer than
+   that (`putBackAt` on the task), and never merged or dropped.
+
 ### `today/advice` (id: the task's id)
 
 Kept: `task`, `answer`, `reason`, `evidence`, `objectedAt`, `objection`. Added in version 5, all optional:
@@ -508,7 +531,10 @@ Kept: `task`, `answer`, `reason`, `evidence`, `objectedAt`, `objection`. Added i
 | `waiting`        | string                         | Who is waiting and since when, such as "Ana Lima, since Monday 23 November". Since version 9, for a task made from a meeting, only someone who speaks in it under their own name |
 | `checkedAt`      | datetime                       | When it was checked                                                                                                                                               |
 | `checkedThrough` | datetime                       | How far the read of the sources went                                                                                                                              |
-| `quietSince`     | datetime                       | When anything was last said where the task was made: its thread's newest message, or else when it was said. `fade` abandons an unanswered suggestion seven days after (version 7)|
+| `quietSince`     | datetime                       | When anything was last said where the task was made: its thread's newest message, or else when it was said. `fade` abandons an unanswered suggestion seven days after (version 7), or the owner's `quietDays`|
+| `fadedAt`        | datetime                       | When `fade` ended the suggestion. It stays where the suggestion is put back (version 22)                                                                          |
+| `fadedAfterDays` | int                            | How many whole days nothing had been said when it did (version 22)                                                                                                |
+| `unsureWhy`      | enum `openpull incomplete undecided` | For `unsure`, why: its pull request is still open, not all of it could be read, or what was read does not tell. `fade` ends only the last (version 22)  |
 
 `answer` is written too, for a reader that knows only it: `show` is `task`, `settled` is `done`, `merge`
 and `drop` are `dismiss`. `unsure` writes none (version 7): a reader that selects the advised option above
@@ -654,10 +680,9 @@ suggested, with the line that says so. **A task is with someone else only once t
 
    "No check ever read it as an open task" covers **advice from before**. A task the owner took on may
    still carry the advice it got as a suggestion: a verdict to settle, merge or drop on grounds an open
-   task does not take, the `answer` a suggestion's advice carries, a conversation read ten days on and
-   no further; or an `unsure`, which carries no answer and a verdict an open task may have too. Every
-   check writes as what it checked the task, `checkedAs` (`proposed` or `open`), so an open task counts
-   as unchecked while its advice does not say `checkedAs: open`. **A reader ignores, on an open task,
+   task does not take, the `answer` a suggestion's advice carries, or an `unsure`, which carries no
+   answer and a verdict an open task may have too. Every check writes as what it checked the task,
+   `checkedAs` (`proposed` or `open`), so an open task counts as unchecked while its advice does not say `checkedAs: open`. **A reader ignores, on an open task,
    any advice that does not say `checkedAs: open`**: it was written about a suggestion, and the next
    check writes over it.
 2. **What moved is asked place by place, and never guessed.** The read that lists the open tasks
@@ -714,6 +739,11 @@ What `evidence` adds to the packet, for every task:
 | `sentByApp`           | On a message of the owner's own that carries an app's id: an app posted it in their name                                                     |
 | `tagged`              | On a chat message that tags people: their names, as the mirror has them, the owner apart                                                     |
 | `source.completeFrom` | Where a part of the thread is not shown: since when every message said there is in the packet. Absent where the whole of it is shown         |
+| `later`               | What was said since in other places, meetings before mails, the closest first (version 22): `{path, where, at, text}` and who said it. Passages of up to three later meetings with the same people or of the same series, and up to three later mails on the same subject from the same sender or sent directly back to them. An entry is quoted by its `path` |
+| `alert`               | On a mail that a program wrote to say a state, such as "[FIRING:1]" or "Resolved:" (version 22). It asks for nothing, and `advise` refuses a `drop` that quotes it |
+| `source.meeting`      | For a task made from a calendar event whose transcript is held: the event. The `source` is then the transcript (version 22) |
+| `source.changedAt`    | For an origin that is no thread: when it was last changed (version 22) |
+| `task.putBackAt`      | When the owner put a closed suggestion back, where they did (version 22) |
 | `source.title`, `source.state` | For an origin that is no thread (a tracker item, a pull request): what it is called, with its number before it ("#16 Rename the tiers"), and what it says of its state now, in lower case. A state that is a record of its own is read through: its `type`, else its `name` |
 
 A pull request is found by its page address (`https://<host>/<owner>/<repo>/pull/<n>`, as a chat link
@@ -759,11 +789,10 @@ repeats the handle is no name. A mail that gives no name for its sender is named
 address maps to, else by the address. `asker`, and `holderName` where someone took a task, are read off
 these.
 
-For an open task a direct conversation is read up to now, not ten days from the ask. Where it holds more
-than forty messages, the twelve said right after the ask are kept with the newest twenty-eight, and
-`incomplete` says so: an ask is most often answered by the next thing said, and what was said last is at
-its end. A suggestion's conversation is still read ten days on, and past those ten days
-`completeFrom` is the moment of the read.
+A conversation is read up to now, for a suggestion as well since version 22. Where it holds more than
+forty messages, the twelve said right after the ask and the owner's next eight are kept with the newest
+twenty, and `incomplete` says since when not everything is shown: an ask is most often answered by the
+next thing said, or by the owner later, and what was said last is at its end.
 
 #### What advise takes for an open task
 
@@ -821,8 +850,8 @@ What each ground is held to:
   where the checker's sentence does not, `advise` adds "An app sent that message in your name." (or,
   for a hold, "An app asked <name> in your name."), whole, inside the reason's 200 characters.
 
-Someone else's message, a meeting made since and a similar task settle a suggestion and never a task the
-owner took on. A suggestion may also be settled by the owner's own review. An open task's advice carries
+Someone else's message, a meeting made since, an entry of `later` and a similar task settle a suggestion
+and never a task the owner took on. A suggestion may also be settled by the owner's own review. An open task's advice carries
 no `answer`: the write clears it. A refusal turns an earlier `settled`, `merge` or `drop` to `unsure`, as
 before, and clears what the earlier check said of how it starts and who has it.
 
@@ -1882,7 +1911,7 @@ two more drawn finished, and leaving the app writes it at once.
 - **Putting a suggestion off leaves it a suggestion.** Any other choice under When writes `notBefore` and
   `deferrals` alone. Until then it is in no list that asks about it and in no count of what waits; the page
   of every open task lists it with when it comes back, also one that its advice would drop. `fade` counts its
-  seven quiet days from `notBefore`
+  quiet days from `notBefore`
   (today 18; an earlier version of the package counts them from when it was last said, and may drop one that
   is still put off).
 - **Each is written only to a task that is still `open` or `proposed`.** The write comes five seconds after
@@ -1900,7 +1929,8 @@ two more drawn finished, and leaving the app writes it at once.
   `drop`) is on the suggested tasks' page alone, unless it was put off. A project's own count of what is
   open ("9 open") is of open tasks, as before.
 - **Unchanged**: a suggested task is in Next only by rule 2 and three at most, the suggested tasks' page
-  answers every one, and `fade` abandons one nobody answered seven days after anything new was said.
+  answers every one, and `fade` abandons one nobody answered once nothing new was said for the owner's
+  `quietDays`, unless it is one `fade` leaves.
 
 ## Next: what the day reads to say what to work on
 

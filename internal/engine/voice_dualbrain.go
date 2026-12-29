@@ -69,7 +69,8 @@ func (vs *voiceSession) dispatchLiveToolCall(call live.ToolCall, saved <-chan st
 
 // callId groups a handoff. toolCallId identifies one actual invocation,
 // including two concurrent uses of the same tool inside that handoff.
-// Keep arguments and results in the ordinary thread, off the status feed.
+// Raw arguments and results stay in the ordinary thread. The status feed
+// carries the call's line, which shows only what its tool places.
 func (vs *voiceSession) emitToolProgress(parent string, ev substrate.AgentEvent) {
 	frame := map[string]any{
 		"type": "moss.progress", "threadId": vs.threadID, "callId": parent,
@@ -77,6 +78,9 @@ func (vs *voiceSession) emitToolProgress(parent string, ev substrate.AgentEvent)
 	}
 	if ev.Callable != "" {
 		frame["callable"] = ev.Callable
+	}
+	if ev.Line != nil {
+		frame["line"] = ev.Line
 	}
 	switch ev.Kind {
 	case substrate.AgentEventToolStarted:
@@ -199,17 +203,12 @@ func (vs *voiceSession) voiceToolTx(fn func(ctx context.Context, t *txn, threadP
 
 var errVoiceToolReview = errors.New("this thread requires review in chat")
 
-func (vs *voiceSession) persistVoiceToolStart(callID, name, callable string, args map[string]any) error {
-	argsJSON := "{}"
-	if len(args) > 0 {
-		if b, err := json.Marshal(args); err == nil {
-			argsJSON = string(b)
-		}
-	}
+func (vs *voiceSession) persistVoiceToolStart(callID, name, callable, arguments string, line substrate.ToolLine) error {
 	callObj := map[string]any{
 		"id":        callID,
 		"name":      name,
-		"arguments": argsJSON,
+		"arguments": arguments,
+		"line":      lineProps(line),
 	}
 	if callable != "" {
 		callObj["callable"] = callable
@@ -301,6 +300,23 @@ func encodeVoiceJSON(v any) string {
 	return string(b)
 }
 
+// voiceLine is how a call of the voice session's own tools reads: the two host
+// functions as in a chat, a tool of the device plainly.
+func (vs *voiceSession) voiceLine(name, callable, arguments string) substrate.ToolLine {
+	call := vocabulary.LineCall{Name: name, Callable: callable, Arguments: arguments}
+	switch name {
+	case "query", "neighborhood":
+		if fn, err := vs.ds.registry().ResolveFunction(vocabulary.PackageCore + "/" + name); err == nil {
+			return functionLine(fn, call, vs.ds.kindLabel)
+		}
+	case "list_pending_approvals":
+		return approvalsLine()
+	default:
+		call.Input = vs.clientTools[name].Parameters
+	}
+	return vocabulary.PlainLine(call)
+}
+
 // All short tools, including device tools, follow exactly one lifecycle.
 // Never start an unrecorded action or report success for an unsaved result.
 func (vs *voiceSession) runDirectVoiceTool(ctx context.Context, call live.ToolCall) map[string]any {
@@ -320,7 +336,12 @@ func (vs *voiceSession) runDirectVoiceTool(ctx context.Context, call live.ToolCa
 		callable = vocabulary.RecordPath(kindFunction, vocabulary.HostFunctionNeighborhood)
 	}
 
-	ev := substrate.AgentEvent{Kind: substrate.AgentEventToolStarted, ID: call.ID, Tool: call.Name, Callable: callable}
+	arguments := "{}"
+	if len(call.Args) > 0 {
+		arguments = encodeVoiceJSON(call.Args)
+	}
+	line := vs.voiceLine(call.Name, callable, arguments)
+	ev := substrate.AgentEvent{Kind: substrate.AgentEventToolStarted, ID: call.ID, Tool: call.Name, Callable: callable, Line: &line}
 	vs.emitToolProgress(call.ID, ev)
 	ok := false
 	defer func() {
@@ -328,7 +349,7 @@ func (vs *voiceSession) runDirectVoiceTool(ctx context.Context, call live.ToolCa
 		ev.OK = &ok
 		vs.emitToolProgress(call.ID, ev)
 	}()
-	if err := vs.persistVoiceToolStart(call.ID, call.Name, callable, call.Args); err != nil {
+	if err := vs.persistVoiceToolStart(call.ID, call.Name, callable, arguments, line); err != nil {
 		if errors.Is(err, errVoiceToolReview) {
 			return map[string]any{"error": "This chat requires tool review. The tool did not run. Use ask_moss if available or continue in chat."}
 		}
@@ -443,6 +464,12 @@ func (vs *voiceSession) watchThreadAndHub() {
 		select {
 		case <-vs.sessionCtx.Done():
 			return
+		case <-vs.gate.repeat:
+			for _, item := range vs.gate.list() {
+				if item.repeat {
+					vs.announceRequest(item)
+				}
+			}
 		case _, ok := <-sigCh:
 			if !ok {
 				sigCh = nil
@@ -549,7 +576,7 @@ func (vs *voiceSession) reconcileResolvedGateItems(ctx context.Context, pendingI
 				"via":  "ui",
 				"to":   state,
 			})
-			if !it.announced {
+			if !it.told {
 				continue
 			}
 			_ = vs.sendUpstreamSystemNote(fmt.Sprintf(
@@ -586,8 +613,9 @@ func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, e
 		var props map[string]any
 		_ = json.Unmarshal(raw, &props)
 		tool, _ := props["tool"].(string)
-		summary := formatApprovalSummary(&substrate.Record{ID: id, Kind: kind, Version: version, Properties: props})
+		summary, card := describeApproval(props)
 		if kind == vocabulary.KindLLMInteraction {
+			card = false
 			qs := objectRows(props["questions"])
 			if len(qs) > 0 {
 				if p, _ := qs[0]["prompt"].(string); p != "" {
@@ -599,7 +627,8 @@ func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, e
 		if vs.alreadyNotified(key) {
 			continue
 		}
-		vs.gate.upsert(pendingVoiceItem{kind: kind, id: id, version: version, tool: tool, summary: summary})
+		item := pendingVoiceItem{kind: kind, id: id, version: version, tool: tool, summary: summary, card: card}
+		vs.gate.upsert(item)
 		vs.emitClientJSON(map[string]any{
 			"type":     evType,
 			"kind":     kind,
@@ -614,22 +643,26 @@ func (vs *voiceSession) scanPendingKind(ctx context.Context, kind, threadPath, e
 		if created.Before(vs.startedAt) {
 			continue
 		}
-		note := "[System question %s: %s. Ask the owner concisely.]"
-		if kind == vocabulary.KindLLMApproval {
-			if voiceScriptApproval(props) {
-				note = "[System approval request %s: %s Direct the owner to the card. Do not ask for spoken approval.]"
-			} else {
-				note = "[System approval request %s: %s. Briefly read this request aloud to the owner and ask for an explicit yes to approve or no to deny.]"
-			}
-		}
-		if err := vs.sendUpstreamSystemNote(fmt.Sprintf(note, id, summary)); err == nil {
-			vs.gate.markAnnounced(id)
-		}
+		vs.announceRequest(item)
 	}
 	if rerr := rows.Err(); rerr != nil {
 		return seenIDs
 	}
 	return seenIDs
+}
+
+func (vs *voiceSession) announceRequest(item pendingVoiceItem) {
+	note := "[System question %s: %s. Ask the owner concisely.]"
+	if item.kind == vocabulary.KindLLMApproval {
+		if item.card {
+			note = "[System approval request %s: %s Direct the owner to the card. Do not ask for spoken approval.]"
+		} else {
+			note = "[System approval request %s: %s. Tell the owner who or what it goes to and what it says, leave nothing out, and ask for an explicit yes to approve or no to deny.]"
+		}
+	}
+	if err := vs.sendUpstreamSystemNote(fmt.Sprintf(note, item.id, item.summary)); err == nil {
+		vs.gate.tell(item)
+	}
 }
 
 func (vs *voiceSession) scanCompletedJobs(ctx context.Context) {

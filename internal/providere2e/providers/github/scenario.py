@@ -1153,7 +1153,10 @@ def main():
         # listing names the repository first, the item is minted thin off the
         # search hit and the refusal lands on its hydration reads instead.
         # Either way exactly one request reaches the org.
-        print("--> a restricted organization is skipped, not fatal (T-077)")
+        #
+        # The rest is read and kept, and the account still says it needs the
+        # owner (0389), so these runs end `erroring`.
+        print("--> a restricted organization is skipped, and the account says so")
         rule = json.loads((HERE / "restricted.json").read_text())
         org = rule["org"]
         org_items = {"issues": 0, "pulls": 0}
@@ -1165,6 +1168,19 @@ def main():
            "the cut carries %d search hits under `%s` to refuse"
            % (sum(org_items.values()), org))
 
+        def refused_marks():
+            """`refusedSince` of the org's records, and those that lack one."""
+            repos = {"%s/%s" % (KINDS["repository"], row["id"]): row for row in
+                     all_records(api, KINDS["repository"])
+                     if str(row["properties"].get("fullName") or "").startswith(org + "/")}
+            rows = list(repos.values()) + [
+                row for name in ("pullrequest", "issue")
+                for row in all_records(api, KINDS[name])
+                if row["properties"].get("state") == "open"
+                and ref(row["properties"].get("repository")) in repos]
+            marks = {row["id"]: row["properties"].get("refusedSince") for row in rows}
+            return set(filter(None, marks.values())), {i for i, at in marks.items() if not at}
+
         def restricted_run(where, toggles):
             st, body, _ = api.call("PATCH", "/api/v1/%s/%s" % (akind, aid),
                                    {"properties": toggles})
@@ -1174,17 +1190,16 @@ def main():
             mock.set_faults(rule["rules"])
             acct_r = force_sync(api, akind, aid)
             status = str(acct_r.get("syncStatus") or "")
-            ok(status.startswith("ok"),
-               "%s: the run completes `ok`, the refusal did not stop it (%s)"
-               % (where, status[:100]))
-            ok("items skipped" in status and org in status
-               and "restricts this substrate's GitHub app" in status
+            ok(status.startswith("erroring: The %s organization has not approved" % org)
                and "third-party access" in status,
-               "%s: and the status counts the skip, names the org and says "
-               "what to do (%s)" % (where, status[:200]))
-            trait_ok(acct_r, "ok", where)
-            ok(str(acct_r.get("syncMessage") or "") == status,
-               "%s: the trait's message is the same sentence" % where)
+               "%s: the status names the org and says what to do (%s)"
+               % (where, status[:200]))
+            trait_ok(acct_r, "erroring", where)
+            ok(status == "erroring: " + str(acct_r.get("syncError") or ""),
+               "%s: the trait's error is the same sentence" % where)
+            ok(set(acct_r.get("syncCursors") or {}) >= set(SEARCH_STAGES),
+               "%s: the refusal did not stop the run: every search kept its "
+               "watermark (%s)" % (where, sorted(acct_r.get("syncCursors") or {})))
             ok(not acct_r.get("syncPending"),
                "%s: nothing of the org's is left parked as pending work (%s)"
                % (where, acct_r.get("syncPending") or "empty"))
@@ -1193,6 +1208,11 @@ def main():
             ok(int(row.get("items") or 0) >= 1 and row.get("repo", "").startswith(org + "/"),
                "%s: syncSkipped carries the org's tally and one repository to "
                "re-ask (%s)" % (where, json.dumps(held)[:160]))
+            marked, unmarked = refused_marks()
+            ok(marked and marked == {row.get("since")} and not unmarked,
+               "%s: the org's open pull requests and issues and its repositories "
+               "say since when they are not refreshed (%s; without: %s)"
+               % (where, sorted(marked), sorted(unmarked)[:3]))
             st, log, _ = api.call("GET", api_base + "/__mock/requests")
             reqs = (log or {}).get("requests") or [] if isinstance(log, dict) else []
             under = [e for e in reqs
@@ -1287,6 +1307,9 @@ def main():
            % str(healed.get("syncStatus"))[:120])
         ok(not ((healed.get("syncSkipped") or {}).get("restricted") or {}),
            "and syncSkipped is cleared (%s)" % json.dumps(healed.get("syncSkipped")))
+        ok(not refused_marks()[0],
+           "and no record of the org's says it is not refreshed (%s)"
+           % sorted(refused_marks()[0]))
         reqs = _log()
         by_stage = {"issues": [], "pulls": []}
         for e in reqs:

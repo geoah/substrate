@@ -1,5 +1,3 @@
-/** A short label safe to put on a live activity stream. Never repeat the
- * search phrase, record ids, arbitrary property values or result contents. */
 function object(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -16,6 +14,10 @@ function plural(word: string) {
   return word + (/(s|x|ch|sh)$/.test(word) ? "es" : "s")
 }
 
+/** A short label safe to put on a live activity stream. It never repeats the
+ * search phrase, record ids, arbitrary property values or result contents.
+ *
+ * @deprecated Use `toolLine`: the server says how every call reads. */
 export function describeQuery(input: unknown): string {
   if (typeof input === "string") {
     try {

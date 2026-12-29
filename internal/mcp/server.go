@@ -260,7 +260,7 @@ func (s *Server) initialize(params json.RawMessage) map[string]any {
 func (s *Server) listTools() []map[string]any {
 	out := make([]map[string]any, 0, len(s.tools))
 	for _, t := range s.tools {
-		out = append(out, map[string]any{
+		tool := map[string]any{
 			"name":        t.Name,
 			"title":       t.Title,
 			"description": t.Description,
@@ -274,7 +274,11 @@ func (s *Server) listTools() []map[string]any {
 				"idempotentHint":  t.Hints.Idempotent,
 				"openWorldHint":   false,
 			},
-		})
+		}
+		if t.Line != nil {
+			tool["_meta"] = map[string]any{LineMetaKey: t.Line.Declared()}
+		}
+		out = append(out, tool)
 	}
 	return out
 }

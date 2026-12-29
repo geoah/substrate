@@ -89,6 +89,11 @@ data:
       repeated: true
       description: "at most 3 things to raise: each {text, from}, from the
         position in `links` (from 1) of the link it rests on"
+  line:
+    icon: write
+    action: Write what belongs on a meeting
+    doing: Writing what belongs on a meeting
+    done: Wrote what belongs on a meeting
   permissions:
     reads:
       kinds:
@@ -159,6 +164,15 @@ data:
         return re.sub(r"\s+", " ", text).strip().lower()
 
 
+    def _spoken(text):
+        """A flat text as speech is compared: without the sounds a speaker makes ("um", "uh"), a comma,
+        and a word said twice over ("I, I can check"), which a transcript writes and a quote of it
+        often leaves out. A line's end that a model wrote as a backslash and an n is a space."""
+        text = re.sub(r"(?<![\w'-])(?:u+m+|u+h+m*|erm?|h+m+|m+h*m+)(?![\w'-])", " ", text.replace("\\n", " "))
+        text = re.sub(r"\s+", " ", re.sub(r",(?=\s|$)", " ", text)).strip()
+        return re.sub(r"(?<![\w'-])([^\W\d][\w']*)(?: \1(?![\w'-]))+", r"\1", text)
+
+
     def _inside(text, at):
         """Whether the character at `at` is inside a word: a letter or a digit, or an apostrophe or a
         hyphen with one on both sides, so "can't" and "non-blocking" are each one word."""
@@ -171,16 +185,16 @@ data:
 
     def stands(quote, source):
         """Whether a quote stands in a source: one contiguous passage of it, word for word once marks,
-        spacing and case are set aside, that begins and ends where words do. It holds at least three
+        spacing, case and a speaker's fillers are set aside, that begins and ends where words do. It holds at least three
         letters or digits, two of them together. Nothing joins two parts: an ellipsis stands only where
         the source has one, and never across the mark a packet puts between two parts of a record."""
-        needle = _flat(quote if isinstance(quote, str) else "")
+        needle = _spoken(_flat(quote if isinstance(quote, str) else ""))
         if len(re.findall(r"[^\W_]", needle)) < 3 or not re.search(r"[^\W_]{2}", needle):
             return False
         # What a packet shows of a long record is parts of it, with BREAK between two that are not next
         # to each other there. A quote stands in one part: across a break it would join two places.
         for part in (source if isinstance(source, str) else "").split(BREAK):
-            hay = _flat(part)
+            hay = _spoken(_flat(part))
             at = hay.find(needle)
             while at >= 0:
                 end = at + len(needle)

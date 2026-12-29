@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"time"
@@ -221,21 +222,17 @@ type waitingRetry struct {
 // waitingRetries reads every row that waits for its automatic retry, oldest
 // first.
 func (ds *dataset) waitingRetries(ctx context.Context) ([]waitingRetry, error) {
-	rows, err := ds.db.QueryContext(ctx, `
-		SELECT id, trigger_id, attempts, parked_at
-		FROM trigger_failures WHERE left(last_error, length($1)) = $1 ORDER BY id`, temporaryRetryMark)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
 	var out []waitingRetry
-	for rows.Next() {
+	err := ds.sweepRows(ctx, "delivery retry sweep", func(rows *sql.Rows) error {
 		var w waitingRetry
 		if err := rows.Scan(&w.row.ID, &w.trigger, &w.row.Attempts, &w.row.ParkedAt); err != nil {
-			return nil, err
+			return err
 		}
 		w.row.ParkedAt = w.row.ParkedAt.UTC()
 		out = append(out, w)
-	}
-	return out, rows.Err()
+		return nil
+	}, `
+		SELECT id, trigger_id, attempts, parked_at
+		FROM trigger_failures WHERE left(last_error, length($1)) = $1 ORDER BY id`, temporaryRetryMark)
+	return out, err
 }

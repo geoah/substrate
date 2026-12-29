@@ -37,10 +37,10 @@ const pastTheWindow = healthWindow + 2*time.Minute
 // clock, the crew agents on the fake model server, and one record trigger
 // that runs the scribe agent on every widget created. With no turn queued
 // for the scribe's model, every request answers 500 and the delivery parks.
-func healthAgentDataset(t *testing.T) (*dataset, *fakeLLM, string, *TestClock) {
+func healthAgentDataset(t *testing.T, opts ...Option) (*dataset, *fakeLLM, string, *TestClock) {
 	t.Helper()
 	clock := &TestClock{}
-	ds := openInternalDataset(t, WithHealthFailingAfter(healthWindow), WithTestHealthClock(clock.Now))
+	ds := openInternalDataset(t, append([]Option{WithHealthFailingAfter(healthWindow), WithTestHealthClock(clock.Now)}, opts...)...)
 	fake := provisionAgents(t, ds)
 	tr, err := ds.Put(context.Background(), substrate.ActorPerson, substrate.PutInput{
 		Kind: typeTrigger,
@@ -237,6 +237,50 @@ func TestATriggerWhoseEveryDeliveryFailsForTheWindowReadsFailingAndOneOkClearsIt
 	if again := failingAlertOf(t, ds, triggerID); again.Version != resolved.Version {
 		t.Fatalf("a read after the ok delivery rewrote the alert: version %d -> %d, %v", resolved.Version, again.Version, again.Properties["state"])
 	}
+}
+
+// A server's passes return while the triggers' health is read beside them, and
+// none starts a second read while one runs. The pass after it raises the alert.
+func TestNoTriggerWaitsForTheReadOfTheHealth(t *testing.T) {
+	t.Parallel()
+	gate := NewStatementGate(") AS t(id text, alert text, path text)")
+	ds, _, triggerID, clock := healthAgentDataset(t, WithTestQueryTracer(gate))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pass := func() {
+		t.Helper()
+		if _, err := ds.DispatchTriggers(ctx); err != nil {
+			t.Fatalf("a pass waited for the read of the health: %v", err)
+		}
+	}
+	until := func(what string, done func() bool) {
+		t.Helper()
+		for !done() {
+			if ctx.Err() != nil {
+				t.Fatalf("%s: never", what)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	putCrewWidget(t, ds, fid("w1"))
+	pass()
+	gate.Wait(ctx)
+	until("the delivery parks", func() bool { return len(runsOf(t, ds, triggerID, runStatusParked)) == 1 })
+	clock.Advance(pastTheWindow)
+	pass()
+	if n := gate.Held(); n != 1 {
+		t.Fatalf("%d reads of the health run, want one", n)
+	}
+	if a := failingAlertOf(t, ds, triggerID); a != nil {
+		t.Fatalf("an alert was written before the health was read: %v", a.Properties)
+	}
+	gate.Open()
+	until("the alert opens", func() bool {
+		pass()
+		return failingAlertOf(t, ds, triggerID) != nil
+	})
+	requireAlertState(t, ds, triggerID, alertStateOpen)
 }
 
 // A retry by hand that delivers writes an ok run, mode manual, and resolves
@@ -770,5 +814,57 @@ func TestAFailedRetryKeepsTheStreaksFirstPark(t *testing.T) {
 	}
 	if got := a.Properties["firstSeenAt"]; got != first.at.Format(time.RFC3339Nano) {
 		t.Fatalf("the alert was first seen at %v, want the first park %v", got, first.at)
+	}
+}
+
+// A delivery that failed once does not hold its alert open while the trigger
+// works: past the window, a run that settled ok after the newest park closes
+// it (decision 0387). The parked delivery stays on the trigger, and the next
+// park opens the alert again.
+func TestAParkedAlertClosesOnceLaterRunsSucceed(t *testing.T) {
+	t.Parallel()
+	ds, fake, triggerID, clock := healthAgentDataset(t)
+	requireParked := func(want string) {
+		t.Helper()
+		a := alertOf(t, ds, parkedAlertKey(triggerID))
+		if a == nil || a.Properties["state"] != want {
+			t.Fatalf("the parked-deliveries alert is not %s", want)
+		}
+	}
+	parkScribe(t, ds, triggerID, fid("w1"))
+	clock.Advance(pastTheWindow)
+	healthPass(t, ds)
+	requireParked(alertStateOpen)
+
+	fake.script("sub", fakeTurn{content: "done"})
+	putCrewWidget(t, ds, fid("w2"))
+	clock.Advance(2 * time.Minute)
+	healthPass(t, ds)
+	requireParked(alertStateResolved)
+	if st := triggerStatusOf(t, ds, triggerID); st.Parked != 1 {
+		t.Fatalf("the trigger counts %d parked deliveries, want the one that still waits", st.Parked)
+	}
+
+	putCrewWidget(t, ds, fid("w3"))
+	clock.Advance(2 * time.Minute)
+	healthPass(t, ds)
+	requireParked(alertStateOpen)
+}
+
+// A run that succeeds minutes after a park leaves the alert open: a trigger
+// that parks now and then has one open alert, not one opened per park.
+func TestAParkedAlertStaysOpenInsideTheWindow(t *testing.T) {
+	t.Parallel()
+	ds, fake, triggerID, clock := healthAgentDataset(t)
+	parkScribe(t, ds, triggerID, fid("w1"))
+	fake.script("sub", fakeTurn{content: "done"})
+	putCrewWidget(t, ds, fid("w2"))
+	clock.Advance(2 * time.Minute)
+	healthPass(t, ds)
+	if len(runsOf(t, ds, triggerID, runStatusOK)) != 1 {
+		t.Fatal("w2's run did not settle ok")
+	}
+	if a := alertOf(t, ds, parkedAlertKey(triggerID)); a.Properties["state"] != alertStateOpen {
+		t.Fatalf("the parked-deliveries alert is %v two minutes after its park, want open", a.Properties["state"])
 	}
 }

@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,152 +13,49 @@ import (
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
-// ensureIndices materializes the `indices:` hints a type declares as partial
-// indexes on the records table — filterable ≡ indexed ≡ declared — and, for
-// every scalar reference property a type declares, the one index its filter
-// by pointer walks (referenceIndexStatements), which no declaration names.
+// The indexes on records that declarations ask for: one for each entry of a
+// kind's `indices:`, and one for every scalar reference property
+// (referenceIndexStatements), which no declaration names. This file renders
+// them and builds one; which of them exist is decided in indexkeep.go, and no
+// declaration waits for a build.
 //
 // The statements run on the ADMIN pool, not the repository's: substrate_app
-// owns nothing and may not create an index. The index itself is shared — one
-// table, one index per declared hint, `repository` leading so it stays useful
-// under the row level security predicate — so a second repository declaring
-// the same type finds it already there.
-//
-// It runs ONCE PER PROCESS at Open, over the binary's shipped vocabulary, and
-// on every vocabulary apply over the kinds of the packages the apply touches,
-// before its transaction opens (vocabularywrite.go). It is NOT on the
-// repository-open path: opening a repository declares nothing.
-//
-// AN INDEX IS NAMED FOR ITS ORDINAL, so the name alone cannot say whether the
-// index behind it is the declaration's current definition: an apply creates
-// its indexes before its transaction, a transaction that then fails leaves
-// them, and a corrected retry that changes what the ordinal indexes would
-// find the stale one "already there". Each index therefore carries its
-// rendered statement as its COMMENT, and one whose comment differs (or is
-// missing, as every index built before this rule is) is rebuilt. Comparing
-// our own rendering to our own rendering is exact; comparing it to
-// pg_indexes.indexdef would mean normalizing Postgres's spelling of every
-// expression.
+// owns nothing and may not create an index. The index itself is shared, one
+// table and one index per definition, `repository` leading so it stays useful
+// under the row level security predicate, so a second repository declaring
+// the same kind finds it already there.
 //
 // EVERY BUILD IS CONCURRENT (rebuild), because every repository shares the
 // table: a plain DROP INDEX holds ACCESS EXCLUSIVE on records and a plain
 // CREATE INDEX holds SHARE, each for the whole build, and either one stalls
-// every repository's writes while it runs. Boot takes the same path as an
-// apply, so a newer binary booting beside a running server does not stall
-// that server. A concurrent build waits instead: for every write in flight
-// on records, and then for every session whose snapshot is older than the
-// build's last scan, a session blocked inside a lock call included. So a
-// caller must not hold a lock that another session blocks on while it calls
-// this, which is why lockAdvisory polls.
-//
-// progress, when set, is told each index before it is built and when the
-// batch waits for another session's builds (indexProgress).
-func ensureIndices(ctx context.Context, admin *sql.DB, types []*vocabulary.Kind, progress indexProgress) error {
-	stmts, err := indexStatements(types)
-	if err != nil {
-		return err
-	}
-	return ensureIndexStatements(ctx, admin, stmts, progress)
-}
+// every repository's writes while it runs. A concurrent build waits instead:
+// for every write in flight on records, and then for every session whose
+// snapshot is older than the build's last scan, a session blocked inside a
+// lock call included. So a caller must not hold a lock that another session
+// blocks on while it calls ensureIndex, which is why lockAdvisory polls.
 
-// ensureIndexStatements is ensureIndices over statements already rendered:
-// the declared ones, or the server's own (listindexes.go).
-func ensureIndexStatements(ctx context.Context, admin *sql.DB, stmts []indexStmt, progress indexProgress) error {
-	// The build lock, taken at the first index that needs work and held to
-	// the end of the batch. Every catalog read after it runs on its session.
-	// refused is whether another session held it at a try (lockAdvisory's
-	// waiting): only then did this call wait for another build.
-	var conn *sql.Conn
-	refused := false
-	waiting := func() {
-		refused = true
-		if progress.waiting != nil {
-			progress.waiting()
-		}
+// ensureIndex builds the index s names unless it stands, valid and stamped
+// with s's own statement. Comparing our rendering to our rendering, kept as
+// the index's COMMENT, is exact; comparing it to pg_indexes.indexdef would
+// mean normalizing Postgres's spelling of every expression. building, when
+// set, is told the build's connection before the build starts.
+func ensureIndex(ctx context.Context, admin *sql.DB, s indexStmt, building func(*sql.Conn)) error {
+	st, err := s.inspect(ctx, admin)
+	if err != nil {
+		return fmt.Errorf("substrate/engine: inspect index for %s: %w", s.kind, err)
 	}
-	defer func() {
-		if conn != nil {
-			unlockIndexBuilds(ctx, conn)
-		}
-	}()
-	for _, s := range stmts {
-		var q queryRower = admin
-		if conn != nil {
-			q = conn
-		}
-		st, err := s.inspect(ctx, q)
-		if err != nil {
-			return fmt.Errorf("substrate/engine: inspect index for %s: %w", s.kind, err)
-		}
-		if st.current(s.stmt) && !st.leftover {
-			continue
-		}
-		if conn == nil {
-			if conn, err = lockIndexBuilds(ctx, admin, waiting); err != nil {
-				if ctx.Err() != nil {
-					phase := indexCutPreparing
-					if refused {
-						phase = indexCutQueued
-					}
-					return &indexBuildCut{kind: s.kind, phase: phase, err: err}
-				}
-				return fmt.Errorf("substrate/engine: index build lock for %s: %w", s.kind, err)
-			}
-		}
-		if err := s.rebuild(ctx, conn, progress.building); err != nil {
-			if ctx.Err() != nil {
-				return &indexBuildCut{kind: s.kind, phase: indexCutPreparing, err: err}
-			}
-			return fmt.Errorf("substrate/engine: create index for %s: %w", s.kind, err)
-		}
+	if st.current(s.stmt) && !st.leftover {
+		return nil
+	}
+	conn, err := lockIndexBuilds(ctx, admin)
+	if err != nil {
+		return fmt.Errorf("substrate/engine: index build lock for %s: %w", s.kind, err)
+	}
+	defer unlockIndexBuilds(ctx, conn)
+	if err := s.rebuild(ctx, conn, building); err != nil {
+		return fmt.Errorf("substrate/engine: create index for %s: %w", s.kind, err)
 	}
 	return nil
-}
-
-// indexBuildCut is index work the caller's context ended before it
-// finished, so the declaration it was for was not applied. It says which
-// phase the end met and nothing about why the phase took the time: a build
-// may wait on another transaction or simply scan a large table. Its text
-// leaves out the driver's error, which can carry transport details and is
-// what a model reads; Unwrap keeps it. "context deadline exceeded" alone
-// was read as a budget the caller should raise. An agent's call reads the
-// kind and the phase off it (agentvocabulary.go).
-type indexBuildCut struct {
-	kind  string
-	phase indexCutPhase
-	err   error
-}
-
-// indexCutPhase is where index work stood when its caller's context ended.
-type indexCutPhase int
-
-const (
-	// indexCutQueued: waiting for the build lock after another session
-	// refused it at least once, so another build held it.
-	indexCutQueued indexCutPhase = iota + 1
-	// indexCutPreparing: anywhere else in the work, said without a cause:
-	// before any refusal of the lock (its connection, its first try), or in
-	// this call's own rebuild, whose last step drops the replaced index
-	// after the new one is already in place.
-	indexCutPreparing
-)
-
-func (e *indexBuildCut) Error() string {
-	if e.phase == indexCutQueued {
-		return fmt.Sprintf("substrate/engine: create index for %s: the call ended while it was waiting for another index build on the database to finish, so the declaration was not applied", e.kind)
-	}
-	return fmt.Sprintf("substrate/engine: create index for %s: the call ended before index preparation finished, so the declaration was not applied", e.kind)
-}
-
-func (e *indexBuildCut) Unwrap() error { return e.err }
-
-// indexProgress is what ensureIndices reports while it works. building is
-// told each index before its build, which on a large records table runs for
-// as long as two scans of the table take. waiting is told once, when another
-// session holds the build lock. Either may be nil.
-type indexProgress struct {
-	building func(kind, index string)
-	waiting  func()
 }
 
 type indexStmt struct {
@@ -166,69 +63,27 @@ type indexStmt struct {
 	// the index's comment. on is its tail from ` ON records`, which the
 	// concurrent build runs under the scratch name.
 	kind, name, stmt, on string
+	// properties is what the index is on as the declaration spells it.
+	properties string
 }
+
+// refusedIndex is an entry of `indices:` the engine cannot build an index for.
+type refusedIndex struct {
+	kind, properties string
+	err              error
+}
+
+// maxIndexProperties is how many properties one index may name: Postgres
+// takes 32 columns, and the first is the repository.
+const maxIndexProperties = 31
 
 // The scratch names a rebuild uses beside an index's own name: the new
 // definition is built under buildName, and the index it replaces waits under
 // staleName for its drop. Each is the name plus a suffix derivedID never
-// produces, well inside Postgres's 63-byte identifier limit.
-// scratchIndexPattern matches both, for every kind at once (an index name is
-// `idx_` and a 12-character derivedID).
+// produces, well inside Postgres's 63-byte identifier limit. A pass drops
+// what stands under either (indexkeep.go standingIndexes).
 func (s indexStmt) buildName() string { return s.name + "_new" }
 func (s indexStmt) staleName() string { return s.name + "_old" }
-
-const scratchIndexPattern = `^idx_[a-z2-7]{12}_(new|old)$`
-
-// sweepScratchIndexes drops every scratch index on records, whichever kind
-// it was built for. Boot runs it: a rebuild whose session died cannot drop
-// what it left (dropFailedBuild), the rebuild of that kind finds the leftover
-// only when the kind is applied again, and an INVALID index that writes of
-// the kind maintain would otherwise outlive the process that made it. The
-// list is read again under the build lock, because a build that another
-// process runs holds that lock until its scratch name is gone.
-func sweepScratchIndexes(ctx context.Context, admin *sql.DB) error {
-	names, err := scratchIndexes(ctx, admin)
-	if err != nil || len(names) == 0 {
-		return err
-	}
-	conn, err := lockIndexBuilds(ctx, admin, nil)
-	if err != nil {
-		return err
-	}
-	defer unlockIndexBuilds(ctx, conn)
-	if names, err = scratchIndexes(ctx, conn); err != nil {
-		return err
-	}
-	for _, name := range names {
-		if _, err := conn.ExecContext(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+name); err != nil {
-			return fmt.Errorf("substrate/engine: drop the scratch index %s: %w", name, err)
-		}
-	}
-	return nil
-}
-
-func scratchIndexes(ctx context.Context, q interface {
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-},
-) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `
-		SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
-		WHERE i.indrelid = to_regclass('records') AND c.relname ~ $1
-		ORDER BY 1`, scratchIndexPattern)
-	if err != nil {
-		return nil, fmt.Errorf("substrate/engine: list scratch indexes: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var names []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		names = append(names, name)
-	}
-	return names, rows.Err()
-}
 
 // indexState is what the catalog says about one declared index.
 type indexState struct {
@@ -272,9 +127,9 @@ func (s indexStmt) inspect(ctx context.Context, q queryRower) (indexState, error
 // with, and another session reads either the old name and comment or the new
 // ones. The old index is dropped CONCURRENTLY after the commit. A build that
 // fails drops its scratch index before it returns (dropFailedBuild). What a
-// session that died leaves behind, the next ensureIndices over the kind
-// finds (indexState.leftover) and drops before it builds again.
-func (s indexStmt) rebuild(ctx context.Context, conn *sql.Conn, building func(kind, index string)) error {
+// session that died leaves behind, the next ensureIndex of it finds
+// (indexState.leftover) and drops before it builds again.
+func (s indexStmt) rebuild(ctx context.Context, conn *sql.Conn, building func(*sql.Conn)) error {
 	// Read again under the lock: another session may have built this same
 	// definition while this one waited.
 	st, err := s.inspect(ctx, conn)
@@ -292,7 +147,7 @@ func (s indexStmt) rebuild(ctx context.Context, conn *sql.Conn, building func(ki
 		return nil
 	}
 	if building != nil {
-		building(s.kind, s.name)
+		building(conn)
 	}
 	if err := s.buildAndSwap(ctx, conn, st.exists); err != nil {
 		s.dropFailedBuild(ctx, conn)
@@ -339,8 +194,7 @@ func (s indexStmt) buildAndSwap(ctx context.Context, conn *sql.Conn, exists bool
 // context, so it waits for other transactions on records as long as the
 // build itself could have. A session that died with its build, or a context
 // that ended, cannot run it, and that error is not the caller's: the next
-// ensureIndices over the kind and the next boot drop the leftover
-// (indexState.leftover, sweepScratchIndexes).
+// pass drops the leftover (indexkeep.go).
 func (s indexStmt) dropFailedBuild(ctx context.Context, conn *sql.Conn) {
 	_, _ = conn.ExecContext(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+s.buildName())
 }
@@ -361,12 +215,12 @@ const indexBuildLockKeySQL = `hashtext(current_schema() || '|index|records')::bi
 // concurrent build runs outside any transaction, and the connection is pinned
 // because a session lock released from another pooled connection is a silent
 // no-op.
-func lockIndexBuilds(ctx context.Context, admin *sql.DB, waiting func()) (*sql.Conn, error) {
+func lockIndexBuilds(ctx context.Context, admin *sql.DB) (*sql.Conn, error) {
 	conn, err := admin.Conn(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if err := lockAdvisory(ctx, conn, indexBuildLockKeySQL, nil, waiting); err != nil {
+	if err := lockAdvisory(ctx, conn, indexBuildLockKeySQL, nil); err != nil {
 		// A round trip that failed may have been granted the lock first, so
 		// the connection is discarded rather than pooled.
 		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
@@ -394,11 +248,10 @@ func unlockIndexBuilds(ctx context.Context, conn *sql.Conn) {
 // polling pg_try_advisory_lock until it is granted or ctx ends. It never
 // blocks in pg_advisory_lock: a session blocked there keeps a snapshot for
 // as long as it waits, and a concurrent index build waits out every such
-// snapshot. A holder whose own work reaches a build (ensureIndices) would
+// snapshot. A holder whose own work reaches a build (ensureIndex) would
 // then wait on its own waiter forever, in a cycle Postgres cannot see,
-// because the holder's half of it is a Go call. waiting, when set, is told
-// once, at the first refusal.
-func lockAdvisory(ctx context.Context, conn *sql.Conn, keySQL string, args []any, waiting func()) error {
+// because the holder's half of it is a Go call.
+func lockAdvisory(ctx context.Context, conn *sql.Conn, keySQL string, args []any) error {
 	delay := 10 * time.Millisecond
 	for {
 		var got bool
@@ -407,10 +260,6 @@ func lockAdvisory(ctx context.Context, conn *sql.Conn, keySQL string, args []any
 		}
 		if got {
 			return nil
-		}
-		if waiting != nil {
-			waiting()
-			waiting = nil
 		}
 		select {
 		case <-ctx.Done():
@@ -421,45 +270,65 @@ func lockAdvisory(ctx context.Context, conn *sql.Conn, keySQL string, args []any
 	}
 }
 
-// indexStatements renders every declared index as its CREATE INDEX statement
-// without running any. It is pure, so the apply's staging step runs it
-// too (stageVocabularyBatch): an index the engine cannot build is then an
-// admission failure the upgrade preview reports and the install refuses
-// alike, and the execution above starts only once every definition rendered,
-// so a refused definition leaves no index behind. Half of a kind's indexes
-// created under a refusal would otherwise stay, and since the name is the
-// declaration's ordinal, a corrected retry that changed the surviving
-// ordinal's definition would find its stale index "already there".
-func indexStatements(types []*vocabulary.Kind) ([]indexStmt, error) {
-	var stmts []indexStmt
+// indexStatements renders the index of every declaration of types, without
+// running any, each definition once, and answers the entries it cannot render
+// beside them. It is pure, so the apply's staging step runs it too
+// (compileCandidate): an index the engine cannot build is an admission failure
+// the upgrade preview reports and the install refuses alike. A declaration
+// stored before that was refused costs its own index alone (indexkeep.go).
+func indexStatements(types []*vocabulary.Kind) (stmts []indexStmt, refused []refusedIndex) {
+	seen := map[string]bool{}
 	for _, t := range types {
-		declared := map[string]bool{}
-		for i, cols := range t.Indices {
-			exprs := make([]string, 0, len(cols))
-			for _, c := range cols {
-				expr, err := indexExpr(t, c)
-				if err != nil {
-					return nil, fmt.Errorf("substrate/engine: %s indices: %w", t.Identity, err)
-				}
-				exprs = append(exprs, expr)
-			}
-			if len(exprs) == 0 {
+		for _, cols := range t.Indices {
+			if len(cols) == 0 {
 				continue
 			}
-			declared[strings.Join(exprs, ", ")] = true
-			stmts = append(stmts, indexStatement(t, "idx_"+derivedID(t.Identity, strconv.Itoa(i)), exprs))
+			properties := strings.Join(cols, ", ")
+			exprs, err := indexExprs(t, cols)
+			if err != nil {
+				refused = append(refused, refusedIndex{t.Identity, properties, fmt.Errorf("substrate/engine: %s indices: %w", t.Identity, err)})
+				continue
+			}
+			stmts = append(stmts, indexStatement(t, properties, exprs))
 		}
-		stmts = append(stmts, referenceIndexStatements(t, declared)...)
+		stmts = append(stmts, referenceIndexStatements(t)...)
 	}
-	return stmts, nil
+	return slices.DeleteFunc(stmts, func(s indexStmt) bool {
+		dup := seen[s.name]
+		seen[s.name] = true
+		return dup
+	}), refused
+}
+
+func indexExprs(t *vocabulary.Kind, cols []string) ([]string, error) {
+	if len(cols) > maxIndexProperties {
+		return nil, fmt.Errorf("%w: an index names %d properties, and one takes at most %d", substrate.ErrValidation, len(cols), maxIndexProperties)
+	}
+	exprs := make([]string, 0, len(cols))
+	for _, c := range cols {
+		expr, err := indexExpr(t, c)
+		if err != nil {
+			return nil, err
+		}
+		exprs = append(exprs, expr)
+	}
+	return exprs, nil
 }
 
 // indexStatement renders one partial index on the records table for a kind:
 // `repository` leading so it serves under the row level security predicate,
 // the kind's expressions after it, restricted to the kind's own rows.
-func indexStatement(t *vocabulary.Kind, name string, exprs []string) indexStmt {
-	on := ` ON records (repository, ` + strings.Join(exprs, ", ") + `) WHERE kind = ` + sqlLiteral(t.Identity)
-	return indexStmt{kind: t.Identity, name: name, stmt: `CREATE INDEX IF NOT EXISTS ` + name + on, on: on}
+//
+// It is named by what it indexes, so a changed declaration asks for another
+// index and never for this one again, and two repositories that declare a
+// kind of one name differently (`~/tasks/task` is every repository's own)
+// each have theirs. Older releases named an index by its place in the
+// declaration; those are known by their definition alone (indexkeep.go).
+func indexStatement(t *vocabulary.Kind, properties string, exprs []string) indexStmt {
+	columns := strings.Join(exprs, ", ")
+	name := "idx_" + derivedID(t.Identity, columns)
+	on := ` ON records (repository, ` + columns + `) WHERE kind = ` + sqlLiteral(t.Identity)
+	return indexStmt{kind: t.Identity, name: name, stmt: `CREATE INDEX IF NOT EXISTS ` + name + on, on: on, properties: properties}
 }
 
 // referenceIndexStatements renders the index every SCALAR reference property
@@ -478,26 +347,19 @@ func indexStatement(t *vocabulary.Kind, name string, exprs []string) indexStmt {
 // (query.go condReference), and this index serves the reference ordering and
 // the reads that cannot use refs.
 //
-// Named by (kind, "ref", property) — a different part list from a declared
-// index's (kind, ordinal), so the two cannot collide — and reconciled by the
-// same comment rule as a declared one (ensureIndices). A declaration that
-// already indexes exactly this expression on its own is not doubled: the
-// declared index IS this index, and `declared` is how the caller says so.
+// A declaration that already indexes exactly this expression on its own is
+// not doubled: the declared index has this one's name (indexStatements).
 // Repeated and keyed references hold lists and maps, which the expression
 // does not read; their filter reads refs, or probes the row by containment
 // where refs cannot answer (query.go condReference).
-func referenceIndexStatements(t *vocabulary.Kind, declared map[string]bool) []indexStmt {
+func referenceIndexStatements(t *vocabulary.Kind) []indexStmt {
 	var stmts []indexStmt
 	for _, name := range t.PropOrder {
 		p := t.Props[name]
 		if !scalarReference(p) {
 			continue
 		}
-		expr := `(` + referencePathSQL("props", name) + `)`
-		if declared[expr] {
-			continue
-		}
-		stmts = append(stmts, indexStatement(t, "idx_"+derivedID(t.Identity, "ref", name), []string{expr}))
+		stmts = append(stmts, indexStatement(t, name, []string{`(` + referencePathSQL("props", name) + `)`}))
 	}
 	return stmts
 }

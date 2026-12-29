@@ -41,7 +41,12 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
-import { agentName, resolveTool, scheduledIdOf } from "@/lib/agent-chat"
+import {
+  agentName,
+  quotedAction,
+  resolveTool,
+  scheduledIdOf,
+} from "@/lib/agent-chat"
 import { HOST_FUNCTIONS, HOST_FUNCTION_WRITE } from "@/lib/agent-grants"
 import { thinkingLabel } from "@/lib/thinking-time"
 import {
@@ -63,11 +68,7 @@ import {
 } from "@/lib/api/transcript"
 import type { SubstrateRecord } from "@/lib/api/types"
 import { splitRecordPath } from "@/lib/record-path"
-import {
-  backgroundRun,
-  type SandboxAction,
-  withoutWrapper,
-} from "@/lib/sandbox"
+import { backgroundRun, withoutWrapper } from "@/lib/sandbox"
 import { toolResult } from "@/lib/tool-views"
 import { toolName } from "@/lib/tools"
 import { nextRunWords } from "@/lib/turn-outcome"
@@ -86,16 +87,17 @@ function sameProps<P extends object>(before: P, after: P): boolean {
   return replaceEqualDeep(before, after) === before
 }
 
-/** What ran in the background, by the callable behind the name the model
- * saw: a sub-agent by its name, a function by its own. */
+/** What ran in the background: a sub-agent by its name, any other call by what
+ * it reads as where that is known, else by the callable behind the name the
+ * model saw. */
 function jobName(
   ended: JobNotice,
   agent?: SubstrateRecord,
-  sandbox?: SandboxAction
+  action?: string
 ): string {
-  if (sandbox) return `“${sandbox.action}”`
   const resolved = resolveTool(agent, ended.name, ended.callable)
   if (resolved.subagent) return agentName(resolved.subagent)
+  if (action) return quotedAction(action)
   return toolName(resolved.function ?? ended.name) || "A tool"
 }
 
@@ -146,10 +148,13 @@ const SystemTurn = memo(function SystemTurn({
   turn,
   agentId,
   agent,
+  action: said,
 }: {
   turn: TurnView
   agentId?: string
   agent?: SubstrateRecord
+  /** What the call that the turn is about would do, as its line says. */
+  action?: string
 }) {
   const [technical] = useTechnicalDetails()
   const sandboxCall = useSandboxCall()
@@ -186,9 +191,10 @@ const SystemTurn = memo(function SystemTurn({
   const ended = jobNoticeOf(turn)
   const approval = approvalNoticeOf(turn)
   const target = notice?.target ? splitRecordPath(notice.target) : undefined
-  const approvedCall = approval && sandboxCall(approval.callable)
-  const approvedTool = approvedCall
-    ? `“${approvedCall.action}”`
+  const action =
+    said ?? sandboxCall((approval ?? ended)?.callable).sandbox?.action
+  const approvedTool = action
+    ? quotedAction(action)
     : approval && (toolName(approval.tool) || approval.tool)
   const positive = approval
     ? approval.decision === "approved" && approval.ok !== false
@@ -215,7 +221,7 @@ const SystemTurn = memo(function SystemTurn({
             </span>
           ) : ended ? (
             <span>
-              {jobName(ended, agent, sandboxCall(ended.callable))}{" "}
+              {jobName(ended, agent, action)}{" "}
               {ended.ok
                 ? "finished in the background"
                 : "didn’t finish in the background"}
@@ -756,6 +762,15 @@ export const Transcript = memo(function Transcript({
   /** The agent's record, whose `tools:` say what each call's name means. */
   agent?: SubstrateRecord
 }) {
+  const calls = turns.flatMap((t) => t.tools)
+  const actionOf = (turn: TurnView) => {
+    const callId = jobNoticeOf(turn)?.callId
+    const approvalId = approvalNoticeOf(turn)?.approvalId
+    if (!callId && !approvalId) return undefined
+    return calls.find((c) =>
+      callId ? c.id === callId : approvalIdOf(c) === approvalId
+    )?.line?.action
+  }
   return (
     <>
       {groupTurns(turns).map((group) => {
@@ -771,6 +786,7 @@ export const Transcript = memo(function Transcript({
                 turn={group.turn}
                 agentId={agentId}
                 agent={agent}
+                action={actionOf(group.turn)}
               />
             )
           case "summary":

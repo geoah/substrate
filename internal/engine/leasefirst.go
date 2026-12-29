@@ -291,6 +291,8 @@ var retakePasses = map[string]string{
 	"reconcile a renamed repository": "one record set from the row it reads when it starts",
 	"index a person":                 "one person's index, read when it starts",
 	"usage inventory":                "a read for the metrics; it writes nothing",
+	"trigger health":                 "one pass over the triggers' stored runs, whose alerts are read anew before each write; its writes are refused while the lease is lost",
+	"quiet accounts":                 "one pass over the synced accounts' stored items, whose alerts are read anew before each write; its writes are refused while the lease is lost",
 	"scheduled follow-up":            "one scheduled action's run, read when it is claimed; its writes are refused while the lease is lost",
 	"agent triggers":                 "agent triggers' turns, each from its trigger and its cursor or fire state, read when it starts; its writes are refused while the lease is lost",
 	"workspace watch poll":           "one workspace watch's poll, read from its stored watch row when it starts; its writes are refused while the lease is lost",

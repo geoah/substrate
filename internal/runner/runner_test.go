@@ -30,6 +30,8 @@ type fakeBackend struct {
 	// pending is what Search reports as the embed backlog.
 	pending  int
 	blockGet bool
+	// blockList is blockGet for the lists.
+	blockList bool
 	// call is the Call host-call's fake engine half; nil refuses.
 	call func(function string, args any) (any, error)
 	// calls records every Call the backend served.
@@ -84,7 +86,11 @@ func (f *fakeBackend) Get(ctx context.Context, typ, id string) (*substrate.Recor
 	return e, nil
 }
 
-func (f *fakeBackend) List(_ context.Context, q substrate.Query) (*substrate.Page, error) {
+func (f *fakeBackend) List(ctx context.Context, q substrate.Query) (*substrate.Page, error) {
+	if f.blockList {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	if f.refuseAfter != "" && q.After != "" {
 		return nil, fmt.Errorf("%w: %s", substrate.ErrStaleHistory, f.refuseAfter)
 	}
@@ -885,6 +891,44 @@ def main(input, host):
 	out, _ = res.Output.(map[string]any)
 	if said, _ := out["said"].(string); !strings.Contains(said, "timeout is a positive number of seconds") || asked.getCalls != 0 {
 		t.Fatalf("a bound of zero answered %v after %d reads, want the refusal and no read", res.Output, asked.getCalls)
+	}
+}
+
+// A list takes the same bound, so a body that reads several sources answers
+// with those that did.
+func TestAListWithItsOwnBoundGivesTheBodyItsTimeBack(t *testing.T) {
+	r := New()
+	spec := Spec{
+		Repository: "t1", Function: "boundedlist.g.test",
+		Runtime: "python",
+		Source: `
+def main(input, host):
+    said = []
+    for read in (lambda: host.records.list("g.test/widgets/widget", timeout=0.2), lambda: host.list(filter={"kinds": ["g.test/widgets/widget"]}, timeout=0.2)):
+        try:
+            said.append(len(read()["records"]))
+        except Exception as e:
+            said.append(str(e))
+    return {"output": {"said": said}}
+`,
+		TimeoutMs: 5000,
+		ReadTypes: []string{"g.test/widgets/widget"},
+	}
+	stuck := widgetBackend()
+	stuck.blockList = true
+	res, err := r.Invoke(context.Background(), spec, testInput(), stuck)
+	if err != nil {
+		t.Fatalf("a list past its own bound ended the invocation: %v", err)
+	}
+	if said := fmt.Sprint(res.Output); strings.Count(said, "list: g.test/widgets/widget was not read within 200ms") != 2 {
+		t.Fatalf("the body was told %s, want both lists' own bound named", said)
+	}
+	res, err = r.Invoke(context.Background(), spec, testInput(), widgetBackend())
+	if err != nil {
+		t.Fatalf("a list inside its bound: %v", err)
+	}
+	if said := fmt.Sprint(res.Output); strings.Contains(said, "not read") {
+		t.Fatalf("a list inside its bound answered %s", said)
 	}
 }
 

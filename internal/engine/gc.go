@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/geoah/substrate/internal/substrate"
@@ -30,18 +32,30 @@ func (ds *dataset) RunGC(ctx context.Context) (int, error) {
 	// unless the deployment turned collection on (orphans.go), and the
 	// tombstones it writes are counted where every other tombstone is: at the
 	// purge.
-	if _, err := ds.collectOrphans(ctx); err != nil {
+	//
+	// A read that ran past its limit (sweepread.go) ends its own step alone:
+	// the steps do not depend on each other, and what one left the next sweep
+	// takes up.
+	var stopped error
+	goesOn := func(err error) bool {
+		if errors.Is(err, errSweepStopped) {
+			stopped = errors.Join(stopped, err)
+			return true
+		}
+		return err == nil
+	}
+	if _, err := ds.collectOrphans(ctx); !goesOn(err) {
 		return 0, err
 	}
 	// The devices of tokens past their expiry, which no cascade reaches,
 	// before the fixpoint, so their tombstones are purged below.
-	if _, err := ds.sweepExpiredDevices(ctx, nowUTC()); err != nil {
+	if _, err := ds.sweepExpiredDevices(ctx, nowUTC()); !goesOn(err) {
 		return 0, err
 	}
 	collected := 0
 	for {
 		n, full, err := ds.gcPass(ctx)
-		if err != nil {
+		if !goesOn(err) {
 			return collected, err
 		}
 		collected += n
@@ -57,14 +71,14 @@ func (ds *dataset) RunGC(ctx context.Context) (int, error) {
 	// sweep collects the bytes and tombstones the manifest. Runs after the
 	// record fixpoint, so a blob freed by a just-collected referrer goes too.
 	blobs, err := ds.blobGCPass(ctx)
-	if err != nil {
+	if !goesOn(err) {
 		return collected, err
 	}
 	// Sealed rows no record holds, after the fixpoint: a purge above erased
 	// its own record's rows already, so what is left predates #236 or came in
 	// with an imported copy. They are material, not records, so they are not
 	// counted as collected.
-	if _, err := ds.sweepUnheldSealed(ctx); err != nil {
+	if _, err := ds.sweepUnheldSealed(ctx); !goesOn(err) {
 		return collected + blobs, err
 	}
 	// Idempotency keys past their retention window go with the same sweep
@@ -73,7 +87,7 @@ func (ds *dataset) RunGC(ctx context.Context) (int, error) {
 	if _, err := ds.sweepIdempotencyKeys(ctx, nowUTC()); err != nil {
 		return collected + blobs, err
 	}
-	return collected + blobs, nil
+	return collected + blobs, stopped
 }
 
 // sweepUnheldSealed erases every sealed row its owner does not hold
@@ -89,8 +103,8 @@ func (ds *dataset) RunGC(ctx context.Context) (int, error) {
 // sees a row between the insert and that write.
 func (ds *dataset) sweepUnheldSealed(ctx context.Context) (int, error) {
 	var found bool
-	if err := ds.db.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM sealed s WHERE `+sealedUnheld+`)`).Scan(&found); err != nil {
+	if err := ds.sweepRows(ctx, "sealed row sweep", func(rows *sql.Rows) error { return rows.Scan(&found) },
+		`SELECT EXISTS (SELECT 1 FROM sealed s WHERE `+sealedUnheld+`)`); err != nil {
 		return 0, err
 	}
 	if !found {
@@ -148,32 +162,25 @@ func (ds *dataset) sweepUnheldSealed(ctx context.Context) (int, error) {
 // victim query, so a held row never fills a batch and the sweep cannot spin on
 // it. The CASE keeps the timestamp cast off every other kind's props.
 func (ds *dataset) gcPass(ctx context.Context) (int, bool, error) {
-	rows, err := ds.db.QueryContext(ctx, `
+	type victim struct{ id, typ string }
+	var victims []victim
+	if err := ds.sweepRows(ctx, "gc sweep", func(rows *sql.Rows) error {
+		var v victim
+		if err := rows.Scan(&v.id, &v.typ); err != nil {
+			return err
+		}
+		victims = append(victims, v)
+		return nil
+	}, `
 		SELECT id, kind FROM records
 		WHERE deleted_at IS NOT NULL AND cardinality(finalizers) = 0
 		  AND NOT CASE WHEN kind = $2
 		    THEN coalesce(coalesce((props->'`+propThreadHourlyCost+`'->-1->>'hour')::timestamptz,
 		      (props->>'finishedAt')::timestamptz) > $3::timestamptz, false)
 		    ELSE false END
-		ORDER BY deleted_at LIMIT $1`, gcBatch, typeThread, ds.spend.clock().UTC().Add(-spendWindow-time.Hour))
-	if err != nil {
+		ORDER BY deleted_at LIMIT $1`, gcBatch, typeThread, ds.spend.clock().UTC().Add(-spendWindow-time.Hour)); err != nil {
 		return 0, false, err
 	}
-	type victim struct{ id, typ string }
-	var victims []victim
-	for rows.Next() {
-		var v victim
-		if err := rows.Scan(&v.id, &v.typ); err != nil {
-			_ = rows.Close()
-			return 0, false, err
-		}
-		victims = append(victims, v)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return 0, false, err
-	}
-	_ = rows.Close()
 	if hook := ds.svc.testGCPassHook; hook != nil {
 		hook(len(victims))
 	}

@@ -312,7 +312,7 @@ func (ds *dataset) processTriggers(ctx context.Context, agentsBehind bool) (int,
 	// runs it reads. Best effort, like the sweep: a failed read raises
 	// nothing this pass and blocks no delivery.
 	if ctx.Err() == nil {
-		if err := ds.raiseFailingAlerts(ctx, triggers); err != nil {
+		if err := ds.settleHealth(ctx, triggers, agentsBehind); err != nil {
 			ds.svc.log.Warn("substrate: raising failing-trigger alerts", "error", err)
 		}
 	}
@@ -1816,7 +1816,7 @@ func (ds *dataset) deliver(ctx context.Context, tr *trigger, ch substrate.Change
 		return res, err
 	}
 	err = ds.inTx(ctx, actor, false, func(t *txn) error {
-		t.causedBy = ch.Seq
+		t.causedBy, t.trigger = ch.Seq, owner.kind
 		if err := t.applyEffects(tr.Callable.Caps.Emit, effects); err != nil {
 			return err
 		}
@@ -2666,6 +2666,7 @@ func (ds *dataset) functionFire(ctx context.Context, tr *trigger, mode, fid stri
 	}
 	var res deliverResult
 	err = ds.inTx(ctx, actor, false, func(t *txn) error {
+		t.trigger = owner.kind
 		if err := t.applyEffects(tr.Callable.Caps.Emit, effects); err != nil {
 			return err
 		}
@@ -3251,7 +3252,7 @@ func (ds *dataset) pagedDrain(ctx context.Context, fn *vocabulary.Function, base
 
 		var merged map[string]int
 		err = ds.inTx(ctx, actor, false, func(t *txn) error {
-			t.causedBy = causedBy
+			t.causedBy, t.trigger = causedBy, owner.kind
 			if err := t.applyEffects(emit, effects); err != nil {
 				return err
 			}
@@ -3435,24 +3436,17 @@ const orphanPagedSQL = `(NOT EXISTS (
 // before it goes, so a drain that took the row back since the scan keeps it.
 func (ds *dataset) sweepPagedCursors(ctx context.Context) error {
 	horizon := nowUTC().Add(-pagedSweepGrace)
-	rows, err := ds.db.QueryContext(ctx, `SELECT chain, trigger_id FROM paged_cursors pc WHERE `+orphanPagedSQL, horizon)
-	if err != nil {
-		return err
-	}
 	byTrigger := map[string][]string{}
-	for rows.Next() {
+	if err := ds.sweepRows(ctx, "paged cursor sweep", func(rows *sql.Rows) error {
 		var chain, triggerID string
 		if err := rows.Scan(&chain, &triggerID); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		byTrigger[triggerID] = append(byTrigger[triggerID], chain)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
+		return nil
+	}, `SELECT chain, trigger_id FROM paged_cursors pc WHERE `+orphanPagedSQL, horizon); err != nil {
 		return err
 	}
-	_ = rows.Close()
 	for _, triggerID := range sortedKeys(byTrigger) {
 		chains := byTrigger[triggerID]
 		if err := ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error {

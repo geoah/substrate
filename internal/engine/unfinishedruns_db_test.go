@@ -189,6 +189,36 @@ func TestAnUnfinishedAlertEndsWithTheOwnerOrItsTrigger(t *testing.T) {
 	}
 }
 
+// A job that runs once a week is heard of at its first unfinished run: its
+// third is two weeks later. The next run that finishes closes the alert.
+func TestTheFirstUnfinishedRunOfAWeeklyJobRaisesItsAlert(t *testing.T) {
+	t.Parallel()
+	ds, fake, triggerID, clock := unfinishedDataset(t)
+	now := nowUTC()
+	if _, err := ds.Patch(context.Background(), substrate.ActorPerson, typeTrigger, triggerID, substrate.PatchInput{
+		Properties: map[string]any{"source": map[string]any{"schedule": map[string]any{
+			"recurrence": "FREQ=WEEKLY", "startsAt": now.Add(-10 * week).Format(time.RFC3339),
+		}}},
+	}); err != nil {
+		t.Fatalf("make the budgeter a weekly job: %v", err)
+	}
+	fire := func(turns ...fakeTurn) {
+		t.Helper()
+		fake.script("budget", turns...)
+		rewindSchedule(t, ds, triggerID, now.Add(-week-time.Hour))
+		clock.Advance(2 * time.Minute)
+		healthPass(t, ds)
+	}
+	call := fakeTurn{calls: []fakeCall{{"annotate", `{"id":"` + fid("task-weekly") + `"}`}}}
+	fire(call, call)
+	a := requireUnfinished(t, ds, triggerID, alertStateOpen)
+	if summary, _ := a.Properties["summary"].(string); !strings.Contains(summary, "the last run of agent") {
+		t.Fatalf("the summary is %q, want it to say one run", summary)
+	}
+	fire(fakeTurn{content: "done"})
+	requireUnfinished(t, ds, triggerID, alertStateResolved)
+}
+
 func TestUnfinishedAdviceNamesTheLimitAndWhatToChange(t *testing.T) {
 	t.Parallel()
 	b := vocabulary.AgentBudgets{MaxTurns: 8, MaxToolCalls: 20, DeadlineSeconds: 600}

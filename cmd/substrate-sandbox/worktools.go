@@ -150,8 +150,8 @@ func (s *workspaceStore) tools() []mcp.Tool {
 		if s.config.takesVariables() && slices.Contains(variableTools, name) {
 			input[machine.VariablesKey] = true
 		}
-		out = append(out, mcp.Tool{
-			Name: name, Title: strings.ReplaceAll(name, "_", " "), Description: description, Input: input, Hints: mcp.Hints{ReadOnly: read, Idempotent: read},
+		out = append(out, mcp.Worded(mcp.Tool{
+			Name: name, Description: description, Input: input, Hints: mcp.Hints{ReadOnly: read, Idempotent: read},
 			Run: func(ctx context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
 				var a workspaceArgs
 				if err := strictjson.DecodeBytes(raw, &a, false); err != nil {
@@ -160,7 +160,7 @@ func (s *workspaceStore) tools() []mcp.Tool {
 				answer, err := s.call(ctx, name, a)
 				return answer, variablesFrom(ctx).redactError(err)
 			},
-		})
+		}))
 	}
 	const current = "task revision"
 	add("workspace_status", "Resume this conversation's saved task. Returns the configured project, check command and image, task id, current revision, progress, verification, publication status and last recorded actor state.", "", "", true)

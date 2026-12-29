@@ -184,6 +184,10 @@ type Dataset interface {
 	// PlanShippedUpgrade previews the boot upgrade: one entry per shipped
 	// package this repository holds as shipped vocabulary. It writes nothing.
 	PlanShippedUpgrade(ctx context.Context) ([]ShippedUpgrade, error)
+	// DeclarationProgress is what the server does about the repository's
+	// declarations now: the apply under way, whom it waits for, and the
+	// indexes still to be built.
+	DeclarationProgress(ctx context.Context) (DeclarationProgress, error)
 
 	// --- triggers and callables ---
 	// The trigger verbs: status is computed, a replay is a cursor reset, a run

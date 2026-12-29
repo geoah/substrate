@@ -1,0 +1,17 @@
+{
+ "id": "362020",
+ "chatID": "!rU1RmkbGOHn3Ub7GFSRX:beeper.local",
+ "accountID": "signal",
+ "senderID": "@signal_4411992a-sr04-5r87-484j-pnpf368mz226:beeper.local",
+ "senderName": "Hollis Innsbrook",
+ "timestamp": "2026-09-15T23:39:44.451Z",
+ "sortKey": "778095",
+ "type": "TEXT",
+ "text": "Following up: The retry budget now covers the numbers from Friday, unless somebody objects. The queue will be folded into the shared doc, for now. The ingest path needs.",
+ "isSender": false,
+ "isDeleted": false,
+ "mentions": [
+  "@adalovelace:beeper.com"
+ ],
+ "isUnread": false
+}

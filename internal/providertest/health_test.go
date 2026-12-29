@@ -38,9 +38,9 @@ const (
 // function's ADAPTER constant, and the record trigger that delivers the
 // provider's mirror rows to it.
 const (
-	appleHealthAdapter        = "applehealth@9"
+	appleHealthAdapter        = "applehealth@10"
 	appleHealthAdapterTrigger = "applehealth-to-health"
-	whoopAdapter              = "whoop@32"
+	whoopAdapter              = "whoop@33"
 	whoopAdapterTrigger       = "whoop-to-health"
 )
 

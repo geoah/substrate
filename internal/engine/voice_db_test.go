@@ -405,14 +405,12 @@ func TestVoiceAskMossDualBrain(t *testing.T) {
 	t.Fatal("timed out waiting for upstream ask_moss tool response")
 }
 
-func TestVoiceSpokenApprovalAndDenial(t *testing.T) {
-	var up *fakeLiveSession
-	dialer := func(_ context.Context, cfg live.Config) (live.Session, error) {
-		up = newFakeLiveSession(cfg)
-		return up, nil
-	}
-
+func spokenApprovalSession(t *testing.T, dialer live.DialFactory) (*dataset, *voiceSession, func(string, string)) {
+	t.Helper()
 	ds := openInternalDataset(t, WithLLMProviderSeed(true), WithRecordSeed(true), WithTestLiveDialer(dialer))
+	ds.mu.Lock()
+	ds.skipThreadTitles = true
+	ds.mu.Unlock()
 	ctx := context.Background()
 	_, _ = ds.Patch(ctx, substrate.ActorPerson, typeProvider, "gemini", substrate.PatchInput{
 		Properties: map[string]any{"apiKey": "owner-gemini-key"},
@@ -427,7 +425,7 @@ func TestVoiceSpokenApprovalAndDenial(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenVoiceSession: %v", err)
 	}
-	defer func() { _ = sess.Close() }()
+	t.Cleanup(func() { _ = sess.Close() })
 	threadID := sess.Ready().ThreadID
 	threadPath := vocabulary.RecordPath(typeThread, threadID)
 
@@ -459,12 +457,43 @@ func TestVoiceSpokenApprovalAndDenial(t *testing.T) {
 			t.Fatalf("land approval %s: %v", id, err)
 		}
 	}
+	return ds, sess.(*voiceSession), landApproval
+}
 
-	// Land first pending approval -> client receives approval.pending.
+func TestVoiceSpokenApprovalAndDenial(t *testing.T) {
+	var up *fakeLiveSession
+	ds, sess, landApproval := spokenApprovalSession(t, func(_ context.Context, cfg live.Config) (live.Session, error) {
+		up = newFakeLiveSession(cfg)
+		return up, nil
+	})
+
+	// The assistant says something, and ends.
+	says := func(text string) {
+		t.Helper()
+		up.push(live.Event{Kind: live.EventOutputTranscript, Text: text})
+		up.push(live.Event{Kind: live.EventAudioOut, PCM: make([]byte, 480), SampleRate: 24000})
+		up.push(live.Event{Kind: live.EventTurnComplete})
+		readClientEventsUntil(t, sess.Events(), 3*time.Second, func(ev map[string]any) bool { return ev["type"] == "turn.complete" })
+	}
+
+	// A request that lands while the assistant asks something else is not what a
+	// yes answers, until a reply has read it out.
+	up.push(live.Event{Kind: live.EventOutputTranscript, Text: "Shall I look "})
+	up.push(live.Event{Kind: live.EventAudioOut, PCM: make([]byte, 480), SampleRate: 24000})
+	readClientEventsUntil(t, sess.Events(), 3*time.Second, func(ev map[string]any) bool { return ev["type"] == "transcript.assistant" })
 	landApproval("voice-appr-1", "Remember dentist at 3pm")
 	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
 		return ev["type"] == "approval.pending" && ev["id"] == "voice-appr-1"
 	})
+	waitFor(t, "the request to reach the model", func() bool { return strings.Contains(strings.Join(up.texts(), " "), "dentist at 3pm") })
+	says("it up?")
+	up.push(live.Event{Kind: live.EventInputTranscript, Text: "Yes", Final: true})
+	readClientEventsUntil(t, sess.Events(), 3*time.Second, func(ev map[string]any) bool { return ev["type"] == "transcript.user" && ev["final"] == true })
+	says("I found it. Shall I save the dentist at 3pm?")
+	waitFor(t, "the first request to finish playing", func() bool { _, ok := sess.gate.newestAnnounced(); return ok })
+	if approvalRow(t, ds, "voice-appr-1").States[propApprovalState] != approvalPending {
+		t.Fatal("a yes to another question approved the request")
+	}
 
 	// A partial transcript flushed by a boundary is not consent.
 	up.push(live.Event{Kind: live.EventInputTranscript, Text: "Yes"})
@@ -504,9 +533,10 @@ func TestVoiceSpokenApprovalAndDenial(t *testing.T) {
 	readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool {
 		return ev["type"] == "approval.pending" && ev["id"] == "voice-appr-2"
 	})
+	waitFor(t, "the second request to reach the model", func() bool { return strings.Contains(strings.Join(up.texts(), " "), "Never mind this one") })
 	up.push(live.Event{Kind: live.EventInputTranscript, Final: true})
-	up.push(live.Event{Kind: live.EventTurnComplete})
-	readClientEventsUntil(t, sess.Events(), 3*time.Second, func(ev map[string]any) bool { return ev["type"] == "turn.complete" })
+	says("Shall I save this one?")
+	waitFor(t, "the second request to finish playing", func() bool { _, ok := sess.gate.newestAnnounced(); return ok })
 	if approvalRow(t, ds, "voice-appr-2").States[propApprovalState] != approvalPending {
 		t.Fatal("existing utterance approved a new request")
 	}
@@ -520,6 +550,109 @@ func TestVoiceSpokenApprovalAndDenial(t *testing.T) {
 	}
 	if said := row2.Props[propApprovalReason]; said != nil {
 		t.Fatalf("a spoken no carries the words %v", said)
+	}
+}
+
+type delayedVoiceNote struct {
+	*fakeLiveSession
+	sending, release chan struct{}
+}
+
+func (s *delayedVoiceNote) SendSystemEvent(ctx context.Context, note string, _ bool) error {
+	if strings.Contains(note, "System approval request") {
+		select {
+		case s.sending <- struct{}{}:
+		default:
+		}
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return s.SendText(ctx, note, true)
+}
+
+func TestVoiceApprovalMustFinishPlaying(t *testing.T) {
+	for _, when := range []string{"client cut", "provider cut", "buffered cut", "delayed send"} {
+		t.Run(when, func(t *testing.T) {
+			up := &delayedVoiceNote{sending: make(chan struct{}, 1), release: make(chan struct{})}
+			ds, sess, land := spokenApprovalSession(t, func(_ context.Context, cfg live.Config) (live.Session, error) {
+				up.fakeLiveSession = newFakeLiveSession(cfg)
+				return up, nil
+			})
+			event := func(name string) {
+				t.Helper()
+				readClientEventsUntil(t, sess.Events(), 5*time.Second, func(ev map[string]any) bool { return ev["type"] == name })
+			}
+			spoken := func(text string, ms int) {
+				t.Helper()
+				up.push(live.Event{Kind: live.EventOutputTranscript, Text: text})
+				up.push(live.Event{Kind: live.EventAudioOut, PCM: make([]byte, 48*ms), SampleRate: 24000})
+				event("transcript.assistant")
+			}
+			complete := func() {
+				t.Helper()
+				up.push(live.Event{Kind: live.EventTurnComplete})
+				event("turn.complete")
+			}
+			requests := func(n int) {
+				t.Helper()
+				waitFor(t, "the full request to reach the provider", func() bool {
+					items := sess.gate.list()
+					return len(items) == 1 && items[0].told && strings.Count(strings.Join(up.texts(), " "), "Collect the parcel") == n
+				})
+			}
+			earlyYes := func() {
+				t.Helper()
+				up.push(live.Event{Kind: live.EventInputTranscript, Text: "yes", Final: true})
+				complete() // The boundary waits for the user's turn, including any decision.
+				if row := approvalRow(t, ds, "voice-cut"); row.States[propApprovalState] != approvalPending {
+					t.Fatalf("an early yes moved the request to %q", row.States[propApprovalState])
+				}
+			}
+			land("voice-cut", "Collect the parcel")
+			select {
+			case <-up.sending:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the request was never sent")
+			}
+			if when == "delayed send" {
+				spoken("Shall I look it up?", 10)
+			}
+			close(up.release)
+			requests(1)
+			if when == "delayed send" {
+				complete()
+			} else {
+				spoken("Shall I save a reminder to collect the parcel?", 10000)
+				if when == "buffered cut" {
+					complete()
+					earlyYes() // The provider finished, but the device has ten seconds queued.
+				}
+				if when == "provider cut" {
+					up.push(live.Event{Kind: live.EventInterrupted, HasPlayedMs: true, PlayedMs: 100})
+				} else if err := sess.SendControl(map[string]any{"type": "barge_in", "playedMs": 100}); err != nil {
+					t.Fatal(err)
+				}
+				event("turn.interrupted")
+				if when != "buffered cut" {
+					complete()
+				}
+			}
+			earlyYes()
+			if when != "delayed send" {
+				requests(2)
+			}
+			spoken("Shall I save a reminder to collect the parcel?", 10)
+			complete()
+			waitFor(t, "the whole request to play", func() bool { _, ok := sess.gate.newestAnnounced(); return ok })
+			up.push(live.Event{Kind: live.EventInputTranscript, Text: "yes", Final: true})
+			event("approval.resolved")
+			if row := approvalRow(t, ds, "voice-cut"); row.Props["approvedVia"] != "voice" {
+				t.Fatal("the later yes did not approve the repeated request")
+			}
+		})
 	}
 }
 
@@ -1531,6 +1664,10 @@ func TestVoiceScriptApprovalNeedsChat(t *testing.T) {
 		id, _ = ev["id"].(string)
 		return true
 	})
+	waitFor(t, "the note about the script", func() bool { return len(up.texts()) > 0 })
+	up.push(live.Event{Kind: live.EventOutputTranscript, Text: "Please look at the card."})
+	up.push(live.Event{Kind: live.EventAudioOut, PCM: make([]byte, 480), SampleRate: 24000})
+	up.push(live.Event{Kind: live.EventTurnComplete})
 	waitFor(t, "script review announcement", func() bool {
 		item, ok := sess.(*voiceSession).gate.newestAnnounced()
 		return ok && item.id == id

@@ -129,6 +129,7 @@ export function mcpServerDetails(record: SubstrateRecord): MCPServerDetails {
     if (!name) continue
     discoveredTools.push({
       name,
+      title: asString(obj.title) || undefined,
       description: asString(obj.description) || undefined,
       readOnlyHint: obj.readOnlyHint === true,
       destructiveHint: obj.destructiveHint === true,

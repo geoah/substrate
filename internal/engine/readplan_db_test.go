@@ -28,8 +28,8 @@ import (
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
-// queryLog is a pgx tracer that keeps every statement the pool sends with
-// its arguments, so a test can explain the very statement a read ran.
+// queryLog is a pgx tracer that keeps the statements a read or a write sends
+// with their arguments, so a test can explain the very statement a read ran.
 type queryLog struct {
 	mu  sync.Mutex
 	got []loggedQuery
@@ -41,6 +41,12 @@ type loggedQuery struct {
 }
 
 func (l *queryLog) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	// What the pool sends around a connection it opens, hands out or takes back
+	// (scope.go). The last runs after a read has returned, so a count of one
+	// read would now and then hold the reset of the read before it.
+	if strings.HasPrefix(d.SQL, "SET ROLE ") || strings.HasPrefix(d.SQL, "SELECT set_config($1, ") {
+		return ctx
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.got = append(l.got, loggedQuery{sql: d.SQL, args: d.Args})
@@ -545,6 +551,35 @@ func tableRowsRead(plan string) int {
 	return total
 }
 
+// byAge matches a scan that seeks rows by created_at.
+var byAge = regexp.MustCompile(`Index Cond: .*created_at`)
+
+// planWithoutPrimaryKey is the plan a logged statement gets as the
+// application where the planner may not use the records' primary key, so every
+// other index condition the statement allows shows.
+func planWithoutPrimaryKey(t *testing.T, ds *dataset, q loggedQuery) string {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := ds.svc.admin.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, stmt := range []string{
+		`UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'records_pkey'::regclass`,
+		`SET LOCAL enable_seqscan = off`,
+		`SET LOCAL ROLE ` + roleApp,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('substrate.repository', $1, true)`, ds.info.ID); err != nil {
+		t.Fatal(err)
+	}
+	return explainPlan(t, ctx, tx, `EXPLAIN (COSTS OFF) `+q.sql, q.args...)
+}
+
 // The resolution sweep reads each message of the kind at most once, never
 // once per settled thread. Under row level security no index reaches the
 // thread pointer on a message's `props`, and the probe of it per thread this
@@ -669,6 +704,15 @@ func TestReadPlanResolutionSweepReadsEachMessageOnce(t *testing.T) {
 	q, plan := sweep("read through refs", "WITH settled", "owed-ok,owed-overbudget,owed-unread")
 	if !strings.Contains(q.sql, "FROM refs r") || !strings.Contains(plan, "refs_dst_idx") {
 		t.Fatalf("the sweep does not seek the messages through refs:\n%s\n%s", q.sql, plan)
+	}
+
+	// A message is looked up by its id, whatever the planner thinks of its
+	// age: with the primary key taken away, an index on created_at may find
+	// the kind's rows and never seek the ones written after a thread settled,
+	// which walks them all again for each message of each thread.
+	buildListIndexes(t, ds)
+	if plan := planWithoutPrimaryKey(t, ds, q); byAge.MatchString(plan) {
+		t.Fatalf("the sweep seeks messages by when they were written:\n%s", plan)
 	}
 
 	// The owed row's refs rows gone, a read through refs no longer finds it.

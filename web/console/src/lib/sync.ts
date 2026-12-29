@@ -52,6 +52,7 @@ export interface SyncFields {
   lastSyncedAt?: string
   lastSyncStartedAt?: string
   lastSyncDurationMs?: number
+  newestItemAt?: string
   requestedAt?: string
   requestedAck?: string
   progress?: SyncProgress
@@ -114,6 +115,7 @@ export function syncFieldsOf(properties: Record<string, unknown>): SyncFields {
     lastSyncedAt: str(properties.lastSyncedAt),
     lastSyncStartedAt: str(properties.lastSyncStartedAt),
     lastSyncDurationMs: num(properties.lastSyncDurationMs),
+    newestItemAt: str(properties.newestItemAt),
     requestedAt: str(properties.syncRequestedAt),
     requestedAck: str(properties.syncRequestedAck),
     progress: progressOf(properties.syncProgress),

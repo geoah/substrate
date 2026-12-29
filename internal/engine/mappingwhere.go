@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/geoah/substrate/internal/substrate"
@@ -46,6 +47,17 @@ func (t *txn) covers(m *vocabulary.Mapping, srcTy *vocabulary.Kind, row *erow) (
 		b.arg(row.At) + `::timestamptz AS at, ` +
 		b.arg(row.EndsAt) + `::timestamptz AS ends_at, ` +
 		b.arg(row.DueAt) + `::timestamptz AS due_at`
+	if err := t.whereClauses(b, m, srcTy); err != nil {
+		return false, err
+	}
+	var ok bool
+	err = t.row(`SELECT EXISTS (SELECT 1 FROM (`+relation+`) AS r WHERE `+strings.Join(b.where, " AND ")+`)`,
+		b.args...).Scan(&ok)
+	return ok, err
+}
+
+// whereClauses compiles a mapping's where onto b.
+func (t *txn) whereClauses(b *builder, m *vocabulary.Mapping, srcTy *vocabulary.Kind) error {
 	for _, name := range m.WhereOrder {
 		refuse := func(err error) error {
 			// Every refusal here is the declaration's, whichever helper
@@ -60,24 +72,65 @@ func (t *txn) covers(m *vocabulary.Mapping, srcTy *vocabulary.Kind, row *erow) (
 		// column: a declared `updatedAt` would mean the record's updated_at
 		// here as it does on a list, which the source row cannot answer.
 		if col, _ := columnFor(name); col != "" && !whereColumns[col] {
-			return false, refuse(fmt.Errorf("%w: the filter grammar reads %s as the record's own %s column, not the declared property, and a where cannot read that column",
+			return refuse(fmt.Errorf("%w: the filter grammar reads %s as the record's own %s column, not the declared property, and a where cannot read that column",
 				substrate.ErrValidation, name, col))
 		}
 		clauses := len(b.where)
 		if err := t.ds.condProp(t.ctx, t.tx, b, []*vocabulary.Kind{srcTy}, name, m.Where[name]); err != nil {
-			return false, refuse(err)
+			return refuse(err)
 		}
 		// A condition that compiles to no clause (`eq: null`, `in: []`, an
 		// empty prefix) would be dropped without a word, and a where of only
 		// such conditions would be no predicate at all.
 		if len(b.where) == clauses {
-			return false, refuse(fmt.Errorf("%w: the condition carries no operator that applies to %s", substrate.ErrValidation, name))
+			return refuse(fmt.Errorf("%w: the condition carries no operator that applies to %s", substrate.ErrValidation, name))
 		}
 	}
-	var ok bool
-	err = t.row(`SELECT EXISTS (SELECT 1 FROM (`+relation+`) AS r WHERE `+strings.Join(b.where, " AND ")+`)`,
-		b.args...).Scan(&ok)
-	return ok, err
+	return nil
+}
+
+// coveredIDs is covers for many stored records of one mapping's source kind,
+// in one statement. A quantity compares in the unit its own row stores, so a
+// where that reads one asks about each record alone.
+func (t *txn) coveredIDs(m *vocabulary.Mapping, srcTy *vocabulary.Kind, ids []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, name := range m.WhereOrder {
+		if p, ok := srcTy.Prop(name); !ok || p.Datatype != vocabulary.DatatypeQuantity {
+			continue
+		}
+		for _, id := range ids {
+			row, err := t.loadRow(eref{Kind: m.From, ID: id}, false)
+			if err != nil {
+				return nil, err
+			}
+			if row == nil {
+				continue
+			}
+			if out[id], err = t.covers(m, srcTy, row); err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
+	}
+	b := &builder{tx: t}
+	relation := `SELECT id, props, states, title, at, ends_at, due_at FROM records WHERE kind = ` +
+		b.arg(m.From) + ` AND id = ANY(` + b.arg(ids) + `::text[])`
+	if err := t.whereClauses(b, m, srcTy); err != nil {
+		return nil, err
+	}
+	rows, err := t.query(`SELECT r.id FROM (`+relation+`) AS r WHERE `+strings.Join(b.where, " AND "), b.args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
 }
 
 // whereColumns are the record columns the one-row relation in covers
@@ -120,37 +173,37 @@ func (t *txn) checkMappingWhere(cand *vocabulary.Registry) error {
 	return nil
 }
 
-// coveredSites drops the sites whose source record a mapping's where no
-// longer covers. A mapping with no where keeps every site without reading a
-// row.
-func (t *txn) coveredSites(sites []sourceSite, bySlot map[sourceSlot]*vocabulary.Mapping) ([]sourceSite, error) {
-	out := sites[:0]
-	for _, c := range sites {
-		m := bySlot[sourceSlot{c.typ, c.rel}]
-		if m == nil || len(m.Where) == 0 {
-			out = append(out, c)
+// coveredSites drops the sites whose source record is a tombstone, or one a
+// mapping's where no longer covers. A mapping with no where reads no row.
+func (t *txn) coveredSites(sites []sourceSite, mappings []*vocabulary.Mapping) ([]sourceSite, error) {
+	sites = slices.DeleteFunc(sites, func(c sourceSite) bool { return c.deleted })
+	for _, m := range mappings {
+		if len(m.Where) == 0 {
 			continue
 		}
-		row, err := t.loadRow(eref{Kind: c.typ, ID: c.id}, false)
-		if err != nil {
-			return nil, err
+		slot := sourceSlot{m.From, m.Property}
+		var ids []string
+		for _, c := range sites {
+			if (sourceSlot{c.typ, c.rel}) == slot {
+				ids = append(ids, c.id)
+			}
 		}
-		if row == nil {
+		if len(ids) == 0 {
 			continue
 		}
-		srcTy, err := t.resolveType(c.typ)
+		srcTy, err := t.resolveType(m.From)
 		if err != nil {
 			return nil, err
 		}
-		ok, err := t.covers(m, srcTy, row)
+		covered, err := t.coveredIDs(m, srcTy, ids)
 		if err != nil {
 			return nil, err
 		}
-		if ok {
-			out = append(out, c)
-		}
+		sites = slices.DeleteFunc(sites, func(c sourceSite) bool {
+			return (sourceSlot{c.typ, c.rel}) == slot && !covered[c.id]
+		})
 	}
-	return out, nil
+	return sites, nil
 }
 
 // uncoveredSource is the subject hop's refusal for a source record outside

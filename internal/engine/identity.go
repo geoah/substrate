@@ -42,6 +42,46 @@ func (t *txn) canonicalOf(ref eref) (eref, error) {
 	return eref{Kind: ref.Kind, ID: id}, nil
 }
 
+// canonicalOfAll is canonicalOf for many records at once, in their order: one
+// read of the trail for each kind among them and not one for each record,
+// since a repeated reference is written whole however little of it changed.
+func (t *txn) canonicalOfAll(refs []eref) ([]eref, error) {
+	byKind := map[string][]string{}
+	for _, ref := range refs {
+		byKind[ref.Kind] = append(byKind[ref.Kind], ref.ID)
+	}
+	next := map[eref]string{}
+	for _, kind := range sortedKeys(byKind) {
+		// Merge keeps the trail flat, so all but a cycle's guard is done after
+		// the first read: only an id that had a target is looked up again.
+		ids := byKind[kind]
+		for hop := 0; hop < 8 && len(ids) > 0; hop++ {
+			targets, err := t.formerTargets(kind, ids)
+			if err != nil {
+				return nil, err
+			}
+			ids = ids[:0:0]
+			for former, id := range targets {
+				next[eref{Kind: kind, ID: former}] = id
+				if _, read := next[eref{Kind: kind, ID: id}]; !read {
+					ids = append(ids, id)
+				}
+			}
+		}
+	}
+	out := make([]eref, len(refs))
+	for i, ref := range refs {
+		id, err := canonicalOf(ref.ID, func(cur string) (string, error) {
+			return next[eref{Kind: ref.Kind, ID: cur}], nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		out[i] = eref{Kind: ref.Kind, ID: id}
+	}
+	return out, nil
+}
+
 func (ds *dataset) canonicalOf(ctx context.Context, x dbx, ref eref) (eref, error) {
 	id, err := canonicalOf(ref.ID, func(cur string) (string, error) {
 		var next string
@@ -63,8 +103,10 @@ func (ds *dataset) canonicalOf(ctx context.Context, x dbx, ref eref) (eref, erro
 // id) identity, so two types holding the same id never contend. Callers take
 // them in ascending (type, id) order.
 func (t *txn) lockRecord(ref eref) error {
-	return t.lockKey("record|" + ref.key())
+	return t.lockKey(recordLockKey(ref))
 }
+
+func recordLockKey(ref eref) string { return "record|" + ref.key() }
 
 // lockCanonical is the merge barrier every ADDRESSED write goes through: it
 // takes the per-record advisory lock on the addressed (type, id) BEFORE
@@ -131,8 +173,32 @@ func (t *txn) lockCanonicalPair(a, b eref) (eref, eref, error) {
 // it two repositories called `geoah.example.com` in two schemas would take
 // each other's locks and deadlock on rows neither can see.
 func (t *txn) lockKey(key string) error {
-	_, err := t.exec(`SELECT pg_advisory_xact_lock(`+advisoryKeySQL+`)`, t.ds.scope.lockKey(key))
-	return err
+	if t.reads.holds(key) {
+		return nil
+	}
+	if _, err := t.exec(`SELECT pg_advisory_xact_lock(`+advisoryKeySQL+`)`, t.ds.scope.lockKey(key)); err != nil {
+		return err
+	}
+	t.reads.noteHeld(key)
+	return nil
+}
+
+// lockKeys is lockKey for many keys in one statement, taken in the order
+// given: a set-returning scan answers its rows, and so runs the lock of each,
+// one after the other.
+func (t *txn) lockKeys(keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	scoped := make([]string, len(keys))
+	for i, key := range keys {
+		scoped[i] = t.ds.scope.lockKey(key)
+	}
+	if _, err := t.exec(`SELECT pg_advisory_xact_lock(hashtext(current_schema() || '|' || k)::bigint) FROM unnest($1::text[]) AS k`, scoped); err != nil {
+		return err
+	}
+	t.reads.noteHeld(keys...)
+	return nil
 }
 
 // lockKeyShared takes the SHARED side of a transaction-scoped advisory lock:

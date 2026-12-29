@@ -150,6 +150,10 @@ type options struct {
 	// (export_test.go), to put a small fixture on the row path.
 	searchMatchMax    int
 	searchMatchMaxSet bool
+	// searchWalkMax, when set, replaces walkedKindRows (bm25.go), so a test can
+	// make a small fixture's kind a large one.
+	searchWalkMax    int
+	searchWalkMaxSet bool
 	// searchBudget is the wall clock one lexical search may spend
 	// (WithSearchBudget); DefaultSearchBudget when not positive.
 	searchBudget time.Duration
@@ -341,6 +345,13 @@ type options struct {
 	// archiveYieldMax bounds a pass's wait for invocations (export_test.go
 	// WithTestArchiveYieldMax); zero is archiveYieldMax. Tests only.
 	archiveYieldMax time.Duration
+	// sweepReadLimit bounds one read of a background sweep (export_test.go
+	// WithTestSweepReadLimit); zero is sweepReadLimit. Tests only.
+	sweepReadLimit time.Duration
+	// indexLimits says how many records make a declared index worth having
+	// (export_test.go WithTestIndexLimits); zero is defaultIndexLimits. Tests
+	// only.
+	indexLimits indexLimits
 	// operator is OpenOperator's: a substratectl process, which writes no
 	// archive (archive.go).
 	operator bool
@@ -892,6 +903,8 @@ type service struct {
 	valuesBudget int
 	// searchMatchMax replaces the search match caps; negative keeps them.
 	searchMatchMax int
+	// searchWalkMax replaces walkedKindRows; negative keeps it.
+	searchWalkMax int
 	// searchBudget is one lexical search's wall clock, always positive.
 	searchBudget time.Duration
 	// searchReadMax is what one candidate pass reads, always positive.
@@ -1140,10 +1153,16 @@ type service struct {
 	// this process, nested ones included (archivepace.go invocationStarted):
 	// what an archive pass yields to.
 	invocations atomic.Int64
-	// indexBuilds counts the index builds a vocabulary apply runs in this
-	// process (archivepace.go indexBuildStarted): while one runs, no archive
-	// pass pauses for invocations inside its snapshot.
+	// indexBuilds counts the indexes being built or dropped in this process
+	// (archivepace.go indexBuildStarted): while one is, no archive pass
+	// pauses for invocations inside its snapshot.
 	indexBuilds atomic.Int64
+	// sweepReadLimit bounds one read of a background sweep (sweepread.go).
+	sweepReadLimit time.Duration
+	// indexLimits says how many records make an index worth having, and
+	// indexWork what the pass that keeps them does now (indexkeep.go).
+	indexLimits indexLimits
+	indexWork   *indexWork
 	// archiveYieldAt is how many invocations in flight an archive pass yields
 	// to (archivepace.go).
 	archiveYieldAt int64
@@ -1285,6 +1304,9 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 	if !o.searchMatchMaxSet {
 		o.searchMatchMax = -1
 	}
+	if !o.searchWalkMaxSet {
+		o.searchWalkMax = -1
+	}
 	if o.searchBudget <= 0 {
 		o.searchBudget = DefaultSearchBudget
 	}
@@ -1378,6 +1400,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		blobs:           o.blobs,
 
 		searchMatchMax: o.searchMatchMax,
+		searchWalkMax:  o.searchWalkMax,
 		searchBudget:   o.searchBudget,
 		searchReadMax:  o.searchReadMax,
 
@@ -1491,6 +1514,9 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 		archiveBucket:       archiveBucket{rate: o.archiveBytesPerSecond},
 		archiveYieldAt:      cmp.Or(o.archiveYieldAt, archiveYieldAt(runtime.GOMAXPROCS(0))),
 		archiveYieldMax:     cmp.Or(o.archiveYieldMax, archiveYieldMax),
+		sweepReadLimit:      cmp.Or(o.sweepReadLimit, sweepReadLimit),
+		indexLimits:         cmp.Or(o.indexLimits, defaultIndexLimits),
+		indexWork:           newIndexWork(),
 		testArchivePaceHook: o.archivePaceHook,
 
 		searchReindexBatch:       o.searchReindexBatch,
@@ -1706,30 +1732,6 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 			return nil, err
 		}
 	}
-	// The shipped vocabulary's declared indexes, ONCE PER PROCESS, at boot
-	// and not from the open path a request drives. The builds are
-	// concurrent, as an apply's are (ensureIndices), so a boot beside a
-	// running server does not stall that server's writes. What arrives later
-	// (a bundle's kinds) is materialized by the schema write that admits it.
-	// A read-only process builds none: it writes nothing under the running
-	// server, and the server's own boot builds what its vocabulary declares.
-	// The scratch indexes a dead rebuild left go first (sweepScratchIndexes).
-	if !s.readOnly {
-		if err := sweepScratchIndexes(ctx, admin); err != nil {
-			repoPool.Close()
-			_ = maint.Close()
-			s.lease.close()
-			_ = admin.Close()
-			return nil, err
-		}
-		if err := ensureIndices(ctx, admin, reg.Kinds(), indexProgress{}); err != nil {
-			repoPool.Close()
-			_ = maint.Close()
-			s.lease.close()
-			_ = admin.Close()
-			return nil, err
-		}
-	}
 	// FAIL CLOSED on the credential key itself: a key that does not open what
 	// this database already holds is refused HERE, not discovered one
 	// repository at a time by whoever opens one first.
@@ -1810,7 +1812,7 @@ func open(ctx context.Context, dsn string, opts ...Option) (*service, error) {
 	}
 	// Last, so no refusal above has it to close: nothing before the return
 	// runs an archive pass.
-	if s.archivePool, err = openPinnedPool(ctx, dsn, s.appRole, ArchiveConnections, o.queryTracer); err != nil {
+	if s.archivePool, err = openPinnedPool(ctx, dsn, s.appRole, sessionName+": archive", ArchiveConnections, o.queryTracer); err != nil {
 		s.lease.close()
 		repoPool.Close()
 		_ = maint.Close()

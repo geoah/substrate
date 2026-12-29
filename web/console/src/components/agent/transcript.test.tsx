@@ -4,7 +4,9 @@
  * records it names as their marks, and the substrate's own decisions as a
  * quiet line. */
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { NuqsTestingAdapter } from "nuqs/adapters/testing"
 import type { ReactNode } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -73,7 +75,7 @@ describe("the transcript", () => {
       container.querySelectorAll('[data-slot="agent-message"]')
     ).toHaveLength(1)
     expect(container.querySelectorAll('[data-actor="agent"]')).toHaveLength(1)
-    expect(screen.getByText("Searched for “left”")).toBeTruthy()
+    expect(screen.getByText("Searched your records for “left”")).toBeTruthy()
     expect(screen.getByText("Two things.")).toBeTruthy()
   })
 
@@ -115,11 +117,11 @@ describe("the transcript", () => {
     )
     const disclosure = screen.getByRole("button", { name: /Checked 3 steps/ })
     expect(disclosure).toBeTruthy()
-    expect(screen.queryByText("Searched for “events”")).toBeNull()
+    expect(screen.queryByText("Searched your records for “events”")).toBeNull()
     fireEvent.click(disclosure)
-    expect(screen.getByText("Searched for “events”")).toBeTruthy()
-    expect(screen.getByText("Searched for “tasks”")).toBeTruthy()
-    expect(screen.getByText("Searched for “notes”")).toBeTruthy()
+    expect(screen.getByText("Searched your records for “events”")).toBeTruthy()
+    expect(screen.getByText("Searched your records for “tasks”")).toBeTruthy()
+    expect(screen.getByText("Searched your records for “notes”")).toBeTruthy()
     expect(screen.getByText("You have three items.")).toBeTruthy()
   })
 
@@ -642,10 +644,82 @@ describe("the transcript", () => {
     expect(
       screen.getByText("You approved Mcp other workspace exec, and it ran")
     ).toBeTruthy()
-    expect(screen.getByText("Requested to open a draft")).toBeTruthy()
-    expect(screen.getByText("Running the check…")).toBeTruthy()
+    expect(screen.getByText("Open a draft")).toBeTruthy()
+    expect(screen.getByText("Running the check")).toBeTruthy()
     fireEvent.click(screen.getByRole("button", { name: /2 steps|Used 2/ }))
     expect(screen.getByText("Ran a command")).toBeTruthy()
-    expect(screen.getByText("Used mcp other workspace exec")).toBeTruthy()
+    expect(screen.getByText("Workspace exec")).toBeTruthy()
+  })
+
+  it("quotes the line of the call that a notice is about", () => {
+    const line = (what: string) => ({
+      icon: "command",
+      action: `Run “${what}”`,
+      doing: `Running “${what}”`,
+      done: `Ran “${what}”`,
+    })
+    const call = (id: string, over = {}) => ({
+      id,
+      name: "exec",
+      arguments: "{}",
+      ok: true,
+      ...over,
+    })
+    const notice = (key: string, content: object) =>
+      turn({ key, role: "system", content: JSON.stringify(content) })
+    render(
+      <NuqsTestingAdapter>
+        <QueryClientProvider client={new QueryClient()}>
+          <Transcript
+            turns={[
+              turn({
+                key: "a1",
+                role: "assistant",
+                tools: [
+                  call("c1", { line: line("make test") }),
+                  call("c2", {
+                    line: line("make lint"),
+                    changes: [
+                      {
+                        seq: 1,
+                        op: "put",
+                        kind: "substrate.reamde.dev/llm/approval",
+                        id: "a2",
+                      },
+                    ],
+                  }),
+                ],
+              }),
+              notice("n1", {
+                event: "toolCompleted",
+                toolCallId: "c1",
+                name: "exec",
+                status: "completed",
+              }),
+              notice("n2", {
+                event: "approvalDecided",
+                approval: "a2",
+                decision: "approved",
+                tool: "exec",
+                ok: true,
+              }),
+              notice("n3", {
+                event: "approvalDecided",
+                approval: "a9",
+                decision: "approved",
+                tool: "exec",
+                ok: true,
+              }),
+            ]}
+          />
+        </QueryClientProvider>
+      </NuqsTestingAdapter>
+    )
+    expect(screen.getByText(/“Run ‘make test’”/)).toBeTruthy()
+    expect(
+      screen.getByText("You approved “Run ‘make lint’”, and it ran")
+    ).toBeTruthy()
+    // Its call is not among the loaded turns.
+    expect(screen.getByText("You approved Exec, and it ran")).toBeTruthy()
   })
 })

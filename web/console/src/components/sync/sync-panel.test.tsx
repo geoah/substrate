@@ -6,6 +6,7 @@ import { cleanup, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { SyncSummary } from "./sync-panel"
+import { relativeTime } from "@/lib/format"
 import { syncFieldsOf } from "@/lib/sync"
 
 afterEach(cleanup)
@@ -57,6 +58,28 @@ describe("SyncSummary last error", () => {
       syncErrorAt: "2026-09-20T10:00:00Z",
     })
     expect(screen.getByText(ERROR)).toBeTruthy()
+  })
+})
+
+describe("SyncSummary newest item", () => {
+  const weekAgo = new Date(Date.now() - 7 * 86_400_000).toISOString()
+  const properties = { syncState: "ok", newestItemAt: weekAgo }
+
+  it("says when the newest item is from beside the last sync", () => {
+    summary(properties)
+    expect(screen.getByText("Newest item").nextSibling?.textContent).toBe(
+      relativeTime(weekAgo)
+    )
+  })
+
+  it("says when that is longer ago than usual", () => {
+    render(<SyncSummary fields={syncFieldsOf(properties)} quiet />)
+    expect(screen.getByText(/longer ago than usual/)).toBeTruthy()
+  })
+
+  it("leaves the row out until an item came", () => {
+    summary({ syncState: "ok" })
+    expect(screen.queryByText("Newest item")).toBeNull()
   })
 })
 

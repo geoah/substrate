@@ -235,6 +235,7 @@ user and no privileged endpoint: ` + "`user reset`" + `, ` + "`repository inspec
 		a.triggerCommand(),
 		a.syncCommand(),
 		a.alertsCommand(),
+		a.indexesCommand(),
 		a.functionCommand(),
 		a.bundleCommand(),
 		a.takeoverCommand(),

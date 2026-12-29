@@ -56,6 +56,9 @@ type applySpec struct {
 	// whose rules reach its kind only through one (authorizeRecordWrite):
 	// apply holds the row to each, as it was and as it becomes.
 	recordRules []recordRule
+
+	// created is set by write: the record had no row before it.
+	created bool
 }
 
 // ref is the write's full (type, id) storage identity.
@@ -202,6 +205,20 @@ func refuseKeyOnDeclaration(ctx context.Context) error {
 }
 
 func (t *txn) put(in substrate.PutInput) (*substrate.Record, error) {
+	if in.Rehomed {
+		was := t.rehomed
+		t.rehomed = true
+		defer func() { t.rehomed = was }()
+	}
+	sp, err := t.putSpecOf(in)
+	if err != nil {
+		return nil, err
+	}
+	return t.apply(sp)
+}
+
+// putSpecOf resolves a put's kind and admits it (putSpec).
+func (t *txn) putSpecOf(in substrate.PutInput) (*applySpec, error) {
 	// The registry-dependency barrier, taken BEFORE the kind is resolved and
 	// held to commit (#321): the declaration this write coerces against is the
 	// declaration its refs rows project against, and a vocabulary apply cannot
@@ -213,12 +230,7 @@ func (t *txn) put(in substrate.PutInput) (*substrate.Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	if in.Rehomed {
-		was := t.rehomed
-		t.rehomed = true
-		defer func() { t.rehomed = was }()
-	}
-	return t.putKind(ty, in)
+	return t.putSpec(ty, in)
 }
 
 // putKind is put with the write's kind ALREADY RESOLVED. It has two outside
@@ -712,6 +724,15 @@ func (ds *dataset) patchWith(ctx context.Context, actor substrate.Actor, typ, id
 }
 
 func (t *txn) patch(ref eref, in substrate.PatchInput) (*substrate.Record, error) {
+	sp, err := t.patchSpec(ref, in)
+	if err != nil {
+		return nil, err
+	}
+	return t.apply(sp)
+}
+
+// patchSpec locks a patch's record, resolves its address and admits it.
+func (t *txn) patchSpec(ref eref, in substrate.PatchInput) (*applySpec, error) {
 	// Before the kind is resolved, for the reason put takes it there (#321).
 	if err := t.lockRegistryDepShared(); err != nil {
 		return nil, err
@@ -832,7 +853,7 @@ func (t *txn) patch(ref eref, in substrate.PatchInput) (*substrate.Record, error
 	if err != nil {
 		return nil, err
 	}
-	return t.apply(&applySpec{
+	return &applySpec{
 		ty: ty, id: id, existing: existing, op: substrate.OpPatch,
 		title: hot.title,
 		props: props, labels: labels, annotations: in.Annotations,
@@ -841,7 +862,7 @@ func (t *txn) patch(ref eref, in substrate.PatchInput) (*substrate.Record, error
 		states:        states,
 		addFinalizers: in.AddFinalizers, removeFinalizers: in.RemoveFinalizers,
 		recordRules: held,
-	})
+	}, nil
 }
 
 // isFinalizerRelease reports whether a patch only releases finalizers: the
@@ -864,7 +885,26 @@ func isTransitionOnly(in substrate.PatchInput, rest map[string]any, hot hotProps
 		len(in.AddFinalizers) == 0 && len(in.RemoveFinalizers) == 0
 }
 
-// apply is the single write path: machines, metadata, references, then one
+// apply is write, with the record it left for the caller to answer with.
+func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
+	row, err := t.write(sp)
+	if err != nil {
+		return nil, err
+	}
+	// A bulk run's records are not in the table until it flushes, and its
+	// one caller reads none back.
+	if t.bulk != nil {
+		return nil, nil
+	}
+	out, err := t.record(row, sp.ty)
+	if err != nil {
+		return nil, err
+	}
+	out.Created = sp.created
+	return out, nil
+}
+
+// write is the single write path: machines, metadata, references, then one
 // no-op-suppressed row write and at most one changelog row.
 //
 // NOTHING RANKS WRITERS: any actor's direct write overwrites anything, and
@@ -872,7 +912,7 @@ func isTransitionOnly(in substrate.PatchInput, rest map[string]any, hot hotProps
 // reader that defers to it is mapping RECOMPUTE (record 51), which yields to
 // a pinned value — that is recompute restraining itself, not this path
 // guarding anyone (decision 0284).
-func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
+func (t *txn) write(sp *applySpec) (*erow, error) {
 	if err := t.refuseInstalledPolicyWrite(sp.ty.Identity, sp.op); err != nil {
 		return nil, err
 	}
@@ -1566,6 +1606,7 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 	// A write that changed nothing writes no changelog row: re-syncing
 	// identical data must stay silent.
 	if changed {
+		t.noteNewestItem(sp.ty, row)
 		// The manager, vector and sealed rows follow what the restore
 		// rewrote, as a conversion's follow a live record's (restore.go).
 		if err := t.settleRestoreShape(sp.ref(), sp, shape); err != nil {
@@ -1578,6 +1619,7 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 		// what it wrote with the sources behind it and pins nothing; and every
 		// direct write marks its own hand, pinned by the hand's type, and the
 		// saved secret it chose.
+		marks := map[string]mark{}
 		for _, name := range accepted {
 			p, declared := sp.ty.Prop(name)
 			switch {
@@ -1586,15 +1628,14 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 					return nil, err
 				}
 			case t.recomputing:
-				if err := t.setMark(sp.ref(), name, mark{DerivedFrom: t.recomputeSources[name], SetAt: t.now}); err != nil {
-					return nil, err
-				}
+				marks[name] = mark{DerivedFrom: t.recomputeSources[name], SetAt: t.now}
 			default:
 				m := t.directMark(t.actor)
 				m.DerivedFrom = sp.chosen[name]
-				if err := t.setMark(sp.ref(), name, m); err != nil {
-					return nil, err
-				}
+				marks[name] = m
+			}
+			if declared {
+				t.noteLongRefs(sp.ref(), name, p, row.Props[name])
 			}
 			// A carried record brings its vectors and its queue with it
 			// (move.go carryVectors): its text is the text they were made of.
@@ -1603,6 +1644,9 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 					return nil, err
 				}
 			}
+		}
+		if err := t.setMarks(sp.ref(), marks); err != nil {
+			return nil, err
 		}
 		if created {
 			payload["created"] = true
@@ -1749,17 +1793,8 @@ func (t *txn) apply(sp *applySpec) (*substrate.Record, error) {
 			return nil, err
 		}
 	}
-	// A bulk run's records are not in the table until it flushes, and its
-	// one caller reads none back.
-	if t.bulk != nil {
-		return nil, nil
-	}
-	out, err := t.record(row, sp.ty)
-	if err != nil {
-		return nil, err
-	}
-	out.Created = created
-	return out, nil
+	sp.created = created
+	return row, nil
 }
 
 // machineNotifies reports whether any of a machine's transitions carries the

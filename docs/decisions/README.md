@@ -519,3 +519,17 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0377](0377-the-indexes-of-a-kinds-lists-are-built-behind-the-listener-and-not-by-a-migration.md) | The indexes of a kind's lists are built behind the listener and not by a migration | accepted |
 | [0378](0378-a-commit-asks-the-dispatcher-for-a-pass-and-the-tick-stays-behind-it.md) | A commit asks the dispatcher for a pass, and the tick stays behind it | accepted |
 | [0379](0379-an-archive-pass-reads-its-snapshot-on-a-connection-of-its-own.md) | An archive pass reads its snapshot on a connection of its own | accepted |
+| [0381](0381-a-tool-declares-how-a-call-of-it-reads-and-the-engine-writes-the-line.md) | A tool declares how a call of it reads, and the engine writes the line | accepted |
+| [0382](0382-a-list-is-whole-in-every-history-line-that-changes-it.md) | A list is whole in every history line that changes it | proposed |
+| [0383](0383-age-ends-no-suggestion-that-still-matters-and-says-what-it-ended.md) | Age ends no suggestion that still matters, and says what it ended | accepted |
+| [0384](0384-a-suggestion-that-was-closed-can-wait-again.md) | A suggestion that was closed can wait again | accepted |
+| [0385](0385-a-check-reads-what-was-said-after-a-suggestion-wherever-it-was-said.md) | A check reads what was said after a suggestion, wherever it was said | accepted |
+| [0386](0386-a-suggestion-does-not-stand-on-an-ask-of-somebody-else.md) | A suggestion does not stand on an ask of somebody else | accepted |
+| [0387](0387-a-parked-deliveries-alert-ends-when-its-trigger-works-again.md) | A parked-deliveries alert ends when its trigger works again | accepted |
+| [0388](0388-a-beeper-message-is-named-by-its-chat-sort-key-and-time.md) | A Beeper message is named by its chat, sort key and time | accepted |
+| [0389](0389-an-organization-that-refuses-an-account-is-a-fault-of-the-account.md) | An organization that refuses an account is a fault of the account | accepted |
+| [0390](0390-an-account-says-when-its-newest-item-is-from.md) | An account says when its newest item is from | accepted |
+| [0391](0391-an-index-exists-while-its-kind-holds-enough-records-and-no-declaration-waits-for-one.md) | An index exists while its kind holds enough records, and no declaration waits for one | accepted |
+| [0392](0392-an-assistant-saves-what-its-owner-tells-it-to-remember-at-once.md) | An assistant saves what its owner tells it to remember at once | proposed |
+| [0393](0393-a-tool-of-several-accounts-goes-to-the-one-that-has-what-it-names.md) | A tool of several accounts goes to the one that has what it names | proposed |
+| [0394](0394-a-spoken-yes-approves-only-what-was-read-out-whole.md) | A spoken yes approves only what was read out whole | proposed |

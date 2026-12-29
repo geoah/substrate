@@ -401,19 +401,33 @@ each kind's `EFFECTIVE` retention.
   admitted, which on a large repository takes minutes. Until it answers,
   `apply` prints `applying 96 documents in 12 packages, 1m20s elapsed` to
   stderr every 10 s (`previewing …` for the `--allow-data-loss` preview), and
-  stdout carries the summary alone. The server logs each step of the batch
+  stdout carries the summary alone. A server of this release adds what it is
+  at and whom it waits for: `…, 1m20s elapsed: waiting for the repository's
+  other writes to finish, waiting for a write that started 2m ago (substrate)`.
+  An `apply` you end leaves nothing declared, unless the server had already
+  committed the batch, which it may a moment before it answers: run it again
+  and it answers as if for the first time. The server logs each step of the batch
   at info as the step starts, each a `substrate: vocabulary apply` line
   whose `step` names it.
   Every batch logs `holding the registry lock`, one `writing the
-  declarations of one package` line per package with its `index` among the
-  batch's `packages`, and `committed` or `ended with an error` with the time
+  declarations of one package` line per package with its `number` `of` how
+  many, and `committed` or `ended with an error` with the time
   it `took`. A step that can run long logs only when it has work: waiting
-  for the batch ahead, preparing function bodies, waiting for another
-  session's index builds, building an index, and each walk over stored
-  records. A batch that moves a kind's `fts` flags logs `requesting the
+  for the batch ahead, preparing function bodies, and each walk over stored
+  records. No apply waits for an index. Where the server has some to build for
+  the kinds afterwards, or could not build one, `apply` says so on stderr. A batch that moves a kind's `fts` flags logs `requesting the
   search index re-derivation behind the commit`, and the search index of
   that kind's stored rows catches up after `committed`
   ([operations](operations.md#what-happens-at-boot)).
+- `indexes [--wait]` says how many [indexes](vocabulary.md#when-an-index-exists)
+  the server has still to build for this repository's kinds, which one it
+  builds and whom that build waits for: `building index 3 of 14 for
+  ada.example.com/people/person, 5m elapsed, waiting for a read that started
+  2h ago (substrate: resolution sweep)`. It counts when you ask, so a kind that
+  has just grown is in it. An index the server could not build has a line of its
+  own with the reason and when it is tried again. `--wait` prints this every
+  10 s until none is left to build, and exits non-zero where one could not be
+  built.
 - `validate -f FILE` checks the same files offline, with no server and no
   token. Declarations go through the loader the server runs on a
   vocabulary apply, built as packages the repository owns, so a
@@ -497,11 +511,17 @@ characters; `-o json` carries the whole error.
 `substratectl sync status` is the synchronization read over every
 [connection](bundles.md#connections) whose kind binds the core `sync` trait:
 one line per account with its state, whether its sign-in works, whether it
-is paused, when it last synced, whether the owner's request has been served,
+is paused, when it last synced, when its newest item is from, whether the
+owner's request has been served,
 each stream's state and backlog, the parked and lagging deliveries of the
 triggers on its kind summed, and the message or, on an erroring account, the
 error. To ask for a run, patch `syncRequestedAt` on the account; to stop one,
 patch `syncPaused`.
+
+The `NEWEST` column is the age of the [newest item](traits.md#the-newest-item)
+the account brought, with `(quiet)` behind it while the source has brought
+nothing for much longer than usual. Look at the source then: its syncs may
+still end well.
 
 The `TOKEN` column is the account's OAuth sign-in: `connected`, or `erroring`
 with the age of the current reason and the reason itself. `erroring` means
@@ -515,7 +535,8 @@ first consent.
 `substratectl alerts` lists the open [alerts](functions.md#driving-triggers),
 newest first: one line per ongoing problem with its key (such as
 `trigger.parked/<trigger id>`, `connection.failing/<record id>` for an
-[MCP connection](agents.md) that stopped working, or
+[MCP connection](agents.md) that stopped working, `sync.quiet/<record path>`
+for an account whose source went quiet, or
 `secret.left-behind/<record path>/<property>`
 for a value an import without secrets left behind, which putting a value
 back resolves), level, state, count, when it was first and last seen, and
@@ -530,7 +551,7 @@ The `HEALTH` column of `trigger status` and `sync status` reads `ok`, or
 `ok` run has parked for longer than `SUBSTRATE_HEALTH_FAILING_AFTER`, while
 a parked delivery of that streak stands. It reads `failing` as well while the
 trigger's `trigger.unfinished/<trigger id>` alert is open: a limit ended the
-last three runs of its agent ([how both open and clear](functions.md#driving-triggers)). An account reads
+last three runs of its agent, or the last one of a weekly job ([how both open and clear](functions.md#driving-triggers)). An account reads
 `failing` when any trigger that runs its sync does. `-o json` carries
 `health`, `failingSince` and `lastOkAt`.
 

@@ -3,7 +3,7 @@
  * delivery since the trigger's newest ok run has failed for longer than its
  * window, and resolves on the next ok delivery, or its
  * `trigger.unfinished/<id>` alert, which the server opens once a limit ended
- * its agent's last three runs and resolves when a run finishes. The agent, tool and provider
+ * its agent's last runs and resolves when a run finishes. The agent, tool and provider
  * pages show it for the triggers that run their callables. */
 
 import type { TriggerStatus } from "@/lib/api/types"

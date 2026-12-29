@@ -599,10 +599,9 @@ function body or an agent loop runs for every four cores of the process, for
 at most 30 s at a time: one of them on up to seven cores, eight on 32. A pass
 takes one core at most, so with cores to spare it goes on beside them, and the
 archive keeps up while they run back to back.
-They do not pause while a vocabulary apply builds an index: a pass holds its
-snapshot through a pause, a concurrent index build waits for every older
-snapshot to end, and the agent the pass paused for may be the one whose
-declaration is waiting on that build.
+They do not pause while the server builds or drops an index: a pass holds its
+snapshot through a pause, and the index waits for every older snapshot to
+end.
 The first pass over a long history copies all of it: about an hour for 27 GB
 at the default, after an upgrade from a release before the archive, a new
 archive, or a move to a new store. A process stopped in the middle of it
@@ -957,9 +956,66 @@ For ordinary writes and locked compaction transactions the server logs
 takes at least a second. Look for a long `lockHeld` on the same repository
 as a long `lockWait`. The operation names the Go caller. A wait with
 `acquired=false` ended without acquiring the lock. These timings exclude
-the admission queue and the connection pool. Interactive chat saves can
-wait up to two minutes within the turn lease without repeating a model
-or tool call.
+the admission queue and the connection pool.
+
+The line says what the write was, with no record's id and nothing it holds:
+
+| Field                          | What it says                                                                           |
+| ------------------------------ | -------------------------------------------------------------------------------------- |
+| `function`                     | The function most of its effects are of, and how many others wrote with it             |
+| `trigger`                      | `record` or `fire` where a trigger ran it, a fire being a schedule's or a webhook's    |
+| `route`                        | The pattern of the API route behind it, an agent run's being the one that started it   |
+| `kinds`                        | The kinds it named or wrote, most first, five at most                                  |
+| `effects`, `entries`, `bytes`  | The effects handed to it, the history lines it wrote and the bytes of their payloads   |
+
+A list is written whole for every entry it gains, so many `bytes` in few
+`entries` point at a long one.
+
+Interactive chat saves can wait up to two minutes within the turn lease
+without repeating a model or tool call.
+
+### A list that keeps growing
+
+A write that leaves more than 1,000 references in one property logs
+`long repeated reference` with its `kind`, `property` (`reactions.users` for
+one inside an object) and `entries`, once a day for each record while the
+process runs. Every entry such a list gains writes the whole list into the
+history again, about 37 bytes of it for each entry as Postgres stores them,
+so a list of 28,600 writes 1 MB for each new one. A kind that states no
+[`retention`](vocabulary.md#the-reserved-keys) keeps every one of those lines
+([decision 0382](decisions/0382-a-list-is-whole-in-every-history-line-that-changes-it.md)).
+
+Stop the growth in what writes the list:
+
+- Where you declare the kind the list names, declare the reference on it and
+  drop the list: [`referencedBy`](api.md#what-points-at-each-record-referencedby)
+  reads it from the other side.
+- Where another package declares it, as a provider does its messages, write
+  one small record for each pair, with a reference to either end.
+- Where the newest entries are enough, have the function stop at a few
+  hundred.
+
+Then take back what the list has written. The lines stay until the kind has a
+shorter retention, so give it one, on the kind if it is yours or as an
+override if it is not:
+
+```yaml
+kind: substrate.reamde.dev/core/retention
+metadata:
+  id: links
+data:
+  properties:
+    appliesTo:
+      ref: substrate.reamde.dev/core/kind/ada.example.com/reading/link
+    retention: P7D
+```
+
+It applies to every record of the kind. From then on the
+[compaction pass](#the-compaction-pass) folds the lines older than that into
+one for each record, which holds its latest state. The archive drops them
+too, and Postgres reuses the space.
+[`repository history`](#reclaiming-disk-space) says how much each kind's
+lines hold before and after.
 
 ## The compaction pass
 
@@ -2396,6 +2452,9 @@ will then apply to the proxy as a whole.
   change queues the rows of its streams the same way. While any of this is
   owed for a kind, an aggregate read over it answers `503` with
   `Retry-After`.
+- **A start builds and drops no index, so none holds it up.** The indexes of
+  `records` are kept in the background from then on
+  ([below](#the-indexes-of-the-records)).
 - **The indexes that lists of one kind read are built in the background**
   where the database lacks them: three on `records`, `records_kind_created_idx`,
   `records_kind_updated_idx` and `records_kind_at_idx`, at the first start of a
@@ -2403,27 +2462,27 @@ will then apply to the proxy as a whole.
   ([decision 0377](decisions/0377-the-indexes-of-a-kinds-lists-are-built-behind-the-listener-and-not-by-a-migration.md)).
   The server serves meanwhile, and a list answers the same without them, only
   slower. Each is built `CONCURRENTLY`, so writes go on. It logs `substrate:
-  building a list index behind the listener` and `substrate: built a list
-  index` with `took`. As measured on a test machine with the table in memory,
+  building an index behind the listener` and `substrate: built an index` with
+  `took`. As measured on a test machine with the table in memory,
   the three took 18 s over 1.66 million records and hold 0.6 GB there. A build
   waits for every transaction older than it, a long archive pass or a dump
-  included, and a vocabulary apply that needs an index of its own waits for
-  the build. One that fails logs `building the list indexes failed` and is
-  tried again after a minute, then at longer pauses up to an hour. A server
+  included. One that fails is [tried again later](#the-indexes-of-the-records). A server
   stopped or killed mid-build leaves an invalid index ending in `_new`, which
-  the next start's build drops. An older release keeps the indexes up to date
+  the next build drops. An older release keeps the indexes up to date
   and does not remove such a leftover.
 - Persisted function bodies re-warm in the background. One that no longer
   prepares logs an error naming the function, and its deliveries park rather
   than the repository failing.
 
-Six loops then run in-process: the trigger dispatcher every 5 seconds
+Seven loops then run in-process: the trigger dispatcher every 5 seconds
 and when a commit asks for a pass, garbage collection every 5 minutes, OAuth
 refresh and finalizer processing every minute, the resolution sweep (the recovery path for a resume that a restart or
 a lost lease dropped, and for a `running` thread whose run died with its lease
 expired) every 2 minutes, the embed-queue drain every minute,
-whether or not any repository holds an embedding provider yet, and the index
-flush every 10 seconds. A drain tick
+whether or not any repository holds an embedding provider yet, the index
+flush every 10 seconds, and the pass over the
+[indexes of the records](#the-indexes-of-the-records) every 5 minutes and after
+each apply. A drain tick
 takes batches of 64 queued values from each repository in turn, starting at the
 next repository each tick, until a repository's batch applies nothing or fails
 (a 429 included: the next tick resumes) or 50 seconds have passed, and packs a
@@ -2434,7 +2493,7 @@ also drops expired `idempotency_keys` rows, after 24 hours for
 [signed webhook receipts](functions.md#webhook-signatures), and collects
 orphaned mapping targets where the deployment asked for it
 ([below](#collecting-orphaned-mapping-targets)). Each but the index flush
-enumerates repositories and opens each one through the same
+and the pass over the indexes enumerates repositories and opens each one through the same
 row-level-security-bound pool a request uses.
 
 The index flush moves what Postgres holds
@@ -2445,6 +2504,76 @@ goes on, which takes seconds on indexes larger than memory, and every other
 write of its repository waits. It runs as the database user the server
 connects as, which owns the tables. If it fails, the log says `index flush
 failed` once, and `index flush works again` when it does.
+
+**A sweep's read may run for 10 minutes.** A read of a whole kind whose plan
+goes wrong can run for hours, and while it does no index is built and
+autovacuum removes nothing newer than it. Past 10 minutes Postgres stops it,
+the log says `a background read was stopped at its limit` with the `sweep`,
+the `repository` and how long it `took`, and the sweep's next pass reads
+again. This holds for the reads of
+
+- garbage collection: `orphan collection`, `device sweep`, `gc sweep`, `blob
+  collection` and `sealed row sweep`;
+- the resolution sweep: `lost thread sweep`, `resolution sweep` and
+  `unanswered turn sweep`;
+- the dispatcher's deliveries: `paged cursor sweep` and `delivery retry
+  sweep`;
+- the health of the triggers, `failing trigger sweep`, `unfinished run sweep`
+  and `recovered trigger sweep`, and of the synced accounts, `quiet account
+  sweep`, `newest item sweep` and `item day sweep`;
+- alerts, `open alert sweep` and `schedule alert sweep`, and what agents have
+  spent, `spend sweep`.
+
+In `pg_stat_activity` each is named by its sweep, as in `substrate: resolution
+sweep`. The dispatcher reads the health beside its passes, so no delivery
+waits for it: the triggers' in one task, the accounts' in another. After a read
+that was stopped, that task does not run again for an hour. A read it repeats
+where every write of the repository waits, right before it writes an alert, is
+stopped after 10 seconds. OAuth passes and compaction passes have a limit of
+their own of 2 minutes. An archive pass has none: it reads one snapshot to its
+end.
+
+### The indexes of the records
+
+All records of all repositories are in one table, and every index on it costs
+every write of every kind about 3 µs, whichever kind the index is for: with
+770 of them an insert took 2.7 ms on a test machine, with 100 of them 0.6 ms.
+A list of a small kind paid the same way, 5 ms of planning against 1 ms. So
+the server builds the indexes a declaration asks for only once one repository
+holds 2,000 records of the kind, and drops them when none holds 1,000
+([decision 0391](decisions/0391-an-index-exists-while-its-kind-holds-enough-records-and-no-declaration-waits-for-one.md)).
+
+One pass does both, one index at a time and builds first, at the start, every
+5 minutes and after each apply. It takes no lock a read or a write waits for.
+What it has to do it reads from the database each time, so a restart in the
+middle of one loses nothing.
+
+- A build logs `substrate: building an index behind the listener` with the
+  `kind`, its `number` and `of` how many, then `substrate: built an index`
+  with `took`. It reads the whole table twice, about a minute over 3.6 million
+  records in 37 GB, and waits for every transaction that was open when it
+  began.
+- While a build or a drop waits, `substrate: still at an index` says every
+  minute whom it waits for (`waitsFor`, the session's `application_name`) and
+  `since` when that runs.
+- A drop waits at most 30 s for older transactions. Past that the pass ends
+  with `an older transaction still holds the records table`, and the next one
+  goes on.
+- An index that cannot be built keeps back no other build and no drop. It logs
+  `substrate: an index could not be built` with the `kind`, the `properties`
+  and the `error`, and is tried again after 5 minutes, then at pauses that
+  double up to 6 hours, since each try reads the whole table. A restart tries
+  at once. The usual cause is a value of more than about 2,700 bytes in an
+  indexed property (`index row size … exceeds btree version 4 maximum 2704`).
+  A kind with the index refuses to write such a value, and one below the limit
+  takes it.
+- The first pass of a release that has this drops the indexes earlier releases
+  built for small kinds, the shipped kinds' among them, each in milliseconds
+  when no older transaction is open. An older release that opens the same
+  database again builds those of the shipped kinds at its start, before it
+  listens.
+
+`substratectl indexes` prints the same from outside.
 
 **A purge erases the record's sealed material.** When the GC sweep purges a
 tombstone, or `DELETE ?purge=true` purges a record, the record's rows in
@@ -2500,7 +2629,7 @@ Schedule triggers that
 name the same Python function still fire one after another, because the
 runner keeps one process per function. A fire that starts more than a
 minute after its occurrence logs `schedule fire dispatched late` with the
-trigger and the delay. The other four loops still walk repositories one
+trigger and the delay. The other loops still walk repositories one
 after another.
 
 Writes to one repository run one at a time: each holds the repository's
@@ -3089,7 +3218,7 @@ each migration's version, name and sha256 in `schema_migrations` as it applies
 it, and every boot reads that table back before applying anything. A recorded
 version the binary does not embed means a newer binary migrated the database,
 and the binary refuses to open it: every step after the runner (the orphan
-sweep, the declared indexes, the boot check) writes to the schema, and
+sweep, the boot check) writes to the schema, and
 an older binary does not know the shape it would be writing to. The refusal
 names each such row by its recorded name, which is the migration file's name
 (`0002_something`); the tree's history says which release added that file. The
@@ -4058,6 +4187,20 @@ the exec path needs nothing open at all.
   progress lines of a reshaped kind's indexes; until the pass ends, an
   aggregate read over those kinds answers `503` with `Retry-After`. Stop the
   server first, as for `rebuild`.
+- **`repository reindex <repository> --references`** is the same for the index
+  of which record points at which, and queues every record of every kind that
+  declares a reference. It is the repair when a filter such as
+  `{"sender": {"eq": "<record>"}}` leaves out old records that hold exactly
+  that value. Until the pass ends, a filter on a property of a queued kind
+  reads the records themselves, slower and complete, and a `referencing`
+  filter leaves out the records the pass has not reached. Name the kinds the
+  fault touched with `--kind`, once for each kind, package or publisher
+  (`--kind providers.substrate.reamde.dev/slack`). It works for both indexes.
+  The pass does the kinds of the server itself first: while
+  `substrate.reamde.dev/llm/message` is queued, the end of every agent run
+  reads all chat messages, and every other write waits for it. Like every
+  command that writes with the server stopped, it is the first start of its
+  release on the repository, so take the copy that the release asks for first.
 - **`user reset <name>`** is the answer to a person who has lost both
   factors. `<name>` is the name they sign in with. It seals a fresh password
   hash and seed on their identity and prints a fresh TOTP enrollment. The data

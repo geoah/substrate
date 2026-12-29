@@ -47,7 +47,10 @@ data:
   # its text, since the agent may name no new record (decision record 0228).
   # version 15: the agents run on GPT-6.2 Sol and GPT-6.1 Terra at `low`;
   # OpenAI switched GPT-5 off.
-  version: 15
+  # version 16: `stats` and `savenote` declare how a call of them reads
+  # (`line`, decision record 0381), which needs dialect 10.
+  dialect: 10
+  version: 16
 ---
 kind: substrate.reamde.dev/core/bundle
 metadata:
@@ -114,6 +117,11 @@ data:
       type: string
       required: true
       description: the text to measure
+  line:
+    icon: tool
+    action: Count the words of a text
+    doing: Counting the words of a text
+    done: Counted the words of a text
   returns:
     - name: words
       type: float
@@ -154,6 +162,11 @@ data:
     - name: characters
       type: float
       description: the character count
+  line:
+    icon: write
+    action: Save the note “{noteTitle}”
+    doing: Saving the note “{noteTitle}”
+    done: Saved the note “{noteTitle}”
   returns:
     - name: saved
       type: string

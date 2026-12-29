@@ -83,7 +83,7 @@ metadata:
 data:
   authority: providers.substrate.reamde.dev
   package: google
-  dialect: 6
+  dialect: 10
   # 25 (T-023, the failure matrix): `retryNotBefore` on the account — a 429
   # SAYS WHEN, Google's quota is the ACCOUNT's, so the wall one stream meets
   # stops the other two walking into it and a "sync now" does not move it.
@@ -366,7 +366,17 @@ data:
   #    fields independently. Both mirrors keep their previous defaults.
   # 62: require http/https schemes on apiBase and disable non-HTTP(S) urllib
   #    handlers across Google tools and sync bodies.
-  version: 62
+  # 63: `account` says when its newest item is from (`newestItemAt`, decision
+  #    record 0390).
+  #    Every function offered to agents declares how a call of it reads (`line`,
+  #    decision record 0381), which needs dialect 10.
+  #    A Gmail run cut short between two pages of a history delta resumes from
+  #    where the delta started. It resumed from the run's own profile read, and
+  #    the messages on the pages still owed were never stored.
+  # 64: with several accounts connected, a search reads each, and a call that
+  #    names a thread, a message, an event, a calendar or a file goes to the
+  #    account that has it (decision record 0393).
+  version: 64
 ---
 kind: substrate.reamde.dev/core/bundle
 metadata:
@@ -537,6 +547,7 @@ data:
       grant still holds the scope.
       """
       import base64
+      import concurrent.futures
       import datetime
       import html.parser
       import json
@@ -588,6 +599,14 @@ data:
       _RE_ADDR = re.compile(
           r"^" + _ATEXT + r"(?:\." + _ATEXT + r")*@"
           + _LABEL + r"(?:\." + _LABEL + r")+$")
+
+
+      class GoogleError(RuntimeError):
+          """An error that Google answered, with its HTTP status."""
+
+          def __init__(self, status, detail):
+              super().__init__("google answered HTTP %d: %s" % (status, detail))
+              self.status = status
 
 
       class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -674,12 +693,83 @@ data:
           return any(props.get(t) is True for t in toggles)
 
 
-      def account(input, want, need):
+      def _names(accts):
+          return ", ".join(_email(a) or str(a.get("id")) for a in accts)
+
+
+      def _able(input, need):
+          """The connected accounts whose toggles allow `need`."""
+          accts = (input.get("config") or {}).get("accounts") or []
+          return [a for a in accts if _allows(a, need[1])]
+
+
+      def _holds(input, acct, origin, path, params=None):
+          """Whether the account's own mailbox, calendar or Drive has the thing at
+          `path`. Google answers 400 for a mail id of another mailbox."""
+          if not acct.get("token"):
+              return False
+          try:
+              request(input, acct["token"], "GET", origin, path, params=dict(params or {}, fields="id"))
+          except GoogleError as e:
+              if e.status in (400, 403, 404, 410):
+                  return False
+              raise
+          return True
+
+
+      def _choose(input, able, need, holds, calendar):
+          """The account, of several that can, that a call is about. For a read any
+          account that has the thing will do. For a change only one may."""
+          having = [a for a in able if calendar and _email(a).lower() == calendar.lower()]
+          if not having and not holds:
+              raise ValueError(
+                  "google: several connected accounts can %s; name one in "
+                  "account: %s" % (need[0], _names(able)))
+          having = having or [a for a in able if _holds(input, a, *holds)]
+          if not having:
+              raise ValueError(
+                  "google: none of the accounts that can %s has what this call "
+                  "names; checked: %s" % (need[0], _names(able)))
+          if len(having) > 1 and need in (GMAIL_WRITE, CALENDAR_WRITE):
+              raise ValueError(
+                  "google: several connected accounts have what this call names; "
+                  "name one in account: %s" % _names(having))
+          return having[0]
+
+
+      def every_account(input, want, need, read):
+          """What `read(token, address)` answers for the account `want` names, else
+          for each that can, as (address, answer) pairs, and the accounts that
+          failed with why. When every one fails the first failure is raised."""
+          able = _able(input, need)
+          if (want or "").strip() or len(able) < 2:
+              acct, token = account(input, want, need)
+              return [(_email(acct), read(token, _email(acct)))], []
+
+          def one(acct):
+              try:
+                  _, token = account(input, str(acct.get("id")), need)
+                  return read(token, _email(acct))
+              except (RuntimeError, OSError) as e:
+                  return e
+
+          with concurrent.futures.ThreadPoolExecutor(4) as pool:
+              pairs = list(zip([_email(a) for a in able], pool.map(one, able)))
+          failed = [(who, e) for who, e in pairs if isinstance(e, Exception)]
+          if len(failed) == len(pairs):
+              raise failed[0][1]
+          return ([(who, got) for who, got in pairs if not isinstance(got, Exception)],
+                  [{"account": who, "why": str(e)} for who, e in failed])
+
+
+      def account(input, want, need, holds=None, calendar=""):
           """The connected account a call acts as, and its live access token.
 
-          `want` is the account's address (or its record id); left empty, the one
-          account whose toggles allow `need` is chosen, and several are refused
-          by name rather than guessed between.
+          `want` is the account's address (or its record id). Left empty, it is the
+          one account whose toggles allow `need`. Of several it is the one whose
+          address `calendar` is, or that has what the call names: `holds` is the
+          (origin, path, parameters) that reads it. Otherwise they are refused by name rather
+          than guessed between.
           """
           what, toggles, scopes = need
           accounts = list((input.get("config") or {}).get("accounts") or [])
@@ -694,14 +784,12 @@ data:
               if not match:
                   raise ValueError(
                       "google: no connected account is %r; connected: %s"
-                      % (want, ", ".join(_email(a) or str(a.get("id")) for a in accounts)))
+                      % (want, _names(accounts)))
               acct = match[0]
           else:
-              able = [a for a in accounts if _allows(a, toggles)]
+              able = _able(input, need)
               if len(able) > 1:
-                  raise ValueError(
-                      "google: several connected accounts can %s; name one in "
-                      "account: %s" % (what, ", ".join(_email(a) or str(a.get("id")) for a in able)))
+                  able = [_choose(input, able, need, holds, calendar)]
               if not able and len(accounts) > 1:
                   raise RuntimeError(
                       "google: no connected account may %s: the owner turns on %s "
@@ -809,7 +897,7 @@ data:
                       "google answered a redirect (HTTP %d), and the token is never "
                       "sent on" % e.code) from e
               detail = _google_message(e.read(4000).decode("utf-8", "replace"))
-              raise RuntimeError("google answered HTTP %d: %s" % (e.code, detail)) from e
+              raise GoogleError(e.code, detail) from e
           if text:
               cut = len(raw) > READ_MAX
               return raw[:READ_MAX].decode("utf-8", "replace"), cut
@@ -850,6 +938,14 @@ data:
               if name and name not in out:
                   out[name] = str(h.get("value") or "")
           return out
+
+
+      def mail_named(message="", draft=""):
+          """Where the mail that a call names is read, for `account`'s `holds`."""
+          if not message and not draft:
+              return None
+          return GMAIL_API, "/gmail/v1/users/me/%s/%s" % (
+              ("messages", seg(message)) if message else ("drafts", seg(draft)))
 
 
       _REPLY_HEADERS = ("Message-ID", "References", "Subject", "From", "Reply-To",
@@ -1544,6 +1640,12 @@ data:
       displayName: Last synced
       description: the account-level rollup — when ANY of this account's streams
         last finished
+    newestItemAt:
+      type: datetime
+      writer: [function, agent]
+      displayName: Newest item
+      description: when the newest item this account brought is from; the
+        substrate keeps it as items arrive
     # THE OUTCOME IS AN ENUM; THE REASON IS TEXT. One string carrying both
     # ("erroring: 403 insufficient scope") is a closed set with a sentence
     # glued to it, and nothing can filter on it. `*SyncState` is the state a
@@ -11452,13 +11554,26 @@ data:
             host.log("google-gmail: %s parks %d unfetched message ids at the "
                      "hand-back, well past the %d a page should hold"
                      % (aid, len(pending), PENDING_HOLD_MAX))
+        # THE NEXT PAGE OF A HISTORY DELTA KEEPS THE START IT WAS LISTED FROM,
+        # whether this page's `back` still names it or `_hold_history` has
+        # parked it already. This run's profile read is past every change the
+        # delta still owes: a next run that read on from there would store
+        # none of them and move the watermark over them.
+        token, start = held.get("historyToken") or "", ""
+        if cur.get("back") == "history":
+            token, start = cur.get("pageToken") or "", cur.get("historyId") or ""
+        elif token:
+            start = held.get("historyId") or ""
         held.update(_resume(
             pending=pending,
-            back=str(cur.get("back") or "finish"),
-            pageToken=held.get("pageToken") or cur.get("pageToken") or "",
+            back="history" if start else str(cur.get("back") or "finish"),
+            pageToken=("" if start else
+                       held.get("pageToken") or cur.get("pageToken") or ""),
+            historyToken=token,
             floor=cur.get("floor") or held.get("floor") or "",
             generation=cur.get("generation") or held.get("generation") or "",
-            historyId=cur.get("runHistoryId") or held.get("historyId") or "",
+            historyId=(start or cur.get("runHistoryId")
+                       or held.get("historyId") or ""),
             maxHistoryId=cur.get("maxHistoryId") or held.get("maxHistoryId") or "",
             sweep=bool(cur.get("sweep")) or bool(held.get("sweep")),
             seen=seen, seenOverflow=overflow,
@@ -11688,8 +11803,25 @@ data:
         # to it: the count is the account's, not the walk's.
         cur["fetching"] = str(held.get("fetching") or "")
         cur["fetchFailures"] = int(held.get("fetchFailures") or 0)
-        if held.get("pageToken") or ((held.get("pending") or held.get("rethread"))
-                                     and held.get("back") != "history"):
+        if held.get("historyToken") or held.get("back") == "history":
+            # A HISTORY DELTA CUT SHORT: the messages its last page still owes,
+            # then its next page. It started at the account's watermark, which
+            # stands while a page is owed, so the start is read from there: a
+            # resume stored by version 62 or older names a later one, and may
+            # hold the delta's token as `pageToken`.
+            run = cur["runHistoryId"]
+            _resume_walk(cur, held)
+            owed = held.get("pending") or held.get("rethread")
+            cur.update({"phase": "hydrate" if owed else "history",
+                        "back": "history",
+                        "historyId": str(props.get("gmailHistoryId")
+                                         or held.get("historyId") or ""),
+                        "pageToken": str(held.get("historyToken")
+                                         or held.get("pageToken") or ""),
+                        "sweep": bool(held.get("sweep")),
+                        "runHistoryId": run})
+            return cur
+        if held.get("pageToken") or held.get("pending") or held.get("rethread"):
             _resume_walk(cur, held)
             # NEW MAIL FIRST. A resumed walk reads OLDER mail only: what arrived
             # since it began sits in front of its page token, and the watermark is
@@ -11706,14 +11838,6 @@ data:
                 cur.update({"phase": "history", "historyId": since,
                             "pageToken": str(held.get("deltaToken") or ""),
                             "pending": [], "back": "finish"})
-            return cur
-        if held.get("pending") or held.get("rethread"):
-            _resume_walk(cur, held)
-            return cur
-        if held.get("historyToken") and held.get("historyId"):
-            cur.update({"phase": "history", "historyId": str(held["historyId"]),
-                        "pageToken": str(held["historyToken"]),
-                        "sweep": bool(held.get("sweep"))})
             return cur
         if held.get("sweep"):
             # A walk that completed and then lost its chain to the engine's
@@ -20333,7 +20457,9 @@ data:
 # Each takes the provider's own ids, the ones the mirror rows carry:
 # `gmailthread.threadId`, `gmailmessage.messageId`, `calendar.calendarId`,
 # `calendarevent.eventId`, `drivefile.fileId`. `account` picks among
-# several connected accounts by address and may be left out when one can.
+# several connected accounts by address. Left out, a search reads each of
+# them, and another call goes to the one that has what it names (decision
+# record 0393).
 # ---- function: searchmail ---------------------------------------------------
 kind: substrate.reamde.dev/core/function
 metadata:
@@ -20363,12 +20489,22 @@ data:
       description: how many threads to return (default 10, at most 25)
     - name: account
       type: string
-      description: the connected Google account's address to search; leave
-        it out when only one account can read Gmail
+      description: the connected Google account's address to search; every
+        account that can read Gmail when left out
+  line:
+    icon: message
+    action: Search mail for “{query}”
+    doing: Searching mail for “{query}”
+    done: Searched mail for “{query}”
   returns:
     - name: account
       type: string
       required: true
+      description: the address read, or each of them
+    - name: notSearched
+      type: json
+      repeated: true
+      description: the accounts that could not be read, and why
     - name: threads
       type: json
       repeated: true
@@ -20389,7 +20525,7 @@ data:
     per thread gives its subject, its last sender and date, and whether any of
     it is unread. The mirror is never read: this answers what Gmail holds now.
     """
-    from google_api import (GMAIL_API, GMAIL_READ, account, args, headers_of,
+    from google_api import (GMAIL_API, GMAIL_READ, args, every_account, headers_of,
                             instant, limit_arg, request, seg, text_arg, thread_link)
 
     LIMIT = 10
@@ -20400,8 +20536,18 @@ data:
         a = args(input)
         query = text_arg(a, "query", required=True)
         limit = limit_arg(a, LIMIT, MOST)
-        acct, token = account(input, text_arg(a, "account"), GMAIL_READ)
-        me = str((acct.get("properties") or {}).get("email") or "")
+        found, failed = every_account(input, text_arg(a, "account"), GMAIL_READ,
+                                      lambda token, me: search(input, token, me, query, limit))
+        threads = sorted((t for _, (rows, _) in found for t in rows),
+                         key=lambda t: t["date"], reverse=True)
+        out = {"account": ", ".join(who for who, _ in found), "threads": threads[:limit],
+               "more": len(threads) > limit or any(more for _, (_, more) in found)}
+        if failed:
+            out["notSearched"] = failed
+        return {"output": out}
+
+
+    def search(input, token, me, query, limit):
         listing = request(input, token, "GET", GMAIL_API, "/gmail/v1/users/me/threads",
                           params={"q": query, "maxResults": limit})
         threads = []
@@ -20420,6 +20566,7 @@ data:
                 labels.update(m.get("labelIds") or [])
             threads.append({
                 "thread": tid,
+                "account": me,
                 "subject": first.get("subject") or "",
                 "from": headers_of(last).get("from") or "",
                 "date": instant(last.get("internalDate")),
@@ -20429,8 +20576,7 @@ data:
                 "unread": "UNREAD" in labels,
                 "link": thread_link(me, tid),
             })
-        return {"output": {"account": me, "threads": threads,
-                           "more": bool(listing.get("nextPageToken"))}}
+        return threads, bool(listing.get("nextPageToken"))
 ---
 # ---- function: readthread ---------------------------------------------------
 kind: substrate.reamde.dev/core/function
@@ -20457,8 +20603,13 @@ data:
       description: the Gmail thread id
     - name: account
       type: string
-      description: the connected Google account's address; leave it out when
-        only one account can read Gmail
+      description: the connected Google account's address; left out, the one
+        that has the thread
+  line:
+    icon: message
+    action: Read a mail thread
+    doing: Reading a mail thread
+    done: Read a mail thread
   returns:
     - name: account
       type: string
@@ -20504,7 +20655,8 @@ data:
     def main(input, host):
         a = args(input)
         thread = text_arg(a, "thread", required=True)
-        acct, token = account(input, text_arg(a, "account"), GMAIL_READ)
+        acct, token = account(input, text_arg(a, "account"), GMAIL_READ,
+                              (GMAIL_API, "/gmail/v1/users/me/threads/" + seg(thread)))
         me = str((acct.get("properties") or {}).get("email") or "")
         full = request(input, token, "GET", GMAIL_API,
                        "/gmail/v1/users/me/threads/" + seg(thread),
@@ -20592,8 +20744,14 @@ data:
       description: the id of a draft to replace instead of writing a new one
     - name: account
       type: string
-      description: the connected Google account's address to write as; leave
-        it out when only one account has Gmail sending on
+      description: the connected Google account's address to write as; left
+        out, the one that has the message in replyTo, or the only one with
+        Gmail sending on
+  line:
+    icon: message
+    action: Draft a mail[ “{subject}”]
+    doing: Drafting a mail[ “{subject}”]
+    done: Drafted a mail[ “{subject}”]
   returns:
     - name: account
       type: string
@@ -20635,12 +20793,13 @@ data:
     mail the sync reads back, if ever.
     """
     from google_api import (GMAIL_API, GMAIL_WRITE, account, args, compose,
-                            request, seg, text_arg)
+                            mail_named, request, seg, text_arg)
 
 
     def main(input, host):
         a = args(input)
-        acct, token = account(input, text_arg(a, "account"), GMAIL_WRITE)
+        acct, token = account(input, text_arg(a, "account"), GMAIL_WRITE,
+                              mail_named(text_arg(a, "replyTo"), text_arg(a, "draft")))
         me = str((acct.get("properties") or {}).get("email") or "")
         raw, thread, summary = compose(a, input, token, me)
         message = {"raw": raw}
@@ -20717,8 +20876,14 @@ data:
         adds no recipient
     - name: account
       type: string
-      description: the connected Google account's address to send as; leave
-        it out when only one account has Gmail sending on
+      description: the connected Google account's address to send as; left
+        out, the one that has the message in replyTo, or the only one with
+        Gmail sending on
+  line:
+    icon: message
+    action: Send a mail[ “{subject}”]
+    doing: Sending a mail[ “{subject}”]
+    done: Sent a mail[ “{subject}”]
   returns:
     - name: account
       type: string
@@ -20760,12 +20925,13 @@ data:
     message it answers. `messages.send`; no record is written.
     """
     from google_api import (GMAIL_API, GMAIL_WRITE, account, args, compose,
-                            request, text_arg, thread_link)
+                            mail_named, request, text_arg, thread_link)
 
 
     def main(input, host):
         a = args(input)
-        acct, token = account(input, text_arg(a, "account"), GMAIL_WRITE)
+        acct, token = account(input, text_arg(a, "account"), GMAIL_WRITE,
+                              mail_named(text_arg(a, "replyTo")))
         me = str((acct.get("properties") or {}).get("email") or "")
         raw, thread, summary = compose(a, input, token, me, derive=False)
         body = {"raw": raw}
@@ -20813,8 +20979,13 @@ data:
       description: labels to remove, the same way
     - name: account
       type: string
-      description: the connected Google account's address; leave it out when
-        only one account has Gmail sending on
+      description: the connected Google account's address; left out, the one
+        that has the thread
+  line:
+    icon: message
+    action: Label a mail thread
+    doing: Labeling a mail thread
+    done: Labeled a mail thread
   returns:
     - name: account
       type: string
@@ -20879,7 +21050,8 @@ data:
         add, remove = list_arg(a, "add"), list_arg(a, "remove")
         if not add and not remove:
             raise ValueError("google: name a label to add or to remove")
-        acct, token = account(input, text_arg(a, "account"), GMAIL_WRITE)
+        acct, token = account(input, text_arg(a, "account"), GMAIL_WRITE,
+                              (GMAIL_API, "/gmail/v1/users/me/threads/" + seg(thread)))
         me = str((acct.get("properties") or {}).get("email") or "")
         changed = request(input, token, "POST", GMAIL_API,
                           "/gmail/v1/users/me/threads/%s/modify" % seg(thread),
@@ -20956,8 +21128,13 @@ data:
         the account's primary calendar
     - name: account
       type: string
-      description: the connected Google account's address; leave it out when
-        only one account has Calendar editing on
+      description: the connected Google account's address; left out, the one
+        whose calendar is named, or the only one with Calendar editing on
+  line:
+    icon: time
+    action: Add the event “{summary}” to the calendar
+    doing: Adding the event “{summary}” to the calendar
+    done: Added the event “{summary}” to the calendar
   returns:
     - name: account
       type: string
@@ -21006,7 +21183,7 @@ data:
 
     from google_api import (CALENDAR_WRITE, GOOGLE_API, account, args, calendar_zone,
                             end_after, event_path, event_summary, guests_arg,
-                            needs_zone, notify_arg, request, text_arg, when)
+                            needs_zone, notify_arg, request, seg, text_arg, when)
 
 
     def main(input, host):
@@ -21016,9 +21193,12 @@ data:
         end = text_arg(a, "end")
         recurrence = text_arg(a, "recurrence")
         guests = guests_arg(a, "attendees")
-        acct, token = account(input, text_arg(a, "account"), CALENDAR_WRITE)
-        me = str((acct.get("properties") or {}).get("email") or "")
         calendar = text_arg(a, "calendar") or "primary"
+        named = calendar != "primary"
+        acct, token = account(input, text_arg(a, "account"), CALENDAR_WRITE,
+                              (GOOGLE_API, "/calendar/v3/calendars/" + seg(calendar)) if named else None,
+                              calendar)
+        me = str((acct.get("properties") or {}).get("email") or "")
         zone = text_arg(a, "timeZone")
         # A repeating event needs its zone whatever its times carry: Google
         # expands the rule in it.
@@ -21116,8 +21296,13 @@ data:
       description: the calendar's id; default the account's primary calendar
     - name: account
       type: string
-      description: the connected Google account's address; leave it out when
-        only one account has Calendar editing on
+      description: the connected Google account's address; left out, the one
+        that has the event
+  line:
+    icon: time
+    action: Change a calendar event
+    doing: Changing a calendar event
+    done: Changed a calendar event
   returns:
     - name: account
       type: string
@@ -21173,10 +21358,11 @@ data:
         a = args(input)
         event = text_arg(a, "event", required=True)
         add, drop = guests_arg(a, "addAttendees"), guests_arg(a, "removeAttendees")
-        acct, token = account(input, text_arg(a, "account"), CALENDAR_WRITE)
-        me = str((acct.get("properties") or {}).get("email") or "")
         calendar = text_arg(a, "calendar") or "primary"
         path = event_path(calendar, event)
+        acct, token = account(input, text_arg(a, "account"), CALENDAR_WRITE,
+                              (GOOGLE_API, path), calendar)
+        me = str((acct.get("properties") or {}).get("email") or "")
         cur = request(input, token, "GET", GOOGLE_API, path)
         patch = {}
         for name in ("summary", "description", "location"):
@@ -21252,8 +21438,13 @@ data:
       description: the calendar's id; default the account's primary calendar
     - name: account
       type: string
-      description: the connected Google account's address; leave it out when
-        only one account has Calendar editing on
+      description: the connected Google account's address; left out, the one
+        that has the event
+  line:
+    icon: time
+    action: Delete a calendar event
+    doing: Deleting a calendar event
+    done: Deleted a calendar event
   returns:
     - name: account
       type: string
@@ -21291,10 +21482,11 @@ data:
     def main(input, host):
         a = args(input)
         event = text_arg(a, "event", required=True)
-        acct, token = account(input, text_arg(a, "account"), CALENDAR_WRITE)
-        me = str((acct.get("properties") or {}).get("email") or "")
         calendar = text_arg(a, "calendar") or "primary"
         path = event_path(calendar, event)
+        acct, token = account(input, text_arg(a, "account"), CALENDAR_WRITE,
+                              (GOOGLE_API, path), calendar)
+        me = str((acct.get("properties") or {}).get("email") or "")
         cur = request(input, token, "GET", GOOGLE_API, path)
         guests = [g for g in cur.get("attendees") or [] if not g.get("self")]
         request(input, token, "DELETE", GOOGLE_API, path,
@@ -21342,8 +21534,13 @@ data:
       description: the calendar's id; default the account's primary calendar
     - name: account
       type: string
-      description: the connected Google account's address; leave it out when
-        only one account has Calendar editing on
+      description: the connected Google account's address; left out, the one
+        that has the event
+  line:
+    icon: time
+    action: 'Answer an invitation: {response}'
+    doing: 'Answering an invitation: {response}'
+    done: 'Answered an invitation: {response}'
   returns:
     - name: account
       type: string
@@ -21380,10 +21577,11 @@ data:
         a = args(input)
         event = text_arg(a, "event", required=True)
         response = text_arg(a, "response", required=True)
-        acct, token = account(input, text_arg(a, "account"), CALENDAR_WRITE)
-        me = str((acct.get("properties") or {}).get("email") or "")
         calendar = text_arg(a, "calendar") or "primary"
         path = event_path(calendar, event)
+        acct, token = account(input, text_arg(a, "account"), CALENDAR_WRITE,
+                              (GOOGLE_API, path), calendar)
+        me = str((acct.get("properties") or {}).get("email") or "")
         cur = request(input, token, "GET", GOOGLE_API, path)
         guests = list(cur.get("attendees") or [])
         mine = [g for g in guests if g.get("self") is True or bare(g.get("email")) == me.lower()]
@@ -21408,9 +21606,9 @@ data:
   package: google
   description: >-
     When calendars are busy between two instants, live: the owner's primary
-    calendar by default, or others by id or address (a colleague's, where
-    their domain shares free/busy). Returns each calendar's busy ranges; a
-    gap between them is free time. Read-only.
+    calendar in each account by default, or others by id or address (a colleague's,
+    where their domain shares free/busy). Returns each calendar's busy ranges;
+    a gap between them is free time. Read-only.
   runtime: python
   timeout: PT30S
   effect: read
@@ -21436,12 +21634,22 @@ data:
       description: the IANA zone the busy ranges are answered in
     - name: account
       type: string
-      description: the connected Google account's address; leave it out when
-        only one account has Calendar on
+      description: the connected Google account's address; every account with
+        Calendar on when left out
+  line:
+    icon: time
+    action: Check free time in the calendar
+    doing: Checking free time in the calendar
+    done: Checked free time in the calendar
   returns:
     - name: account
       type: string
       required: true
+      description: the address read, or each of them
+    - name: notSearched
+      type: json
+      repeated: true
+      description: the accounts that could not be read, and why
     - name: calendars
       type: json
       repeated: true
@@ -21461,8 +21669,8 @@ data:
     """
     import re
 
-    from google_api import (CALENDAR_READ, GOOGLE_API, account, args, list_arg,
-                            request, text_arg)
+    from google_api import (CALENDAR_READ, GOOGLE_API, args, every_account,
+                            list_arg, request, text_arg)
 
     _INSTANT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$")
     MOST = 20
@@ -21479,21 +21687,33 @@ data:
         calendars = list_arg(a, "calendars") or ["primary"]
         if len(calendars) > MOST:
             raise ValueError("google: at most %d calendars at once" % MOST)
-        acct, token = account(input, text_arg(a, "account"), CALENDAR_READ)
-        me = str((acct.get("properties") or {}).get("email") or "")
         body = {"timeMin": start, "timeMax": end, "items": [{"id": c} for c in calendars]}
         if text_arg(a, "timeZone"):
             body["timeZone"] = text_arg(a, "timeZone")
-        answer = request(input, token, "POST", GOOGLE_API, "/calendar/v3/freeBusy", body=body)
+        found, failed = every_account(
+            input, text_arg(a, "account"), CALENDAR_READ,
+            lambda token, _: request(input, token, "POST", GOOGLE_API, "/calendar/v3/freeBusy",
+                                     body=body).get("calendars") or {})
+        # `primary` is another calendar in each account. Any other id is one calendar,
+        # which the first account that may read it answers for.
+        kept = {}
+        for who, answered in found:
+            for cal, got in answered.items():
+                key = (cal, who if cal == "primary" else "")
+                if key not in kept or kept[key][1].get("errors"):
+                    kept[key] = (who, got)
         out = []
-        for cal, got in (answer.get("calendars") or {}).items():
-            item = {"calendar": cal, "busy": [{"start": b.get("start"), "end": b.get("end")}
+        for (cal, _), (who, got) in kept.items():
+            item = {"calendar": cal, "account": who, "busy": [{"start": b.get("start"), "end": b.get("end")}
                                               for b in got.get("busy") or []]}
             errors = [str(e.get("reason") or "") for e in got.get("errors") or []]
             if errors:
                 item["error"] = ", ".join(e for e in errors if e) or "unreadable"
             out.append(item)
-        return {"output": {"account": me, "calendars": out}}
+        answer = {"account": ", ".join(who for who, _ in found), "calendars": out}
+        if failed:
+            answer["notSearched"] = failed
+        return {"output": answer}
 ---
 # ---- function: searchdrive --------------------------------------------------
 kind: substrate.reamde.dev/core/function
@@ -21527,12 +21747,22 @@ data:
       description: how many files to return (default 10, at most 50)
     - name: account
       type: string
-      description: the connected Google account's address; leave it out when
-        only one account has Drive on
+      description: the connected Google account's address; every account with
+        Drive on when left out
+  line:
+    icon: files
+    action: Search Drive[ for “{text|q}”]
+    doing: Searching Drive[ for “{text|q}”]
+    done: Searched Drive[ for “{text|q}”]
   returns:
     - name: account
       type: string
       required: true
+      description: the address read, or each of them
+    - name: notSearched
+      type: json
+      repeated: true
+      description: the accounts that could not be read, and why
     - name: files
       type: json
       repeated: true
@@ -21554,7 +21784,9 @@ data:
     Without words it lists the newest-changed first; Drive ranks a full-text
     search itself and refuses to sort one.
     """
-    from google_api import (DRIVE_READ, GOOGLE_API, account, args, limit_arg,
+    import itertools
+
+    from google_api import (DRIVE_READ, GOOGLE_API, args, every_account, limit_arg,
                             request, text_arg)
 
     LIMIT = 10
@@ -21571,8 +21803,6 @@ data:
         a = args(input)
         words, q = text_arg(a, "text"), text_arg(a, "q")
         limit = limit_arg(a, LIMIT, MOST)
-        acct, token = account(input, text_arg(a, "account"), DRIVE_READ)
-        me = str((acct.get("properties") or {}).get("email") or "")
         clauses = ["trashed = false"]
         if words:
             clauses.append("fullText contains " + _quoted(words))
@@ -21582,10 +21812,19 @@ data:
                   "includeItemsFromAllDrives": "true", "supportsAllDrives": "true"}
         if "fulltext" not in params["q"].lower():
             params["orderBy"] = "modifiedTime desc"
-        listing = request(input, token, "GET", GOOGLE_API, "/drive/v3/files", params=params)
-        files = []
-        for f in listing.get("files") or []:
-            item = {"file": str(f.get("id") or ""), "name": str(f.get("name") or ""),
+        found, failed = every_account(
+            input, text_arg(a, "account"), DRIVE_READ,
+            lambda token, _: request(input, token, "GET", GOOGLE_API, "/drive/v3/files",
+                                     params=params))
+        # Each account's own order (Drive ranks a search of the text), best of each first.
+        listed = [[(who, f) for f in got.get("files") or []] for who, got in found]
+        rows = [one for rank in itertools.zip_longest(*listed) for one in rank if one]
+        files, seen = [], set()
+        for who, f in rows:
+            if f.get("id") in seen:
+                continue
+            seen.add(f.get("id"))
+            item = {"file": str(f.get("id") or ""), "account": who, "name": str(f.get("name") or ""),
                     "mimeType": str(f.get("mimeType") or ""),
                     "modified": str(f.get("modifiedTime") or ""),
                     "link": str(f.get("webViewLink") or "")}
@@ -21593,8 +21832,11 @@ data:
             if owners:
                 item["owners"] = owners
             files.append(item)
-        return {"output": {"account": me, "files": files,
-                           "more": bool(listing.get("nextPageToken"))}}
+        out = {"account": ", ".join(who for who, _ in found), "files": files[:limit],
+               "more": len(files) > limit or any(got.get("nextPageToken") for _, got in found)}
+        if failed:
+            out["notSearched"] = failed
+        return {"output": out}
 ---
 # ---- function: readfile -----------------------------------------------------
 kind: substrate.reamde.dev/core/function
@@ -21625,8 +21867,13 @@ data:
       description: how much text to return (default 20000, at most 100000)
     - name: account
       type: string
-      description: the connected Google account's address; leave it out when
-        only one account has Drive on
+      description: the connected Google account's address; left out, one that
+        can open the file
+  line:
+    icon: files
+    action: Read a Drive file
+    doing: Reading a Drive file
+    done: Read a Drive file
   returns:
     - name: account
       type: string
@@ -21690,7 +21937,8 @@ data:
         except (TypeError, ValueError):
             raise ValueError("google: maxChars is a whole number") from None
         cap = max(1000, min(cap, MOST_CHARS))
-        acct, token = account(input, text_arg(a, "account"), DRIVE_READ)
+        acct, token = account(input, text_arg(a, "account"), DRIVE_READ,
+                              (GOOGLE_API, "/drive/v3/files/" + seg(fid), {"supportsAllDrives": "true"}))
         me = str((acct.get("properties") or {}).get("email") or "")
         path = "/drive/v3/files/" + seg(fid)
         meta = request(input, token, "GET", GOOGLE_API, path,
@@ -21741,8 +21989,8 @@ data:
       description: how much text to return (default 20000, at most 100000)
     - name: account
       type: string
-      description: the connected Google account's address; leave it out when
-        only one account has Drive on
+      description: the connected Google account's address; left out, one that
+        can open the file
   returns:
     - name: ref
       type: string
@@ -21873,7 +22121,8 @@ data:
         except (TypeError, ValueError):
             raise ValueError("google: maxChars is a whole number") from None
         cap = max(1000, min(cap, MOST_CHARS))
-        acct, token = account(input, text_arg(a, "account"), DRIVE_READ)
+        acct, token = account(input, text_arg(a, "account"), DRIVE_READ,
+                              (GOOGLE_API, "/drive/v3/files/" + seg(fid), {"supportsAllDrives": "true"}))
         aid = str(acct.get("id") or "")
         me = str((acct.get("properties") or {}).get("email") or "")
         path = "/drive/v3/files/" + seg(fid)

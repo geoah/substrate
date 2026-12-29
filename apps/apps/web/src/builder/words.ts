@@ -1,8 +1,7 @@
+import { toolLine, type ToolLineCall, type ToolLineForm } from "@substrate/chat"
 import { SubstrateError } from "@substrate/client"
 import { TransportError } from "./stream"
 
-const KIND_KIND = "substrate.reamde.dev/core/kind"
-const PACKAGE_KIND = "substrate.reamde.dev/core/package"
 // The draft of an app's program, which the builder's edit calls change.
 const DRAFT_KIND = "~/apps/draft"
 
@@ -14,24 +13,6 @@ function parseArgs(args: string | undefined): Record<string, unknown> {
   } catch {
     return {}
   }
-}
-
-/** The kinds a `query` call names, wherever it names them. */
-function queriedKinds(args: Record<string, unknown>): string[] {
-  const out: string[] = []
-  if (typeof args.kind === "string") out.push(args.kind)
-  let filter = args.filter
-  if (typeof filter === "string") {
-    try {
-      filter = JSON.parse(filter)
-    } catch {
-      filter = undefined
-    }
-  }
-  const kinds = (filter as { kinds?: unknown } | undefined)?.kinds
-  if (Array.isArray(kinds))
-    for (const k of kinds) if (typeof k === "string") out.push(k)
-  return out
 }
 
 /** How many replacements an `edit` call carries: its `edits` is a list, or
@@ -48,68 +29,34 @@ function editCount(edits: unknown): number {
   return Array.isArray(list) ? list.length : 0
 }
 
-/** A declaration document's id as the owner knows it: a kind's full
- * reference, a package's name. */
-function declared(
-  doc: unknown
-): { what: "kind" | "package"; ref: string } | null {
-  if (!doc || typeof doc !== "object") return null
-  const d = doc as { kind?: unknown; metadata?: { id?: unknown } }
-  const id = typeof d.metadata?.id === "string" ? d.metadata.id : ""
-  if (!id) return null
-  if (d.kind === PACKAGE_KIND) return { what: "package", ref: id }
-  if (d.kind === KIND_KIND) return { what: "kind", ref: id }
-  return null
+/** One tool call as a line of the chat: the server's line for it, or the chat
+ * package's where the server sent none. A call on the app's draft says "the
+ * program", since the owner never sees the draft's record. */
+export function toolWords(call: ToolLineCall, form: ToolLineForm): string {
+  const args = parseArgs(call.arguments)
+  if (!isEdit(call.callable ?? call.name) || args.kind !== DRAFT_KIND)
+    return toolLine(call)[form]
+  if (args.op === "view") return READ_PROGRAM[form]
+  const n = editCount(args.edits)
+  const count = n > 0 ? `: ${n} ${n === 1 ? "edit" : "edits"}` : ""
+  return CHANGE_PROGRAM[form] + count
 }
 
-/** One tool call as a line of the chat, from what its event carries: the
- * tool's name and its arguments. */
-export function toolWords(tool: string | undefined, args?: string): string {
-  const a = parseArgs(args)
-  const name = (tool ?? "").split("/").pop() ?? ""
-  switch (name) {
-    case "query": {
-      const kinds = queriedKinds(a)
-      if (kinds.includes(KIND_KIND) || kinds.length === 0)
-        return typeof a.q === "string" && a.q
-          ? `Searching for “${a.q}”`
-          : "Reading your kinds"
-      if (typeof a.id === "string" && a.id) return `Reading ${kinds[0]} ${a.id}`
-      return `Reading ${kinds.join(", ")}`
-    }
-    case "vocabulary": {
-      const docs = Array.isArray(a.documents) ? a.documents : []
-      const kinds = docs.map(declared).filter((d) => d?.what === "kind")
-      const verb = a.plan === true ? "Checking" : "Declaring"
-      if (kinds.length) return `${verb} ${kinds.map((d) => d!.ref).join(", ")}`
-      const pkg = docs.map(declared).find((d) => d?.what === "package")
-      if (pkg) return `${verb} the package ${pkg.ref}`
-      return `${verb} a collection`
-    }
-    case "write":
-      return typeof a.kind === "string"
-        ? `Writing ${a.kind}`
-        : "Writing a record"
-    case "edit": {
-      const what =
-        a.kind === DRAFT_KIND
-          ? "the program"
-          : typeof a.kind === "string"
-            ? a.kind
-            : "a record"
-      if (a.op === "view") return `Reading ${what}`
-      const n = editCount(a.edits)
-      return n > 0
-        ? `Changing ${what}: ${n} ${n === 1 ? "edit" : "edits"}`
-        : `Changing ${what}`
-    }
-    case "propose":
-      return "Proposing a change"
-    case "ask":
-      return "Asking you a question"
-    default:
-      return name ? `Using ${name}` : "Using a tool"
-  }
+const READ_PROGRAM: Record<ToolLineForm, string> = {
+  action: "Read the program",
+  doing: "Reading the program",
+  done: "Read the program",
+}
+
+const CHANGE_PROGRAM: Record<ToolLineForm, string> = {
+  action: "Change the program",
+  doing: "Changing the program",
+  done: "Changed the program",
+}
+
+/** Whether a call's callable, or its name, is the engine's `edit`. */
+export function isEdit(tool: string | undefined): boolean {
+  return tool === "edit" || Boolean(tool?.endsWith("/edit"))
 }
 
 /** Words for a run that did not finish, by the cause its thread settled

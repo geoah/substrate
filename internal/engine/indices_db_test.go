@@ -12,7 +12,6 @@ package engine
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -23,6 +22,9 @@ import (
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
+// The kinds here hold few records or none, so the limits are zero: every
+// declared index is built.
+
 const (
 	meterKind   = publishPackage + "/meter"
 	lampPackage = "lamp.example.substrate.reamde.dev/lamp"
@@ -30,7 +32,7 @@ const (
 )
 
 // meterVocabulary declares the meter kind with one index, on the property
-// named, at ordinal zero.
+// named.
 func meterVocabulary(indexed string) []map[string]any {
 	return []map[string]any{
 		vocabulary.PackageManifest(publishPackage, 0),
@@ -145,35 +147,69 @@ func receive(t *testing.T, what string, ch <-chan error) error {
 	}
 }
 
-// requireCurrentIndex asserts that the meter kind's ordinal-zero index is
-// valid, indexes want, carries its statement as its comment, and that no
-// scratch name and no INVALID index is left on records.
-func requireCurrentIndex(t *testing.T, db *sql.DB, want string) {
+// meterIndex is the name of the meter kind's index on the property.
+func meterIndex(property string) string {
+	return "idx_" + derivedID(meterKind, "(props->>'"+property+"')")
+}
+
+// buildDeclaredIndexes builds the indexes of the kinds given, however few
+// records they hold, for a test that reads what an index does.
+func buildDeclaredIndexes(t *testing.T, ds *dataset, kinds ...string) {
 	t.Helper()
-	name := "idx_" + derivedID(meterKind, "0")
+	var ks []*vocabulary.Kind
+	for _, identity := range kinds {
+		k, ok := ds.registry().ByIdentity(identity)
+		if !ok {
+			t.Fatalf("%s is not declared", identity)
+		}
+		ks = append(ks, k)
+	}
+	stmts, refused := indexStatements(ks)
+	if len(refused) > 0 {
+		t.Fatal(refused)
+	}
+	for _, stmt := range stmts {
+		if err := ensureIndex(context.Background(), ds.svc.admin, stmt, func(*sql.Conn) {}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// declareMeter applies the meter kind and has one pass over the indexes.
+func declareMeter(ctx context.Context, ds *dataset, indexed string) error {
+	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, meterVocabulary(indexed)); err != nil {
+		return err
+	}
+	return ds.svc.KeepIndexes(ctx)
+}
+
+// requireCurrentIndex asserts that the meter kind has one index, on the
+// property, valid and with its statement as its comment, and that no scratch
+// name and no INVALID index is left on records.
+func requireCurrentIndex(t *testing.T, db *sql.DB, property string) {
+	t.Helper()
+	name, want := meterIndex(property), "'"+property+"'"
 	var def string
 	var valid bool
 	var comment sql.NullString
 	if err := db.QueryRow(`
 		SELECT pg_get_indexdef(i.indexrelid), i.indisvalid, obj_description(i.indexrelid, 'pg_class')
 		FROM pg_index i WHERE i.indexrelid = to_regclass($1)`, name).Scan(&def, &valid, &comment); err != nil {
-		t.Fatalf("the ordinal-zero index %s: %v", name, err)
+		t.Fatalf("the index %s: %v", name, err)
 	}
 	if !valid || !strings.Contains(def, want) {
-		t.Fatalf("the ordinal-zero index is valid=%v with definition %s, want a valid index on %s", valid, def, want)
+		t.Fatalf("the index is valid=%v with definition %s, want a valid index on %s", valid, def, want)
 	}
 	if !comment.Valid || !strings.HasPrefix(comment.String, "CREATE INDEX IF NOT EXISTS "+name+" ") || !strings.Contains(comment.String, want) {
-		t.Fatalf("the ordinal-zero index's comment is not its statement: %v", comment)
+		t.Fatalf("the index's comment is not its statement: %v", comment)
 	}
-	var left, invalid int
+	var invalid int
 	if err := db.QueryRow(`
-		SELECT (SELECT count(*) FROM pg_class WHERE relname IN ($1 || '_new', $1 || '_old')),
-		       (SELECT count(*) FROM pg_index WHERE indrelid = to_regclass('records') AND NOT indisvalid)`,
-		name).Scan(&left, &invalid); err != nil {
+		SELECT count(*) FROM pg_index WHERE indrelid = to_regclass('records') AND NOT indisvalid`).Scan(&invalid); err != nil {
 		t.Fatal(err)
 	}
-	if left != 0 || invalid != 0 {
-		t.Fatalf("the rebuild left %d scratch index(es) and %d INVALID index(es) on records", left, invalid)
+	if n := declaredIndexCount(t, db, meterKind); n != 1 || invalid != 0 {
+		t.Fatalf("the kind has %d index(es), want one, and %d on records are INVALID, want none", n, invalid)
 	}
 }
 
@@ -186,8 +222,8 @@ func requireCurrentIndex(t *testing.T, db *sql.DB, want string) {
 func TestAnIndexRebuildDoesNotStallAnotherRepositorysWrite(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	ds := openCoreDataset(t)
-	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, meterVocabulary("name")); err != nil {
+	ds := openCoreDataset(t, WithTestIndexLimits(0, 0))
+	if err := declareMeter(ctx, ds, "name"); err != nil {
 		t.Fatalf("declare the meter kind: %v", err)
 	}
 	other := secondRepository(t, ds)
@@ -203,10 +239,7 @@ func TestAnIndexRebuildDoesNotStallAnotherRepositorysWrite(t *testing.T) {
 
 	release := holdRecords(t, db, false)
 	applied := make(chan error, 1)
-	go func() {
-		_, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, meterVocabulary("email"))
-		applied <- err
-	}()
+	go func() { applied <- declareMeter(ctx, ds, "email") }()
 	waitFor(t, "the rebuild to wait on the held reader", func() bool {
 		return sessionsWaiting(t, db, "%INDEX%") > 0
 	})
@@ -220,8 +253,8 @@ func TestAnIndexRebuildDoesNotStallAnotherRepositorysWrite(t *testing.T) {
 	cancel()
 	stillWaiting := sessionsWaiting(t, db, "%INDEX%") > 0
 	release()
-	if err := receive(t, "the rebuilding apply", applied); err != nil {
-		t.Fatalf("the rebuilding apply: %v", err)
+	if err := receive(t, "the pass that rebuilds", applied); err != nil {
+		t.Fatalf("the pass that rebuilds: %v", err)
 	}
 	if werr != nil {
 		t.Fatalf("the other repository's write waited on the rebuild for %s: %v", took, werr)
@@ -229,13 +262,13 @@ func TestAnIndexRebuildDoesNotStallAnotherRepositorysWrite(t *testing.T) {
 	if !stillWaiting {
 		t.Fatal("the rebuild stopped waiting before the write finished, so the write proved nothing")
 	}
-	requireCurrentIndex(t, db, "'email'")
+	requireCurrentIndex(t, db, "email")
 }
 
-// failTheBuild starts an apply that changes the meter index while a held
-// reader keeps its concurrent build waiting, ends the build's session with
-// fn (pg_cancel_backend or pg_terminate_backend) once it waits, and returns
-// the apply's result channel and the reader's release.
+// failTheBuild declares the meter's index on email and has a pass build it
+// while a held reader keeps the concurrent build waiting, ends the build's
+// session with fn (pg_cancel_backend or pg_terminate_backend) once it waits,
+// and returns the pass's result channel and the reader's release.
 //
 // The build waits on the reader only after its first transaction committed
 // the INVALID scratch index, so the scratch index existing is part of what
@@ -246,11 +279,8 @@ func failTheBuild(t *testing.T, ds *dataset, db *sql.DB, fn string) (<-chan erro
 	t.Helper()
 	release := holdRecords(t, db, false)
 	applied := make(chan error, 1)
-	go func() {
-		_, err := ds.ApplyVocabularyDocuments(context.Background(), substrate.ActorPerson, meterVocabulary("email"))
-		applied <- err
-	}()
-	scratch := "idx_" + derivedID(meterKind, "0") + "_new"
+	go func() { applied <- declareMeter(context.Background(), ds, "email") }()
+	scratch := meterIndex("email") + "_new"
 	waitFor(t, "the concurrent build to wait on the held reader", func() bool {
 		var made bool
 		if err := db.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, scratch).Scan(&made); err != nil {
@@ -267,14 +297,14 @@ func failTheBuild(t *testing.T, ds *dataset, db *sql.DB, fn string) (<-chan erro
 }
 
 // A build that fails leaves an INVALID index under the scratch name, which
-// writes of the kind still maintain, and the failing apply drops it before it
-// returns. Its drop waits for the held reader like the build did, which is
-// how the test sees it run.
+// writes still maintain, and the failing pass drops it before it goes on. Its
+// drop waits for the held reader like the build did, which is how the test
+// sees it run. Whoever asks is told why the index is not there.
 func TestAFailedIndexBuildDropsItsScratchIndex(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	ds := openCoreDataset(t)
-	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, meterVocabulary("name")); err != nil {
+	ds := openCoreDataset(t, WithTestIndexLimits(0, 0))
+	if err := declareMeter(ctx, ds, "name"); err != nil {
 		t.Fatalf("declare the meter kind: %v", err)
 	}
 	db := rawDB(t, ds)
@@ -284,137 +314,96 @@ func TestAFailedIndexBuildDropsItsScratchIndex(t *testing.T) {
 		return sessionsWaiting(t, db, "DROP INDEX CONCURRENTLY%_new") > 0
 	})
 	release()
-	if err := receive(t, "the canceled apply", applied); err == nil {
-		t.Fatal("the apply whose build was canceled succeeded")
+	if err := receive(t, "the pass whose build was canceled", applied); err != nil {
+		t.Fatal(err)
 	}
-	requireCurrentIndex(t, db, "'name'")
+	if n := declaredIndexCount(t, db, meterKind); n != 0 {
+		t.Fatalf("the canceled build left the kind %d indexes, want none: nobody declares the one on name", n)
+	}
+	p, err := ds.DeclarationProgress(ctx)
+	if err != nil || p.Indexes == nil || p.Indexes.Pending != 0 || len(p.Indexes.Failed) != 1 ||
+		p.Indexes.Failed[0].Properties != "email" || !strings.Contains(p.Indexes.Failed[0].Reason, "canceling statement") {
+		t.Fatalf("after the canceled build: %+v, %v", p.Indexes, err)
+	}
+	if err := ds.svc.KeepIndexes(ctx); err != nil {
+		t.Fatalf("the next pass: %v", err)
+	}
+	requireCurrentIndex(t, db, "email")
 }
 
-// A build whose session dies cannot drop what it leaves. The next
-// ensureIndices over the kind drops it before anything else: one whose
-// definition is unchanged drops it without a rebuild, and the retried apply
-// drops it and builds again. The next boot drops it too, since the kind may
-// never be applied again and boot builds only the shipped kinds.
-func TestAScratchIndexADeadBuildLeftIsDroppedBeforeTheNextBuild(t *testing.T) {
+// A build whose session dies cannot drop what it leaves. A boot does not wait
+// for it, and the next pass drops it and builds the index.
+func TestAScratchIndexADeadBuildLeftIsDroppedByTheNextPass(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	open, closeSvc := reopenableWidgetDataset(t)
+	open, closeSvc := reopenableWidgetDataset(t, WithTestIndexLimits(0, 0))
 	ds := open()
-	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, meterVocabulary("name")); err != nil {
+	if err := declareMeter(ctx, ds, "name"); err != nil {
 		t.Fatalf("declare the meter kind: %v", err)
 	}
 	db := rawDB(t, ds)
-	name := "idx_" + derivedID(meterKind, "0")
-	var before uint32
-	if err := db.QueryRow(`SELECT to_regclass($1)::oid`, name).Scan(&before); err != nil {
+	built, release := failTheBuild(t, ds, db, "pg_terminate_backend")
+	if err := receive(t, "the pass whose build died", built); err != nil {
 		t.Fatal(err)
 	}
-	unchanged := func(when string) {
-		t.Helper()
-		var after uint32
-		if err := db.QueryRow(`SELECT to_regclass($1)::oid`, name).Scan(&after); err != nil {
-			t.Fatal(err)
-		}
-		if after != before {
-			t.Fatalf("%s rebuilt an unchanged definition (oid %d to %d)", when, before, after)
-		}
-		requireCurrentIndex(t, db, "'name'")
-	}
-	killTheBuild := func() {
-		t.Helper()
-		applied, release := failTheBuild(t, ds, db, "pg_terminate_backend")
-		if err := receive(t, "the apply whose build died", applied); err == nil {
-			t.Fatal("the apply whose build's session died succeeded")
-		}
-		release()
-		var valid bool
-		if err := db.QueryRow(`SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)`,
-			name+"_new").Scan(&valid); err != nil {
-			t.Fatalf("the dead build left no scratch index, so this test proves nothing: %v", err)
-		}
-		if valid {
-			t.Fatal("the dead build's scratch index is valid; a build that died leaves it INVALID")
-		}
-	}
-
-	// The stored declaration still indexes name, and its index still is
-	// that one: the leftover goes and nothing is rebuilt.
-	killTheBuild()
-	stored, ok := ds.registry().ByIdentity(meterKind)
-	if !ok {
-		t.Fatal("the meter kind is not declared")
-	}
-	var built int
-	if err := ensureIndices(ctx, ds.svc.admin, []*vocabulary.Kind{stored}, indexProgress{
-		building: func(string, string) { built++ },
-	}); err != nil {
-		t.Fatalf("ensureIndices over the unchanged kind: %v", err)
-	}
-	if built != 0 {
-		t.Fatalf("ensureIndices over the unchanged kind built %d index(es)", built)
-	}
-	unchanged("ensureIndices over the unchanged kind")
-
-	// A boot drops the leftover of a kind nothing applies.
-	killTheBuild()
 	closeSvc()
-	ds = open()
-	unchanged("the boot")
 
-	// The retried apply drops the leftover and builds the new definition.
-	killTheBuild()
-	if _, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, meterVocabulary("email")); err != nil {
-		t.Fatalf("the retried apply: %v", err)
+	// The reader is still held, so a boot that dropped the leftover, or built
+	// the index, would wait here for ever.
+	ds = open()
+	var valid bool
+	if err := db.QueryRow(`SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)`,
+		meterIndex("email")+"_new").Scan(&valid); err != nil {
+		t.Fatalf("the dead build left no scratch index, so this test proves nothing: %v", err)
 	}
-	requireCurrentIndex(t, db, "'email'")
+	if valid {
+		t.Fatal("the dead build's scratch index is valid; a build that died leaves it INVALID")
+	}
+	release()
+	if err := ds.svc.KeepIndexes(ctx); err != nil {
+		t.Fatalf("the next pass: %v", err)
+	}
+	requireCurrentIndex(t, db, "email")
 }
 
-// Two repositories that declare one kind at the same moment build its index
-// once. Both see no index; the first builds it while a held writer keeps the
-// build open, and the second waits for the build lock and then finds the
-// index current. Without the lock, the second either fails on the catalog's
-// unique name (the plain build) or on the scratch name (the concurrent one).
-func TestTwoRepositoriesDeclaringOneIndexBuildItOnce(t *testing.T) {
+// The declarations two repositories hold of one kind may differ, and a third
+// may agree with one of them. Each definition has one index, whoever declares
+// it, and it stands for as long as one of them does.
+func TestRepositoriesThatDeclareOneKindShareItsIndexes(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	ds := openCoreDataset(t)
+	ds := openCoreDataset(t, WithTestIndexLimits(0, 0))
 	other := secondRepository(t, ds)
 	db := rawDB(t, ds)
-
-	release := holdRecords(t, db, true)
-	first := make(chan error, 1)
-	go func() {
-		_, err := ds.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, meterVocabulary("name"))
-		first <- err
-	}()
-	waitFor(t, "the first build to wait on the held writer", func() bool {
-		return sessionsWaiting(t, db, "CREATE INDEX%") > 0
-	})
-	second := make(chan error, 1)
-	go func() {
-		_, err := other.ApplyVocabularyDocuments(ctx, substrate.ActorPerson, meterVocabulary("name"))
-		second <- err
-	}()
-	// The second is parked once its own index statement waits too (a build
-	// with no lock between the two) or once its session last asked for the
-	// build lock and was refused.
-	waitFor(t, "the second repository to reach its build", func() bool {
-		if sessionsWaiting(t, db, "%INDEX%") > 1 {
-			return true
+	declare := func(d *dataset, indexed string, want ...string) {
+		t.Helper()
+		if err := declareMeter(ctx, d, indexed); err != nil {
+			t.Fatalf("declare %s: %v", indexed, err)
 		}
-		var n int
-		if err := db.QueryRow(`
-			SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND pid <> pg_backend_pid()
-			  AND query LIKE '%pg_try_advisory_lock(%|index|records%'`).Scan(&n); err != nil {
-			t.Fatal(err)
+		if n := declaredIndexCount(t, db, meterKind); n != len(want) {
+			t.Fatalf("the kind has %d indexes, want those on %v", n, want)
 		}
-		return n > 0
-	})
-	release()
-	errFirst, errSecond := receive(t, "the first apply", first), receive(t, "the second apply", second)
-	if err := errors.Join(errFirst, errSecond); err != nil {
-		t.Fatalf("two repositories declaring one index: %v", err)
+		for _, property := range want {
+			var there bool
+			if err := db.QueryRow(`SELECT to_regclass($1) IS NOT NULL`, meterIndex(property)).Scan(&there); err != nil || !there {
+				t.Fatalf("no index on %s (%v)", property, err)
+			}
+		}
 	}
-	requireCurrentIndex(t, db, "'name'")
+	declare(ds, "name", "name")
+	declare(other, "name", "name")
+	declare(other, "email", "name", "email")
+	declare(ds, "email", "email")
+}
+
+// declaredIndexCount is how many indexes on records are for the kind.
+func declaredIndexCount(t *testing.T, db *sql.DB, kind string) int {
+	t.Helper()
+	var n int
+	if err := db.QueryRow(`
+		SELECT count(*) FROM pg_index
+		WHERE indrelid = to_regclass('records') AND pg_get_indexdef(indexrelid) LIKE '%' || $1 || '%'`, kind).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

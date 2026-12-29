@@ -65,6 +65,8 @@ func (o toolOffer) worksOn() int {
 type sandboxChoice struct {
 	name      string
 	sandboxes []string
+	// labels are what their owner calls them, by id.
+	labels map[string]string
 	// brings are the waiting tools for a draft in those environments. The model
 	// gets their cards by choosing, and in no other way.
 	brings map[string]bool
@@ -74,6 +76,14 @@ type sandboxChoice struct {
 // environment and its connection share one id.
 func (c *sandboxChoice) opens(id string) bool {
 	return c != nil && slices.Contains(c.sandboxes, id)
+}
+
+// label is what the owner calls an environment the choice opens, or "".
+func (c *sandboxChoice) label(id string) string {
+	if c == nil {
+		return ""
+	}
+	return c.labels[id]
 }
 
 func (c *sandboxChoice) bringsTool(name string) bool {
@@ -138,7 +148,7 @@ func (l *agentLoop) addSandboxChoice(ctx context.Context) error {
 	slices.SortFunc(rows, func(a, b *erow) int { return cmp.Compare(a.ID, b.ID) })
 	access := &connectionCatalog{grants: make(map[bool][]*erow)}
 	var options, ids []any
-	choice := &sandboxChoice{brings: map[string]bool{}}
+	choice := &sandboxChoice{labels: map[string]string{}, brings: map[string]bool{}}
 	cut := false
 	providers, err := l.ds.liveRowsOf(ctx, vocabulary.KindLLMEnvironmentProvider)
 	if err != nil {
@@ -183,6 +193,7 @@ func (l *agentLoop) addSandboxChoice(ctx context.Context) error {
 		options = append(options, option)
 		ids = append(ids, env.ID)
 		choice.sandboxes = append(choice.sandboxes, env.ID)
+		choice.labels[env.ID] = propString(env, "label")
 	}
 	if len(options) == 0 && len(waiting) == 0 {
 		return nil

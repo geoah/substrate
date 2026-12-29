@@ -237,6 +237,7 @@ const WORK = account("george-work", {
   syncState: "erroring",
   syncError: "gmail: HTTP 403",
   lastSyncedAt: HOUR_AGO,
+  newestItemAt: "2026-08-01T09:00:00Z",
 })
 
 const PERSONAL = account("george-home", {
@@ -747,6 +748,17 @@ describe("ProviderPage", () => {
       const work = await row("george@example.com")
       expect(await within(work).findByText("1 parked")).toBeTruthy()
       expect(within(work).getByText("george-work")).toBeTruthy()
+    })
+
+    it("warns of an account whose source went quiet", async () => {
+      serve({ syncStatuses: [{ ...SYNC_STATUSES[0], quietSince: HOUR_AGO }] })
+      renderPage(<ProviderPage />)
+      const work = await row("george@example.com")
+      expect(
+        await within(work).findByText(/longer ago than usual/)
+      ).toBeTruthy()
+      const home = await row("home@example.com")
+      expect(within(home).getByText("None yet")).toBeTruthy()
     })
 
     it("says why the account's parked runs failed in technical mode", async () => {

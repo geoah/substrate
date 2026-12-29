@@ -684,6 +684,7 @@ func (h *handler) mountResources(r chi.Router) {
 			// The boot upgrade's preview: what this binary would move in the
 			// shipped packages here, and the guard lines it refused on.
 			r.Get("/vocabulary/upgrade", h.getVocabularyUpgrade)
+			r.With(noStore).Get("/vocabulary/progress", h.getVocabularyProgress)
 			// How long each kind's history is kept here: declared, overridden
 			// and in effect (decision 0282). An override is a record of
 			// `core/retention`, written through the records routes.

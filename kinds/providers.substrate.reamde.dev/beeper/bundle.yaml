@@ -130,7 +130,7 @@ metadata:
 data:
   authority: providers.substrate.reamde.dev
   package: beeper
-  dialect: 6
+  dialect: 10
   # 13 — T-084, the core `sync` trait: the account kind binds
   # `[accountconfig, sync]` and declares the trait's twelve properties with
   # their writers, and the sync body writes them beside the legacy
@@ -205,7 +205,20 @@ data:
   #    like `sendmessage`; each waits for the owner when an agent calls it and
   #    none is offered to agents. All seven send the token through the
   #    `beeper_api` module.
-  version: 35
+  # 36: an hourly or daily account is due up to five minutes early. The due
+  #    check measured from the end of the last run, so the next hourly tick
+  #    skipped it and "hourly" ran every two hours.
+  # 37: a message's record id is made of its chat, `sortKey` and time, not of
+  #    the chat and Beeper Desktop's message number, which a rebuilt Desktop
+  #    hands out again: new messages replaced old ones and were never read as
+  #    new. Stored messages keep their ids. A number of an earlier Desktop no
+  #    longer marks a message deleted, a merged conversation's preview is no
+  #    longer stored a second time, and `rereadMessagesFrom` on the account reads
+  #    the messages again that were replaced (decision record 0388).
+  #    `account` says when its newest item is from (`newestItemAt`, 0390).
+  #    `sendmessage` declares how a call of it reads (`line`, decision record
+  #    0381), which needs dialect 10.
+  version: 37
 ---
 # ---- the bundle document: the install unit --------------------------------
 # NO `oauth2:` block: an oauth2 block demands a client input wearing the
@@ -800,6 +813,12 @@ data:
       description: >-
         when the sync last ATTEMPTED a walk — the cadence anchor. A bounded
         drain moves it too, so it is not evidence anything finished
+    newestItemAt:
+      type: datetime
+      writer: [function, agent]
+      displayName: Newest item
+      description: when the newest item this account brought is from; the
+        substrate keeps it as items arrive
     lastCompletedAt:
       type: datetime
       writer: [function, agent]
@@ -815,6 +834,22 @@ data:
       description: >-
         the instant a 429's Retry-After named, honoured by the scheduler for
         every call. Absent when nothing is holding the account back
+    rereadMessagesFrom:
+      type: datetime
+      displayName: Read messages again from
+      # A missing message is added and a stored one is written as Beeper has it.
+      # It takes several runs, and setting another instant asks again.
+      description: >-
+        set this to have the sync read every chat again, from its newest message
+        back to this time or to where the chat was first read to, and add
+        the messages that are missing here
+    rereadMessagesDone:
+      type: datetime
+      writer: [function, agent]
+      displayName: Messages read again from
+      description: >-
+        the `rereadMessagesFrom` that has been answered; the two are equal
+        once the messages have been read again
     unreachableSince:
       type: datetime
       writer: [function, agent]
@@ -1689,9 +1724,14 @@ data:
       type: string
       required: true
       displayName: Message ID
+      # A row number of the Beeper Desktop that answered, so a Desktop whose
+      # local data was rebuilt hands it out again. The sync writes the new one
+      # when it reads the message again. What names a message for good is its
+      # chat, `sortKey` and `at`, and the record id is made of those.
       description: >-
-        `id` — the message's id, which the single-message route takes. Unique
-        within its chat, and spelled by the bridge that made it
+        `id`, the message's number in the Beeper Desktop that answered, which
+        the single-message route takes. A rebuilt Desktop hands numbers out
+        again, so it is no lasting name
     sortKey:
       type: string
       displayName: Sort key
@@ -2137,7 +2177,8 @@ data:
 ---
 # ---- the sync function -----------------------------------------------------
 # A PEP 723 Python body speaking the Beeper Client API over requests. Per
-# history invocation it makes at most one Beeper HTTP call and pages everything off the
+# history invocation it makes one Beeper HTTP call, and in the messages phase one
+# more for each reply whose original is not at hand, and pages everything off the
 # causal chain through the more/resume contract:
 #
 #   info      ONE GET /v1/info. The only unauthenticated call; stamps the
@@ -2290,6 +2331,11 @@ data:
     # The self-imposed drain bounds, both comfortably inside the engine's.
     DRAIN_SECONDS = 75
     DRAIN_CALLS = 300
+    # How long after a history page was asked for the messages its replies name may
+    # still be read; the function has 30 seconds.
+    LINK_SECONDS = 15
+    # How early a scheduled tick may find an account due (see `_due`).
+    DUE_SLACK = _dt.timedelta(minutes=5)
     # What "come back later" means when Beeper does not say. It is a local server
     # and rate limits are not its habit, so this is a floor rather than a policy;
     # the cap stops a mistyped header from parking the account for a week.
@@ -2317,6 +2363,11 @@ data:
 
     BACKFILL_DAYS = {"none": 0, "last2d": 2, "last30d": 30, "last90d": 90,
                      "last1y": 365, "all": -1}
+
+    # What a message may lack, so that a whole read of one clears it.
+    WHOLE_CLEARS = ("text", "senderName", "editedTimestamp", "linkedMessage",
+                    "mentions", "mentionsRoom", "attachments", "links", "reactions",
+                    "seen", "sendStatus", "isHidden", "isDeleted")
 
     # `mentions` holds user ids and this one sentinel, which names everybody in
     # the chat and is not a person (§2, two namespaces in one array).
@@ -2347,6 +2398,7 @@ data:
     SEND_STATUS = {"SUCCESS": "success", "PENDING": "pending",
                    "FAIL_RETRIABLE": "failretriable",
                    "FAIL_PERMANENT": "failpermanent"}
+    UNSENT = ("pending", "failretriable", "failpermanent")
     DRAFT_ATTACHMENT_TYPES = {"file": "file", "gif": "gif",
                               "recorded_audio": "recordedaudio"}
 
@@ -2721,6 +2773,13 @@ data:
         return _dt.datetime.now(_dt.timezone.utc) >= when
 
 
+    def _reread(props):
+        """The instant the owner asked to read every chat again from, or None once
+        a walk has done it."""
+        want = props.get("rereadMessagesFrom")
+        return want if want and want != props.get("rereadMessagesDone") else None
+
+
     def _due(props):
         # THE OWNER'S PAUSE holds the scheduled path (T-084). A record-sourced
         # delivery never reaches the body at all — the dispatcher settles a paused
@@ -2732,6 +2791,8 @@ data:
         # A rate-limit deadline outranks EVERYTHING, pending work included.
         if not _before_deadline(props):
             return False
+        if _reread(props):
+            return True
         cur = props.get("streamCursors")
         freq = (props.get("syncFrequency") or "hourly").lower()
         if freq == "off":
@@ -2749,8 +2810,12 @@ data:
             seen = _dt.datetime.fromisoformat(str(last).replace("Z", "+00:00"))
         except ValueError:
             return True
-        hours = 1 if freq == "hourly" else 24
-        return _dt.datetime.now(_dt.timezone.utc) - seen >= _dt.timedelta(hours=hours)
+        # The stamp lands when a run FINISHES, seconds after the tick that
+        # started it, so a tick is due once all but DUE_SLACK of the period has
+        # passed; waiting for all of it ran "hourly" every two hours.
+        period = _dt.timedelta(hours=1 if freq == "hourly" else 24)
+        return (_dt.datetime.now(_dt.timezone.utc) - seen
+                >= period - DUE_SLACK)
 
 
     def _floor(props, cold):
@@ -2833,10 +2898,6 @@ data:
         return _rid(host, aid, "chat/%s" % cid) if cid else None
 
 
-    def _message_ref(host, aid, cid, mid):
-        return _rid(host, aid, "message/%s/%s" % (cid, mid)) if (cid and mid) else None
-
-
     def _chatsync_ref(host, aid, cid):
         return _rid(host, aid, "chatsync/%s" % cid) if cid else None
 
@@ -2917,6 +2978,186 @@ data:
         survived — so an empty object is never written over a full one."""
         out = {k: v for k, v in fields.items() if v is not None and v != []}
         return out or None
+
+
+    # ---------------------------------------------------- which row a message has
+    #
+    # BEEPER HANDS MESSAGE NUMBERS OUT AGAIN. A message's `id` is its row number
+    # in the one Beeper Desktop that answers: a Desktop whose local data was
+    # rebuilt counts from one again, and an old message's number then names a new
+    # one. Every Desktop reads `sortKey` and `timestamp` from Beeper, so the
+    # record id is made of the chat and those two (decision record 0388), and
+    # `messageId` is a property that follows the Desktop in use.
+    #
+    # A row written before version 37 has an id made of chat and number, and it
+    # keeps it: `_stored_rows` finds it, so nothing is imported twice and every
+    # reference to it still resolves.
+
+    def _new_message_id(host, aid, m):
+        return _rid(host, aid, "message/%s/order/%s@%s" % (
+            m["chatID"], m.get("sortKey") or "id " + str(m["id"]),
+            _iso(m.get("timestamp")) or ""))
+
+
+    def _key(m):
+        """A message's name in one answer of Beeper's: chat and number."""
+        return m["chatID"], m["id"]
+
+
+    def _props(row):
+        return (row or {}).get("properties") or {}
+
+
+    def _chat_id(row):
+        """The id of the chat record a stored message is in."""
+        ref = _props(row).get("chat")
+        path = ref.get("ref") if isinstance(ref, dict) else ref
+        return (path or "").removeprefix(CHAT_TYPE + "/")
+
+
+    def _is_row_of(row, m):
+        """Is this stored row, of the message's own chat, the message?"""
+        p = _props(row)
+        at, was = _iso(m.get("timestamp")) or "", _iso(p.get("at")) or ""
+        if p.get("sortKey") and p["sortKey"] == _clean(m.get("sortKey")) and at == was:
+            return True
+        if p.get("messageId") != _clean(m["id"]):
+            return False
+        if at == was or (p.get("sortKey") and p["sortKey"] == _clean(m.get("sortKey"))):
+            return True
+        # The owner's own message gets its final time and place when the network
+        # confirms it, which may be hours later or on a second attempt. The text
+        # tells it from a message a rebuilt Desktop gave the same number.
+        return ((p.get("sendStatus") or {}).get("status") in UNSENT
+                and p.get("text") == _clean(m.get("text")))
+
+
+    def _message_rows(host, **query):
+        """Every stored message a filter admits, over as many pages as it takes."""
+        out, after = [], None
+        while True:
+            page = host.list(filter=dict(query, kinds=[MESSAGE_TYPE]), first=200,
+                             **({"after": after} if after else {}))
+            out.extend(page.get("records") or [])
+            after = page.get("cursor")
+            if not after:
+                return out
+
+
+    def _stored_rows(host, aid, messages):
+        """The stored row of each of these messages that has one, by `_key`.
+
+        By id first: the id a new row gets, and the one a row from before version
+        37 has. A message with neither may still be stored under a number of an
+        earlier Desktop, or have moved when the network confirmed it, and those
+        are looked up in its chat."""
+        found, ids = {}, {}
+        for m in messages:
+            for rid in (_new_message_id(host, aid, m),
+                        _rid(host, aid, "message/%s/%s" % _key(m))):
+                ids.setdefault(rid, []).append(m)
+        names = list(ids)
+        for start in range(0, len(names), 200):
+            for row in _message_rows(host, ids=names[start:start + 200]):
+                for m in ids.get(row["id"]) or []:
+                    if (_is_row_of(row, m) and (
+                            _key(m) not in found
+                            or row["id"] == _new_message_id(host, aid, m))):
+                        found[_key(m)] = row
+        for prop, field in (("sortKey", "sortKey"), ("messageId", "id")):
+            left = [m for m in messages if _key(m) not in found and m.get(field)
+                    # Only the owner's own message is confirmed later.
+                    and (prop == "sortKey" or m.get("isSender"))]
+            for start in range(0, len(left), 50):
+                some = left[start:start + 50]
+                rows = _message_rows(host, properties={
+                    "chat": {"in": sorted({_chat_ref(host, aid, m["chatID"]) for m in some})},
+                    prop: {"in": sorted({_clean(m[field]) for m in some})}})
+                # The oldest of two rows an earlier version made of one message.
+                rows.sort(key=lambda r: (r.get("createdAt") or "", r["id"]))
+                for m in some:
+                    chat = _chat_ref(host, aid, m["chatID"])
+                    row = next((r for r in rows if _chat_id(r) == chat and _is_row_of(r, m)), None)
+                    if row:
+                        found[_key(m)] = row
+        return found
+
+
+    def _written(row):
+        return _iso(row.get("updatedAt")) or ""
+
+
+    def _in_use_since(host, row, gone, one):
+        """When a row written no later than this one was written whose number still
+        names its message, or None where three reads find none."""
+        page = host.records.list(MESSAGE_TYPE, where={"updatedAt": {"lte": row["updatedAt"]}},
+                                 order="updatedAt:desc", first=100)
+        others = [r for r in page.get("records") or []
+                  if r["id"] not in gone and not _props(r).get("isDeleted")]
+        # One of each chat first: a whole chat may be gone.
+        first = {_chat_id(r): r for r in reversed(others)}
+        spread = sorted(others, key=lambda r: first[_chat_id(r)] is not r)
+        for other in spread[:3]:
+            chat = host.records.get(CHAT_TYPE, _chat_id(other))
+            m = one(_props(chat).get("chatId"), _props(other).get("messageId")) if chat else None
+            if m and _is_row_of(other, m):
+                return _written(other)
+        return None
+
+
+    def _gone_rows(host, aid, missing, rows, one):
+        """The stored rows of the messages Beeper answers a 404 for. `rows` is what
+        its answer holds, by `_key`.
+
+        A rebuilt Desktop answers 404 for the old numbers too, and nothing
+        announces it. So a 404 is believed for a row only when a row written no
+        later still answers to its number: both numbers are then the Desktop's in
+        use. Of several rows that hold one number, the last written has it now."""
+        held = {row["id"] for row in rows.values()}
+        gone = {}
+        for owner, mid in missing:
+            some = _message_rows(host, properties={
+                "chat": {"eq": _chat_ref(host, aid, owner)}, "messageId": {"eq": _clean(mid)}})
+            row = max(some, key=_written, default=None)
+            if row and row["id"] not in held and not _props(row).get("isDeleted"):
+                gone[row["id"]] = row
+        since = min((_written(row) for (_, number), row in rows.items()
+                     if _props(row).get("messageId") == _clean(number)), default=None)
+        out = []
+        for row in sorted(gone.values(), key=_written, reverse=True):
+            if not since or since > _written(row):
+                since = _in_use_since(host, row, gone, one)
+                if not since:
+                    # The rows written before this one say no more.
+                    break
+            out.append(row)
+        return out
+
+
+    def _linked_rows(host, aid, messages, rows, one, again=False):
+        """The record id of the message each of these answers, by `_key`.
+
+        `linkedMessageID` is a number of this same Desktop, and a stored row may
+        hold it from an earlier one. So it is a message beside it in the answer,
+        or `one` read of that message, which gives its sort key and time. `one`
+        answers None for a message Beeper no longer has; that link is left out.
+        A stored link stays unless `again` asks: a reply does not change what it
+        answers."""
+        ids = {_key(m): (rows.get(_key(m)) or {}).get("id") or _new_message_id(host, aid, m)
+               for m in messages}
+        want = [m for m in messages if m.get("linkedMessageID")
+                and (again or not _props(rows.get(_key(m))).get("linkedMessage"))]
+        out = {}
+        for m in want:
+            target = (m["chatID"], m["linkedMessageID"])
+            if target not in ids:
+                got = one(*target)
+                if got:
+                    row = _stored_rows(host, aid, [got]).get(_key(got))
+                    ids[target] = (row or {}).get("id") or _new_message_id(host, aid, got)
+            if target in ids:
+                out[_key(m)] = ids[target]
+        return out
 
 
     # --------------------------------------------------------------- the rows
@@ -3319,13 +3560,25 @@ data:
                  {"account": aid, "userId": _clean(uid)})
 
 
-    def _message_row(host, aid, m, create_only=False):
-        """One message. `timestamp` IS `at`; `mentions` splits losslessly into
-        references plus the `@room` sentinel; `seen` stays json because the schema
-        declares a three-way union no single declared shape holds."""
-        mid, cid = (m or {}).get("id"), (m or {}).get("chatID")
-        if not mid or not cid:
-            return None
+    def _message_row(host, aid, m, row=None, linked=None, create_only=False,
+                     whole=False):
+        """One message, onto the stored row it has or a new one. `timestamp` IS
+        `at`; `mentions` splits losslessly into references plus the `@room`
+        sentinel; `seen` stays json because the schema declares a three-way union
+        no single declared shape holds.
+
+        `create_only` leaves a stored row's content alone, and still gives it the
+        number it has now. `whole` also clears what the row holds and Beeper does
+        not: the row of a number handed out twice may hold parts of both."""
+        mid, cid = m["id"], m["chatID"]
+        rid = (row or {}).get("id") or _new_message_id(host, aid, m)
+        if row and create_only:
+            now = {"messageId": _clean(mid)}
+            if linked:
+                now["linkedMessage"] = linked
+            if any(_props(row).get(k) != v for k, v in now.items()):
+                host.effects.patch(MESSAGE_TYPE, rid, properties=now)
+            return rid
         _mint_actors(host, aid, m)
         props = {"account": aid, "messageId": _clean(mid),
                  "chat": _chat_ref(host, aid, cid)}
@@ -3347,9 +3600,8 @@ data:
             props["chatAccount"] = _thin_account(host, aid, m["accountID"])
         if m.get("senderID"):
             props["sender"] = _user_ref(host, aid, m["senderID"])
-        if m.get("linkedMessageID"):
-            props["linkedMessage"] = _message_ref(host, aid, cid,
-                                                  m["linkedMessageID"])
+        if linked:
+            props["linkedMessage"] = linked
         # `mentions` is a list of user ids plus, possibly, the literal `@room`.
         # null means a legacy message Beeper cannot decode, and is left absent.
         if isinstance(m.get("mentions"), list):
@@ -3370,8 +3622,12 @@ data:
 
         if props.get("isDeleted"):
             props.update(text=None, attachments=None, links=None, reactions=None)
-        _put(host, MESSAGE_TYPE, _message_ref(host, aid, cid, mid), props, create_only)
-        return _message_ref(host, aid, cid, mid)
+        if row and whole:
+            for name in WHOLE_CLEARS:
+                if name != "linkedMessage" or not m.get("linkedMessageID"):
+                    props.setdefault(name, None)
+        _put(host, MESSAGE_TYPE, rid, props, create_only)
+        return rid
 
 
     # ------------------------------------------------------- the state kind
@@ -3702,6 +3958,11 @@ data:
         }
         if completed and not pending:
             props["lastCompletedAt"] = now
+        # A re-read ends with the walk that carried it. The chats that failed are
+        # in the status, and asking again reads them again.
+        if completed and cursors.get("reread"):
+            props["rereadMessagesDone"] = cursors["reread"]
+            props["streamCursors"] = dict(cursors, reread=None)
         # This run reached Beeper, so a stretch of unreachable runs is over. A
         # null deletes the property; an ordinary run writes no delete at all.
         if ((acct or {}).get("properties") or {}).get("unreachableSince"):
@@ -3887,6 +4148,20 @@ data:
         queue = list(resume.get("queue") or [])
         msgq = list(resume.get("msgq") or [])
         name_filter = resume.get("filter") or ""
+        # The list answers a merged conversation's preview under the conversation,
+        # and its history answers the same message under the member it was sent
+        # in. So the preview is looked for in every member, and one that is not
+        # stored yet is left to the history, which knows its chat.
+        previews = {}
+        for c in (body.get("items") or []):
+            preview = c.get("preview")
+            if c.get("id") and isinstance(preview, dict) and preview.get("id"):
+                own = preview.get("chatID") or c["id"]
+                members = (c.get("merge") or {}).get("chatIDs") or []
+                chats = [*members, own] if members and own == c["id"] else [own]
+                previews[c["id"]] = [dict(preview, chatID=k) for k in dict.fromkeys(chats)]
+        copies = [m for ms in previews.values() for m in ms]
+        rows = _stored_rows(host, aid, copies)
         for c in (body.get("items") or []):
             cid = c.get("id")
             if not cid:
@@ -3895,12 +4170,12 @@ data:
             # permission on these rows is an atomic create-if-absent. Include
             # the preview in that create, never a later unguarded patch.
             backfill = resume.get("live", False)
-            preview = c.get("preview")
             ref = None
-            if isinstance(preview, dict) and preview.get("id"):
-                ref = _message_row(host, aid,
-                                   dict(preview, chatID=preview.get("chatID") or cid),
-                                   create_only=backfill)
+            found = previews.get(cid) or []
+            stored = [m for m in found if _key(m) in rows]
+            if stored or len(found) == 1:
+                m = (stored or found)[0]
+                ref = _message_row(host, aid, m, rows.get(_key(m)), create_only=backfill)
             _chat_row(host, aid, c, whole=False, create_only=backfill, preview=ref)
             if name_filter and name_filter not in (c.get("title") or "").lower():
                 continue
@@ -3963,7 +4238,11 @@ data:
         cid = msgq[0]
         state = _chatsync_get(host, aid, cid)
         work = resume.get("work") or {}
-        if work.get("chat") != cid:
+        reread = resume.get("reread")
+        if work.get("chat") != cid and reread:
+            work = {"chat": cid, "mode": "before", "cursor": "", "newest": "",
+                    "oldest": "", "seen": 0, "floorHit": False}
+        elif work.get("chat") != cid:
             complete = bool(state.get("backfillComplete"))
             work = {"chat": cid,
                     "mode": "after" if complete else "before",
@@ -3976,6 +4255,7 @@ data:
         if work["cursor"]:
             params["cursor"] = work["cursor"]
             params["direction"] = work["mode"]
+        started = time.monotonic()
         try:
             body = _call(base, token, _chatpath(cid, "/messages"), params)
         except RateLimited:
@@ -3991,16 +4271,36 @@ data:
             return _failed(resume, "messages", cid, e, msgq=msgq[1:], work=None)
 
         floor = resume.get("floor")
+        if reread:
+            # What the chat's own walk never read was neither stored nor replaced.
+            floor = max(_iso(reread), _iso(state.get("backfilledThrough")) or "")
         items = body.get("items") or []
+        messages = [dict(m, chatID=m.get("chatID") or cid) for m in items if m.get("id")]
+        rows = _stored_rows(host, aid, messages)
+        calls = [0]
+
+        def one(chat, number):
+            if time.monotonic() - started > LINK_SECONDS:
+                return None
+            calls[0] += 1
+            return _one_message(host, base, token, chat, number)
+
+        linked = _linked_rows(host, aid, messages, rows, one, again=bool(reread))
+        resume = dict(resume, calls=(resume.get("calls") or 0) + calls[0])
         oldest_seen = None
-        for m in items:
-            if not m.get("id"):
-                continue
-            _message_row(host, aid, dict(m, chatID=m.get("chatID") or cid),
-                         create_only=resume.get("live", False))
+        for m in messages:
             ts = _iso(m.get("timestamp"))
             if ts and (oldest_seen is None or ts < oldest_seen):
                 oldest_seen = ts
+            if reread and ts and ts < floor:
+                continue
+            row = rows.get(_key(m))
+            # A re-read writes the message as Beeper has it, unless an edit it has
+            # not seen is stored already.
+            newer = (_iso(_props(row).get("editedTimestamp")) or "") > (_iso(m.get("editedTimestamp")) or "")
+            _message_row(host, aid, m, row, linked.get(_key(m)),
+                         create_only=newer if reread else resume.get("live", False),
+                         whole=bool(reread))
         work["seen"] = (work.get("seen") or 0) + len(items)
         if body.get("newestCursor") and (work["mode"] == "after"
                                          or not work.get("newest")):
@@ -4014,9 +4314,10 @@ data:
             work["floorHit"] = True
 
         patch = {"messagesStatus": "ok", "lastSyncedAt": _now_iso()}
-        if work.get("newest"):
+        # A re-read says nothing about how far the chat's own walk has come.
+        if work.get("newest") and not reread:
             patch["newestCursor"] = work["newest"]
-        if work["mode"] == "before":
+        if work["mode"] == "before" and not reread:
             if work.get("oldest"):
                 patch["oldestCursor"] = work["oldest"]
             if oldest_seen:
@@ -4037,7 +4338,8 @@ data:
                     "the backfill cursor did not advance past %s" % (nxt or "<none>"))
             done = work["floorHit"] or not more or stalled
             if done:
-                patch["backfillComplete"] = True
+                if not reread:
+                    patch["backfillComplete"] = True
                 _chatsync_put(host, aid, cid, patch)
                 return dict(resume, msgq=msgq[1:], work=None)
             _chatsync_put(host, aid, cid, patch)
@@ -4047,6 +4349,21 @@ data:
         if more and body.get("newestCursor") and body["newestCursor"] != work["cursor"]:
             return dict(resume, work=dict(work, cursor=body["newestCursor"]))
         return dict(resume, msgq=msgq[1:], work=None)
+
+
+    def _one_message(host, base, token, cid, number):
+        """One message by its number, or None when Beeper does not have it or does
+        not answer for it. A Desktop that is gone, or a rate limit, stops the page."""
+        try:
+            m = _call(base, token, _chatpath(cid, "/messages/" + urllib.parse.quote(
+                str(number), safe="")), timeout=5)
+        except RateLimited:
+            raise
+        except (Beeper, requests.exceptions.RequestException) as e:
+            if _unreachable(e):
+                raise
+            return None
+        return dict(m, chatID=m.get("chatID") or cid) if m.get("id") else None
 
 
     PHASES = {
@@ -4073,6 +4390,7 @@ data:
             "cold": bool(resume.get("cold")),
             "filter": resume.get("filter") or "",
             "wantContacts": bool(resume.get("wantContacts")),
+            "reread": resume.get("reread"),
             "failed": list(resume.get("failed") or [])[:FAILED_MAX],
             "retry": list(resume.get("retry") or [])[:FAILED_MAX],
             "contacts": list(resume.get("contacts") or []),
@@ -4121,18 +4439,24 @@ data:
                 raise TimeoutError
             return _call(base, token, path, params, timeout=min(5, remaining))
 
+        def one(chat_id, number):
+            # What a message answers can wait for the next walk.
+            if deadline - time.monotonic() < 6:
+                return None
+            return _one_message(host, base, token, chat_id, number)
+
         try:
             chat = read(_chatpath(cid), {"maxParticipantCount": 0 if event else ALL_PARTICIPANTS})
         except Beeper as e:
             if e.status == 404:
-                return None, [], []
+                return None, [], {}, {}, []
             raise
         if chat.get("id") != cid:
             raise ValueError("unexpected chat")
         # Socket events name a member of a merged conversation. Re-read the
         # visible parent under its own version guard before staging effects.
         if chat.get("mergedIntoChatID"):
-            return chat, None, []
+            return chat, None, {}, {}, []
         if origin != cid and origin not in ((chat.get("merge") or {}).get("chatIDs") or []):
             raise ValueError("merge changed during refresh")
         filtered = name_filter and name_filter not in (chat.get("title") or "").lower()
@@ -4165,7 +4489,9 @@ data:
             source = m.get("chatID") or cid
             messages[(source, mid)] = dict(m, chatID=source)
         if filtered:
-            return chat, list(messages.values()), []
+            answered = list(messages.values())
+            rows = _stored_rows(host, aid, answered)
+            return chat, answered, rows, _linked_rows(host, aid, answered, rows, one), []
 
         # Recheck holes in the recent window, including a lost delete while
         # disconnected. Falling off the page is not evidence of deletion.
@@ -4175,8 +4501,11 @@ data:
         # their original chats, which may reuse the same message ID. Query
         # one bounded window across them and point-read each gap at its source.
         members = (chat.get("merge") or {}).get("chatIDs") or []
-        checks = [(origin, mid) for mid in ids]
+        checks = {(origin, mid): None for mid in ids}
         stored = {}
+        answered = list(messages.values())
+        rows = _stored_rows(host, aid, answered)
+        held = {row["id"] for row in rows.values()}
         if not event:
             sources = {_chat_ref(host, aid, key): key for key in [cid, *members] if key}
             stored = host.records.list(
@@ -4184,17 +4513,14 @@ data:
                 order="at:desc", first=MESSAGE_PAGE)
         floor = min((_iso(m.get("timestamp")) or "" for m in items), default="")
         for row in stored.get("records") or []:
-            props = row.get("properties") or {}
-            ref = props.get("chat")
-            path = ref.get("ref") if isinstance(ref, dict) else ref
-            source = sources.get((path or "").removeprefix(CHAT_TYPE + "/"))
-            mid = props.get("messageId")
-            if (source and mid and not props.get("isDeleted") and (source, mid) not in messages
+            props = _props(row)
+            source, mid = sources.get(_chat_id(row)), props.get("messageId")
+            if (source and mid and not props.get("isDeleted") and row["id"] not in held
                     and (not page.get("hasMore") or (_iso(props.get("at")) or "") >= floor)
                     and len(checks) < 10):
-                checks.append((source, mid))
+                checks.setdefault((source, mid), row)
         missing = []
-        for owner, mid in dict.fromkeys(checks):
+        for (owner, mid), row in checks.items():
             if (owner, mid) in messages or (owner == cid and any(k[1] == mid for k in messages)):
                 continue
             try:
@@ -4204,12 +4530,18 @@ data:
                     raise
                 missing.append((owner, mid))
                 continue
-            source = m.get("chatID") or owner
+            m = dict(m, chatID=m.get("chatID") or owner)
+            if row and m.get("id") and not _is_row_of(row, m):
+                continue
+            source = m["chatID"]
             if not m.get("id") or (source != owner and (owner != cid or source not in members)):
                 raise ValueError("unexpected message")
             if (source, m["id"]) not in messages:
-                messages[(source, m["id"])] = dict(m, chatID=source, _point=True)
-        return chat, list(messages.values()), missing
+                messages[(source, m["id"])] = dict(m, _point=True)
+        gone = _gone_rows(host, aid, missing, rows, one)
+        answered = list(messages.values())
+        rows.update(_stored_rows(host, aid, [m for m in answered if m.get("_point")]))
+        return chat, answered, rows, _linked_rows(host, aid, answered, rows, one), gone
 
 
     def _audit(host, base, token, aid, inventory):
@@ -4273,7 +4605,7 @@ data:
                 # A concurrent delivery that commits first changes the guard.
                 # Retry from fresh HTTP reads even if lastActivity is unchanged.
                 state = host.records.get(CHATSYNC_TYPE, state_id)
-                chat, messages, missing = _read_chat(
+                chat, messages, rows, linked, gone = _read_chat(
                     host, base, token, aid, cid, ids,
                     (props.get("chatFilter") or "").strip().lower(), event, origin)
                 if messages is not None:
@@ -4301,25 +4633,22 @@ data:
                                    properties={"mergedIntoChat": ref})
             preview = None
             for m in messages:
-                source = m["chatID"]
-                if source != cid:
-                    _thin_chat(host, aid, source)
-                mid = m["id"]
-                rid = _message_ref(host, aid, source, mid)
-                before = (host.records.get(MESSAGE_TYPE, rid) or {}).get("properties") or {}
+                if m["chatID"] != cid:
+                    _thin_chat(host, aid, m["chatID"])
+                row = rows.get(_key(m))
+                rid = (row or {}).get("id") or _new_message_id(host, aid, m)
+                before = _props(row)
                 if before.get("isDeleted") and not m.get("isDeleted"):
                     continue
                 if (m.get("isDeleted") or (_iso(m.get("editedTimestamp")) or "") >=
                         (_iso(before.get("editedTimestamp")) or "")):
-                    _message_row(host, aid, m)
+                    _message_row(host, aid, m, row, linked.get(_key(m)))
                 if not (m.get("isDeleted") or m.get("isHidden") or m.get("_point") or preview):
                     preview = rid
-            for owner, mid in missing:
-                rid = _message_ref(host, aid, owner, mid)
-                if host.records.get(MESSAGE_TYPE, rid):
-                    host.effects.patch(MESSAGE_TYPE, rid, properties={
-                        "isDeleted": True, "text": None, "attachments": None,
-                        "links": None, "reactions": None})
+            for row in gone:
+                host.effects.patch(MESSAGE_TYPE, row["id"], properties={
+                    "isDeleted": True, "text": None, "attachments": None,
+                    "links": None, "reactions": None})
             host.effects.patch(CHAT_TYPE, ref, properties={"preview": preview, "isDeleted": False})
 
         stamp = {"liveReadAt": _now_iso()}
@@ -4364,7 +4693,7 @@ data:
             acct = accounts.get(aid)
             # Config is resolved afresh on each invocation. A queued history
             # page must see the switch too, including a resumed v29 walk.
-            resume["live"] = bool(((acct or {}).get("properties") or {}).get("liveUpdates"))
+            resume["live"] = bool(_props(acct).get("liveUpdates"))
             phase = resume.get("phase") or "done"
             if phase == "done":
                 _stamp(host, acct, aid, _carry(dict(resume, phase="done")),
@@ -4464,6 +4793,8 @@ data:
             "account": aid,
             "filter": (props.get("chatFilter") or "").strip().lower(),
             "wantContacts": bool(props.get("enabledContacts")),
+            # A re-read the owner asks for mid-walk waits for the next walk.
+            "reread": stored.get("reread") if resuming else _reread(props),
             # A resumed cold walk keeps the floor it started with; only a fresh one
             # computes a new one.
             "cold": (bool(stored.get("cold")) if resuming and
@@ -4551,6 +4882,11 @@ data:
       description: >-
         the id of the message to reply to, the messageId of a mirrored beeper/message
         in the same chat; leave it out for a plain message
+  line:
+    icon: message
+    action: Send a message on Beeper
+    doing: Sending a message on Beeper
+    done: Sent a message on Beeper
   returns:
     - name: chat
       type: string

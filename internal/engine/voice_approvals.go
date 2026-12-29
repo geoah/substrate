@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/geoah/substrate/internal/substrate"
@@ -77,14 +79,12 @@ var (
 		"no deny",
 		"no cancel",
 	}
+	// Each is a yes by itself.
 	approvePhrases = []string{
 		"yes",
 		"yeah",
 		"yep",
 		"yup",
-		"yes please",
-		"yes approve",
-		"yes approve it",
 		"approve",
 		"approve it",
 		"approved",
@@ -92,12 +92,34 @@ var (
 		"confirm it",
 		"confirmed",
 		"go ahead",
-		"yes go ahead",
+		"go ahead and do it",
+		"go ahead and send it",
 		"do it",
-		"yes do it",
-		"sounds good approve",
-		"sounds good go ahead",
-		"please approve",
+		"send it",
+	}
+	// politePhrases change nothing about an answer, and are none by themselves.
+	politePhrases = []string{
+		"please",
+		"thanks",
+		"thank you",
+		"ok",
+		"okay",
+		"sure",
+		"sounds good",
+		"moss",
+	}
+	// choicePhrases stand around an option that somebody names.
+	choicePhrases = []string{
+		"the",
+		"one",
+		"option",
+		"id like",
+		"i would like",
+		"ill take",
+		"i will take",
+		"lets go with",
+		"go with",
+		"take",
 	}
 )
 
@@ -114,7 +136,7 @@ func normalizeSpokenUtterance(s string) string {
 		case unicode.IsLetter(r) || unicode.IsDigit(r):
 			b.WriteRune(r)
 			lastSpace = false
-		case r == '\'':
+		case r == '\'' || r == '’':
 			// Collapse apostrophes inside contractions ("don't" -> "dont").
 			continue
 		default:
@@ -142,16 +164,55 @@ func ClassifySpokenDecision(utterance string) SpokenDecision {
 	tokens := strings.Fields(norm)
 	hasApprove := matchesAnyPhrase(norm, tokens, approvePhrases)
 	hasDeny := matchesAnyPhrase(norm, tokens, denyPhrases)
-	if hasApprove && hasDeny {
+	switch {
+	case hasApprove && hasDeny:
+		return DecisionUnclear
+	case hasDeny:
+		// A no holds nothing up that cannot be asked for again.
+		return DecisionDeny
+	case saysOnly(norm, approvePhrases, politePhrases):
+		return DecisionApprove
+	default:
 		return DecisionUnclear
 	}
-	if hasDeny {
-		return DecisionDeny
+}
+
+// saysNo says that the whole sentence is a no. "No idea, what is that?" is
+// none, and answers no question.
+func saysNo(utterance string) bool {
+	return saysOnly(normalizeSpokenUtterance(utterance), denyPhrases, politePhrases)
+}
+
+// saysOnly says that a sentence is made of these phrases, once or more, and of
+// nothing else than the words that may stand around them. "Approve what?" and
+// "never do it" hold a yes, and are none.
+func saysOnly(norm string, phrases []string, around ...[]string) bool {
+	tokens := strings.Fields(norm)
+	// said[i] is true where the first i words are used up, and answered[i] where
+	// one of the phrases is among them.
+	said, answered := make([]bool, len(tokens)+1), make([]bool, len(tokens)+1)
+	said[0] = true
+	next := func(i int, list []string, answers bool) {
+		for _, phrase := range list {
+			words := strings.Fields(phrase)
+			end := i + len(words)
+			if len(words) == 0 || end > len(tokens) || !slices.Equal(tokens[i:end], words) {
+				continue
+			}
+			said[end] = true
+			answered[end] = answered[end] || answered[i] || answers
+		}
 	}
-	if hasApprove {
-		return DecisionApprove
+	for i := range tokens {
+		if !said[i] {
+			continue
+		}
+		next(i, phrases, true)
+		for _, list := range around {
+			next(i, list, false)
+		}
 	}
-	return DecisionUnclear
+	return answered[len(tokens)]
 }
 
 func matchesAnyPhrase(norm string, tokens, phrases []string) bool {
@@ -175,11 +236,20 @@ func matchesAnyPhrase(norm string, tokens, phrases []string) bool {
 }
 
 type pendingVoiceItem struct {
-	kind      string
-	id        string
-	version   int64
-	tool      string
-	summary   string
+	kind    string
+	id      string
+	version int64
+	tool    string
+	summary string
+	// card says that only the card shows the whole request, so that a spoken yes
+	// must not approve it.
+	card bool
+	// A reply must begin after the request reached the model. An interruption
+	// sends the full request again, even if the provider had already finished.
+	told, reading, repeat bool
+	// heardAt is set at the end of an uninterrupted reply with audio.
+	heardAt time.Time
+	// announced is a snapshot taken when the person starts speaking.
 	announced bool
 }
 
@@ -188,41 +258,68 @@ type pendingVoiceItem struct {
 // requests can be resolved by explicit spoken confirmation.
 type voiceApprovalGate struct {
 	mu      sync.Mutex
+	now     func() time.Time
+	repeat  chan struct{}
 	order   []string
 	pending map[string]*pendingVoiceItem
 }
 
-func newVoiceApprovalGate() *voiceApprovalGate {
-	return &voiceApprovalGate{pending: map[string]*pendingVoiceItem{}}
+func newVoiceApprovalGate(now func() time.Time) *voiceApprovalGate {
+	return &voiceApprovalGate{now: now, repeat: make(chan struct{}, 1), pending: map[string]*pendingVoiceItem{}}
 }
 
 func (g *voiceApprovalGate) upsert(item pendingVoiceItem) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if existing, ok := g.pending[item.id]; ok {
-		existing.version = item.version
-		if item.tool != "" {
-			existing.tool = item.tool
-		}
-		if item.summary != "" {
-			existing.summary = item.summary
-		}
-		if item.announced {
-			existing.announced = true
-		}
+	if existing := g.pending[item.id]; existing != nil && existing.version >= item.version {
 		return
 	}
-	cp := item
-	g.pending[item.id] = &cp
+	// A new version needs a reading of its own.
+	g.order = slices.DeleteFunc(g.order, func(id string) bool { return id == item.id })
+	g.pending[item.id] = &item
 	g.order = append(g.order, item.id)
 }
 
-func (g *voiceApprovalGate) markAnnounced(id string) {
+func (g *voiceApprovalGate) tell(item pendingVoiceItem) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if it, ok := g.pending[id]; ok {
-		it.announced = true
+	if it := g.pending[item.id]; it != nil && it.version == item.version {
+		it.told, it.repeat = true, false
 	}
+}
+
+// Freeze which requests this reply could be about on its first words or audio.
+// A note still being sent at that moment must wait for the next reply.
+func (g *voiceApprovalGate) replyBegan() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, it := range g.pending {
+		it.reading = it.told && it.heardAt.IsZero()
+	}
+}
+
+func (g *voiceApprovalGate) replyEnded(playsUntil time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, it := range g.pending {
+		if it.reading {
+			it.reading, it.heardAt = false, playsUntil
+		}
+	}
+}
+
+func (g *voiceApprovalGate) interrupted(at time.Time) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	repeat := false
+	for _, it := range g.pending {
+		if it.reading || it.heardAt.After(at) {
+			it.reading, it.told, it.repeat = false, false, true
+			it.heardAt = time.Time{}
+			repeat = true
+		}
+	}
+	return repeat
 }
 
 func (g *voiceApprovalGate) remove(id string) {
@@ -241,10 +338,12 @@ func (g *voiceApprovalGate) remove(id string) {
 func (g *voiceApprovalGate) newestAnnounced() (pendingVoiceItem, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for i := len(g.order) - 1; i >= 0; i-- {
-		it, ok := g.pending[g.order[i]]
-		if ok && it.announced {
-			return *it, true
+	// A yes during the newest request cannot answer an older one either.
+	if len(g.order) != 0 {
+		it := *g.pending[g.order[len(g.order)-1]]
+		if !it.heardAt.IsZero() && !it.heardAt.After(g.now()) {
+			it.announced = true
+			return it, true
 		}
 	}
 	return pendingVoiceItem{}, false
@@ -254,9 +353,12 @@ func (g *voiceApprovalGate) list() []pendingVoiceItem {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	out := make([]pendingVoiceItem, 0, len(g.order))
+	now := g.now()
 	for _, id := range g.order {
 		if it, ok := g.pending[id]; ok {
-			out = append(out, *it)
+			item := *it
+			item.announced = !it.heardAt.IsZero() && !it.heardAt.After(now)
+			out = append(out, item)
 		}
 	}
 	return out
@@ -279,6 +381,9 @@ func (ds *dataset) resolveFromUtterance(ctx context.Context, personActor substra
 			return target, "", false, nil
 		}
 		approve := decision == DecisionApprove
+		if approve && target.card {
+			return target, "", false, fmt.Errorf("%w: %s", substrate.ErrForbidden, target.summary)
+		}
 		if err := ds.decideApprovalFromVoice(ctx, personActor, target.id, approve); err != nil {
 			return target, "", false, err
 		}
@@ -302,10 +407,16 @@ func (ds *dataset) resolveFromUtterance(ctx context.Context, personActor substra
 	}
 }
 
-const voiceScriptReview = "Review the full action on its card in chat. You can approve it there or decline it by voice."
+const (
+	voiceScriptReview = "Review the full action on its card in chat. You can approve it there or decline it by voice."
+	voiceLongReview   = "This request is too long to read out. " + voiceScriptReview
+	// voiceReadable is how many bytes of arguments are read out. An owner who
+	// hears a part of a request must not approve the whole.
+	voiceReadable = 400
+)
 
-// Voice reads only a short summary. Check the immutable remote operation,
-// since the agent's alias may be different on each server.
+// A script is never read out. Check the immutable remote operation, since the
+// agent's alias may be different on each server.
 func voiceScriptApproval(props map[string]any) bool {
 	target, _ := props["mcp"].(map[string]any)
 	name, _ := target["tool"].(string)
@@ -359,7 +470,7 @@ func (ds *dataset) resolveInteractionFromVoice(ctx context.Context, personActor 
 	if len(questions) != 1 {
 		// Multi-question interactions cannot be safely bound from one short phrase
 		// unless explicitly dismissed.
-		if ClassifySpokenDecision(utterance) == DecisionDeny {
+		if saysNo(utterance) {
 			ver := rec.Version
 			if _, err := ds.Patch(ctx, personActor, vocabulary.KindLLMInteraction, id, substrate.PatchInput{
 				IfVersion:  &ver,
@@ -376,7 +487,7 @@ func (ds *dataset) resolveInteractionFromVoice(ctx context.Context, personActor 
 	opts := objectRows(q["options"])
 	selected := matchInteractionOption(utterance, opts)
 	if selected == "" {
-		if ClassifySpokenDecision(utterance) == DecisionDeny {
+		if saysNo(utterance) {
 			ver := rec.Version
 			if _, err := ds.Patch(ctx, personActor, vocabulary.KindLLMInteraction, id, substrate.PatchInput{
 				IfVersion:  &ver,
@@ -415,8 +526,7 @@ func matchInteractionOption(utterance string, opts []map[string]any) string {
 		label, _ := opt["label"].(string)
 		valNorm := normalizeSpokenUtterance(val)
 		labelNorm := normalizeSpokenUtterance(label)
-		if (valNorm != "" && (norm == valNorm || strings.Contains(" "+norm+" ", " "+valNorm+" "))) ||
-			(labelNorm != "" && (norm == labelNorm || strings.Contains(" "+norm+" ", " "+labelNorm+" "))) {
+		if saysOnly(norm, []string{valNorm, labelNorm}, choicePhrases, politePhrases) {
 			if matched != "" && matched != val {
 				// Ambiguous: multiple options matched.
 				return ""
@@ -438,43 +548,35 @@ func matchInteractionOption(utterance string, opts []map[string]any) string {
 			hasNo = true
 		}
 	}
-	if hasYes && hasNo {
-		switch ClassifySpokenDecision(utterance) {
-		case DecisionApprove:
-			for _, opt := range opts {
-				val, _ := opt["value"].(string)
-				switch normalizeSpokenUtterance(val) {
-				case "yes", "true", "approve":
-					return val
-				}
-			}
-		case DecisionDeny:
-			for _, opt := range opts {
-				val, _ := opt["value"].(string)
-				switch normalizeSpokenUtterance(val) {
-				case "no", "false", "deny":
-					return val
-				}
-			}
+	if !hasYes || !hasNo {
+		return ""
+	}
+	var wanted []string
+	switch {
+	case ClassifySpokenDecision(utterance) == DecisionApprove:
+		wanted = []string{"yes", "true", "approve"}
+	case saysNo(utterance):
+		wanted = []string{"no", "false", "deny"}
+	}
+	for _, opt := range opts {
+		val, _ := opt["value"].(string)
+		if slices.Contains(wanted, normalizeSpokenUtterance(val)) {
+			return val
 		}
 	}
 	return ""
 }
 
-func formatApprovalSummary(rec *substrate.Record) string {
-	if rec == nil {
-		return "Pending approval"
+// describeApproval says what a request asks for. card is true where that is not
+// all of it, and the owner has to look at the card.
+func describeApproval(props map[string]any) (summary string, card bool) {
+	if voiceScriptApproval(props) {
+		return voiceScriptReview, true
 	}
-	if voiceScriptApproval(rec.Properties) {
-		return voiceScriptReview
+	tool, _ := props["tool"].(string)
+	args, err := json.Marshal(props["arguments"])
+	if err != nil || tool == "" || len(args) > voiceReadable {
+		return voiceLongReview, true
 	}
-	tool, _ := rec.Properties["tool"].(string)
-	argsRaw, _ := json.Marshal(rec.Properties["arguments"])
-	if len(argsRaw) > 160 {
-		argsRaw = append(argsRaw[:157], '.', '.', '.')
-	}
-	if tool == "" {
-		return "Pending action approval"
-	}
-	return fmt.Sprintf("Approve %s (%s)?", tool, string(argsRaw))
+	return fmt.Sprintf("Approve %s (%s)?", tool, args), false
 }

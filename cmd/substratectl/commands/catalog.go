@@ -52,7 +52,9 @@ func (a *app) addBundle(cmd *cobra.Command, id string, allowDataLoss, allowShort
 		}
 	}
 	var taken bundleTaken
-	if err := cl.do(cmd.Context(), http.MethodPost, catalogAddPath(id), nil, body, &taken); err != nil {
+	if err := a.whileWaiting(cmd.Context(), cl, "adding "+id, func() error {
+		return cl.do(cmd.Context(), http.MethodPost, catalogAddPath(id), nil, body, &taken)
+	}); err != nil {
 		return err
 	}
 	fmt.Fprintf(a.out, "%s added\n", taken.ID)

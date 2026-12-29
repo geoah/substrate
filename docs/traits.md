@@ -322,6 +322,34 @@ opt into twice:
   [Connections](bundles.md#connections) has the worked example and the
   migration from a bundle's own status strings.
 
+### The newest item
+
+`lastSyncedAt` says that a sync ran, not that it brought anything. A kind that
+binds `sync` and also declares a `newestItemAt` datetime, with
+`writer: [function, agent]`, says when its newest item is from. The property is
+no part of the trait's contract, so a kind without it stays valid.
+
+The substrate keeps the value, and the function that stores an item needs no
+permission on the account. An item is a record with a time (its `at`) of a kind of
+the account's package, written by any installed function or agent, that references
+the account. A kind with `purpose: internal`, such as a delivery's receipt, holds
+no items. An item counts from
+its `at`, or from its arrival where that is earlier, so a meeting next month
+does not make the account look current. The value moves in the commit that
+writes the item, once it is at least five minutes newer than the stored one. A
+body whose items carry no time, as Synci's transactions with only a booking
+date, writes the property itself. So does one that finds only things too old to
+store, as Notion's does.
+
+A source that goes quiet has a warning, the [alert](functions.md#driving-triggers)
+`sync.quiet/<the account's record path>`. An account is quiet when nothing came
+for three times the longest pause in the 90 days before its newest item, but
+never before 3 days and always after 30. With items on fewer than five days the
+limit is 30 days. The alert resolves when an item comes, and it is not raised
+for an account that is paused, has `syncFrequency: off` or never synced. One you
+resolve by hand stays resolved until the next item
+([decision 0390](decisions/0390-an-account-says-when-its-newest-item-is-from.md)).
+
 ## A kind's status: `lifecycle`
 
 Core's `lifecycle` is for a kind whose records move through states (a task,

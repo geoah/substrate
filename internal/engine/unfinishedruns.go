@@ -25,13 +25,51 @@ const alertKeyTriggerUnfinished = "trigger.unfinished/"
 func unfinishedAlertKey(triggerID string) string { return alertKeyTriggerUnfinished + triggerID }
 
 // unfinishedStreak is how many runs in a row a limit ends before the owner
-// hears of it. One long run among others is no fault of the job.
+// hears of it. One long run among others is no fault of the job. A job that
+// runs less than three times a week has fewer (unfinishedStreakOf): the third
+// run of a weekly one is two weeks after the first.
 const unfinishedStreak = 3
+
+const week = 7 * 24 * time.Hour
+
+// unfinishedStreakOf is the trigger's streak: the times its schedule fires in
+// the week after from, at least one and at most unfinishedStreak. A schedule
+// with no fire left keeps unfinishedStreak, since no later run could close the
+// alert, and so does a trigger with no schedule.
+func unfinishedStreakOf(tr *trigger, from time.Time) (int64, error) {
+	if tr.Schedule == nil {
+		return unfinishedStreak, nil
+	}
+	// The rule is anchored at from: how often it fires does not depend on
+	// where it started, and a walk from its own anchor may be years long.
+	s := *tr.Schedule
+	s.StartsAt = &from
+	rule, err := s.rule(from)
+	if err != nil {
+		return 0, err
+	}
+	next, streak := rule.Iterator(), int64(0)
+	for streak < unfinishedStreak {
+		at, ok := next()
+		if ok && !at.After(from) {
+			continue
+		}
+		if !ok && streak == 0 {
+			return unfinishedStreak, nil
+		}
+		if !ok || at.After(from.Add(week)) {
+			break
+		}
+		streak++
+	}
+	return max(streak, 1), nil
+}
 
 // unfinishedRead is the newest runs of one trigger that a limit ended.
 type unfinishedRead struct {
 	open    bool
 	updated time.Time // when the alert was last written, zero without one
+	streak  int64     // the runs in a row that raise it, unfinishedStreakOf
 	count   int64
 	// finished reports that the streak ended at a run that finished, or that
 	// tells nothing about the agent of today.
@@ -41,11 +79,11 @@ type unfinishedRead struct {
 }
 
 func (r unfinishedRead) due(now time.Time) bool {
-	return r.count >= unfinishedStreak &&
+	return r.count >= r.streak &&
 		(!r.open || r.newest.After(r.updated) && now.Sub(r.updated) >= alertRepeatInterval)
 }
 
-func (r unfinishedRead) over() bool { return r.open && r.finished && r.count < unfinishedStreak }
+func (r unfinishedRead) over() bool { return r.open && r.finished && r.count < r.streak }
 
 // readUnfinished reads the streak of a trigger that runs an agent. An alert
 // that was resolved, by hand too, starts the count anew.
@@ -53,7 +91,12 @@ func readUnfinished(ctx context.Context, q dbx, tr *trigger) (unfinishedRead, er
 	var r unfinishedRead
 	var state sql.NullString
 	var updated, deleted sql.NullTime
-	err := q.QueryRowContext(ctx, `SELECT props->>'state', updated_at, deleted_at FROM records WHERE kind = $1 AND id = $2`,
+	streak, err := unfinishedStreakOf(tr, nowUTC())
+	if err != nil {
+		return r, err
+	}
+	r.streak = streak
+	err = q.QueryRowContext(ctx, `SELECT props->>'state', updated_at, deleted_at FROM records WHERE kind = $1 AND id = $2`,
 		kindAlert, alertID(unfinishedAlertKey(tr.ID))).Scan(&state, &updated, &deleted)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return r, err
@@ -110,7 +153,7 @@ func readUnfinished(ctx context.Context, q dbx, tr *trigger) (unfinishedRead, er
 // settleUnfinishedAlerts raises and resolves these alerts at a pass's end.
 // active holds the enabled triggers whose callables resolve.
 func (ds *dataset) settleUnfinishedAlerts(ctx context.Context, active map[string]*trigger, enabled map[string]bool) error {
-	open, err := openAlerts(ctx, ds.db, alertKeyTriggerUnfinished)
+	open, err := ds.alertsOpen(ctx, alertKeyTriggerUnfinished)
 	if err != nil {
 		return err
 	}
@@ -134,7 +177,7 @@ func (ds *dataset) settleUnfinishedAlerts(ctx context.Context, active map[string
 		if tr.Agent == nil {
 			continue
 		}
-		r, err := readUnfinished(ctx, ds.db, tr)
+		r, err := ds.unfinished(ctx, tr)
 		if err == nil && (r.due(nowUTC()) || r.over()) {
 			err = ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error {
 				// Again under the changelog lock, which every settle takes.
@@ -153,8 +196,16 @@ func (ds *dataset) settleUnfinishedAlerts(ctx context.Context, active map[string
 		if err != nil {
 			errs = append(errs, fmt.Errorf("trigger %s: %w", id, err))
 		}
+		if errors.Is(err, errSweepStopped) {
+			break
+		}
 	}
 	return errors.Join(errs...)
+}
+
+// unfinished is readUnfinished outside any transaction.
+func (ds *dataset) unfinished(ctx context.Context, tr *trigger) (unfinishedRead, error) {
+	return sweepRead(ctx, ds, "unfinished run sweep", func(q dbx) (unfinishedRead, error) { return readUnfinished(ctx, q, tr) })
 }
 
 func (t *txn) resolveUnfinishedAlert(triggerID string) error {
@@ -167,15 +218,21 @@ func (t *txn) resolveUnfinishedAlert(triggerID string) error {
 
 func (t *txn) raiseUnfinishedAlert(tr *trigger, r unfinishedRead) error {
 	return t.raiseAlert(alertActorOf(tr), alertRaise{
-		key:   unfinishedAlertKey(tr.ID),
-		level: alertLevelError,
-		summary: fmt.Sprintf("Trigger %s: the last %d runs of agent %s ended before their work was finished",
-			tr.ID, r.count, tr.CallableID),
-		detail: unfinishedAdvice(r.cause, tr.Agent.Budgets) + " This alert closes when a run finishes.",
-		about:  []string{vocabulary.RecordPath(typeTrigger, tr.ID), tr.callablePath(), r.thread},
-		count:  r.count,
-		since:  r.oldest,
+		key:     unfinishedAlertKey(tr.ID),
+		level:   alertLevelError,
+		summary: unfinishedSummary(tr, r.count),
+		detail:  unfinishedAdvice(r.cause, tr.Agent.Budgets) + " This alert closes when a run finishes.",
+		about:   []string{vocabulary.RecordPath(typeTrigger, tr.ID), tr.callablePath(), r.thread},
+		count:   r.count,
+		since:   r.oldest,
 	})
+}
+
+func unfinishedSummary(tr *trigger, runs int64) string {
+	if runs == 1 {
+		return fmt.Sprintf("Trigger %s: the last run of agent %s ended before its work was finished", tr.ID, tr.CallableID)
+	}
+	return fmt.Sprintf("Trigger %s: the last %d runs of agent %s ended before their work was finished", tr.ID, runs, tr.CallableID)
 }
 
 // unfinishedAdvice says which limit ended a run and what the owner can change.

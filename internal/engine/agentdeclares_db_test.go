@@ -1,19 +1,14 @@
 package engine
 
-// An agent's declaration of a kind with a reference builds the reference's
-// index CONCURRENTLY before its transaction (indices.go), and such a build
-// waits for every snapshot older than its last scan. The archive pass took
-// its pause for running agents inside its snapshot (archivepace.go): the
-// build waited on the pass, the pass on the agent, the agent on the build,
-// and the architect's `vocabulary` call ended at its 300 s deadline with
-// nothing applied, while the same documents applied through the API, where
-// no agent runs for a pass to pause for, finished in seconds (#1496).
+// An archive pass that pauses for the agents in flight holds its snapshot
+// meanwhile (archivepace.go), and an index build waits for every older
+// snapshot. While a declaration built its indexes itself, an agent's waited
+// for the pass that waited for the agent, until its deadline (#1496). No
+// declaration waits for a build any more (indexkeep.go), so the agent's ends
+// while the pass still pauses.
 
 import (
 	"context"
-	"database/sql"
-	"fmt"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -22,7 +17,7 @@ import (
 	"github.com/geoah/substrate/internal/substrate"
 )
 
-func TestAnArchitectsDeclarationBuildsItsIndexWhileAnArchivePassPausesForAgents(t *testing.T) {
+func TestAnArchitectsDeclarationEndsWhileAnArchivePassPausesForAgents(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -109,14 +104,13 @@ func TestAnArchitectsDeclarationBuildsItsIndexWhileAnArchivePassPausesForAgents(
 		t.Fatal("the archive pass never reached a line to copy")
 	}
 
-	// The architect applies the kind: its reference's index is built with
-	// the pass's snapshot older than the build.
+	// The architect applies the kind beside the paused pass.
 	release()
 	var got chatted
 	select {
 	case got = <-chat:
 	case <-time.After(45 * time.Second):
-		t.Fatalf("the architect's declaration did not finish: %s", indexBuildWaits(t, ds.svc.admin))
+		t.Fatal("the architect's declaration did not finish")
 	}
 	if got.err != nil {
 		t.Fatalf("chat: %v", got.err)
@@ -135,40 +129,4 @@ func TestAnArchitectsDeclarationBuildsItsIndexWhileAnArchivePassPausesForAgents(
 	case <-time.After(30 * time.Second):
 		t.Fatal("the archive pass did not finish after the agents returned")
 	}
-}
-
-// indexBuildWaits names each session an index build in this database waits
-// on, with the phase it waits in: the failure says which session held it.
-func indexBuildWaits(t *testing.T, admin *sql.DB) string {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	rows, err := admin.QueryContext(ctx, `
-		SELECT p.pid, p.phase, b.pid, coalesce(b.state, ''), coalesce(b.backend_xmin::text, ''),
-		       coalesce(now() - b.xact_start, '0'::interval)::text, left(coalesce(b.query, ''), 200)
-		  FROM pg_stat_progress_create_index p
-		  CROSS JOIN LATERAL unnest(pg_blocking_pids(p.pid)) AS w(pid)
-		  JOIN pg_stat_activity b ON b.pid = w.pid
-		 WHERE p.datname = current_database()`)
-	if err != nil {
-		return "reading what the build waits on: " + err.Error()
-	}
-	defer func() { _ = rows.Close() }()
-	var b strings.Builder
-	for rows.Next() {
-		var build, waiter int
-		var phase, state, xmin, age, query string
-		if err := rows.Scan(&build, &phase, &waiter, &state, &xmin, &age, &query); err != nil {
-			return "reading what the build waits on: " + err.Error()
-		}
-		fmt.Fprintf(&b, "\n  the build (pid %d) is %q, on pid %d: %s, snapshot xmin %s, transaction open %s, last query %q",
-			build, phase, waiter, state, xmin, age, strings.Join(strings.Fields(query), " "))
-	}
-	if err := rows.Err(); err != nil {
-		return "reading what the build waits on: " + err.Error()
-	}
-	if b.Len() == 0 {
-		return "no index build is waiting on a session"
-	}
-	return b.String()
 }

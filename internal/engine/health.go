@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/geoah/substrate/internal/substrate"
@@ -91,11 +92,20 @@ func (r failingRead) due(now time.Time, window time.Duration) bool {
 	return now.Sub(r.updated) >= alertRepeatInterval && r.newest.After(r.updated)
 }
 
+// healthStoppedPause is how long no pass reads the triggers' health after one
+// of its reads was stopped at its limit (sweepread.go): the next would likely
+// be stopped too.
+const healthStoppedPause = time.Hour
+
 // healthDue claims this pass's read of the triggers' health, at most one per
-// healthReadMax (or a tenth of the window) on the health clock. A clock that
-// stepped back reads at once.
+// healthReadMax (or a tenth of the window) on the health clock, and per
+// healthStoppedPause after one that was stopped. A clock that stepped back
+// reads at once.
 func (ds *dataset) healthDue(now time.Time) bool {
 	every := min(ds.svc.healthFailingAfter/10, healthReadMax)
+	if ds.healthStopped.Load() {
+		every = healthStoppedPause
+	}
 	last := ds.healthReadAt.Load()
 	if since := now.Sub(time.Unix(0, last)); last != 0 && since >= 0 && since < every {
 		return false
@@ -103,18 +113,59 @@ func (ds *dataset) healthDue(now time.Time) bool {
 	return ds.healthReadAt.CompareAndSwap(last, now.UnixNano())
 }
 
-// raiseFailingAlerts is a pass's last step: every trigger the dispatcher runs
+// settleHealth is a pass's last step, when a read of the health is due. A
+// server's pass leaves it to two tasks beside the passes, and no trigger waits
+// for what they read: the runs of 150 triggers took a quarter of a second in
+// 100,000 reads and 25 minutes in one, and the newest item of a large account is
+// looked up in the whole records table.
+func (ds *dataset) settleHealth(ctx context.Context, triggers []loadedTrigger, beside bool) error {
+	now := ds.svc.healthNow().UTC()
+	if ds.settlingHealth.Load() || !ds.healthDue(now) {
+		return nil
+	}
+	if beside {
+		ds.besidePasses(&ds.settlingHealth, "trigger health", func(ctx context.Context) error {
+			return ds.raiseFailingAlerts(ctx, triggers, now)
+		})
+		ds.besidePasses(&ds.settlingQuiet, "quiet accounts", func(ctx context.Context) error {
+			return ds.settleQuietAlerts(ctx, now)
+		})
+		return nil
+	}
+	err := ds.raiseFailingAlerts(ctx, triggers, now)
+	if errors.Is(err, errSweepStopped) || ctx.Err() != nil {
+		return err
+	}
+	return errors.Join(err, ds.settleQuietAlerts(ctx, now))
+}
+
+// besidePasses runs settle in a detached task, unless the last one still runs.
+func (ds *dataset) besidePasses(running *atomic.Bool, task string, settle func(context.Context) error) {
+	if !running.CompareAndSwap(false, true) {
+		return
+	}
+	if !ds.spawn(task, func(ctx context.Context) {
+		defer running.Store(false)
+		if err := settle(ctx); err != nil && ctx.Err() == nil {
+			ds.svc.log.Warn("substrate: a health pass was not finished", "task", task, "repository", ds.info.ID, "error", err)
+		}
+	}) {
+		running.Store(false)
+	}
+}
+
+// raiseFailingAlerts goes over every trigger the dispatcher runs: one
 // whose runs since its newest ok run all parked, for longer than the window,
 // with a park still standing, raises its failing alert. A disabled trigger,
 // and one whose callable no longer resolves, runs nothing and raises
 // nothing. The same read resolves the alerts nothing holds open any longer
 // (decision 0177): a trigger with no park standing, a disabled trigger, and
-// a trigger that is gone, whose parked-deliveries alert resolves with it.
-func (ds *dataset) raiseFailingAlerts(ctx context.Context, triggers []loadedTrigger) error {
-	now := ds.svc.healthNow().UTC()
-	if !ds.healthDue(now) {
-		return nil
-	}
+// a trigger that is gone, whose parked-deliveries alert resolves with it. The
+// same pass resolves the parked-deliveries alert of a trigger that works again
+// (resolveRecoveredParkAlerts). A read stopped at its limit ends it, since the
+// next would likely be stopped too.
+func (ds *dataset) raiseFailingAlerts(ctx context.Context, triggers []loadedTrigger, now time.Time) (err error) {
+	defer func() { ds.healthStopped.Store(errors.Is(err, errSweepStopped)) }()
 	window := ds.svc.healthFailingAfter
 	active := map[string]*trigger{}
 	enabled := map[string]bool{}
@@ -126,7 +177,7 @@ func (ds *dataset) raiseFailingAlerts(ctx context.Context, triggers []loadedTrig
 			active[lt.ID] = lt.trigger
 		}
 	}
-	reads, err := readFailing(ctx, ds.db, ids)
+	reads, err := ds.failingTriggers(ctx, ids)
 	if err != nil {
 		return err
 	}
@@ -139,18 +190,16 @@ func (ds *dataset) raiseFailingAlerts(ctx context.Context, triggers []loadedTrig
 		switch tr := active[r.triggerID]; {
 		case tr != nil && r.due(now, window):
 			err = ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error {
-				// Read again under the changelog lock, which every settlement
-				// takes: an ok run that settled since the read above is seen.
-				again, err := readFailing(t.ctx, t.tx, []string{tr.ID})
-				if err != nil || len(again) != 1 || !again[0].due(now, window) {
+				again, err := t.failingNow(tr.ID)
+				if err != nil || !again.due(now, window) {
 					return err
 				}
-				return t.raiseFailingAlert(tr, again[0], window)
+				return t.raiseFailingAlert(tr, again, window)
 			})
 		case r.open && r.standing == 0:
 			err = ds.resolveStaleFailing(ctx, r.triggerID, "no parked delivery stands", func(t *txn) (bool, error) {
-				again, err := readFailing(t.ctx, t.tx, []string{r.triggerID})
-				return err == nil && len(again) == 1 && again[0].open && again[0].standing == 0, err
+				again, err := t.failingNow(r.triggerID)
+				return err == nil && again.open && again.standing == 0, err
 			})
 		case r.open && !enabled[r.triggerID]:
 			// A trigger that does not parse loads disabled. One whose
@@ -164,16 +213,121 @@ func (ds *dataset) raiseFailingAlerts(ctx context.Context, triggers []loadedTrig
 		if err != nil {
 			errs = append(errs, fmt.Errorf("trigger %s: %w", r.triggerID, err))
 		}
-	}
-	if ctx.Err() == nil {
-		if err := ds.settleUnfinishedAlerts(ctx, active, enabled); err != nil {
-			errs = append(errs, err)
+		if errors.Is(err, errSweepStopped) {
+			return errors.Join(errs...)
 		}
-		if err := ds.resolveGoneTriggerAlerts(ctx, enabled); err != nil {
+	}
+	for _, settle := range []func() error{
+		func() error { return ds.settleUnfinishedAlerts(ctx, active, enabled) },
+		func() error { return ds.resolveRecoveredParkAlerts(ctx, enabled, now.Add(-window)) },
+		func() error { return ds.resolveGoneTriggerAlerts(ctx, enabled) },
+	} {
+		if ctx.Err() != nil {
+			break
+		}
+		if err := settle(); err != nil {
 			errs = append(errs, err)
+			if errors.Is(err, errSweepStopped) {
+				break
+			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// failingTriggers is readFailing outside any transaction, as a pass begins.
+func (ds *dataset) failingTriggers(ctx context.Context, ids []string) ([]failingRead, error) {
+	return sweepRead(ctx, ds, "failing trigger sweep", func(q dbx) ([]failingRead, error) { return readFailing(ctx, q, ids) })
+}
+
+// failingNow is readFailing of one trigger under the changelog lock, which
+// every settlement takes: an ok run that settled since a pass's own read is
+// seen.
+func (t *txn) failingNow(triggerID string) (failingRead, error) {
+	reads, err := heldRead(t, "failing trigger sweep", func(q dbx) ([]failingRead, error) { return readFailing(t.ctx, q, []string{triggerID}) })
+	if err != nil || len(reads) != 1 {
+		return failingRead{}, err
+	}
+	return reads[0], nil
+}
+
+// alertsOpen is openAlerts for a background pass.
+func (ds *dataset) alertsOpen(ctx context.Context, prefix string) (map[string]time.Time, error) {
+	return sweepRead(ctx, ds, "open alert sweep", func(q dbx) (map[string]time.Time, error) { return openAlerts(ctx, q, prefix) })
+}
+
+// recovered is worksSinceItsParks outside any transaction.
+func (ds *dataset) recovered(ctx context.Context, triggerID string, before time.Time) (bool, error) {
+	return sweepRead(ctx, ds, "recovered trigger sweep", func(q dbx) (bool, error) { return worksSinceItsParks(ctx, q, triggerID, before) })
+}
+
+// resolveRecoveredParkAlerts resolves the parked-deliveries alert of every
+// trigger that works again: its newest park is older than before, and a run
+// after that park settled ok (decision 0387). The parked deliveries stay on
+// the trigger, for a person to retry or forget; the next park reopens the
+// alert. A trigger that parks now and then keeps one alert open instead of
+// opening one per park, since before is the health window ago.
+func (ds *dataset) resolveRecoveredParkAlerts(ctx context.Context, loaded map[string]bool, before time.Time) error {
+	open, err := ds.alertsOpen(ctx, alertKeyTriggerParked)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for id := range open {
+		if ctx.Err() != nil {
+			break
+		}
+		// A gone trigger's is resolveGoneTriggerAlerts's.
+		if _, ok := loaded[id]; !ok {
+			continue
+		}
+		recovered, err := ds.recovered(ctx, id, before)
+		if err == nil && recovered {
+			err = ds.inTx(ctx, substrate.ActorSystem, true, func(t *txn) error {
+				// Again under the changelog lock, which every park takes.
+				recovered, err := heldRead(t, "recovered trigger sweep", func(q dbx) (bool, error) { return worksSinceItsParks(t.ctx, q, id, before) })
+				if err != nil || !recovered {
+					return err
+				}
+				actor, err := t.alertActorOfTrigger(id)
+				if err != nil {
+					return err
+				}
+				return t.resolveAlert(actor, parkedAlertKey(id), nil)
+			})
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("trigger %s: %w", id, err))
+		}
+		if errors.Is(err, errSweepStopped) {
+			break
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// worksSinceItsParks reports whether the trigger's newest park is older than
+// before and a run that settled ok is newer than it.
+func worksSinceItsParks(ctx context.Context, q dbx, triggerID string, before time.Time) (bool, error) {
+	viaRefs, err := runsViaRefs(ctx, q)
+	if err != nil {
+		return false, err
+	}
+	args := []any{typeTriggerRun, vocabulary.RecordPath(typeTrigger, triggerID), runStatusOK, triggerID, pendingWebhookError, before}
+	if viaRefs {
+		args[1] = triggerID
+		args = append(args, typeTrigger)
+	}
+	var recovered bool
+	err = q.QueryRowContext(ctx, `
+		WITH park AS (
+			SELECT max(parked_at) AS at FROM trigger_failures WHERE trigger_id = $4 AND last_error <> $5
+		)
+		SELECT EXISTS (
+			SELECT 1 FROM park WHERE park.at < $6 AND park.at < (
+				SELECT max((run.props->>'finishedAt')::timestamptz) `+triggerRunsSQL(viaRefs, "$1", "$7", "$2", "$2")+`
+				  AND run.props->>'status' = $3))`, args...).Scan(&recovered)
+	return recovered, err
 }
 
 // resolveStaleFailing resolves one trigger's failing alert in a transaction
@@ -201,7 +355,7 @@ func (ds *dataset) resolveStaleFailing(ctx context.Context, triggerID, reason st
 func (ds *dataset) resolveGoneTriggerAlerts(ctx context.Context, loaded map[string]bool) error {
 	gone := map[string]bool{}
 	for _, prefix := range []string{alertKeyTriggerFailing, alertKeyTriggerParked, alertKeyTriggerUnfinished} {
-		open, err := openAlerts(ctx, ds.db, prefix)
+		open, err := ds.alertsOpen(ctx, prefix)
 		if err != nil {
 			return err
 		}

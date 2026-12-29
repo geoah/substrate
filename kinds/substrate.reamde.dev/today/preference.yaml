@@ -11,6 +11,9 @@
 # `{prompt}`, where the owner's agent host takes a new session from an
 # address. A value without `{prompt}` would open the host with no brief, so
 # the pattern refuses it.
+#
+# `quietDays` (today 22) is read by `fade` alone. A record written before it
+# was declared has none and counts as the default.
 kind: substrate.reamde.dev/core/kind
 metadata:
   id: substrate.reamde.dev/today/preference
@@ -20,8 +23,8 @@ data:
   description: >-
     Your settings for planning the day: your time zone, whether your day is
     prepared for you, when you last looked, how long an unchecked urgent mark
-    waits, and what a brief for an agent session carries. One record, with
-    the id default.
+    waits, when a suggestion nobody answered leaves, and what a brief for
+    an agent session carries. One record, with the id default.
   purpose: supporting
   ids:
     type: named
@@ -61,6 +64,13 @@ data:
       default: true
       description: whether your assistant prepares the day on its own, such
         as a check of suggested tasks and what belongs on each meeting
+    quietDays:
+      type: int
+      default: 7
+      min: 0
+      max: 365
+      description: after how many days with nothing new said a suggested task
+        nobody answered is abandoned; 0 is never
     recipe:
       type: text
       description: what you add to every brief for an agent session, in your

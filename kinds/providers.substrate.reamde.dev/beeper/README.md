@@ -87,3 +87,13 @@ The bridge refreshes the same chat and message records the walk created.
 `chatsync.liveReadAt` records the last completed live refresh. History
 still advances on its own cursors. Version 32 checks for missed deletions
 across the member chats of merged conversations.
+
+## Message ids
+
+A message's record id is made of its chat, its `sortKey` and its time.
+`messageId` is the number Beeper Desktop gives the message, and a rebuilt
+Desktop hands those numbers out again. Setting `rereadMessagesFrom` on the
+account reads every message since that time again, which brings back the ones
+version 36 and earlier replaced
+([Beeper](../../../docs/bundles-catalog.md#beeper),
+[decision 0388](../../../docs/decisions/0388-a-beeper-message-is-named-by-its-chat-sort-key-and-time.md)).

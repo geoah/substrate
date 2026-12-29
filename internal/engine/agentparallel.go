@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/geoah/substrate/internal/llm"
+	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
 
@@ -16,6 +17,8 @@ import (
 // loop, so the calls of one concurrent run never share a field.
 type toolRun struct {
 	call llm.ToolCall
+	// line is how the call reads, as its assistant row stores it.
+	line substrate.ToolLine
 	// turn is the tool row's ordinal, reserved in call order.
 	turn int
 	// seq is the call's place in the tool-call budget: the ordinal its
@@ -35,9 +38,6 @@ type toolRun struct {
 
 	out string
 	ok  bool
-	// cut is the index work a `vocabulary` call's context ended before it
-	// finished (indexBuildCut), nil otherwise.
-	cut *indexBuildCut
 	// changes collects the changelog entries the dispatch committed (a
 	// mutate's writes, a propose's request row, a function tool's applied
 	// effects), stamped onto the tool row as `changes`. A sub-agent call
@@ -186,7 +186,7 @@ func (l *agentLoop) dispatchRun(ctx context.Context, run []*toolRun) {
 			c.finishedAt = c.startedAt
 		}
 		if !c.refused {
-			l.in.outcome.noteTool(c.call.Name, c.out, c.ok, c.cut)
+			l.in.outcome.noteTool(c.call.Name, c.out, c.ok)
 		}
 		job := ""
 		if c.job != nil {

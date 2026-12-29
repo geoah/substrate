@@ -333,3 +333,15 @@ func TestDesktopGuest(t *testing.T) {
 	}
 	c.must(t, "stop", nil)
 }
+
+func TestEveryWorkToolDeclaresATitleAndALine(t *testing.T) {
+	for _, tool := range (&worker{}).tools() {
+		if tool.Title == "" || tool.Line == nil {
+			t.Errorf("%s has no title or no line", tool.Name)
+			continue
+		}
+		if err := tool.Line.Check(tool.Input); err != nil {
+			t.Errorf("%s: %v", tool.Name, err)
+		}
+	}
+}

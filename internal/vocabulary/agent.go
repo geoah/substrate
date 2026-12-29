@@ -301,6 +301,10 @@ type Agent struct {
 	// the declaration says nothing, which a reader takes as primary. Clients
 	// read it to decide what they list; nothing here acts on it.
 	Purpose string
+	// Line is how a call of the agent by another one reads to a person, nil
+	// when it declares none and reads "Ask Helper: " and what it is asked
+	// (record 0381).
+	Line *Line
 	// Context is `data.context` parsed: the reads pinned into the system
 	// prompt when a thread opens (agentcontext.go).
 	Context AgentContext
@@ -474,13 +478,20 @@ var agentDataKeys = map[string]bool{
 	"provider": true, "model": true, "providerInput": true, "models": true, "runsOn": true, "params": true,
 	"tools": true, "toolsFrom": true, "subagents": true, "budgets": true, "permissions": true,
 	"hiddenFromChat": true, "resume": true, "purpose": true, "compaction": true,
-	"context": true, "voice": true,
+	"context": true, "voice": true, "line": true,
 }
 
 var agentVoiceKeys = map[string]bool{
 	"provider": true, "model": true, "voice": true, "mode": true,
 	"idleTimeoutSeconds": true, "maxSessionSeconds": true,
 	"storeAudio": true, "proactive": true, "fastTools": true,
+}
+
+// agentLineInput is what an agent's `line` may place: what it is asked. The
+// other argument of its tool is the id of a thread.
+var agentLineInput = map[string]any{
+	"properties": map[string]any{"input": map[string]any{"type": "string"}},
+	"required":   []any{"input"},
 }
 
 // deletedAgentKeys are the removed keys, each naming what replaced it. An
@@ -602,6 +613,9 @@ func (l *loader) parseAgent(d Document) *Agent {
 		return nil
 	}
 	if !l.parseAgentPurpose(where, d.Data, a) {
+		return nil
+	}
+	if a.Line, ok = l.parseLine(where, d.Data, agentLineInput); !ok {
 		return nil
 	}
 	if !l.parseAgentParams(where, d.Data, a) {

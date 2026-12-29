@@ -1444,8 +1444,10 @@ loop:
 			break
 		}
 		callsJSON := make([]any, 0, len(calls))
-		for _, tc := range calls {
-			call := map[string]any{"id": tc.ID, "name": tc.Name, "arguments": tc.Arguments}
+		lines := make([]substrate.ToolLine, len(calls))
+		for i, tc := range calls {
+			lines[i] = l.lineOf(tc)
+			call := map[string]any{"id": tc.ID, "name": tc.Name, "arguments": tc.Arguments, "line": lineProps(lines[i])}
 			if callable := l.byName[tc.Name].callable(); callable != "" {
 				call["callable"] = callable
 			}
@@ -1471,7 +1473,7 @@ loop:
 		// model asked, whatever finishes first.
 		batch := make([]*toolRun, len(calls))
 		for i, tc := range calls {
-			batch[i] = &toolRun{call: tc, turn: l.takeTurn()}
+			batch[i] = &toolRun{call: tc, line: lines[i], turn: l.takeTurn()}
 		}
 		// handsOver is set where the batch spends the last tool call of a run
 		// whose work goes on.
@@ -1556,7 +1558,7 @@ loop:
 					return nil, l.failWrite(ctx, err)
 				}
 				if c.job != nil {
-					l.startJob(c.call, c.turn, row, jobStarted, c.job)
+					l.startJob(c, row, jobStarted)
 				}
 				messages = append(messages, llm.Message{
 					Role: llm.RoleTool, ToolCallID: c.call.ID, ToolName: c.call.Name, Content: c.out, ImageDigests: images,
@@ -2035,7 +2037,7 @@ func (l *agentLoop) toolStarted(c *toolRun) {
 	at := nowUTC()
 	l.in.emit(substrate.AgentEvent{
 		Kind: substrate.AgentEventToolStarted, ID: c.call.ID, Tool: c.call.Name, Callable: l.byName[c.call.Name].callable(),
-		Args: c.call.Arguments, Turn: c.turn, StartedAt: &at,
+		Args: c.call.Arguments, Line: &c.line, Turn: c.turn, StartedAt: &at,
 	})
 }
 
@@ -2051,7 +2053,7 @@ func (l *agentLoop) toolFinished(c *toolRun, job string) {
 	started, finished := c.startedAt, c.finishedAt
 	l.in.emit(substrate.AgentEvent{
 		Kind: substrate.AgentEventToolFinished, ID: c.call.ID, Tool: c.call.Name, Callable: l.byName[c.call.Name].callable(),
-		OK: &ok, Output: c.out, Turn: c.turn, Job: job, StartedAt: &started, FinishedAt: &finished,
+		OK: &ok, Output: c.out, Line: &c.line, Turn: c.turn, Job: job, StartedAt: &started, FinishedAt: &finished,
 	})
 }
 
@@ -3591,6 +3593,8 @@ func argSet(v any) bool {
 		return x != ""
 	case float64:
 		return x != 0
+	case json.Number:
+		return x != "0"
 	case []any:
 		return len(x) > 0
 	case map[string]any:
@@ -4075,7 +4079,10 @@ func (l *agentLoop) dispatchFunction(ctx context.Context, c *toolRun, fn *vocabu
 		return late, false
 	}
 	if err != nil {
-		return toolError(err.Error()), false
+		// The model reads what the body said. The traceback under it names the
+		// server's own files and stays in the server log, which carries the
+		// whole error under this call's key (callBackend.failed).
+		return toolError(failureText(err.Error())), false
 	}
 	if fn.Output != nil {
 		if err := vocabulary.CheckValue(fn.Output, output); err != nil {
@@ -4244,7 +4251,7 @@ func (l *agentLoop) dispatchSubAgent(ctx context.Context, c *toolRun, sub *vocab
 	mark := l.in.tally.changesMark()
 	// ctx carries this loop's deadline. The child takes it as its own minus
 	// the parent's final-turn reserve instead of running up to the parent's
-	// exact deadline: a slow child (for instance an index build) then leaves
+	// exact deadline: a slow child then leaves
 	// the caller time to synthesize what happened instead of settling with no
 	// reply. A cancellation still reaches the child through the run's own
 	// context, which the deadline never ends (decision 0169).

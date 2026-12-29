@@ -692,11 +692,13 @@ func shippedHands(shipper substrate.Actor) []string {
 // mutex, when there is one, and how the batch ended (logApply).
 func (ds *dataset) applyVocabularyBatch(ctx context.Context, actor substrate.Actor, b vocabularyBatch) (map[string]*substrate.Record, error) {
 	if !ds.vocabularyWriteMu.TryLock() {
-		ds.logApply("waiting for the vocabulary batch ahead of this one")
+		ds.logApplyStep("waiting for the vocabulary batch ahead of this one")
 		ds.vocabularyWriteMu.Lock()
 	}
 	defer ds.vocabularyWriteMu.Unlock()
 	started := time.Now()
+	ctx, ended := ds.applyBegins(ctx)
+	defer ended()
 	written, err := ds.applyVocabularyBatchLocked(ctx, actor, b)
 	took := time.Since(started).Round(time.Millisecond)
 	if err != nil {
@@ -768,27 +770,6 @@ func (ds *dataset) applyVocabularyBatchLocked(ctx context.Context, actor substra
 	if err := ds.prepareFunctions(ctx, candidate, prepare); err != nil {
 		return nil, err
 	}
-	// The touched packages' declared indexes, BEFORE the transaction: a
-	// statement Postgres refuses is an admission failure, and an admission
-	// failure must land nothing (the definitions themselves were checked at
-	// staging). It ran after the commit once, so a refused index came back as
-	// an error from an apply that had already published. The build cannot run
-	// inside the transaction either: it runs on the admin pool, it is
-	// concurrent, and Postgres refuses a concurrent build inside a
-	// transaction. It also waits for every write in flight on `records`,
-	// which would include this transaction's own. An index built for a batch
-	// the guards below then refuse is harmless: its comment matches next
-	// time, and nothing reads it until its kind lands.
-	progress := indexProgress{
-		building: func(kind, index string) {
-			ds.logApply("building an index", "kind", logSafeID(kind), "index", logSafeID(index))
-		},
-		waiting: func() { ds.logApply("waiting for another session's index builds") },
-	}
-	if err := ds.svc.buildIndexes(ctx, touchedKinds(candidate, touched), progress); err != nil {
-		return nil, err
-	}
-
 	// The transaction: rows + changelog together, all or none.
 	written := map[string]*substrate.Record{}
 	// requested is whether the transaction asked the pass behind the commit
@@ -801,6 +782,7 @@ func (ds *dataset) applyVocabularyBatchLocked(ctx context.Context, actor substra
 			ds.kickIndexReprojection()
 		}
 	}()
+	ds.applyStep("waiting for the repository's other writes to finish")
 	err = ds.inTx(ctx, actor, true, func(t *txn) error {
 		t.changeSink = b.changes
 		t.dryRun = b.rollback
@@ -1046,6 +1028,9 @@ func (ds *dataset) applyVocabularyBatchLocked(ctx context.Context, actor substra
 	// opposite motion — retiring the python registrations no live installation
 	// references anymore.
 	ds.reconcileRunner(ctx)
+	// The declared indexes are no part of an apply: a pass builds the ones
+	// worth having behind it (indexkeep.go).
+	ds.svc.askForIndexes()
 	return written, nil
 }
 
@@ -1077,15 +1062,15 @@ func (ds *dataset) compileCandidate(current *vocabulary.Registry, docs []vocabul
 	if err := quantityIndexRefusal(touchedKinds(candidate, touched)); err != nil {
 		return nil, err
 	}
-	if _, err := indexStatements(touchedKinds(candidate, touched)); err != nil {
-		return nil, fmt.Errorf("%w: %w", substrate.ErrValidation, err)
+	if _, refused := indexStatements(touchedKinds(candidate, touched)); len(refused) > 0 {
+		return nil, fmt.Errorf("%w: %w", substrate.ErrValidation, refused[0].err)
 	}
 	return candidate, nil
 }
 
 // touchedKinds lists the kinds the candidate declares in the packages a batch
 // touches, in package then declaration order: the kinds whose indexes the
-// batch materializes.
+// batch may ask for.
 func touchedKinds(candidate *vocabulary.Registry, touched map[string]bool) []*vocabulary.Kind {
 	var kinds []*vocabulary.Kind
 	for _, aname := range sortedKeys(touched) {
@@ -1722,28 +1707,23 @@ type projectOpts struct {
 	logPackages bool
 }
 
-// buildIndexes is ensureIndices for a vocabulary apply, with the archive
-// passes copying on without pausing while it runs: a pass holds its
-// snapshot through a pause, the build waits for that snapshot, and the
-// pause may be waiting for the agent whose call this is (archivepace.go).
-// The count comes down however the work ends, a panic in a progress
-// callback included, so the passes pause again before the apply's
-// transaction begins and never stay unpaused for the life of the process.
-func (s *service) buildIndexes(ctx context.Context, types []*vocabulary.Kind, progress indexProgress) error {
-	s.indexBuildStarted()
-	defer s.indexBuildEnded()
-	return ensureIndices(ctx, s.admin, types, progress)
-}
-
-// logApply logs one step of a vocabulary batch at info. The apply door holds
-// its transaction and the registry lock for as long as a batch takes, which
-// on a large repository is minutes, and these lines are an operator's only
-// sign of where it is (issue 720). Every step that can run long logs as it
-// starts, and only when it has work: the wait for the batch ahead, function
-// bodies to prepare, an index to build, each walk over stored records. The
+// logApply logs one step of a vocabulary batch at info, and notes it for a
+// client that asks where its apply is (applyprogress.go). The apply door
+// holds its transaction and the registry lock for as long as a batch takes,
+// which on a large repository is minutes, and these lines are an operator's
+// only sign of where it is (issue 720). Every step that can run long logs as
+// it starts, and only when it has work: the wait for the batch ahead, function
+// bodies to prepare, each walk over stored records. The
 // registry lock, each package and the end always log, so an apply that
 // changes no stored record logs those alone.
 func (ds *dataset) logApply(step string, attrs ...any) {
+	ds.applyStep(step, attrs...)
+	ds.logApplyStep(step, attrs...)
+}
+
+// logApplyStep is logApply without the note, for a batch that waits behind
+// the one the note is about.
+func (ds *dataset) logApplyStep(step string, attrs ...any) {
 	ds.svc.log.Info("substrate: vocabulary apply",
 		append([]any{"step", step, "repository", logSafeID(ds.scope.Repository)}, attrs...)...)
 }
@@ -1799,7 +1779,7 @@ func (t *txn) projectPackages(reg *vocabulary.Registry, authorities map[string]b
 	for i, p := range passes {
 		if opts.logPackages {
 			t.ds.logApply("writing the declarations of one package",
-				"package", logSafeID(p.g.Identity), "declarations", len(p.decls), "index", i+1, "packages", len(passes))
+				"package", logSafeID(p.g.Identity), "declarations", len(p.decls), "number", i+1, "of", len(passes))
 		}
 		if err := t.projectPackage(reg, projecting, p.decls, live, opts, out); err != nil {
 			return nil, err

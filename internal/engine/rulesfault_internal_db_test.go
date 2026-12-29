@@ -375,7 +375,7 @@ var ruleBoundaries = map[string]func(t *testing.T, r *runsRepository) (bool, str
 		_, err := r.ds.Put(r.adaCtx(), substrate.ActorPerson, substrate.PutInput{Kind: r.note, ID: fid("n3"), Properties: map[string]any{"name": "x"}})
 		return errRefused(err)
 	},
-	"write.go:patch": func(t *testing.T, r *runsRepository) (bool, string) {
+	"write.go:patchSpec": func(t *testing.T, r *runsRepository) (bool, string) {
 		r.fail("roles")
 		defer r.heal()
 		_, err := r.ds.Patch(r.adaCtx(), substrate.ActorPerson, r.note, fid("n1"), substrate.PatchInput{Properties: map[string]any{"name": "x"}})

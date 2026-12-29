@@ -28,8 +28,8 @@ import {
 export function SyncRail({ record }: { record: SubstrateRecord }) {
   const triggers = useQuery(triggerRecordsQueryOptions)
   const syncStatuses = useQuery(syncStatusesQueryOptions)
-  const parked = syncParkedOf(
-    syncStatuses.data?.find((s) => s.kind === record.kind && s.id === record.id)
+  const status = syncStatuses.data?.find(
+    (s) => s.kind === record.kind && s.id === record.id
   )
   const fields = useMemo(
     () => syncFieldsOf(record.properties),
@@ -72,7 +72,12 @@ export function SyncRail({ record }: { record: SubstrateRecord }) {
           <ArrowUpRightIcon className="size-3.5" />
         </Button>
       </div>
-      <SyncSummary fields={fields} legacyStatus={legacy} parked={parked} />
+      <SyncSummary
+        fields={fields}
+        legacyStatus={legacy}
+        parked={syncParkedOf(status)}
+        quiet={Boolean(status?.quietSince)}
+      />
     </div>
   )
 }

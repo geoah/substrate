@@ -464,6 +464,10 @@ func (ds *dataset) SyncStatuses(ctx context.Context) ([]substrate.SyncStatus, er
 	if err != nil {
 		return nil, err
 	}
+	quiet, err := openAlerts(ctx, ds.db, alertKeySyncQuiet)
+	if err != nil {
+		return nil, err
+	}
 	reg := ds.registry()
 	for _, ty := range kinds {
 		var onKind []substrate.TriggerStatus
@@ -550,6 +554,9 @@ func (ds *dataset) SyncStatuses(ctx context.Context) ([]substrate.SyncStatus, er
 				parkedStreamStates(&st, byStream[row.ID], byStream[""])
 			}
 			syncHealth(&st, byID, triggerIDs)
+			if since, ok := quiet[vocabulary.RecordPath(row.Kind, row.ID)]; ok {
+				st.QuietSince = &since
+			}
 			st.Triggers = append([]substrate.TriggerStatus{}, onKind...)
 			out = append(out, st)
 		}
@@ -732,6 +739,7 @@ func syncStatusOf(row *erow) substrate.SyncStatus {
 		LastSyncedAt:       syncTime(p, "lastSyncedAt"),
 		LastSyncStartedAt:  syncTime(p, propLastSyncStartedAt),
 		LastSyncDurationMs: syncInt(p, propLastSyncDurationMs),
+		NewestItemAt:       syncTime(p, propNewestItemAt),
 		RequestedAt:        syncTime(p, "syncRequestedAt"),
 		RequestedAck:       syncTime(p, "syncRequestedAck"),
 		Error:              syncStr(p, propSyncError),

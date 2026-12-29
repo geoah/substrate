@@ -178,6 +178,10 @@ func (a *assistantDataset) PlanVocabularyApplyWith(ctx context.Context, actor su
 	return a.inner.PlanVocabularyApplyWith(ctx, actor, docs, opts)
 }
 
+func (a *assistantDataset) DeclarationProgress(ctx context.Context) (substrate.DeclarationProgress, error) {
+	return a.inner.DeclarationProgress(ctx)
+}
+
 func (a *assistantDataset) PlanShippedUpgrade(ctx context.Context) ([]substrate.ShippedUpgrade, error) {
 	return a.inner.PlanShippedUpgrade(ctx)
 }

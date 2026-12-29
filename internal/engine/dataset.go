@@ -106,6 +106,8 @@ type dataset struct {
 	// actors is the actor records this process has read standing in the
 	// repository (actors.go actorCache).
 	actors actorCache
+	// longRefs is the long repeated references reported (longrefs.go).
+	longRefs longRefs
 	// observedKinds is the kinds holding an observed segment (measured.go),
 	// so a record of any other kind leaves the fold without a probe.
 	observedKinds observedKinds
@@ -234,6 +236,18 @@ type dataset struct {
 	// healthReadAt is when a pass last read the triggers' health, in Unix
 	// nanoseconds on the health clock (health.go healthDue).
 	healthReadAt atomic.Int64
+	// healthStopped says that the last one ended at a read's limit, so the
+	// next waits longer (health.go healthStoppedPause).
+	healthStopped atomic.Bool
+	// newestSeeded holds the accounts whose newest item this process looked
+	// up, and quietPauses each silent account's usual pause (newestitem.go).
+	newestSeeded, quietPauses sync.Map
+	// settlingHealth and settlingQuiet are set while the health of the triggers
+	// and of the synced accounts is settled beside the passes (health.go).
+	settlingHealth, settlingQuiet atomic.Bool
+	// quietReadAt, in Unix nanoseconds on the health clock, is when the
+	// accounts are read again after a read that was stopped (newestitem.go).
+	quietReadAt atomic.Int64
 	// statsCache holds the collection statistics the lexical arm's BM25F
 	// reads (bm25.go), refreshed after statsTTL.
 	statsCache searchStatsCache
@@ -360,6 +374,9 @@ type dataset struct {
 	// scoped to schema): two concurrent schema writes must not both validate
 	// against the same base and both commit. Data writes never take it.
 	vocabularyWriteMu sync.Mutex
+	// applying is where the batch that holds the mutex is
+	// (applyprogress.go), nil while none does.
+	applying atomic.Pointer[applying]
 
 	// lifecycleFence is the ONE dataset-wide lifecycle fence (bundles.go).
 	// An invocation TREE — a trigger delivery, a direct
@@ -652,6 +669,11 @@ type txn struct {
 	// (applyEffects), so a refusal can name the body that has to change
 	// rather than the actor it writes as.
 	effectBy *vocabulary.Function
+	// applied is every effect list the transaction applied, and trigger what
+	// its trigger answered (pagedKindRecord, pagedKindFire), empty with none:
+	// what a slow write's log line says of it (changelogtiming.go).
+	applied [][]effect
+	trigger string
 	// wc is the context tx was begun under (beginWrite): the request's until
 	// commit starts, the commit budget's from then on. Nil on a
 	// transaction that commits some other way.
@@ -659,6 +681,9 @@ type txn struct {
 	// tokensMoved is set when the transaction folded a token record, so the
 	// token cache fences its repository across the COMMIT (tokencache.go).
 	tokensMoved bool
+	// newestItems is when the newest item of each synced account the
+	// transaction brought one for is from (newestitem.go).
+	newestItems map[eref]time.Time
 	// commitSent is set once the COMMIT is asked of Postgres, and committed
 	// once Postgres answered it: sent and not committed is a commit in doubt.
 	commitSent, committed bool
@@ -707,6 +732,9 @@ type txn struct {
 	// bulk queues the effects and entries of a bulk run of creating puts
 	// (bulkwrite.go), nil outside one.
 	bulk *bulkWrite
+	// reads is what the effect list being applied has read and locked
+	// (effectreads.go), nil outside one.
+	reads *effectReads
 	// entries records every changelog row this transaction appended, in
 	// order: the (seq, op, kind, id) address, never the payload. Slices of it
 	// stamp llm/message rows with what a dispatch wrote (`changes`), so a
@@ -981,10 +1009,11 @@ func (ds *dataset) inTxOn(ctx context.Context, db *sql.DB, actor substrate.Actor
 	// sql.ErrTxDone and changes nothing. It runs before wc.release, so the
 	// transaction ends here and not in database/sql's answer to the cancel.
 	var timing changelogTiming
-	defer timing.report(ds.svc.log, ds.scope.Repository)
+	var t *txn
+	defer func() { timing.report(ds.svc.log, ds.scope.Repository, t) }()
 	defer func() { _ = tx.Rollback() }()
 	_, scoped := substrate.ScopesFrom(ctx)
-	t := &txn{
+	t = &txn{
 		ctx: ctx, ds: ds, tx: tx, wc: wc, actor: actor,
 		principal: substrate.PrincipalFrom(ctx), onBehalfOf: substrate.OnBehalfOfFrom(ctx),
 		scoped: scoped, internal: internal,
@@ -1000,6 +1029,9 @@ func (ds *dataset) inTxOn(ctx context.Context, db *sql.DB, actor substrate.Actor
 	// while waiting for that row. A transaction that appends nothing and must
 	// not wait here uses inRawTx.
 	timing.waiting = time.Now()
+	if err := noteApplySession(ctx, tx); err != nil {
+		return err
+	}
 	if err := t.lockKey(changelogLockKey); err != nil {
 		return err
 	}
@@ -1010,6 +1042,9 @@ func (ds *dataset) inTxOn(ctx context.Context, db *sql.DB, actor substrate.Actor
 	// commits: what a transaction writes is newer than all it waited for.
 	t.now = nowUTC()
 	if err := fn(t); err != nil {
+		return err
+	}
+	if err := t.settleNewestItems(); err != nil {
 		return err
 	}
 	// The unit graph the transaction leaves, against the one it found

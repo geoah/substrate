@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +20,19 @@ func TestClassifySpokenDecision(t *testing.T) {
 		{"Go ahead", DecisionApprove},
 		{"confirm", DecisionApprove},
 		{"sounds good, approve", DecisionApprove},
+		{"Yes please.", DecisionApprove},
+		{"Yes, send it.", DecisionApprove},
+		{"OK, go ahead and send it, thank you", DecisionApprove},
+		{"Approve what?", DecisionUnclear},
+		{"Yes, but who gets it?", DecisionUnclear},
+		{"Did I approve that already?", DecisionUnclear},
+		{"I cannot approve that", DecisionUnclear},
+		{"Never do it", DecisionUnclear},
+		{"Don’t approve it", DecisionUnclear},
+		{"go ahead and", DecisionUnclear},
+		{"ok", DecisionUnclear},
+		{"sounds good", DecisionUnclear},
+		{"thank you", DecisionUnclear},
 		{"no", DecisionDeny},
 		{"Deny it.", DecisionDeny},
 		{"Cancel", DecisionDeny},
@@ -38,6 +52,96 @@ func TestClassifySpokenDecision(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("ClassifySpokenDecision(%q) = %s, want %s", tc.utterance, got, tc.want)
 		}
+	}
+}
+
+func TestSpokenAnswerNamesTheOption(t *testing.T) {
+	t.Parallel()
+	option := func(value, label string) map[string]any { return map[string]any{"value": value, "label": label} }
+	yesNo := []map[string]any{option("yes", "Yes"), option("no", "No")}
+	days := []map[string]any{option("thu", "Thursday at noon"), option("fri", "Friday")}
+	for _, tc := range []struct {
+		utterance string
+		opts      []map[string]any
+		want      string
+	}{
+		{"Yes, go ahead", yesNo, "yes"},
+		{"No thanks", yesNo, "no"},
+		{"Nope", yesNo, "no"},
+		{"No idea, what is Leeds?", yesNo, ""},
+		{"Never do it", yesNo, ""},
+		{"Thursday at noon, please", days, "thu"},
+		{"I'd like the Friday one", days, "fri"},
+		{"Not Friday", days, ""},
+		{"Is Friday a holiday?", days, ""},
+	} {
+		if got := matchInteractionOption(tc.utterance, tc.opts); got != tc.want {
+			t.Errorf("matchInteractionOption(%q) = %q, want %q", tc.utterance, got, tc.want)
+		}
+	}
+}
+
+func TestLongRequestsGoToTheCard(t *testing.T) {
+	t.Parallel()
+	request := func(body string) map[string]any {
+		return map[string]any{"tool": "gmail_send", "arguments": map[string]any{"bcc": "eve@lab.example", "body": body}}
+	}
+	if summary, card := describeApproval(request("See you at eight.")); card || !strings.Contains(summary, "eve@lab.example") || !strings.Contains(summary, "at eight") {
+		t.Fatalf("a short request is read out whole: %q, card %v", summary, card)
+	}
+	if summary, card := describeApproval(request(strings.Repeat("word ", 100))); !card || summary != voiceLongReview {
+		t.Fatalf("a long request needs its card: %q, card %v", summary, card)
+	}
+}
+
+func TestVoiceApprovalWaitsForPlayback(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(100, 0)
+	gate := newVoiceApprovalGate(func() time.Time { return now })
+	first := pendingVoiceItem{id: "first", version: 1}
+	gate.upsert(first)
+	gate.tell(first)
+	gate.replyBegan()
+	end := now.Add(10 * time.Second)
+	gate.replyEnded(end)
+	now = end.Add(-time.Nanosecond)
+	early, ok := gate.newestAnnounced()
+	if ok || gate.list()[0].announced {
+		t.Fatal("a reply still playing became a target")
+	}
+	now = end.Add(time.Nanosecond)
+	if heard, ok := gate.newestAnnounced(); !ok || heard.id != first.id || early.announced {
+		t.Fatal("only a new utterance after playback should have a target")
+	}
+	if gate.interrupted(now) {
+		t.Fatal("a later interruption repeated a fully played request")
+	}
+	next := pendingVoiceItem{id: "next", version: 1}
+	gate.upsert(next)
+	gate.tell(next)
+	gate.replyBegan()
+	if !gate.interrupted(now) {
+		t.Fatal("a cut did not request another reading")
+	}
+	gate.replyEnded(now)
+	if _, ok := gate.newestAnnounced(); ok {
+		t.Fatal("a yes after a cut must not approve either request")
+	}
+	gate.replyBegan()
+	gate.tell(next) // The repeated note reached the model after this reply began.
+	gate.replyEnded(now)
+	if _, ok := gate.newestAnnounced(); ok {
+		t.Fatal("an unrelated reply made a cut request available")
+	}
+	gate.replyBegan()
+	gate.replyEnded(now)
+	if heard, ok := gate.newestAnnounced(); !ok || heard.id != next.id {
+		t.Fatal("the person could not answer the repeated request")
+	}
+	next.version++
+	gate.upsert(next)
+	if _, ok := gate.newestAnnounced(); ok {
+		t.Fatal("a new version inherited a previous reading")
 	}
 }
 

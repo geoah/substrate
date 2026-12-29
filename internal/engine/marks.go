@@ -22,6 +22,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"time"
@@ -85,6 +86,11 @@ func (t *txn) directMark(actor substrate.Actor) mark {
 // setMark writes one property's whole mark through the fold. The effect
 // names its time only where it is not the transaction's clock.
 func (t *txn) setMark(ref eref, property string, m mark) error {
+	_, err := t.fold(t.markOp(ref, property, m))
+	return err
+}
+
+func (t *txn) markOp(ref eref, property string, m mark) foldOp {
 	op := foldOp{
 		Kind: foldMark, Ref: ref.Kind, ID: ref.ID, Property: property,
 		Pinned: m.Pinned, SetBy: m.SetBy, OnBehalfOf: m.OnBehalfOf, DerivedFrom: m.DerivedFrom,
@@ -93,8 +99,29 @@ func (t *txn) setMark(ref eref, property string, m mark) error {
 		at := m.SetAt.UTC()
 		op.SetAt = &at
 	}
-	_, err := t.fold(op)
-	return err
+	return op
+}
+
+// setMarks is setMark for every property one write set, in one statement and
+// still one effect for each mark that moved.
+func (t *txn) setMarks(ref eref, marks map[string]mark) error {
+	names := sortedKeys(marks)
+	if len(names) == 1 || t.bulk != nil {
+		for _, name := range names {
+			if err := t.setMark(ref, name, marks[name]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	moved, err := t.upsertMarks(ref, names, marks)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		t.noteFolded(t.markOp(ref, name, marks[name]), foldResult{changed: moved[name]})
+	}
+	return nil
 }
 
 // unmark drops one property's mark: a deleted property is nobody's, so the
@@ -117,7 +144,17 @@ func (t *txn) applyMark(ref eref, property string, m mark) (bool, error) {
 	}
 	res, err := t.exec(`
 		INSERT INTO property_marks (record_kind, record_id, property, pinned, set_by, on_behalf_of, derived_from, set_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)
+		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)`+markUpsertSQL,
+		ref.Kind, ref.ID, property, m.Pinned, m.SetBy, m.OnBehalfOf, derived, m.SetAt)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// markUpsertSQL moves a mark that stands, only where one of its facts moved.
+const markUpsertSQL = `
 		ON CONFLICT (repository, record_kind, record_id, property) DO UPDATE SET
 			pinned = EXCLUDED.pinned, set_by = EXCLUDED.set_by, on_behalf_of = EXCLUDED.on_behalf_of,
 			derived_from = EXCLUDED.derived_from, set_at = EXCLUDED.set_at
@@ -125,13 +162,46 @@ func (t *txn) applyMark(ref eref, property string, m mark) (bool, error) {
 		   OR property_marks.set_by       IS DISTINCT FROM EXCLUDED.set_by
 		   OR property_marks.on_behalf_of IS DISTINCT FROM EXCLUDED.on_behalf_of
 		   OR property_marks.derived_from IS DISTINCT FROM EXCLUDED.derived_from
-		   OR property_marks.set_at       IS DISTINCT FROM EXCLUDED.set_at`,
-		ref.Kind, ref.ID, property, m.Pinned, m.SetBy, m.OnBehalfOf, derived, m.SetAt)
-	if err != nil {
-		return false, err
+		   OR property_marks.set_at       IS DISTINCT FROM EXCLUDED.set_at`
+
+// upsertMarks writes the named marks of one record and answers those of which
+// a fact moved.
+func (t *txn) upsertMarks(ref eref, names []string, marks map[string]mark) (map[string]bool, error) {
+	if len(names) == 0 {
+		return nil, nil
 	}
-	n, err := res.RowsAffected()
-	return n > 0, err
+	var pinned []bool
+	var setBy, onBehalfOf, derivedFrom []string
+	var setAt []time.Time
+	for _, name := range names {
+		m := marks[name]
+		derived, err := jsonList(m.DerivedFrom)
+		if err != nil {
+			return nil, err
+		}
+		pinned, setBy, onBehalfOf = append(pinned, m.Pinned), append(setBy, m.SetBy), append(onBehalfOf, m.OnBehalfOf)
+		derivedFrom, setAt = append(derivedFrom, string(derived)), append(setAt, m.SetAt)
+	}
+	rows, err := t.query(`
+		INSERT INTO property_marks (record_kind, record_id, property, pinned, set_by, on_behalf_of, derived_from, set_at)
+		SELECT $1, $2, u.property, u.pinned, u.set_by, u.on_behalf_of, u.derived_from::jsonb, u.set_at
+		FROM unnest($3::text[], $4::boolean[], $5::text[], $6::text[], $7::text[], $8::timestamptz[])
+			AS u(property, pinned, set_by, on_behalf_of, derived_from, set_at)`+markUpsertSQL+`
+		RETURNING property`,
+		ref.Kind, ref.ID, names, pinned, setBy, onBehalfOf, derivedFrom, setAt)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	moved := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		moved[name] = true
+	}
+	return moved, rows.Err()
 }
 
 // insertMark writes one mark row a resync restates, over a scope it cleared.
@@ -195,6 +265,9 @@ func (p pathList) Scan(src any) error {
 
 // marksOf reads one record's marks, property → mark.
 func (t *txn) marksOf(ref eref) (map[string]mark, error) {
+	if s := t.reads.subject(ref); s != nil {
+		return maps.Clone(s.marks), nil
+	}
 	rows, err := t.query(`
 		SELECT property, pinned, set_by, on_behalf_of, derived_from, set_at FROM property_marks
 		WHERE record_kind = $1 AND record_id = $2`, ref.Kind, ref.ID)
@@ -205,12 +278,42 @@ func (t *txn) marksOf(ref eref) (map[string]mark, error) {
 	return scanMarks(rows)
 }
 
+// marksOfAll reads the marks of many records of one kind, by id.
+func (t *txn) marksOfAll(kind string, ids []string) (map[string]map[string]mark, error) {
+	rows, err := t.query(`
+		SELECT record_id, property, pinned, set_by, on_behalf_of, derived_from, set_at FROM property_marks
+		WHERE record_kind = $1 AND record_id = ANY($2::text[])`, kind, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]map[string]mark{}
+	for rows.Next() {
+		var id, property string
+		var m mark
+		if err := rows.Scan(append([]any{&id}, m.dests(&property)...)...); err != nil {
+			return nil, err
+		}
+		m.SetAt = m.SetAt.UTC()
+		if out[id] == nil {
+			out[id] = map[string]mark{}
+		}
+		out[id][property] = m
+	}
+	return out, rows.Err()
+}
+
+// dests are the scan destinations of one mark's row.
+func (m *mark) dests(property *string) []any {
+	return []any{property, &m.Pinned, &m.SetBy, &m.OnBehalfOf, pathList{&m.DerivedFrom}, &m.SetAt}
+}
+
 func scanMarks(rows *sql.Rows) (map[string]mark, error) {
 	out := map[string]mark{}
 	for rows.Next() {
 		var property string
 		var m mark
-		if err := rows.Scan(&property, &m.Pinned, &m.SetBy, &m.OnBehalfOf, pathList{&m.DerivedFrom}, &m.SetAt); err != nil {
+		if err := rows.Scan(m.dests(&property)...); err != nil {
 			return nil, err
 		}
 		m.SetAt = m.SetAt.UTC()

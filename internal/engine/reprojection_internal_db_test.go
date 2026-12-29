@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -203,6 +204,36 @@ func pendingReprojectionsOf(t *testing.T, ds *dataset) []string {
 		out = append(out, p.kind)
 	}
 	return out
+}
+
+// The end of an agent run reads its chat by reference while every other write
+// waits, so a pass does the server's own kinds before the providers', whose
+// names sort first.
+func TestAPassDoesTheServersOwnKindsFirst(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := testdb.Repository(t)
+	svc := openReprojTree(t, MigratedDSN(t), t.TempDir(), reprojTree(t))
+	defer func() { _ = svc.Close() }()
+	if _, err := svc.CreateRepository(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := svc.Dataset(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds := opened.(*dataset)
+	waitReprojection(t, ds)
+	const mail, message, task = "providers.substrate.reamde.dev/google/gmailmessage", "substrate.reamde.dev/llm/message", "samples.example.com/tasks/task"
+	every := indexFilter{moved: true, every: true}
+	if err := ds.inRawTx(ctx, func(t *txn) error {
+		return t.requestReprojections([]indexReprojection{{kind: mail, refs: every}, {kind: task, refs: every}, {kind: message, refs: every}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := pendingReprojectionsOf(t, ds), []string{message, mail, task}; !slices.Equal(got, want) {
+		t.Errorf("the pass goes through %v, want %v", got, want)
+	}
 }
 
 func waitReprojection(t *testing.T, ds *dataset) {

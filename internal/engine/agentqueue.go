@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -524,7 +525,14 @@ func (ds *dataset) unansweredThreads(ctx context.Context) (threads []string, ok 
 	if err != nil || pending {
 		return nil, false, err
 	}
-	rows, err := ds.db.QueryContext(ctx, `
+	err = ds.sweepRows(ctx, "unanswered turn sweep", func(rows *sql.Rows) error {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		threads = append(threads, id)
+		return nil
+	}, `
 		WITH settled AS MATERIALIZED (
 		  SELECT id, (props->>'finishedAt')::timestamptz AS finished_at
 		  FROM records
@@ -542,18 +550,7 @@ func (ds *dataset) unansweredThreads(ctx context.Context) (threads []string, ok 
 		)
 		ORDER BY s.id`,
 		typeThread, typeMessage, threadOK, agentModeChat, nowUTC().Add(-unansweredTurnWindow), msgRelThread)
-	if err != nil {
-		return nil, false, err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, false, err
-		}
-		threads = append(threads, id)
-	}
-	return threads, true, rows.Err()
+	return threads, err == nil, err
 }
 
 // readQueuedRow reads the row of a queued message whose write was left in

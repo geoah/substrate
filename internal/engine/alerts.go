@@ -289,8 +289,12 @@ func (t *txn) settleParkedAlert(triggerID string) error {
 	// A park that still stands may be one from before the trigger's newest
 	// ok run, which the streak does not count: the failing alert then ends
 	// here all the same.
-	reads, err := readFailing(t.ctx, t.tx, []string{triggerID})
-	if err != nil || len(reads) != 1 || !reads[0].open || reads[0].standing > 0 {
+	read, err := t.failingNow(triggerID)
+	if errors.Is(err, errSweepStopped) {
+		// The delivery settles all the same, and the next pass ends the alert.
+		return nil
+	}
+	if err != nil || !read.open || read.standing > 0 {
 		return err
 	}
 	return t.resolveFailingAlert(triggerID)

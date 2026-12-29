@@ -59,11 +59,11 @@ trigger, a host call and the call API all address it with.
   the `duration` datatype, an ISO 8601 string (`PT30S`); absent defaults to 5s
   and the loader caps it at 60s. Starting the body's process, at admission or
   when a delivery finds it stopped, is bounded apart: by the larger of
-  `timeout` and 5s, and by two minutes for a PEP 723 body. One record read
-  may carry a shorter bound of its own, `host.records.get(kind, id,
+  `timeout` and 5s, and by two minutes for a PEP 723 body. One `get` or
+  `list` may carry a shorter bound of its own, `host.records.get(kind, id,
   timeout=2)`, in seconds: a read that has not answered by then raises, and
-  the body goes on. It is for a read the body can do without once its work
-  is done, such as the one behind a link it adds to an answer.
+  the body goes on. It is for a read the body can do without, such as the one
+  behind a link it adds to an answer, or one source of several.
 - Optional **`arguments:`** and **`returns:`** are the flat named IO: a caller's
   arguments are checked before the body runs, the returned value after.
   [Arguments and returns](#arguments-and-returns) is the whole grammar.
@@ -95,6 +95,8 @@ trigger, a host call and the call API all address it with.
   code writes under the account's `syncStreams`, so `sync status` marks that
   stream `erroring` when a delivery of the function parks
   ([the sync trait](bundles.md#the-sync-trait)).
+- Optional **`line:`** says how a call of the function reads to a person, as
+  one sentence in three forms ([how a call reads](#how-a-call-reads)).
 - Optional **`execution`** (`foreground`, the default, or `background`) says
   how an agent's call runs: `background` answers the agent with a handle at
   once and delivers the result to its thread when the body ends
@@ -238,6 +240,69 @@ when the trigger is written and again at each fire ([Triggers](#triggers)). A
 record or webhook delivery checks neither side, because its payload is the
 envelope below rather than `args`, and no delivery checks `returns:`, because a
 delivery applies the effects and discards the output.
+
+### How a call reads
+
+A chat shows each call of a tool as one line, and the function says what it
+is
+([0381](decisions/0381-a-tool-declares-how-a-call-of-it-reads-and-the-engine-writes-the-line.md)):
+
+```yaml
+arguments:
+  - name: query
+    type: string
+    required: true
+line:
+  icon: web
+  action: Search the web for “{query}”
+  doing: Searching the web for “{query}”
+  done: Searched the web for “{query}”
+```
+
+The engine places the call's arguments when the call is made, and every
+client shows the same words ([what a client reads](agents.md#how-a-call-reads)). The three forms are one sentence, because a call
+is stored before it ends:
+
+- **`action`** is what a call would do. It is shown while a call waits for
+  approval and after one failed, was declined or was canceled, so it does not
+  claim that anything happened. It also reads after "wants to".
+- **`doing`** is what a running call is doing.
+- **`done`** is what a call that ended well did.
+- **`icon`** is optional, one of `web`, `records`, `write`, `command`,
+  `files`, `agent`, `plan`, `tools`, `message`, `time` and `tool`. Absent
+  means `tool`.
+
+In a form:
+
+- `{query}` places the argument `query`, and `{text|q}` the first of the two
+  that has a value.
+- `[ for “{q}”]` is a phrase that appears only when every placeholder in it
+  has a value. Brackets do not nest.
+- Everything else is text. Write your own quotes around a placeholder. A form
+  cannot hold a brace or a square bracket of its own.
+
+The loader refuses a form that is not one line of 1 to 100 characters, that
+says nothing outside its placeholders and brackets, or that places anything
+but a declared top-level argument of type `string`, `int`, `float` or `enum`
+that is not `repeated`. A placeholder outside brackets names a `required`
+argument: an optional one goes in a bracketed phrase, so a line never has a
+hole.
+
+A placed value is text or a number: its first line, without control
+characters, at most 60 characters. An address in it shows its host alone. A
+rendered form is at most 100 characters.
+
+**An argument has no secret mark**, so do not place one that can hold a
+secret, and do not place the words of a message somebody sends: say "Send a
+message" instead.
+
+A package that declares a `line` needs vocabulary dialect 10. State it in the
+header (`dialect: 10`), so an older server answers with the dialect it lacks
+([the dialect](vocabulary.md#vocabulary-evolution-and-the-dialect-contract)).
+A function without a `line` reads as its tool name in words and its first
+text argument: `Search meetings: “budget review”`. An agent that others call
+may declare a `line` too, over its one argument `{input}`
+([agents](agents.md#the-manifest)).
 
 ## Host functions
 
@@ -885,7 +950,7 @@ The whole surface:
 
 ```python
 host.records.get(kind, id, timeout=None)          # the record, or None; timeout bounds this one read, in seconds
-host.records.list(kinds, where=None, first=None, after=None, order=None)
+host.records.list(kinds, where=None, first=None, after=None, order=None, timeout=None)
 host.records.search(q, kinds, k=None, mode=None)  # hits, with .pending beside them
 host.records.aggregate(body)                      # the aggregate read's result
 host.functions.call(function, input=None)         # permissions.call gated
@@ -1276,9 +1341,10 @@ for doc in docs:
 the moment the body writes it, as `substrate: function log` with the function,
 an `invocation` id and the `delivery` key, so a body the runner kills at its
 `timeout` has still said where it was; the kill itself follows as `substrate:
-function invocation failed` under the same `invocation`. A line is truncated at
-4096 characters, and an invocation keeps 200 of them, with the rest counted in
-one last line rather than kept. The parent also enforces the line and
+function invocation failed` under the same `invocation`, with the whole error
+and its traceback. An agent that called the function reads what the body raised
+and no traceback. A line is truncated at 4096 characters, and an invocation
+keeps 200 of them, with the rest counted in one last line rather than kept. The parent also enforces the line and
 frame limits before keeping or forwarding logs. A child that exceeds
 the protocol limits is stopped and its invocation fails.
 One message between a body and the
@@ -1975,8 +2041,12 @@ however many deliveries park: a park within five minutes of the alert's last
 write changes nothing, and a later one rewrites `lastSeenAt`, `count` and
 `detail`. A retry that delivers or skips, a forget, and a settled schedule
 fire's or sync's retirement recount it, and set `state` to `resolved` once
-nothing of the trigger stands parked; the next park reopens it. The owner may
-put `resolved` by hand. The next dispatcher pass after a trigger is deleted
+nothing of the trigger stands parked. A trigger that works again closes it too:
+once the newest park is older than `SUBSTRATE_HEALTH_FAILING_AFTER` and a later
+run settled `ok`, the next dispatcher pass resolves the alert, while the parked
+deliveries stay on the trigger to retry or forget
+([decision 0387](decisions/0387-a-parked-deliveries-alert-ends-when-its-trigger-works-again.md)).
+The next park reopens it. The owner may put `resolved` by hand. The next dispatcher pass after a trigger is deleted
 resolves its alerts
 ([decision 0177](decisions/0177-a-failing-alert-needs-a-standing-park-and-ends-with-the-last-one-or-its-trigger.md)). The alert is
 written under the callable's actor, so a record trigger over `core/alert`
@@ -1987,9 +2057,10 @@ code always fails parks once instead of feeding itself
 alerts, and the console shows them on the provider's, agent's, tool's and
 MCP connection's pages.
 
-**A trigger whose every delivery fails for an hour reads `failing`.** A
-dispatcher pass reads each trigger's run rows, at most once a minute, and
-opens a second alert, keyed `trigger.failing/<trigger id>` at level `error`,
+**A trigger whose every delivery fails for an hour reads `failing`.** The
+dispatcher reads each trigger's run rows beside its passes, at most once a
+minute, and opens a second alert, keyed `trigger.failing/<trigger id>` at level
+`error`,
 when an enabled trigger has parked runs since its newest `ok` run, at least
 one of them for a delivery that still stands parked (or is being retried),
 and the oldest parked run from the first standing one on is older than
@@ -2000,7 +2071,7 @@ skipped run neither starts nor ends the streak. `count` is those parked runs,
 from its `firstSeenAt`. The next `ok` delivery of the trigger, dispatched or
 retried by hand, resolves it in the transaction that settles the delivery;
 so does the transaction that ends the streak's last standing park (a
-forget, a retry that skips, a retirement), and the next pass resolves it when
+forget, a retry that skips, a retirement), and the next read resolves it when
 no park of the streak stands or the trigger is disabled or deleted. A park
 from before the newest `ok` run never holds it open, and a retry that fails
 again adds a parked run without moving `firstSeenAt`
@@ -2017,7 +2088,8 @@ callable is still broken reads `ok` until a new park outlives the window.
 that uses up its turns, its tool calls, its time or its model's output ends
 before its work is finished. Its delivery still settles `ok`, because what the
 run wrote stands and nothing retries it, so neither alert above opens. When a
-limit ended the last three runs of a trigger's agent, the same pass opens an
+limit ended the last three runs of a trigger's agent, or as few as its
+schedule fires in a week (the first one of a weekly job), the same read opens an
 alert keyed `trigger.unfinished/<trigger id>` at level `error`: `detail` names
 the limit the newest run hit and what to change, `count` is the runs in a row,
 and `about` references the trigger, the agent and the newest run's thread,
@@ -2026,7 +2098,7 @@ pass reads it, so one that somebody continued and that then finished is a
 finished run. Parked runs, and threads that run again or were stopped, neither
 count nor end the streak. The pass that finds a finished run resolves the
 alert, and so does the one after the trigger is disabled or deleted. The owner
-who resolves it by hand hears again after three more such runs. It
+who resolves it by hand hears again after as many more such runs. It
 counts for `health` and `failingSince` as the failing alert does.
 
 **A direct call of a networked function writes a run row.** A call through

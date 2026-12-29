@@ -1,5 +1,6 @@
 /** A provider's connected accounts, one row each: what it is, how its sync
- * is doing in plain words, when it last synced and how often it does, and
+ * is doing in plain words, when it last synced, when its newest item is
+ * from, how often it syncs, and
  * the verbs an account takes (connect, sync now, pause, change what it
  * brings in, disconnect). Technical mode adds each account's id and its
  * parked deliveries. The row the address names (`?account=`) is scrolled to
@@ -14,7 +15,11 @@ import {
   ConnectButton,
 } from "@/components/providers/account-actions"
 import { ToneText } from "@/components/providers/provider-marks"
-import { PauseButton, SyncNowButton } from "@/components/sync/sync-panel"
+import {
+  NewestItem,
+  PauseButton,
+  SyncNowButton,
+} from "@/components/sync/sync-panel"
 import { TableFrame } from "@/components/ui/table"
 import { useTechnicalDetails } from "@/hooks/use-console-preferences"
 import { useNow } from "@/hooks/use-now"
@@ -68,6 +73,7 @@ export function AccountsSection({
             <th className="px-3 py-2 font-medium">Account</th>
             <th className="px-3 py-2 font-medium">How it’s doing</th>
             <th className="px-3 py-2 font-medium">Last synced</th>
+            <th className="px-3 py-2 font-medium">Newest item</th>
             <th className="px-3 py-2 font-medium">How often</th>
             {technical && <th className="px-3 py-2 font-medium">Deliveries</th>}
             <th className="px-3 py-2">
@@ -103,6 +109,7 @@ export function AccountsSection({
                     : undefined
                 }
                 lag={totals.lag}
+                quiet={Boolean(sync?.quietSince)}
                 connectBlocked={connectBlocked}
               />
             )
@@ -123,6 +130,7 @@ function AccountRow({
   parked,
   lastParked,
   lag,
+  quiet,
   connectBlocked,
 }: {
   account: AccountView
@@ -135,6 +143,8 @@ function AccountRow({
   /** The newest parked run of the account's sync: its error and when. */
   lastParked?: { error: string; at?: string }
   lag: number
+  /** Nothing new came for much longer than usual. */
+  quiet: boolean
   connectBlocked: boolean
 }) {
   const ref = useRef<HTMLTableRowElement>(null)
@@ -157,6 +167,7 @@ function AccountRow({
     : connectionWords(account.tokenStatus, providerName, account.tokenError)
   const every = enumLabel(account.kind, "syncFrequency", account.syncFrequency)
   const at = account.sync.lastSyncedAt
+  const newest = account.sync.newestItemAt
   return (
     <tr
       ref={ref}
@@ -199,6 +210,13 @@ function AccountRow({
       </td>
       <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
         <span title={at}>{at ? relativeTime(at) : "Never"}</span>
+      </td>
+      <td className="px-3 py-2.5 text-muted-foreground" title={newest}>
+        {newest ? (
+          <NewestItem at={newest} quiet={quiet} />
+        ) : (
+          account.syncable && "None yet"
+        )}
       </td>
       <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
         {every ?? "—"}

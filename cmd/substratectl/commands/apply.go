@@ -9,7 +9,6 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -575,7 +574,7 @@ func (a *app) applySchemaDocuments(ctx context.Context, cl *client, docs []map[s
 	var confirm *substrate.ConversionConfirm
 	if allowDataLoss {
 		var plan *substrate.VocabularyPlan
-		err := a.whileWaiting("previewing "+shape, func() (err error) {
+		err := a.whileWaiting(ctx, cl, "previewing "+shape, func() (err error) {
 			plan, err = cl.planVocabulary(ctx, docs, opts)
 			return err
 		})
@@ -597,7 +596,7 @@ func (a *app) applySchemaDocuments(ctx context.Context, cl *client, docs []map[s
 		}
 	}
 	var applied *vocabularyApplied
-	err := a.whileWaiting("applying "+shape, func() (err error) {
+	err := a.whileWaiting(ctx, cl, "applying "+shape, func() (err error) {
 		applied, err = cl.applyVocabulary(ctx, docs, confirm, opts)
 		return err
 	})
@@ -610,43 +609,8 @@ func (a *app) applySchemaDocuments(ctx context.Context, cl *client, docs []map[s
 	for _, m := range applied.HeldMappings {
 		fmt.Fprintf(a.out, "%s/%s held: waits on %s from %s (install it, then apply again)\n", vocabulary.DocRecordMapping, m.ID, m.From, m.Package)
 	}
+	a.sayIndexesPending(ctx, cl)
 	return nil
-}
-
-// progressEvery is how often a vocabulary request still in flight says so.
-// The server admits a batch in one transaction and answers only at its end,
-// which on a large repository is minutes (issue 720).
-const progressEvery = 10 * time.Second
-
-// whileWaiting runs call and, until it returns, prints what is in flight and
-// how long it has taken to errOut once per progressEvery. The lines go to
-// stderr and never to stdout, so a script reading the summary reads what it
-// always did, and none prints when the answer comes inside one interval. The
-// printer has stopped by the time whileWaiting returns, so no progress line
-// lands after the summary.
-func (a *app) whileWaiting(what string, call func() error) error {
-	if a.progressEvery <= 0 {
-		return call()
-	}
-	started := a.now()
-	stop, stopped := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(stopped)
-		tick := time.NewTicker(a.progressEvery)
-		defer tick.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-tick.C:
-				fmt.Fprintf(a.errOut, "%s, %s elapsed\n", what, a.now().Sub(started).Round(time.Second))
-			}
-		}
-	}()
-	err := call()
-	close(stop)
-	<-stopped
-	return err
 }
 
 // batchShape counts a vocabulary batch for its progress line: "96 documents

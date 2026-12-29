@@ -67,6 +67,10 @@ func (t *txn) syncOrphaned(target eref) error {
 	if err != nil {
 		return err
 	}
+	if d, known := t.reads.derivedOf(target); known && d.orphaned == orphan {
+		return nil
+	}
+	t.reads.forgetDerived(target)
 	if orphan {
 		_, err = t.exec(
 			`UPDATE records SET orphaned_at = $3 WHERE kind = $1 AND id = $2 AND deleted_at IS NULL AND orphaned_at IS NULL`,
@@ -174,27 +178,20 @@ func (ds *dataset) collectOrphans(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	cutoff := nowUTC().Add(-grace)
-	rows, err := ds.db.QueryContext(ctx, `
-		SELECT kind, id FROM records
-		WHERE deleted_at IS NULL AND orphaned_at IS NOT NULL AND orphaned_at < $1
-		ORDER BY orphaned_at LIMIT $2`, cutoff, gcBatch)
-	if err != nil {
-		return 0, err
-	}
 	var victims []eref
-	for rows.Next() {
+	if err := ds.sweepRows(ctx, "orphan collection", func(rows *sql.Rows) error {
 		var v eref
 		if err := rows.Scan(&v.Kind, &v.ID); err != nil {
-			_ = rows.Close()
-			return 0, err
+			return err
 		}
 		victims = append(victims, v)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
+		return nil
+	}, `
+		SELECT kind, id FROM records
+		WHERE deleted_at IS NULL AND orphaned_at IS NOT NULL AND orphaned_at < $1
+		ORDER BY orphaned_at LIMIT $2`, cutoff, gcBatch); err != nil {
 		return 0, err
 	}
-	_ = rows.Close()
 
 	n := 0
 	for _, ref := range victims {

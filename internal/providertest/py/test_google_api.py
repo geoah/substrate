@@ -120,6 +120,75 @@ class AccountTest(unittest.TestCase):
             api.account(config(a), "", api.CALENDAR_READ)
 
 
+class SeveralAccountsTest(unittest.TestCase):
+    """Two accounts can do it, and the call names neither."""
+
+    def setUp(self):
+        on = ["enabledGmailWrite", "enabledCalendar", "enabledCalendarWrite", "enabledDrive"]
+        scopes = [SCOPE + s for s in ("gmail.modify", "calendar", "drive.readonly")]
+        self.home = acct("ada@example.com", on, scopes, token="home")
+        self.work = acct("ada@work.example.com", on, scopes, token="work")
+        self.both = config(self.home, self.work)
+        self.has, self.asked = {}, []
+        real, api.request = api.request, self.request
+        self.addCleanup(setattr, api, "request", real)
+
+    def request(self, input, token, method, origin, path, params=None, body=None, text=False):
+        self.asked.append((token, method, path))
+        status = self.has.get((token, path), 404)
+        if status != 200:
+            raise api.GoogleError(status, "no")
+        return {"id": path.rsplit("/", 1)[1]}
+
+    def pick(self, need, path="", **named):
+        return api.account(self.both, "", need, (api.GMAIL_API, path) if path else None, **named)[0]
+
+    def test_the_mailbox_that_has_the_thread(self):
+        self.has = {("work", "/t/1"): 200, ("home", "/t/1"): 400}
+        self.assertIs(self.pick(api.GMAIL_READ, "/t/1"), self.work)
+        self.assertIs(self.pick(api.GMAIL_WRITE, "/t/1"), self.work)
+        self.assertEqual({method for _, method, _ in self.asked}, {"GET"})
+
+    def test_a_named_account_is_not_looked_for(self):
+        got, _ = api.account(self.both, "ada@example.com", api.GMAIL_READ, (api.GMAIL_API, "/t/1"))
+        self.assertIs(got, self.home)
+        self.assertEqual(self.asked, [])
+
+    def test_a_calendar_named_by_its_address(self):
+        self.assertIs(self.pick(api.CALENDAR_WRITE, "/e/1", calendar="Ada@Work.example.com"), self.work)
+        self.assertEqual(self.asked, [])
+
+    def test_what_both_have_is_read_from_either_and_changed_in_neither(self):
+        self.has = {("work", "/e/1"): 200, ("home", "/e/1"): 200}
+        self.assertIs(self.pick(api.DRIVE_READ, "/e/1"), self.home)
+        with self.assertRaisesRegex(ValueError, "have what this call names.*ada@example.com, ada@work"):
+            self.pick(api.CALENDAR_WRITE, "/e/1")
+
+    def test_what_nobody_has_and_what_names_nothing_name_the_accounts(self):
+        with self.assertRaisesRegex(ValueError, "none of the accounts.*ada@example.com, ada@work"):
+            self.pick(api.GMAIL_READ, "/t/2")
+        with self.assertRaisesRegex(ValueError, "name one in account: ada@example.com, ada@work"):
+            self.pick(api.GMAIL_WRITE)
+
+    def test_an_outage_is_not_an_absence(self):
+        self.has = {("work", "/t/1"): 200, ("home", "/t/1"): 503}
+        with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
+            self.pick(api.GMAIL_READ, "/t/1")
+
+    def test_a_search_reads_every_account_and_names_one_that_failed(self):
+        def read(token, who):
+            if token == "work":
+                raise api.GoogleError(500, "down")
+            return [who]
+
+        found, failed = api.every_account(self.both, "", api.GMAIL_READ, read)
+        self.assertEqual(found, [("ada@example.com", ["ada@example.com"])])
+        self.assertEqual(failed, [{"account": "ada@work.example.com", "why": "google answered HTTP 500: down"}])
+        self.work["token"] = self.home["token"] = ""
+        with self.assertRaisesRegex(RuntimeError, "not connected yet"):
+            api.every_account(self.both, "", api.GMAIL_READ, read)
+
+
 class MailTest(unittest.TestCase):
     def reply(self, headers, me="ada@example.com", reply_all=False):
         def fake(input, token, method, origin, path, params=None, body=None, text=False):

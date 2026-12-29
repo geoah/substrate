@@ -509,8 +509,8 @@ func TestEveryBackgroundPassIsClassedForARetake(t *testing.T) {
 				continue
 			}
 			where := name + " " + funcName(fn)
-			// spawn and start themselves pass on the name their caller gave.
-			forwards := fn.Name.Name == "spawn" || fn.Name.Name == "start"
+			// spawn, start and besidePasses pass on the name their caller gave.
+			forwards := fn.Name.Name == "spawn" || fn.Name.Name == "start" || fn.Name.Name == "besidePasses"
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				if startsGoroutine(n) {
 					goroutines[where]++
@@ -528,7 +528,7 @@ func TestEveryBackgroundPassIsClassedForARetake(t *testing.T) {
 				switch {
 				case sel.Sel.Name == "spawn" && len(call.Args) > 0:
 					arg = call.Args[0]
-				case sel.Sel.Name == "start" && len(call.Args) == 3:
+				case (sel.Sel.Name == "start" || sel.Sel.Name == "besidePasses") && len(call.Args) == 3:
 					arg = call.Args[1]
 				default:
 					return true
@@ -595,6 +595,7 @@ type launches struct {
 // (TestEveryBackgroundPassIsClassedForARetake).
 var directGoroutines = map[string]launches{
 	"archive.go (*dataset).waitArchiveConn":                   {1, "measures the archive's delay while its pass waits, which ends it and waits for it; it writes nothing"},
+	"indexkeep.go (*service).sayIndexWaits":                   {1, "logs whom an index build waits for until the pass ends, which waits for it; it writes nothing"},
 	"machinelinks.go (*machineLinks).start":                   {1, "a cancel when the service shuts down"},
 	"machinelinks.go (*machineWorker).dial":                   {1, "says on the machine's record that one try takes long; each write reads the records it changes"},
 	"agentparallel.go (*agentLoop).dispatchRun":               {2, "the launcher and the tool calls of one agent turn, which the turn waits for inside its own task (chat turn, judge, …)"},

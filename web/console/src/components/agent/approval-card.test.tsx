@@ -234,6 +234,39 @@ it("keeps the exact sandbox script visible for review and the operation name und
   expect(details.textContent).toContain("run_script")
 })
 
+it("leads with the line of an environment's call, and of no other server's", async () => {
+  const line = {
+    icon: "command",
+    action: "Run “Make -C Web test”",
+    doing: "Running “Make -C Web test”",
+    done: "Ran “Make -C Web test”",
+  }
+  const ask = (sandbox: boolean) =>
+    serve(
+      approval("pending", {
+        function: undefined,
+        tool: "worker_exec",
+        line,
+        mcp: {
+          server: { ref: "substrate.reamde.dev/llm/mcpserver/worker" },
+          sandbox,
+          tool: "workspace_exec",
+        },
+        arguments: { command: "Make -C Web test" },
+      })
+    )
+  ask(true)
+  renderCard()
+  expect(
+    await screen.findByText("Secretary wants to run “Make -C Web test”.")
+  ).toBeTruthy()
+  cleanup()
+  ask(false)
+  renderCard()
+  await screen.findByRole("button", { name: "Approve" })
+  expect(screen.queryByText(/wants to run “Make/)).toBeNull()
+})
+
 it("folds reviewed sandbox inputs into the completed card", async () => {
   serve(
     approval("done", {
@@ -1329,7 +1362,7 @@ it("distinguishes a task search from consent to run it", async () => {
     })
   )
   renderCard()
-  await screen.findByText("Search tasks")
+  await screen.findByText("Search tasks for “meeting”")
   const inspect = screen.getByRole("button", { name: "Details" })
   expect(inspect.getAttribute("aria-expanded")).toBe("false")
   fireEvent.click(inspect)

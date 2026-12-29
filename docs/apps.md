@@ -949,7 +949,11 @@ delete it answers `503`: the token is still live, so ask again.
 
 ## Scopes
 
-A scope is a verb and a pattern:
+Request up to 64 distinct scopes in a `scope` parameter of at most 4,096
+bytes. A reader that needs several kinds can name each one individually.
+The owner chooses which of those scopes to grant.
+
+A scope is a verb and a pattern.
 
 | Verb | Pattern over | Reaches |
 | --- | --- | --- |

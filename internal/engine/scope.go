@@ -177,13 +177,26 @@ func openRepositoryPool(ctx context.Context, dsn, role string, maxConns int, tra
 	if maxConns < MinRepositoryConnections {
 		return nil, fmt.Errorf("substrate/engine: the repository pool's cap is %d: it must be at least %d, so each repository gets two connections", maxConns, MinRepositoryConnections)
 	}
-	return openPinnedPool(ctx, dsn, role, maxConns, tracer)
+	return openPinnedPool(ctx, dsn, role, sessionName, maxConns, tracer)
+}
+
+// sessionName is the application_name of the connections a repository's work
+// runs on, unless the DSN gives one. A session that does one thing adds what
+// after it (sweepread.go), and whoever waits for it is told that name
+// (indexkeep.go sessionWait).
+const sessionName = "substrate"
+
+// nameSession names the connections of cfg, for pg_stat_activity.
+func nameSession(cfg *pgx.ConnConfig, name string) {
+	if cfg.RuntimeParams["application_name"] == "" {
+		cfg.RuntimeParams["application_name"] = name
+	}
 }
 
 // openPinnedPool opens a pool whose connections scopedConnector pins to a
 // repository as it hands them out: the repositories' shared one, and the
 // archive snapshots' (ArchiveConnections).
-func openPinnedPool(ctx context.Context, dsn, role string, maxConns int, tracer pgx.QueryTracer) (*pgxpool.Pool, error) {
+func openPinnedPool(ctx context.Context, dsn, role, name string, maxConns int, tracer pgx.QueryTracer) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("substrate/engine: parse dsn: %w", err)
@@ -192,6 +205,7 @@ func openPinnedPool(ctx context.Context, dsn, role string, maxConns int, tracer 
 	cfg.MinConns = 0
 	cfg.MaxConnIdleTime = repositoryConnIdle
 	cfg.ConnConfig.Tracer = tracer
+	nameSession(cfg.ConnConfig, name)
 	// A released connection is unpinned before it is idle, so no idle
 	// connection carries the last repository's setting. scopedConnector pins
 	// every acquisition anyway; this is the second wall, and it costs one
@@ -360,6 +374,7 @@ func openPool(dsn, repository, role string) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("substrate/engine: parse dsn: %w", err)
 	}
+	nameSession(cfg, sessionName)
 	db := stdlib.OpenDB(*cfg, stdlib.OptionAfterConnect(func(ctx context.Context, c *pgx.Conn) error {
 		if repository != "" {
 			if _, err := c.Exec(ctx, `SELECT set_config($1, $2, false)`, repositorySetting, repository); err != nil {
@@ -382,3 +397,15 @@ func openPool(dsn, repository, role string) (*sql.DB, error) {
 // errNoScope is the internal marker for "a repository-scoped path was reached
 // without a repository". It should never surface to a caller.
 var errNoScope = fmt.Errorf("substrate/engine: no repository scope")
+
+// sessionPID is the Postgres process that serves conn, 0 where the driver
+// does not say.
+func sessionPID(conn *sql.Conn) (pid uint32) {
+	_ = conn.Raw(func(dc any) error {
+		if c, ok := dc.(*stdlib.Conn); ok {
+			pid = c.Conn().PgConn().PID()
+		}
+		return nil
+	})
+	return pid
+}

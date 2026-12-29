@@ -1304,12 +1304,12 @@ them:
 | `bundles` | `stable` | Bundle status and `bind`, and the catalog with its one `add` ([bundles](bundles.md)). |
 | `auth` | `beta` | `/register`, `/login`, `/password`, `/totp`, `/tokens`, `/identity`, `/repository/delete`, `/repository/rename` and `/signout/everywhere` ([users and tokens](auth.md)). Since revision 3 a sign-in names a person, `identity`, and may name the repository it opens ([decision 0274](decisions/0274-a-person-signs-in-as-an-identity-beside-the-repositories-and-picks-the-repository.md)). Since revision 4 every token is held to its person's roles, a person who is not an admin reaches `/tokens` and `/identity` for their own, and `GET /identity` lists the roles held in each repository ([roles](auth.md#roles)). Since revision 5 an admin renames the repository at `/repository/rename`, its former name resolving for 90 days ([renaming a repository](auth.md#renaming-a-repository)). Revision 6 adds reading and acknowledging [server release notes](auth.md#server-release-notes) at `/identity/release-notes`. Since revision 7 a token an app's token minted names it in `mintedUnder` and [ends with it](auth.md#a-token-an-app-makes). |
 | `apps` | `beta` | App authorization: `/oauth/authorize`, `/oauth/token`, `/oauth/revoke` and their two metadata documents, the owner's `/api/v1/authorizations`, and `POST /api/v1/vocabulary/takeover` ([authorizing apps](apps.md)). |
-| `vocabulary` | `beta` | `/api/v1/vocabulary/apply`, `/plan` and `/upgrade`, and a trait's implementors ([vocabulary](vocabulary.md)). Since revision 3 a kind's description says its `control` class ([roles](auth.md#roles)). |
+| `vocabulary` | `beta` | `/api/v1/vocabulary/apply`, `/plan`, `/upgrade` and, since revision 5, `/progress`, and a trait's implementors ([vocabulary](vocabulary.md)). Since revision 3 a kind's description says its `control` class ([roles](auth.md#roles)). |
 | `retention` | `experimental` | `GET /api/v1/retention`: how long each kind's history is kept, as declared, overridden and in effect ([retention](#retention)). |
 | `merge` | `beta` | `POST /api/v1/merge` and `POST /api/v1/split`. |
 | `secrets` | `experimental` | `POST /api/v1/secrets/move` and `POST /api/v1/secrets/ssh-key`: the two ways to make one of your own secrets beside writing its record ([secrets](secrets.md#the-api)). |
 | `connect` | `beta` | Revision 2 requires [browser confirmation](bundles.md#the-oauth-facility) with `POST /api/v1/oauth/start`, `GET /api/v1/oauth/callback` and `POST /api/v1/oauth/consent`. Use `?pair=0` in the same browser and `?pair=1` for another device. Without that parameter a request lacking `Origin` starts pairing. |
-| `sync` | `beta` | `GET /api/v1/sync/status`. |
+| `sync` | `beta` | `GET /api/v1/sync/status`. Since revision 2 a row says when the account's [newest item](traits.md#the-newest-item) is from, `newestItemAt`, and since when it is quiet, `quietSince`. |
 | `domain` | `beta` | [Verify domain](auth.md#verify-domain): `POST /api/v1/repository/domain` and its `/verify`. |
 | `export` | `beta` | `GET /api/v1/export`, the repository's recovery export: its archive as one tar, the manifest last ([backups](operations.md#backups), [the stored format](stored-format.md#the-archive)). Revision 2 is the archive's layout. |
 | `search` | `beta` | The ranked read, `q=` on the records route ([search](#search)). It has no route of its own. Revision 2 adds property selection with `select`. |
@@ -1319,7 +1319,7 @@ them:
 | `aggregate` | `experimental` | [The aggregate read](#the-aggregate-read), `aggregate=` on the records route. |
 | `embeddings` | `experimental` | The semantic arm of `q=`, its one door. |
 | `units` | `experimental` | `GET /api/v1/units` and `GET /api/v1/units/convert` ([units](#units-and-conversions)). |
-| `agents` | `experimental` | The agent chat and call routes, and a thread's `events`, `stop` and `continue` ([agents](agents.md)). Since revision 6 a message sent while a chat turn runs joins it ([a message while a turn runs](agents.md#a-message-while-a-turn-runs)). Since revision 7 a chat message may name the question it answers, `repliesTo` ([a message that answers a question](agents.md#a-message-that-answers-a-question)), and a resolved question, approval and change request link whose hand resolved it ([who resolved it](agents.md#who-resolved-it)). Since revision 8 the tool events and a tool row say when the call ran, `startedAt` and `finishedAt` ([when a call ran](agents.md#when-a-call-ran)). Revision 9 adds optional [chat effort](agents.md#chat-effort). Revision 10 adds [desktop expiry and owner stop requests](agent-sandbox.md#use-an-offline-desktop) on approval records. Revision 11 adds [tool review](agents.md#tool-review) through `autonomy` on chat and the thread, plus [task history and grants](agents.md#work-across-turns). Revision 15 adds [`cutBy` on the result](agents.md#a-reply-that-was-cut-short) and the causes `output_limit` and `output_filtered` for empty cuts. Revision 17 adds owner-initiated disposal of an idle draft at `llm/task/{id}/close`. Revision 18 lets an agent [open the sandbox a request needs](agent-sandbox.md) and starts its new chats with the review its owner chose. Revision 19 lets [work longer than one run](agents.md#work-longer-than-one-run) go on by itself, with `continues` on the result and on the `error` event. Revision 21 says which [spend limit a chat waits at](agents.md#a-chat-that-waits-at-a-spend-limit), `paused`, and keeps a thread's cost by the hour, `hourlyCost`. Revision 22 lets a message name [another model for an open chat](agents.md#session-options). Revision 23 lets the owner [decline a call with a reason](agents.md#approvals). Revision 24 adds [chat images](agents.md#chat-images). |
+| `agents` | `experimental` | The agent chat and call routes, and a thread's `events`, `stop` and `continue` ([agents](agents.md)). Since revision 6 a message sent while a chat turn runs joins it ([a message while a turn runs](agents.md#a-message-while-a-turn-runs)). Since revision 7 a chat message may name the question it answers, `repliesTo` ([a message that answers a question](agents.md#a-message-that-answers-a-question)), and a resolved question, approval and change request link whose hand resolved it ([who resolved it](agents.md#who-resolved-it)). Since revision 8 the tool events and a tool row say when the call ran, `startedAt` and `finishedAt` ([when a call ran](agents.md#when-a-call-ran)). Revision 9 adds optional [chat effort](agents.md#chat-effort). Revision 10 adds [desktop expiry and owner stop requests](agent-sandbox.md#use-an-offline-desktop) on approval records. Revision 11 adds [tool review](agents.md#tool-review) through `autonomy` on chat and the thread, plus [task history and grants](agents.md#work-across-turns). Revision 15 adds [`cutBy` on the result](agents.md#a-reply-that-was-cut-short) and the causes `output_limit` and `output_filtered` for empty cuts. Revision 17 adds owner-initiated disposal of an idle draft at `llm/task/{id}/close`. Revision 18 lets an agent [open the sandbox a request needs](agent-sandbox.md) and starts its new chats with the review its owner chose. Revision 19 lets [work longer than one run](agents.md#work-longer-than-one-run) go on by itself, with `continues` on the result and on the `error` event. Revision 21 says which [spend limit a chat waits at](agents.md#a-chat-that-waits-at-a-spend-limit), `paused`, and keeps a thread's cost by the hour, `hourlyCost`. Revision 22 lets a message name [another model for an open chat](agents.md#session-options). Revision 23 lets the owner [decline a call with a reason](agents.md#approvals). Revision 24 adds [chat images](agents.md#chat-images). Revision 25 adds `line` to the tool events, to each `toolCalls` entry of a stored message and to an approval ([how a call reads](agents.md#how-a-call-reads)). |
 | `mcp` | `experimental` | The MCP door at `/mcp` and its protected-resource metadata ([connecting an assistant](mcp.md)). Revision 5 adds optional [effort](agents.md#chat-effort) to the chat tool. Revision 6 adds `cutBy` to the chat answer and reports empty cuts as `failed`. Revision 7 adds JSON chunks for oversized structured properties. Revision 8 adds `select` to query. Revision 9 adds `passages`. |
 | `images` | `experimental` | The outbound image proxy `GET /api/v1/images` ([image proxy](#image-proxy)). |
 | `operatorDefaults` | `experimental` | `GET /api/v1/operator/defaults` ([operator defaults](#operator-defaults)). |
@@ -1327,10 +1327,10 @@ them:
 | `push` | `experimental` | `GET /api/v1/push/key`, `GET /api/v1/push/badge` and `GET /api/v1/push/events/{eventId}`, the `core/device` kind, and pushes for `reply`, `failed`, `request` and `read` ([push](#push)). Listed only while the operator leaves push on. |
 | `publishing` | `experimental` | Publishing one of the repository's own packages under an authority it proved: `POST /api/v1/packages/publish`, `POST /api/v1/packages/release` (a package's next release, not a record's `…/release`, which is the marks'), `GET /api/v1/packages/releases`, and the document and closures another server installs from under `/published/` ([publishing](publishing.md)). |
 | `neighborhood` | `experimental` | `POST /api/v1/neighborhood`: 1- or 2-hop temporally filtered subgraph traversal over record references. |
-| `mcpClients` | `experimental` | Remote MCP client presets, tool discovery refresh, and OAuth start: `GET /api/v1/mcp/presets`, `POST /api/v1/mcp/servers/{id}/refresh`, and `POST /api/v1/mcp/servers/{id}/oauth/start`. Revision 2 uses the same [pairing and confirmation](bundles.md#the-oauth-facility) as provider accounts. |
+| `mcpClients` | `experimental` | Remote MCP client presets, tool discovery refresh, and OAuth start: `GET /api/v1/mcp/presets`, `POST /api/v1/mcp/servers/{id}/refresh`, and `POST /api/v1/mcp/servers/{id}/oauth/start`. Revision 2 uses the same [pairing and confirmation](bundles.md#the-oauth-facility) as provider accounts. Revision 3 keeps a discovered tool's `title` and declared `line` ([remote MCP tools](agents.md#remote-mcp-tools)). |
 | `machineAgent` | `experimental` | The [agent of a machine](machines.md), which the machine downloads from its server without a token: `GET /agent/install.sh` is the script that installs it, `GET /agent/{system}/substrate-sandbox` the program for a system such as `linux-arm64`, with its SHA-256 as the `ETag`, and `GET /agent/{system}/substrate-sandbox.sha256` that hash. |
 | `machines` | `experimental` | [Machines](machines.md) that environments run on: `POST /api/v1/machines/{provider}/token` makes the token that a machine's agent connects with and answers with it once, `GET /api/v1/machines/connect` takes that agent's WebSocket, `POST /api/v1/machines/{provider}/connect` tries a machine now, and `POST /api/v1/environments/{id}/prepare` prepares an environment anew. Revision 2 also reads a private repository with an SSH key: `checkoutToken` of an `llm/environment` takes a private key as well as a token. |
-| `voice` | `experimental` | `GET /api/v1/voice`, `POST /api/v1/voice/tickets`, `GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice` and `GET /api/v1/voice/control`: live bidirectional audio sessions and proactive control events. Revision 2 adds [session speech preferences and per-call progress](#live-conversation-events). Revision 4 lists each live provider's `voices` and adds the `openailive` wire (OpenAI's GPT-Live models). |
+| `voice` | `experimental` | `GET /api/v1/voice`, `POST /api/v1/voice/tickets`, `GET /api/v1/substrate.reamde.dev/core/agent/{name}/voice` and `GET /api/v1/voice/control`: live bidirectional audio sessions and proactive control events. Revision 2 adds [session speech preferences and per-call progress](#live-conversation-events). Revision 4 lists each live provider's `voices` and adds the `openailive` wire (OpenAI's GPT-Live models). Revision 5 adds `line` to `moss.progress`. |
 
 Every entry lists the `rest` surface except `mcp`, which lists `mcp` alone.
 
@@ -2744,12 +2744,33 @@ second it reports.
   [goes on by itself](agents.md#work-longer-than-one-run) in the chat.
 - `moss.progress` describes an invocation by `callId` and, from revision 2,
   `toolCallId`. The latter matches the thread's tool call. A direct tool
-  uses the same id for both. Show `tool` and optional `callable` while
-  `state` is `started`. A `finished` event carries `ok`. A background
-  job can still be running after the call returns a handle.
+  uses the same id for both. From revision 5 it carries `line`,
+  [how the call reads](agents.md#how-a-call-reads): show its `doing` form
+  while `state` is `started`, or `tool` and optional `callable` where there
+  is none. A `finished` event carries `ok`. A background job can still be
+  running after the call returns a handle.
 - `tool.cancel` names the affected parent `callIds`. Keep unrelated calls
   visible. Use the thread for results, approvals and background job state.
   Progress is temporary and may arrive before its saved message.
+
+### Answers by voice
+
+The voice model reads a request for approval out, and the person can answer it
+aloud ([decision 0394](decisions/0394-a-spoken-yes-approves-only-what-was-read-out-whole.md)):
+
+- Only a sentence that says yes and nothing else approves: "yes please", "okay,
+  go ahead". "Approve what?" is a question and goes to the agent. A no may
+  stand in a longer sentence.
+- A yes must start after the reply reading the request has finished playing.
+  If the person or provider cuts it off, the server asks for the whole request
+  to be read again. The person must then give a fresh answer.
+- Arguments over 400 bytes, and scripts, are not read out. The agent points to
+  the card, and a spoken yes is refused. A spoken no still declines.
+- A question with options takes the option's `value` or `label`, with words
+  such as "the" or "please" around it.
+
+Show the card of every request in the current thread, whatever was said. A press
+on it sends `approval.decide`.
 
 ### Announcements
 
