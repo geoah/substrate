@@ -49,6 +49,16 @@ type Tool struct {
 	Run         func(ctx context.Context, api API, args json.RawMessage) (any, error)
 }
 
+// MustLine is a line of the server's own tools. One that does not parse is a
+// mistake in the program, which then does not start.
+func MustLine(icon, action, doing, done string) *vocabulary.Line {
+	line, err := vocabulary.ParseLine(map[string]any{"icon": icon, "action": action, "doing": doing, "done": done})
+	if err != nil {
+		panic("mcp: a tool's line: " + err.Error())
+	}
+	return line
+}
+
 // MaxLargeResult is the default payload ceiling for LargeResult,
 // kept strictly below MaxResultTextLen so evidence persistence never truncates.
 const MaxLargeResult = 512 << 10

@@ -54,14 +54,13 @@ func cloudTool(path string) (mcp.Tool, error) {
 	input := workInput("operation account project", optional)
 	props := input["properties"].(map[string]any)
 	props["operation"] = map[string]any{"type": "string", "enum": ops}
-	return mcp.Tool{
+	return worded(mcp.Tool{
 		Name:        "workspace_cloud",
-		Title:       "Read Google Cloud status",
 		Description: description,
 		Hints:       mcp.Hints{ReadOnly: true, Idempotent: true},
 		Input:       input,
 		Run:         c.read,
-	}, nil
+	}), nil
 }
 
 func (c cloudTarget) read(ctx context.Context, _ mcp.API, raw json.RawMessage) (any, error) {
