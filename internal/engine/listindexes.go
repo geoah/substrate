@@ -10,8 +10,9 @@ package engine
 // the kind, and ends in the id that breaks a tie, so a page reads its own rows
 // and sorts none. created_at and updated_at are NOT NULL, so one index serves
 // both directions. `at` is null on many rows and sorts NULLS LAST both ways,
-// which no single index holds: this one is newest first, and oldest first
-// stays with records_at_idx. Partial on the live rows, which every list and
+// which no single index holds: this one is newest first. Oldest first reads it
+// backwards where the filter bounds `at` and so leaves no null (query.go
+// orderTerm), and stays with records_at_idx otherwise. Partial on the live rows, which every list and
 // count asks for unless it asks for tombstones, so a count of one kind reads
 // the index and no row.
 //
