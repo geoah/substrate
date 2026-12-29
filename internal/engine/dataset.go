@@ -106,6 +106,8 @@ type dataset struct {
 	// actors is the actor records this process has read standing in the
 	// repository (actors.go actorCache).
 	actors actorCache
+	// longRefs is the long repeated references reported (longrefs.go).
+	longRefs longRefs
 	// observedKinds is the kinds holding an observed segment (measured.go),
 	// so a record of any other kind leaves the fold without a probe.
 	observedKinds observedKinds
@@ -652,6 +654,11 @@ type txn struct {
 	// (applyEffects), so a refusal can name the body that has to change
 	// rather than the actor it writes as.
 	effectBy *vocabulary.Function
+	// applied is every effect list the transaction applied, and trigger what
+	// its trigger answered (pagedKindRecord, pagedKindFire), empty with none:
+	// what a slow write's log line says of it (changelogtiming.go).
+	applied [][]effect
+	trigger string
 	// wc is the context tx was begun under (beginWrite): the request's until
 	// commit starts, the commit budget's from then on. Nil on a
 	// transaction that commits some other way.
@@ -984,10 +991,11 @@ func (ds *dataset) inTxOn(ctx context.Context, db *sql.DB, actor substrate.Actor
 	// sql.ErrTxDone and changes nothing. It runs before wc.release, so the
 	// transaction ends here and not in database/sql's answer to the cancel.
 	var timing changelogTiming
-	defer timing.report(ds.svc.log, ds.scope.Repository)
+	var t *txn
+	defer func() { timing.report(ds.svc.log, ds.scope.Repository, t) }()
 	defer func() { _ = tx.Rollback() }()
 	_, scoped := substrate.ScopesFrom(ctx)
-	t := &txn{
+	t = &txn{
 		ctx: ctx, ds: ds, tx: tx, wc: wc, actor: actor,
 		principal: substrate.PrincipalFrom(ctx), onBehalfOf: substrate.OnBehalfOfFrom(ctx),
 		scoped: scoped, internal: internal,

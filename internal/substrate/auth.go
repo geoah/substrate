@@ -28,6 +28,21 @@ func PrincipalFrom(ctx context.Context) string {
 	return id
 }
 
+type routeKey struct{}
+
+// WithRoute binds the pattern of the route that took a request to ctx, never
+// the path itself, which holds record ids.
+func WithRoute(ctx context.Context, pattern string) context.Context {
+	return context.WithValue(ctx, routeKey{}, pattern)
+}
+
+// RouteFrom returns the pattern of the route behind the work, empty for work
+// no request asked for.
+func RouteFrom(ctx context.Context) string {
+	pattern, _ := ctx.Value(routeKey{}).(string)
+	return pattern
+}
+
 // The SCOPES of an app's token ride the context beside the principal, for the
 // same reason: the engine's owner-only gates (revoking a token, creating or
 // deleting an account, starting a provider connect) must refuse a request

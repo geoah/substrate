@@ -1633,6 +1633,9 @@ func (t *txn) write(sp *applySpec) (*erow, error) {
 				m.DerivedFrom = sp.chosen[name]
 				marks[name] = m
 			}
+			if declared {
+				t.noteLongRefs(sp.ref(), name, p, row.Props[name])
+			}
 			// A carried record brings its vectors and its queue with it
 			// (move.go carryVectors): its text is the text they were made of.
 			if p, ok := sp.ty.Prop(name); ok && p.Embed && !t.movingRecords {

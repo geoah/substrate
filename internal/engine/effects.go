@@ -382,6 +382,7 @@ func (t *txn) lockEffectTargets(effects []effect) error {
 // after this call.
 func (t *txn) applyEffects(emit []string, effects []effect) error {
 	t.setEffectEmit(emit)
+	t.applied = append(t.applied, effects)
 	if t.seqLocked {
 		t.reads = newEffectReads()
 		defer t.forgetReads()

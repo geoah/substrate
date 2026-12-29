@@ -1816,7 +1816,7 @@ func (ds *dataset) deliver(ctx context.Context, tr *trigger, ch substrate.Change
 		return res, err
 	}
 	err = ds.inTx(ctx, actor, false, func(t *txn) error {
-		t.causedBy = ch.Seq
+		t.causedBy, t.trigger = ch.Seq, owner.kind
 		if err := t.applyEffects(tr.Callable.Caps.Emit, effects); err != nil {
 			return err
 		}
@@ -2666,6 +2666,7 @@ func (ds *dataset) functionFire(ctx context.Context, tr *trigger, mode, fid stri
 	}
 	var res deliverResult
 	err = ds.inTx(ctx, actor, false, func(t *txn) error {
+		t.trigger = owner.kind
 		if err := t.applyEffects(tr.Callable.Caps.Emit, effects); err != nil {
 			return err
 		}
@@ -3251,7 +3252,7 @@ func (ds *dataset) pagedDrain(ctx context.Context, fn *vocabulary.Function, base
 
 		var merged map[string]int
 		err = ds.inTx(ctx, actor, false, func(t *txn) error {
-			t.causedBy = causedBy
+			t.causedBy, t.trigger = causedBy, owner.kind
 			if err := t.applyEffects(emit, effects); err != nil {
 				return err
 			}
