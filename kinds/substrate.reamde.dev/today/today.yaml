@@ -294,7 +294,11 @@ data:
   # 21: each checker run serves at most two tasks from the day's batch.
   # Only the evidence and advice tools are available. A settled delivery
   # with missing advice counts as a try even when it wrote nothing.
-  version: 21
+  # 22: age ends no suggestion that is high or urgent, that its check says
+  # still stands, or that age ended before and somebody put back; the number
+  # of quiet days is the owner's (`quietDays` on `preference`), and what age
+  # ends says so on its advice (`fadedAt`, `fadedAfterDays`).
+  version: 22
 ---
 # ---- the bundle document: the install unit ------------------------------------
 # Thirteen kinds, eight functions and three agents. The triggers (triggers.yaml)

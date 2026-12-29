@@ -230,7 +230,7 @@ without `tasks` those parts stay empty.
 
 | Kind          | What it is                                                                                                                                              |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `preference`  | The owner's settings, one record with the id `default`: their zone, when they last looked, whether their day is prepared for them, and what the app adds to an agent session it starts and the address it starts one at (`recipe`, `sessionStart`). |
+| `preference`  | The owner's settings, one record with the id `default`: their zone, when they last looked, whether their day is prepared for them, after how many quiet days an unanswered suggestion ends (`quietDays`), and what the app adds to an agent session it starts and the address it starts one at (`recipe`, `sessionStart`). |
 | `plan`        | One day's plan as the owner saved it, with the id `d<YYYYMMDD>`: what they picked, how overlapping meetings were settled, and where unfinished things went. |
 | `advice`      | The verdict on one task, suggested or open (yours and open, cannot be told, already a task, settled, or not yours) with the line it rests on and when it was checked; since version 8 also how it starts (`step`, with a `question`, and quoted `facts`; a `brief` is declared and not written), who asked, as what the task was checked (`checkedAs`), and a suggestion of who the owner is waiting on and why (`holder`, `holderWhy`: the owner asked them, or they said they have it). The suggestion is never a state: a task is with someone else only by the owner's own `correction` of it. Its id is the task's. |
 | `digest`      | What happened on one project since the owner last looked: the latest thing in a sentence, and each item with its time. Its id is the project's.         |
@@ -259,7 +259,12 @@ other meeting or task than that record names.
   was put off (`notBefore`), and otherwise from the task's
   `originAt`, and from when the row was written only where it has none: a suggestion carried over from an older store, or written at
   night from the day's messages, is as old as its words. It also deletes
-  `preparation` records older than three days. It does nothing until an app
+  `preparation` records older than three days. Since version 22 the number
+  of days is `quietDays` on the `preference` (7, or 0 for never), a
+  suggestion that is high or urgent or whose advice says `show` is left, and
+  one that ends says so on its advice (`fadedAt`, `fadedAfterDays`)
+  ([decision 0910](decisions/0910-age-ends-no-suggestion-that-still-matters-and-says-what-it-ended.md)).
+  It does nothing until an app
   has written the owner's `preference`, so adding the package alone
   abandons nothing.
 - `prepare`, every fifteen minutes, when a calendar event is written, and

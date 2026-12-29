@@ -401,7 +401,7 @@ Kept: `task`, `answer`, `reason`, `evidence`, `objectedAt`, `objection`. Added i
 | `waiting`        | string                                | For `show`: who is waiting on the owner and since when, such as "Ana Lima, since Monday 23 November". Never someone the owner is waiting on (version 8)                         |
 | `checkedAt`      | datetime                              | When it was checked                                                                                                                                                              |
 | `checkedThrough` | datetime                              | How far the read of the sources went                                                                                                                                             |
-| `quietSince`     | datetime                              | When anything was last said where the task was made: its thread's newest message, or else when it was said. `fade` abandons an unanswered suggestion seven days after (version 7)|
+| `quietSince`     | datetime                              | When anything was last said where the task was made: its thread's newest message, or else when it was said. `fade` abandons an unanswered suggestion seven days after (version 7), or the owner's `quietDays`|
 
 `answer` is written too, for a reader that knows only it: `show` is `task`, `settled` is `done`, `merge`
 and `drop` are `dismiss`. `unsure` writes none (version 7): a reader that selects the advised option above

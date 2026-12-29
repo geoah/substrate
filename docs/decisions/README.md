@@ -519,3 +519,5 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0377](0377-the-indexes-of-a-kinds-lists-are-built-behind-the-listener-and-not-by-a-migration.md) | The indexes of a kind's lists are built behind the listener and not by a migration | accepted |
 | [0378](0378-a-commit-asks-the-dispatcher-for-a-pass-and-the-tick-stays-behind-it.md) | A commit asks the dispatcher for a pass, and the tick stays behind it | accepted |
 | [0379](0379-an-archive-pass-reads-its-snapshot-on-a-connection-of-its-own.md) | An archive pass reads its snapshot on a connection of its own | accepted |
+| [0910](0910-age-ends-no-suggestion-that-still-matters-and-says-what-it-ended.md) | Age ends no suggestion that still matters, and says what it ended | accepted |
+| [0911](0911-a-suggestion-that-was-closed-can-wait-again.md) | A suggestion that was closed can wait again | accepted |

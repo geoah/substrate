@@ -567,8 +567,10 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	// Version 19 gives preparer and checker one more turn and call, to load the tools of a connected server that waits.
 	// Version 20 lists GPT-6.2 Sol in place of GPT-5.
 	// Version 21 isolates pairs and retries missing advice on a settled delivery.
-	if version != 21 {
-		t.Errorf("the today package is at version %v, want 21", version)
+	// Version 22 leaves a pressing suggestion and one that stands, counts the owner's own quiet days,
+	// and says on a suggestion's advice that age ended it.
+	if version != 22 {
+		t.Errorf("the today package is at version %v, want 22", version)
 	}
 	property := func(kind, name string) map[string]any {
 		t.Helper()
@@ -585,7 +587,7 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	for name, want := range map[string]string{
 		"step": "enum", "question": "string", "facts": "json", "brief": "text", "asker": "string", "askedAt": "datetime",
 		"holder": "enum", "holderName": "string", "holderSince": "datetime", "holderQuote": "string", "holderFrom": "reference",
-		"holderWhy": "enum", "checkedAs": "enum",
+		"holderWhy": "enum", "checkedAs": "enum", "fadedAt": "datetime", "fadedAfterDays": "int",
 	} {
 		if p := property("advice", name); p["type"] != want || p["required"] == true || p["default"] != nil {
 			t.Errorf("advice.%s: type %v, required %v, default %v; want an optional %s with no default", name, p["type"], p["required"], p["default"], want)
@@ -621,6 +623,10 @@ func TestTodayVersionEightIsAdditive(t *testing.T) {
 	}
 	if p := property("preference", "recipe"); p["type"] != "text" {
 		t.Errorf("preference.recipe is %v, want text", p["type"])
+	}
+	// 0 is never, and a preference that says nothing is a week.
+	if p := property("preference", "quietDays"); p["type"] != "int" || fmt.Sprint(p["default"], p["min"]) != "7 0" {
+		t.Errorf("preference.quietDays: type %v, default %v, min %v", p["type"], p["default"], p["min"])
 	}
 	// An address that starts a session holds the place the brief goes.
 	if p := property("preference", "sessionStart"); p["type"] != "string" || p["pattern"] != `\{prompt\}` {
@@ -806,6 +812,34 @@ func TestTheCheckerPromptDefinesWhatItProposes(t *testing.T) {
 	call, _, closed := strings.Cut(call, "}")
 	if !found || !closed || !slices.Equal(strings.Split(call, ", "), asked) {
 		t.Errorf("the prompt's call of advise names {%s}, want exactly %v", call, asked)
+	}
+}
+
+// A SUGGESTION THAT WAS CLOSED CAN WAIT AGAIN (decision 0911). The `tasks`
+// package is an app's, published from apps/tasks, and `fade` and `advise` read
+// `putBackAt` off its task: the two moves back to `proposed` stamp it.
+func TestAClosedSuggestionWaitsAgain(t *testing.T) {
+	raw, err := os.ReadFile("../apps/tasks/package/task.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	properties := asMapping(asMapping(doc["data"])["properties"])
+	if p := asMapping(properties["putBackAt"]); p["type"] != "datetime" || p["required"] == true {
+		t.Errorf("task.putBackAt is %v, want an optional datetime", p)
+	}
+	back := map[string]bool{}
+	for _, m := range asList(asMapping(properties["status"])["transitions"]) {
+		if move := asMapping(m); move["to"] == "proposed" {
+			from, _ := move["from"].(string)
+			back[from] = asMapping(move["stamps"])["putBackAt"] == "now"
+		}
+	}
+	if len(back) != 2 || !back["abandoned"] || !back["done"] {
+		t.Errorf("the moves back to proposed that stamp putBackAt are %v, want those from abandoned and done", back)
 	}
 }
 
@@ -1192,11 +1226,23 @@ store = {
         "putoff": record(TASK, "putoff", "2026-11-01T11:00:00Z", status="proposed", name="comes back next month", notBefore="2026-12-01T00:00:00Z"),
         "back": record(TASK, "back", "2026-11-01T12:00:00Z", status="proposed", name="came back this week", notBefore="2026-11-18T00:00:00Z"),
         "unanswered": record(TASK, "unanswered", "2026-11-01T13:00:00Z", status="proposed", name="came back and was left", notBefore="2026-11-12T00:00:00Z"),
+        # Said weeks ago, and still not age's to end: a pressing one, one its
+        # check says stands, one age ended before that was put back, and one
+        # put back this week after somebody else closed it. The last had its
+        # week since it was put back.
+        "high": record(TASK, "high", "2026-10-02T09:00:00Z", status="proposed", name="pressing", priority="high"),
+        "urgent": record(TASK, "urgent", "2026-10-03T09:00:00Z", status="proposed", name="more pressing", priority="urgent"),
+        "stands": record(TASK, "stands", "2026-10-04T09:00:00Z", status="proposed", name="its check says so", priority="medium"),
+        "again": record(TASK, "again", "2026-10-05T09:00:00Z", status="proposed", name="faded once", putBackAt="2026-11-01T09:00:00Z"),
+        "putback": record(TASK, "putback", "2026-10-06T09:00:00Z", status="proposed", name="closed by mistake", putBackAt="2026-11-17T09:00:00Z"),
+        "leftagain": record(TASK, "leftagain", "2026-11-01T14:00:00Z", status="proposed", name="put back and left", putBackAt="2026-11-10T09:00:00Z"),
     },
     ADVICE: {
         "answered": record(ADVICE, "answered", "2026-11-03T09:00:00Z", task=ref(TASK, "answered"), verdict="show", quietSince="2026-11-18T09:00:00Z"),
-        "silent": record(ADVICE, "silent", "2026-11-04T09:00:00Z", task=ref(TASK, "silent"), verdict="show", quietSince="2026-11-05T09:00:00Z"),
-        "later": record(ADVICE, "later", "2026-11-05T09:00:00Z", task=ref(TASK, "later"), verdict="show", quietSince="2026-12-05T09:00:00Z"),
+        "silent": record(ADVICE, "silent", "2026-11-04T09:00:00Z", task=ref(TASK, "silent"), verdict="unsure", quietSince="2026-11-05T09:00:00Z"),
+        "later": record(ADVICE, "later", "2026-11-05T09:00:00Z", task=ref(TASK, "later"), verdict="settled", quietSince="2026-12-05T09:00:00Z"),
+        "stands": record(ADVICE, "stands", "2026-11-05T09:00:00Z", task=ref(TASK, "stands"), verdict="show", quietSince="2026-10-04T09:00:00Z"),
+        "again": record(ADVICE, "again", "2026-11-05T09:00:00Z", task=ref(TASK, "again"), verdict="unsure", fadedAt="2026-10-20T03:10:00Z"),
         # Advice written before version 7 says nothing of its thread.
         "old": record(ADVICE, "old", "2026-11-02T09:00:00Z", task=ref(TASK, "old"), verdict="unsure"),
         "new": record(ADVICE, "new", "2026-11-15T09:00:00Z", task=ref(TASK, "new"), verdict="show", quietSince="2026-11-15T09:00:00Z"),
@@ -1214,31 +1260,38 @@ store = {
 }
 host = Host(store)
 out = fade.main(fire("2026-11-21T03:10:00Z"), host)
-assert out == {"output": {"abandoned": 8, "deleted": 3}}, out
+assert out == {"output": {"abandoned": 9, "deleted": 3}}, out
 patches = [e for e in host.effects.staged if e[0] == "patch"]
-assert [e[2] for e in patches] == ["carried", "ahead", "old", "passed", "unanswered", "silent", "later", "edge"], patches
+assert [e[2] for e in patches] == ["carried", "ahead", "old", "passed", "unanswered", "leftagain", "silent", "later", "edge"], patches
 for e in patches:
     # Under the version it read, and losing that race is a skip: a task the
     # owner answered meanwhile is never abandoned.
     assert e[1] == TASK and e[3] == {"status": "abandoned"} and e[4] == {"if_version": 3, "on_conflict": "yield"}, e
 deleted = [e[1:3] for e in host.effects.staged if e[0] == "delete"]
 assert deleted == [(PREPARATION, "d20261101"), (PREPARATION, "m-gone"), (PREPARATION, "c-edge")], deleted
+# What age ended says so on its own advice, made where no check wrote one: when, and after how
+# many whole days with nothing new said.
+said = {e[2]: e[3] for e in host.effects.staged if e[0] == "put"}
+assert list(said) == [e[2] for e in patches] and all(e[1] == ADVICE for e in host.effects.staged if e[0] == "put")
+assert said["carried"] == {"task": ref(TASK, "carried"), "fadedAt": "2026-11-21T03:10:00Z", "fadedAfterDays": 21}, said["carried"]
+assert (said["silent"]["fadedAfterDays"], said["edge"]["fadedAfterDays"], said["leftagain"]["fadedAfterDays"]) == (15, 7, 10), said
 # Only a suggestion old enough by its own words has its advice read.
-read = [g[1] for g in host.records.gets if g[0] == ADVICE]
+read = [i for q in host.listed for i in q["filter"]["ids"]]
 assert "answered" in read and "dated" in read and "new" not in read and "kept" not in read and "open" not in read, read
-assert fade.AFTER == datetime.timedelta(days=7) and fade.ASKED_AFTER == datetime.timedelta(days=3)
-# One fire reads the advice of so many, oldest first, and abandons none of
-# the ones it did not get to: they wait for the next day's fire.
-fade.ADVICE_READ = 3
-host = Host(store)
-assert fade.main(fire("2026-11-21T03:10:00Z"), host)["output"]["abandoned"] == 3
-assert [e[2] for e in host.effects.staged if e[0] == "patch"] == ["carried", "ahead", "old"], host.effects.staged
-fade.ADVICE_READ = 150
+assert fade.QUIET_DAYS == 7 and fade.ASKED_AFTER == datetime.timedelta(days=3)
+# The owner's own number of quiet days: twelve, and none at all, which ends no suggestion and still
+# clears the preparations.
+for days, ended in ((12, ["carried", "ahead", "old", "silent", "later"]), (0, [])):
+    host = Host(dict(store, **{PREFERENCE: {"default": record(PREFERENCE, "default", "2026-11-01T09:00:00Z", quietDays=days)}}))
+    out = fade.main(fire("2026-11-21T03:10:00Z"), host)["output"]
+    assert [e[2] for e in host.effects.staged if e[0] == "patch"] == ended and out["deleted"] == 3, (days, host.effects.staged)
 # Where there is no advice to read, a suggestion's own words and its day are
-# all there is: the one whose thread goes on is taken with the rest.
-host = Host({k: v for k, v in store.items() if k != ADVICE})
-assert fade.main(fire("2026-11-21T03:10:00Z"), host)["output"]["abandoned"] == 9
-assert [e[2] for e in host.effects.staged if e[0] == "patch"] == ["carried", "ahead", "old", "passed", "unanswered", "answered", "silent", "later", "edge"]
+# all there is: the one whose thread goes on is taken with the rest, and so are the two whose
+# advice kept them.
+host = Host(dict(store, **{ADVICE: {}}))
+assert fade.main(fire("2026-11-21T03:10:00Z"), host)["output"]["abandoned"] == 12
+assert [e[2] for e in host.effects.staged if e[0] == "patch"] == [
+    "stands", "again", "carried", "ahead", "old", "passed", "unanswered", "leftagain", "answered", "silent", "later", "edge"]
 
 # Adding the package alone abandons nothing: the same old suggestions, and no
 # preference record because no app was ever opened here.

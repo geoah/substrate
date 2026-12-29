@@ -203,7 +203,7 @@ a full `<kind>/<id>` path, such as `substrate.reamde.dev/tasks/list/<id>`, and a
 
 | Kind                | Id                          | Properties                                                                                                                                                                                                                                                                                                                                                                          | Written by                        |
 | ------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `today/preference`  | `default`                   | `timezone` (timezone), `prepareAt` (string `HH:MM`, default `06:30`; no longer read since version 5), `lastActiveAt` (datetime), `nightReadAt` (datetime), `urgentWait` (duration, an ISO 8601 string, default `PT2M`), `assistantPrepares` (bool, default true), `quietProjects` (reference at `lifecycle`, repeated); since version 8 `recipe` (text: what the owner adds to every brief) which Settings edits under "Added to every brief". The legacy `sessionStart` property is ignored by Today. | the app                           |
+| `today/preference`  | `default`                   | `timezone` (timezone), `prepareAt` (string `HH:MM`, default `06:30`; no longer read since version 5), `lastActiveAt` (datetime), `nightReadAt` (datetime), `urgentWait` (duration, an ISO 8601 string, default `PT2M`), `assistantPrepares` (bool, default true), `quietProjects` (reference at `lifecycle`, repeated), since version 22 `quietDays` (int, default 7: after how many quiet days `fade` ends an unanswered suggestion, 0 for never); since version 8 `recipe` (text: what the owner adds to every brief) which Settings edits under "Added to every brief". The legacy `sessionStart` property is ignored by Today. | the app                           |
 | `today/plan`        | `d<YYYYMMDD>`               | `day` (date, required), `picked` (reference, any, repeated), `overlaps` (json: `[{events: [path, path, …], chosen: path, several paths joined by "+", or "both", at: datetime, message: text, sentAt: datetime}]`; `events` are the meetings that share time, two or a chain of more where each overlaps the next, and `chosen` the ones the owner goes to; `at` is when it was chosen), `sends` (json: `[{to: path, text, sentAt}]`), `moves` (json: `[{task: path, to: date or "dropped"}]`: where the wrap sent each thing that carried over, `"dropped"` for one closed as not done), `savedAt` (datetime), `wrapSavedAt` (datetime)                                                                                 | the app, and nothing else         |
 | `today/advice`      | the task's id               | `task` (reference at `lifecycle`, required, `mustExist`, cascade), `answer` (enum `task done dismiss`, required), `reason` (string), `evidence` (reference, any), `objectedAt` (datetime), `objection` (string); since version 5 `verdict` (enum `show unsure merge settled drop`), `mergeInto` (reference at `lifecycle`), `quote` (string), `quoteFrom` (reference, any), `waiting` (string), `checkedAt` (datetime), `checkedThrough` (datetime); since version 7 `quietSince` (datetime); since version 8 `step` (enum `answer check open none`), `question` (string), `facts` (json), `brief` (text, declared and not written), `asker` (string), `askedAt` (datetime), `holder` (enum `owner person`: a suggestion, never a state), `holderName` (string), `holderSince` (datetime), `holderQuote` (string), `holderFrom` (reference, any), `holderWhy` (enum `asked taken`), `checkedAs` (enum `proposed open`), and no `answer` for an open task ([what the app does with each](#what-an-advice-says-of-a-task)) | the `advise` function, for the checker |
 | `today/digest`      | the list's id, or `unfiled` | `project` (reference at `lifecycle`, `mustExist`, cascade; absent on `unfiled`), `since` (datetime), `until` (datetime), `line` (string: the latest thing, in one sentence), `count` (int), `items` (json: `[{at: datetime, text, sources: [path], people: [path]}]`, newest first, at most 30), `needsOwner` (bool), `needsOwnerReason` (string), `sources` (reference, any, repeated) | whatever keeps the owner's memory |
@@ -259,7 +259,16 @@ The package also holds:
   (`notBefore`). Until version 7 it was two weeks from when it was said. It is abandoned under the version it read, so a task the owner answers meanwhile is left alone. It also
   deletes `today/preparation` records older than three days (two, until `prepare` counted a task's tries over three). An automation carrying out the owner's rule,
   not the assistant. It does nothing until the app has written `today/preference`, so adding the package
-  alone abandons nothing.
+  alone abandons nothing. Since version 22 ([decision
+  0910](../../../docs/decisions/0910-age-ends-no-suggestion-that-still-matters-and-says-what-it-ended.md)):
+  - The number of days is `quietDays` on `today/preference`: 7 where it is not set, 0 for never.
+  - It leaves a suggestion of priority `high` or `urgent`, and one whose advice has the verdict `show`.
+  - What it ends says so on the suggestion's `today/advice`, made where there was none: `fadedAt`, and in
+    `fadedAfterDays` how many whole days nothing had been said. An app lists what age ended as the
+    `abandoned` tasks whose advice has a `fadedAt` later than their `putBackAt`, and puts one back with
+    `status: proposed` (version 9 of the `tasks` package allows the move). `fadedAt` stays, so age does
+    not end that one a second time.
+  - A suggestion put back after anything else closed it counts its quiet days from `putBackAt`.
 - **Function `prepare`**, every fifteen minutes, when a calendar event is written, and when an urgent mark
   arrives that nobody has checked. It calls no model. It works out what has not been prepared and asks for
   it by writing a `today/preparation` record, whose id is derived from what is asked, so asking twice is
@@ -508,7 +517,9 @@ Kept: `task`, `answer`, `reason`, `evidence`, `objectedAt`, `objection`. Added i
 | `waiting`        | string                         | Who is waiting and since when, such as "Ana Lima, since Monday 23 November". Since version 9, for a task made from a meeting, only someone who speaks in it under their own name |
 | `checkedAt`      | datetime                       | When it was checked                                                                                                                                               |
 | `checkedThrough` | datetime                       | How far the read of the sources went                                                                                                                              |
-| `quietSince`     | datetime                       | When anything was last said where the task was made: its thread's newest message, or else when it was said. `fade` abandons an unanswered suggestion seven days after (version 7)|
+| `quietSince`     | datetime                       | When anything was last said where the task was made: its thread's newest message, or else when it was said. `fade` abandons an unanswered suggestion seven days after (version 7), or the owner's `quietDays`|
+| `fadedAt`        | datetime                       | When `fade` ended the suggestion. It stays where the suggestion is put back (version 22)                                                                          |
+| `fadedAfterDays` | int                            | How many whole days nothing had been said when it did (version 22)                                                                                                |
 
 `answer` is written too, for a reader that knows only it: `show` is `task`, `settled` is `done`, `merge`
 and `drop` are `dismiss`. `unsure` writes none (version 7): a reader that selects the advised option above
@@ -1882,7 +1893,7 @@ two more drawn finished, and leaving the app writes it at once.
 - **Putting a suggestion off leaves it a suggestion.** Any other choice under When writes `notBefore` and
   `deferrals` alone. Until then it is in no list that asks about it and in no count of what waits; the page
   of every open task lists it with when it comes back, also one that its advice would drop. `fade` counts its
-  seven quiet days from `notBefore`
+  quiet days from `notBefore`
   (today 18; an earlier version of the package counts them from when it was last said, and may drop one that
   is still put off).
 - **Each is written only to a task that is still `open` or `proposed`.** The write comes five seconds after
@@ -1900,7 +1911,8 @@ two more drawn finished, and leaving the app writes it at once.
   `drop`) is on the suggested tasks' page alone, unless it was put off. A project's own count of what is
   open ("9 open") is of open tasks, as before.
 - **Unchanged**: a suggested task is in Next only by rule 2 and three at most, the suggested tasks' page
-  answers every one, and `fade` abandons one nobody answered seven days after anything new was said.
+  answers every one, and `fade` abandons one nobody answered once nothing new was said for the owner's
+  `quietDays`, unless it is pressing or its check says it still stands.
 
 ## Next: what the day reads to say what to work on
 

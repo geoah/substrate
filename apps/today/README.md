@@ -361,7 +361,9 @@ done, dismissed, put off or changed. Changing what it says makes it the
 owner's task, in the same write: its priority, its project, a step of its
 own, or "Today" under When. It then no longer fades. Putting it off answers
 nothing: it is out of sight until its day, is suggested again then, and its
-week with nothing new counts from there. Meanwhile the page of every open
+week with nothing new counts from there. The week is `quietDays` on the
+day's preference, and a suggestion that is high or urgent, or that its check
+says still stands, does not fade. Meanwhile the page of every open
 task lists it, and says when it comes back.
 
 **A long press on a task's row** opens the system's menu, which a right click
