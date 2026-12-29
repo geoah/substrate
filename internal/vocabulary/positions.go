@@ -106,11 +106,12 @@ var declarationPositions = map[string]map[string]keyClass{
 	"functionDataKeys": {
 		"authority": atAuthority, "package": atWord, "description": atText, "approval": atWord,
 		"arguments": atObject("functionArgKeys"), "confirmation": atText, "effect": atWord,
-		"execution": atWord, "offer": atObject("functionOfferKeys"),
+		"execution": atWord, "line": atObject("functionLineKeys"), "offer": atObject("functionOfferKeys"),
 		"permissions": atObject("functionPermissionKeys"), "returns": atObject("functionArgKeys"),
 		"runtime": atWord, "source": atCode, "stream": atWord, "timeout": atWord,
 	},
 	"functionArgKeys":   {"description": atText, "name": atWord, "repeated": atWord, "required": atWord, "type": atRef, "values": atText},
+	"functionLineKeys":  {"action": atText, "doing": atText, "done": atText, "icon": atWord},
 	"functionOfferKeys": {"agents": atRef, "name": atWord},
 	"functionPermissionKeys": {
 		"agents": atRef, "call": atRef, "mutations": atWord, "network": atText,

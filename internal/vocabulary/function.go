@@ -187,6 +187,9 @@ type Function struct {
 	// absent) holds the loop until it returns. A trigger, a direct call and a
 	// host Call run the function the same way whatever it says.
 	Execution string
+	// Line is how a call of the function reads to a person, nil when the
+	// function declares none and its calls read as its name (record 0381).
+	Line *Line
 
 	// Definition is the declaration's own data map, exactly as authored — what
 	// the row stores as its properties (engine/vocabularywrite.go
@@ -761,7 +764,12 @@ var functionDataKeys = map[string]bool{
 	"offer": true,
 	// Whether an agent's call of it runs as a background job.
 	"execution": true,
+	// How a call of it reads to a person, as one line in three forms.
+	"line": true,
 }
+
+// functionLineKeys is `data.line`'s key set (line.go reads the value).
+var functionLineKeys = map[string]bool{"icon": true, "action": true, "doing": true, "done": true}
 
 // functionOfferKeys is `data.offer`'s key set: `agents` is the audience, the
 // one there is, named so that a second audience is a new key rather than a
@@ -887,6 +895,9 @@ func (l *loader) parseFunction(d Document) *Function {
 	if fn.Output, ok = l.parseFunctionIO(where, d.Data, "returns"); !ok {
 		return nil
 	}
+	if !l.parseFunctionLine(where, d.Data, fn) {
+		return nil
+	}
 	if fn = l.parseFunctionCaps(where, d.Data, fn); fn == nil {
 		return nil
 	}
@@ -894,6 +905,30 @@ func (l *loader) parseFunction(d Document) *Function {
 		return nil
 	}
 	return fn
+}
+
+// parseFunctionLine reads `data.line` (record 0381) and holds its placeholders
+// to the arguments the function declares, so a line that loaded never has a
+// hole. An argument has no secret mark: which ones a line shows is the
+// author's choice.
+func (l *loader) parseFunctionLine(where string, data map[string]any, fn *Function) bool {
+	raw, declared := data["line"]
+	if !declared {
+		return true
+	}
+	if keys, isMap := raw.(map[string]any); isMap {
+		l.checkKeys(where+": data.line", keys, functionLineKeys)
+	}
+	line, err := ParseLine(raw)
+	if err == nil {
+		err = line.Check(fn.Input)
+	}
+	if err != nil {
+		l.errf("%s: data.line: %v", where, err)
+		return false
+	}
+	fn.Line = line
+	return true
 }
 
 // parseFunctionOffer reads `data.offer` (record 0198). An offer is refused on

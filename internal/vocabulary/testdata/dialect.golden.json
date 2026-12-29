@@ -1,5 +1,5 @@
 {
-  "dialect": 9,
+  "dialect": 10,
   "keys": {
     "agentBudgetKeys": [
       "deadlineSeconds",
@@ -164,6 +164,7 @@
       "description",
       "effect",
       "execution",
+      "line",
       "offer",
       "package",
       "permissions",
@@ -172,6 +173,12 @@
       "source",
       "stream",
       "timeout"
+    ],
+    "functionLineKeys": [
+      "action",
+      "doing",
+      "done",
+      "icon"
     ],
     "functionOfferKeys": [
       "agents",
@@ -416,6 +423,15 @@
       "provider": 8,
       "storeAudio": 8,
       "voice": 8
+    },
+    "functionDataKeys": {
+      "line": 10
+    },
+    "functionLineKeys": {
+      "action": 10,
+      "doing": 10,
+      "done": 10,
+      "icon": 10
     },
     "objectPropKeys": {
       "writer": 5

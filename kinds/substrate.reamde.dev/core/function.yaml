@@ -19,7 +19,7 @@ data:
     or built into the substrate on the `host` runtime. The declaration IS
     the record — a write admits it, the commit activates it, and the dispatcher
     reads the registry this row rebuilds into.
-  version: 24
+  version: 25
   purpose: internal
   names:
     singular: function
@@ -173,6 +173,48 @@ data:
         name:
           type: string
           description: the tool name the model sees; absent means <package>_<name>
+    # One sentence in three forms, because the call is stored before it ends
+    # and never rewritten: the engine writes all three when the call is made,
+    # and a client picks one by the call's state (decision record 0381).
+    # `{argument}` places a top-level argument that is text or a number,
+    # `{a|b}` the first of them that has a value, and a phrase in [brackets]
+    # goes when its argument is missing. An argument has no secret mark, so
+    # leave out one that can hold a secret. The values of `icon` are
+    # vocabulary.LineIcons.
+    line:
+      type: object
+      description: how a call of this function reads to a person, as one line
+        in three forms
+      fields:
+        icon:
+          type: enum
+          values:
+            - web
+            - records
+            - write
+            - command
+            - files
+            - agent
+            - plan
+            - tools
+            - message
+            - time
+            - tool
+          description: the picture a client draws beside the line; absent
+            means `tool`
+        action:
+          type: string
+          required: true
+          description: what a call would do, shown while it waits for approval
+            or after it failed
+        doing:
+          type: string
+          required: true
+          description: what a running call is doing
+        done:
+          type: string
+          required: true
+          description: what a call that ended well did
     # The FLAT argument dialect: one level of named arguments, which is what
     # makes a card valid JSON Schema by construction and keeps the value check
     # off a recursion. `json` is the named escape hatch for a value whose shape

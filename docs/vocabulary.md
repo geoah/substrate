@@ -394,9 +394,12 @@ against the old shape. The contract has three parts.
 format a server reads: the closed key sets of every declaration document
 ([decision 0268](decisions/0268-a-new-declaration-key-raises-the-dialect-and-a-package-states-the-dialect-it-needs.md),
 which amends [0020](decisions/0020-dialect-keys-are-reserved-not-tolerated.md)).
-It is 6 today. A server refuses a document carrying a key it does not know,
+It is 10 today. A server refuses a document carrying a key it does not know,
 so every key added to a declaration, removed from one or moved between two
-raises the number, in the release that admits it. Dialect 6 added
+raises the number, in the release that admits it. Dialect 10 added `line`
+on a function declaration
+([0381](decisions/0381-a-tool-declares-how-a-call-of-it-reads-and-the-engine-writes-the-line.md));
+dialect 6 added
 `retention` on a kind and a package header
 ([0282](decisions/0282-a-kind-declares-how-long-its-history-is-kept-and-a-repository-may-override-it.md));
 dialect 5 made a property's `writer:` name types of actor
