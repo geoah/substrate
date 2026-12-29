@@ -388,6 +388,9 @@ func (t *txn) insertRefColumns(kind string, c *refColumns) error {
 	if len(c.src) == 0 {
 		return nil
 	}
+	for i, kind := range c.dstKind {
+		t.reads.forgetSubjects(eref{Kind: kind, ID: c.dst[i]})
+	}
 	_, err := t.exec(`
 		INSERT INTO refs (src_kind, src, property, path, ord, dst_kind, dst, props)
 		SELECT $1, u.src, u.property, u.path, u.ord::integer, u.dst_kind, u.dst, u.props::jsonb
@@ -577,19 +580,28 @@ func (t *txn) syncRefsOfKind(ident string) error {
 // written, so a reverse lookup that asked only for the canonical one would miss
 // every pointer older than a merge.
 func (t *txn) idsOf(ref eref) ([]string, error) {
-	ids := []string{ref.ID}
-	rows, err := t.query(`SELECT former_id FROM former_ids WHERE record_kind = $1 AND record_id = $2 ORDER BY former_id`,
-		ref.Kind, ref.ID)
+	ids, err := t.idsOfAll(ref.Kind, []string{ref.ID})
+	return ids[ref.ID], err
+}
+
+// idsOfAll is idsOf for many records of one kind, by canonical id.
+func (t *txn) idsOfAll(kind string, canonical []string) (map[string][]string, error) {
+	out := map[string][]string{}
+	for _, id := range canonical {
+		out[id] = []string{id}
+	}
+	rows, err := t.query(`SELECT record_id, former_id FROM former_ids WHERE record_kind = $1 AND record_id = ANY($2::text[]) ORDER BY former_id`,
+		kind, canonical)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var former string
-		if err := rows.Scan(&former); err != nil {
+		var id, former string
+		if err := rows.Scan(&id, &former); err != nil {
 			return nil, err
 		}
-		ids = append(ids, former)
+		out[id] = append(out[id], former)
 	}
-	return ids, rows.Err()
+	return out, rows.Err()
 }

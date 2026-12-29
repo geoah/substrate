@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -39,6 +40,19 @@ import (
 // every later sync because of one. The returned eref is the canonical one; the
 // stored value stays as written.
 func (t *txn) subjectTargetOf(src eref, property string) (eref, error) {
+	stored, err := t.subjectPointer(src, property)
+	if err != nil || stored.ID == "" {
+		return eref{}, err
+	}
+	return t.liveCanonical(stored)
+}
+
+// subjectPointer reads what a source's subject property stores, the zero eref
+// for nothing.
+func (t *txn) subjectPointer(src eref, property string) (eref, error) {
+	if stored, known := t.reads.pointer(src, property); known {
+		return stored, nil
+	}
 	var stored eref
 	err := t.row(`
 		SELECT r.dst_kind, r.dst FROM refs r
@@ -47,10 +61,7 @@ func (t *txn) subjectTargetOf(src eref, property string) (eref, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return eref{}, nil
 	}
-	if err != nil {
-		return eref{}, err
-	}
-	return t.liveCanonical(stored)
+	return stored, err
 }
 
 // storedSubjectOf is the subject hop through a TOMBSTONED source: the
@@ -58,17 +69,13 @@ func (t *txn) subjectTargetOf(src eref, property string) (eref, error) {
 // tombstone itself. A tombstone with no subject stored has nothing to resolve
 // to, and the reference is refused naming it.
 func (t *txn) storedSubjectOf(src eref, srcTy *vocabulary.Kind, m *vocabulary.Mapping) (eref, error) {
-	var stored eref
-	err := t.row(`
-		SELECT r.dst_kind, r.dst FROM refs r
-		WHERE r.src_kind = $1 AND r.src = $2 AND r.property = $3 AND r.path = ''
-		ORDER BY r.ord LIMIT 1`, src.Kind, src.ID, m.Property).Scan(&stored.Kind, &stored.ID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return eref{}, fmt.Errorf("reference names %s, which is deleted and describes no %s",
-			vocabulary.RecordPath(srcTy.Identity, src.ID), m.To)
-	}
+	stored, err := t.subjectPointer(src, m.Property)
 	if err != nil {
 		return eref{}, err
+	}
+	if stored.ID == "" {
+		return eref{}, fmt.Errorf("reference names %s, which is deleted and describes no %s",
+			vocabulary.RecordPath(srcTy.Identity, src.ID), m.To)
 	}
 	return t.canonicalOf(stored)
 }
@@ -82,6 +89,12 @@ func (t *txn) liveCanonical(stored eref) (eref, error) {
 	canon, err := t.canonicalOf(stored)
 	if err != nil {
 		return eref{}, err
+	}
+	if live, known := t.reads.standing(canon); known {
+		if !live {
+			return eref{}, nil
+		}
+		return canon, nil
 	}
 	row, err := t.loadRow(canon, false)
 	if err != nil || row == nil || row.DeletedAt != nil {
@@ -947,10 +960,7 @@ func (t *txn) subjectSourcesOf(target eref, mappings []*vocabulary.Mapping) ([]m
 	if err != nil {
 		return nil, err
 	}
-	bySlot := map[sourceSlot]*vocabulary.Mapping{}
-	for _, m := range mappings {
-		bySlot[sourceSlot{m.From, m.Property}] = m
-	}
+	bySlot := mappingsBySlot(mappings)
 	var out []mappedSource
 	for _, c := range found {
 		r, err := t.loadRow(eref{Kind: c.typ, ID: c.id}, false)
@@ -970,8 +980,23 @@ func (t *txn) subjectSourcesOf(target eref, mappings []*vocabulary.Mapping) ([]m
 // subject properties (record 49), so the property is half the key.
 type sourceSlot struct{ kind, property string }
 
-// sourceSite is one live source record's link at one slot.
-type sourceSite struct{ rel, id, typ string }
+// sourceSite is one source record's link at one slot, the target its value
+// leads to, and whether the record is a tombstone, which is no source.
+type sourceSite struct {
+	rel, id, typ, target string
+	deleted              bool
+}
+
+// mappingsBySlot keys mappings by the pair, because one source kind may reach
+// one target through two subject properties (record 49) and keying by kind
+// alone would drop the second mapping's sources.
+func mappingsBySlot(mappings []*vocabulary.Mapping) map[sourceSlot]*vocabulary.Mapping {
+	bySlot := map[sourceSlot]*vocabulary.Mapping{}
+	for _, m := range mappings {
+		bySlot[sourceSlot{m.From, m.Property}] = m
+	}
+	return bySlot
+}
 
 // subjectSourceSites lists the live records whose mapping-owned subject slot
 // names a record — an ordinary reference with the same name on a different
@@ -984,56 +1009,64 @@ type sourceSite struct{ rel, id, typ string }
 // drop that source's contributions on the floor — or, in the orphan mark's
 // reading, would call a described record undescribed.
 func (t *txn) subjectSourceSites(target eref, mappings []*vocabulary.Mapping) ([]sourceSite, error) {
-	// Keyed by the pair, because one source kind may reach one target through
-	// two subject properties (record 49) and keying by kind alone would drop
-	// the second mapping's sources.
-	bySlot := map[sourceSlot]*vocabulary.Mapping{}
-	for _, m := range mappings {
-		bySlot[sourceSlot{m.From, m.Property}] = m
+	if s := t.reads.subject(target); s != nil {
+		return s.sites, nil
 	}
 	ids, err := t.idsOf(target)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal(ids)
+	found, err := t.sourceSitesOf(target.Kind, map[string][]string{target.ID: ids}, mappings)
 	if err != nil {
 		return nil, err
+	}
+	return t.coveredSites(found, mappings)
+}
+
+// sourceSitesOf is the sites of many targets of one kind, each given with
+// every id it has had, with those coveredSites leaves out.
+func (t *txn) sourceSitesOf(kind string, targets map[string][]string, mappings []*vocabulary.Mapping) ([]sourceSite, error) {
+	bySlot := mappingsBySlot(mappings)
+	targetOf := map[string]string{}
+	var ids, kinds []string
+	for _, target := range sortedKeys(targets) {
+		for _, id := range targets[target] {
+			targetOf[id] = target
+			ids = append(ids, id)
+		}
+	}
+	for _, m := range mappings {
+		kinds = append(kinds, m.From)
 	}
 	rows, err := t.query(`
-		SELECT r.property, x.id, x.kind FROM refs r JOIN records x ON x.kind = r.src_kind AND x.id = r.src
-		WHERE r.dst_kind = $1 AND r.dst IN (SELECT jsonb_array_elements_text($2::jsonb))
-		  AND r.path = '' AND x.deleted_at IS NULL ORDER BY x.kind, x.id`,
-		target.Kind, raw)
+		SELECT r.property, x.id, x.kind, r.dst, x.deleted_at IS NOT NULL FROM refs r JOIN records x ON x.kind = r.src_kind AND x.id = r.src
+		WHERE r.dst_kind = $1 AND r.dst = ANY($2::text[]) AND r.src_kind = ANY($3::text[])
+		  AND r.path = '' ORDER BY x.kind, x.id`,
+		kind, ids, kinds)
 	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = rows.Close() }()
 	var found []sourceSite
 	// Deduped per (kind, id, PROPERTY): one row reaching two targets through
 	// two subject slots is a source of both, and a key without the property
 	// would drop the second slot's contributions. The refs index holds one row
 	// per site, so the same slot cannot repeat here.
-	seen := map[sourceSlot]bool{}
+	seen := map[sourceSite]bool{}
 	for rows.Next() {
 		var c sourceSite
-		if err := rows.Scan(&c.rel, &c.id, &c.typ); err != nil {
-			_ = rows.Close()
+		var dst string
+		if err := rows.Scan(&c.rel, &c.id, &c.typ, &dst, &c.deleted); err != nil {
 			return nil, err
 		}
-		site := sourceSlot{c.typ + "/" + c.id, c.rel}
-		if _, ok := bySlot[sourceSlot{c.typ, c.rel}]; !ok || seen[site] {
+		c.target = targetOf[dst]
+		if _, ok := bySlot[sourceSlot{c.typ, c.rel}]; !ok || seen[c] {
 			continue
 		}
-		seen[site] = true
+		seen[c] = true
 		found = append(found, c)
 	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, err
-	}
-	_ = rows.Close()
-	// A source outside its mapping's where is no source, exactly as a
-	// tombstone is not (mappingwhere.go).
-	return t.coveredSites(found, bySlot)
+	return found, rows.Err()
 }
 
 // contributionOf evaluates one source's contribution to one target property,
@@ -1373,7 +1406,7 @@ func selectValue(union bool, cands []contribution) (any, []string) {
 // syncOffers upserts one property_offers row per (property, source record) a
 // live source contributes, and deletes the rows nothing live backs any more.
 // Keyed by the source record, so two accounts of one provider synced by one
-// function are two offers. Unchanged offers write nothing.
+// function are two offers. Unchanged offers send nothing.
 //
 // A row's updated_at is its source record's, never the transaction's clock:
 // it is a function of the live records exactly as the value is, so a
@@ -1396,33 +1429,14 @@ func (t *txn) syncOffers(target eref, props []string, unionProp map[string]bool,
 			current[offerKey{name, s.path()}] = offer{value: v, at: s.row.UpdatedAt}
 		}
 	}
-	rows, err := t.query(`SELECT property, source FROM property_offers WHERE record_kind = $1 AND record_id = $2`,
-		target.Kind, target.ID)
+	stored, err := t.storedOffers(target)
 	if err != nil {
 		return err
 	}
-	var stale []offerKey
-	for rows.Next() {
-		var k offerKey
-		if err := rows.Scan(&k.property, &k.source); err != nil {
-			_ = rows.Close()
-			return err
-		}
+	var stale, moved offerColumns
+	for _, k := range sortedOfferKeys(stored) {
 		if _, live := current[k]; !live {
-			stale = append(stale, k)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	_ = rows.Close()
-	for _, k := range stale {
-		if _, err := t.exec(`
-			DELETE FROM property_offers
-			WHERE record_kind = $1 AND record_id = $2 AND property = $3 AND source = $4`,
-			target.Kind, target.ID, k.property, k.source); err != nil {
-			return err
+			stale.add(k, "", time.Time{})
 		}
 	}
 	for _, k := range sortedOfferKeys(current) {
@@ -1431,18 +1445,88 @@ func (t *txn) syncOffers(target eref, props []string, unionProp map[string]bool,
 		if err != nil {
 			return err
 		}
+		if was, held := stored[k]; held && was.at.Equal(o.at) && jsonEqual(was.value, o.value) {
+			continue
+		}
+		moved.add(k, string(raw), o.at)
+	}
+	if len(stale.property) == 0 && len(moved.property) == 0 {
+		return nil
+	}
+	t.reads.forgetSubjects(target)
+	if len(stale.property) > 0 {
 		if _, err := t.exec(`
-			INSERT INTO property_offers (record_kind, record_id, property, source, value, updated_at)
-			VALUES ($1, $2, $3, $4, $5::jsonb, $6)
-			ON CONFLICT (repository, record_kind, record_id, property, source) DO UPDATE SET
-				value = EXCLUDED.value, updated_at = EXCLUDED.updated_at
-			WHERE property_offers.value IS DISTINCT FROM EXCLUDED.value
-			   OR property_offers.updated_at IS DISTINCT FROM EXCLUDED.updated_at`,
-			target.Kind, target.ID, k.property, k.source, raw, o.at); err != nil {
+			DELETE FROM property_offers o USING unnest($3::text[], $4::text[]) AS u(property, source)
+			WHERE o.record_kind = $1 AND o.record_id = $2 AND o.property = u.property AND o.source = u.source`,
+			target.Kind, target.ID, stale.property, stale.source); err != nil {
 			return err
 		}
 	}
-	return nil
+	if len(moved.property) == 0 {
+		return nil
+	}
+	_, err = t.exec(`
+		INSERT INTO property_offers (record_kind, record_id, property, source, value, updated_at)
+		SELECT $1, $2, u.property, u.source, u.value::jsonb, u.updated_at
+		FROM unnest($3::text[], $4::text[], $5::text[], $6::timestamptz[]) AS u(property, source, value, updated_at)
+		ON CONFLICT (repository, record_kind, record_id, property, source) DO UPDATE SET
+			value = EXCLUDED.value, updated_at = EXCLUDED.updated_at
+		WHERE property_offers.value IS DISTINCT FROM EXCLUDED.value
+		   OR property_offers.updated_at IS DISTINCT FROM EXCLUDED.updated_at`,
+		target.Kind, target.ID, moved.property, moved.source, moved.value, moved.at)
+	return err
+}
+
+// offerColumns are offers of one target as the columns of one statement.
+type offerColumns struct {
+	property, source, value []string
+	at                      []time.Time
+}
+
+func (c *offerColumns) add(k offerKey, value string, at time.Time) {
+	c.property, c.source = append(c.property, k.property), append(c.source, k.source)
+	c.value, c.at = append(c.value, value), append(c.at, at)
+}
+
+func (t *txn) storedOffers(target eref) (map[offerKey]offer, error) {
+	if s := t.reads.subject(target); s != nil {
+		return s.offers, nil
+	}
+	offers, err := t.offersOf(target.Kind, []string{target.ID})
+	return offers[target.ID], err
+}
+
+// offersOf reads the offers of many records of one kind, by id.
+func (t *txn) offersOf(kind string, ids []string) (map[string]map[offerKey]offer, error) {
+	rows, err := t.query(`
+		SELECT record_id, property, source, value, updated_at FROM property_offers
+		WHERE record_kind = $1 AND record_id = ANY($2::text[])`, kind, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]map[offerKey]offer{}
+	for rows.Next() {
+		var id string
+		var k offerKey
+		var raw []byte
+		var o offer
+		if err := rows.Scan(&id, &k.property, &k.source, &raw, &o.at); err != nil {
+			return nil, err
+		}
+		// Its numbers as they are stored, so that one a float cannot hold is
+		// not taken for the float a source's row decodes to.
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		if err := dec.Decode(&o.value); err != nil {
+			return nil, err
+		}
+		if out[id] == nil {
+			out[id] = map[offerKey]offer{}
+		}
+		out[id][k] = o
+	}
+	return out, rows.Err()
 }
 
 // offerKey addresses one property_offers row: the property, and the record

@@ -22,6 +22,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"time"
@@ -264,6 +265,9 @@ func (p pathList) Scan(src any) error {
 
 // marksOf reads one record's marks, property → mark.
 func (t *txn) marksOf(ref eref) (map[string]mark, error) {
+	if s := t.reads.subject(ref); s != nil {
+		return maps.Clone(s.marks), nil
+	}
 	rows, err := t.query(`
 		SELECT property, pinned, set_by, on_behalf_of, derived_from, set_at FROM property_marks
 		WHERE record_kind = $1 AND record_id = $2`, ref.Kind, ref.ID)
@@ -274,12 +278,42 @@ func (t *txn) marksOf(ref eref) (map[string]mark, error) {
 	return scanMarks(rows)
 }
 
+// marksOfAll reads the marks of many records of one kind, by id.
+func (t *txn) marksOfAll(kind string, ids []string) (map[string]map[string]mark, error) {
+	rows, err := t.query(`
+		SELECT record_id, property, pinned, set_by, on_behalf_of, derived_from, set_at FROM property_marks
+		WHERE record_kind = $1 AND record_id = ANY($2::text[])`, kind, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]map[string]mark{}
+	for rows.Next() {
+		var id, property string
+		var m mark
+		if err := rows.Scan(append([]any{&id}, m.dests(&property)...)...); err != nil {
+			return nil, err
+		}
+		m.SetAt = m.SetAt.UTC()
+		if out[id] == nil {
+			out[id] = map[string]mark{}
+		}
+		out[id][property] = m
+	}
+	return out, rows.Err()
+}
+
+// dests are the scan destinations of one mark's row.
+func (m *mark) dests(property *string) []any {
+	return []any{property, &m.Pinned, &m.SetBy, &m.OnBehalfOf, pathList{&m.DerivedFrom}, &m.SetAt}
+}
+
 func scanMarks(rows *sql.Rows) (map[string]mark, error) {
 	out := map[string]mark{}
 	for rows.Next() {
 		var property string
 		var m mark
-		if err := rows.Scan(&property, &m.Pinned, &m.SetBy, &m.OnBehalfOf, pathList{&m.DerivedFrom}, &m.SetAt); err != nil {
+		if err := rows.Scan(m.dests(&property)...); err != nil {
 			return nil, err
 		}
 		m.SetAt = m.SetAt.UTC()

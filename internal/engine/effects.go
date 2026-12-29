@@ -314,22 +314,35 @@ func (t *txn) lockEffectTargets(effects []effect) error {
 			ids[ref.key()] = ref
 		}
 	}
+	var addressed []eref
+	var referents []referent
 	for _, ef := range effects {
-		note(eref{Kind: ef.Type, ID: ef.ID})
-		note(eref{Kind: ef.Type, ID: ef.Loser})
+		for _, id := range []string{ef.ID, ef.Loser} {
+			if id != "" && ef.Type != "" {
+				addressed = append(addressed, eref{Kind: ef.Type, ID: id})
+			}
+		}
 		// Every mapping SOURCE the effect's own reference values take the
 		// subject hop through (references.go subjectHop). Any other referent is
 		// only pointed at, and writing the value takes no lock of it. A source
 		// the recompute of a mapping hops through later is not planned: what
 		// orders two such writers is the changelog lock inTx takes first.
-		for _, ref := range effectHopTargets(reg, ef) {
-			note(ref.source)
+		var named []referent
+		if ty, known := reg.ByIdentity(ef.Type); known {
+			named = referentsIn(reg, ty, ef.Properties)
+		}
+		referents = append(referents, named...)
+		for _, r := range named {
+			if len(r.hops) == 0 {
+				continue
+			}
+			note(r.ref)
 			// The hop resolves the source's subject under subject|<to>.
 			// Planning the key here, ahead of every record lock, is what keeps
 			// one order: without it this list could hold a record lock and
 			// then reach for a subject lock a concurrent source write already
 			// holds while reaching for that same record.
-			for _, m := range ref.mappings {
+			for _, m := range r.hops {
 				subjects["subject|"+m.To] = true
 			}
 		}
@@ -337,28 +350,28 @@ func (t *txn) lockEffectTargets(effects []effect) error {
 			subjects["subject|"+m.To] = true
 		}
 	}
+	for _, ref := range addressed {
+		note(ref)
+	}
 	// Fold every raw address's canonical target into the set — resolved
 	// under no lock here, re-checked under the lock when each effect applies.
 	refs := make([]eref, 0, len(ids))
 	for _, key := range sortedKeys(ids) {
 		refs = append(refs, ids[key])
 	}
-	canonical, err := t.canonicalOfAll(refs)
+	canonical, err := t.readCanonical(refs)
 	if err != nil {
 		return err
 	}
+	canonicalID := map[eref]eref{}
 	for i, canon := range canonical {
-		t.reads.noteFormer(canon, "")
-		if canon != refs[i] {
-			t.reads.noteFormer(refs[i], canon.ID)
-		}
+		canonicalID[refs[i]] = canon
 		note(canon)
 	}
 	keys := make([]string, 0, len(subjects)+len(ids))
 	keys = append(keys, sortedKeys(subjects)...)
-	refs = refs[:0]
 	for _, key := range sortedKeys(ids) {
-		keys, refs = append(keys, recordLockKey(ids[key])), append(refs, ids[key])
+		keys = append(keys, recordLockKey(ids[key]))
 	}
 	if err := t.lockKeys(keys); err != nil {
 		return err
@@ -366,7 +379,20 @@ func (t *txn) lockEffectTargets(effects []effect) error {
 	if t.reads == nil {
 		return nil
 	}
-	return t.readTargets(refs)
+	// What the effects are about to ask for, read under the locks: the records
+	// they address, what their references look behind, and the subjects their
+	// sources recompute.
+	written := make([]eref, 0, len(addressed))
+	for _, ref := range addressed {
+		written = append(written, canonicalID[ref])
+	}
+	if err := t.readTargets(append(addressed, written...)); err != nil {
+		return err
+	}
+	if err := t.readReferents(referents); err != nil {
+		return err
+	}
+	return t.readSubjects(written)
 }
 
 // applyEffects is the WRITE HALF of every effect commit, in the one order it
@@ -509,54 +535,4 @@ func (t *txn) applyEffect(ef effect) error {
 	default:
 		return fmt.Errorf("%w: effect action %q", substrate.ErrValidation, ef.Action)
 	}
-}
-
-// hopTarget is a mapping source a written reference names where its
-// declaration pins the subject, and the mappings the hop may resolve it by.
-type hopTarget struct {
-	source   eref
-	mappings []*vocabulary.Mapping
-}
-
-// effectHopTargets lists the mapping sources an effect's own property values
-// take the subject hop through, so the pre-lock pass can take the locks the
-// hop takes (mapping.go subjectOf) in the one global order. It reads the
-// AUTHORED value against the declaration (coercion runs at the write), and
-// leaves what it cannot type to the effect's own apply, which refuses it.
-//
-// A referent the declaration admits as it stands is not among them. A list of
-// references is written whole for every item added to it, so a lock for each
-// of its referents made one more item on a list of 23,000 cost 23,000 locks
-// and held every one of those records against every other writer.
-func effectHopTargets(reg *vocabulary.Registry, ef effect) []hopTarget {
-	ty, ok := reg.ByIdentity(ef.Type)
-	if !ok || len(ef.Properties) == 0 {
-		return nil
-	}
-	var out []hopTarget
-	for _, name := range sortedKeys(ef.Properties) {
-		p, declared := ty.Prop(name)
-		if !declared || p.Datatype != vocabulary.DatatypeReference {
-			continue
-		}
-		values, isList := ef.Properties[name].([]any)
-		if !isList {
-			values = []any{ef.Properties[name]}
-		}
-		for _, v := range values {
-			// A bare id is completed by the pin, so it never hops.
-			kind, id, isPath := vocabulary.SplitRecordPath(referencePathOf(v))
-			if !isPath {
-				continue
-			}
-			rt, known := reg.ByIdentity(kind)
-			if !known || referenceAdmits(reg, p, rt) {
-				continue
-			}
-			if hops := hopMappings(reg, p, rt); len(hops) > 0 {
-				out = append(out, hopTarget{source: eref{Kind: rt.Identity, ID: id}, mappings: hops})
-			}
-		}
-	}
-	return out
 }

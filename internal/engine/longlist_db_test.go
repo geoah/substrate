@@ -23,68 +23,105 @@ func TestAddingToALongListCostsWhatAddingToAShortOneDoes(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	log := &queryLog{}
-	ds, target, pointer := refIndexDataset(t, WithTestQueryTracer(log))
-	const long = 200
-	all := make([]any, 0, long+1)
-	if err := ds.inTx(ctx, substrate.ActorPerson, false, func(tx *txn) error {
-		for i := range long + 1 {
-			id := fid(fmt.Sprintf("item%03d", i))
-			if _, err := tx.put(substrate.PutInput{Kind: target, ID: id, Properties: map[string]any{"name": "x"}}); err != nil {
-				return err
-			}
-			all = append(all, id)
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("plant targets: %v", err)
+	ds := mappedDataset(t, WithTestQueryTracer(log))
+	const long = 120
+	if err := applyList(ds, []string{mappedPkg + "/*"}, userPage(long+1)...); err != nil {
+		t.Fatalf("plant the users: %v", err)
 	}
-	// Each list gains its last item the way a function adds one: an effect
-	// that carries the whole list.
-	add := func(id string, items []any) int {
-		t.Helper()
-		if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{
-			Kind: pointer, ID: id, Properties: map[string]any{"alsoSeen": items[:len(items)-1]},
-		}); err != nil {
-			t.Fatalf("put %s: %v", id, err)
+	users := func(n int) []any {
+		out := make([]any, n)
+		for i := range out {
+			out[i] = mappedUser + "/" + fid(fmt.Sprintf("user%03d", i))
 		}
-		list := []effect{{Action: effectPatch, Type: pointer, ID: id, Properties: map[string]any{"alsoSeen": items}}}
-		log.take()
-		if err := ds.inTx(ctx, substrate.ActorPerson, false, func(tx *txn) error {
-			if err := tx.applyEffects([]string{pointer}, list); err != nil {
-				return err
-			}
-			// Nobody writes a record that is only pointed at, so nobody holds
-			// it against its own writers.
-			if !tryLockFree(t, ds, "record|"+target+"|"+items[0].(string)) {
-				t.Errorf("the write of %s holds a record it points at", id)
-			}
-			return nil
-		}); err != nil {
-			t.Fatalf("add to %s: %v", id, err)
-		}
-		// The locks and the former-id reads, and not what a pool sends of its
-		// own when a connection is taken or given back.
-		n := 0
-		for _, q := range log.take() {
-			if strings.Contains(q.sql, "pg_advisory_xact_lock") || strings.Contains(q.sql, "former_ids") {
-				n++
-			}
-		}
-		return n
+		return out
 	}
-	short, longer := add(fid("short"), slices.Clone(all[:3])), add(fid("long"), slices.Clone(all))
-	if short == 0 {
-		t.Fatal("the log shows no lock and no former-id read, so the count says nothing")
+	for _, tt := range []struct {
+		name  string
+		value func(list []any) map[string]any
+		// free says nothing keeps the entries from their own writers.
+		free bool
+	}{
+		{name: "a plain list", value: func(l []any) map[string]any { return map[string]any{"plain": l} }, free: true},
+		{name: "a list whose entries must exist", value: func(l []any) map[string]any { return map[string]any{"must": l} }, free: true},
+		{name: "a list whose entries go through a mapping", value: func(l []any) map[string]any { return map[string]any{"people": l} }},
+		{name: "a list inside an object", value: func(l []any) map[string]any {
+			return map[string]any{"deep": map[string]any{"must": l, "people": slices.Clone(l)}}
+		}},
+		{name: "a list of objects", value: func(l []any) map[string]any {
+			rows := make([]any, len(l))
+			for i, u := range l {
+				rows[i] = map[string]any{"who": u}
+			}
+			return map[string]any{"rows": rows}
+		}, free: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// Each list gains its last item the way a function adds one, an
+			// effect that carries the whole list, and the way a client does.
+			add := func(id string, n int) (byEffect, byPut int) {
+				t.Helper()
+				put := func(n int) {
+					t.Helper()
+					if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: mappedTeam, ID: id, Properties: tt.value(users(n))}); err != nil {
+						t.Fatalf("put %d entries: %v", n, err)
+					}
+				}
+				put(n - 1)
+				log.take()
+				put(n)
+				byPut = len(log.take())
+				put(n - 1)
+				log.take()
+				if err := ds.inTx(ctx, substrate.ActorPerson, false, func(tx *txn) error {
+					if err := tx.applyEffects([]string{mappedTeam}, []effect{{Action: effectPatch, Type: mappedTeam, ID: id, Properties: tt.value(users(n))}}); err != nil {
+						return err
+					}
+					byEffect = len(log.take())
+					// Nobody writes a record that is only pointed at, so
+					// nobody holds it against its own writers.
+					if tt.free && !tryLockFree(t, ds, "record|"+mappedUser+"|"+fid("user000")) {
+						t.Errorf("the write of %d entries holds a record it points at", n)
+					}
+					return nil
+				}); err != nil {
+					t.Fatalf("add to %d entries: %v", n-1, err)
+				}
+				return byEffect, byPut
+			}
+			// A list of a few entries reads them one by one (readTogether).
+			shortEffect, shortPut := add(fid(tt.name+" short"), 6)
+			longEffect, longPut := add(fid(tt.name+" long"), long+1)
+			if shortEffect == 0 || shortPut == 0 {
+				t.Fatal("the log shows no statement, so the count says nothing")
+			}
+			// A pool may send a few statements of its own around a connection.
+			if longEffect > shortEffect+5 || longPut > shortPut+5 {
+				t.Errorf("one more entry on a list of %d took %d statements by effect and %d by put, on a list of 5 it took %d and %d",
+					long, longEffect, longPut, shortEffect, shortPut)
+			}
+		})
 	}
-	if longer > short {
-		t.Fatalf("one more item on a list of %d took %d locks and former-id reads, on a list of 2 it took %d", long, longer, short)
-	}
-	rec, err := ds.Get(ctx, pointer, fid("long"))
+	// The entries a mapping resolves land on its subjects.
+	rec, err := ds.Get(ctx, mappedTeam, fid("a list whose entries go through a mapping long"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := len(rec.Properties["alsoSeen"].([]any)); got != long+1 {
-		t.Fatalf("the list holds %d items, want %d", got, long+1)
+	people, _ := rec.Properties["people"].([]any)
+	if len(people) != long+1 {
+		t.Fatalf("the list holds %d people, want %d", len(people), long+1)
+	}
+	for _, p := range people {
+		if path := referencePathOf(p); !strings.HasPrefix(path, mappedPerson+"/") {
+			t.Fatalf("the list names %s, want a person", path)
+		}
+	}
+	for _, id := range []string{"missing", "user000"} {
+		_, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: mappedTeam, ID: fid("refused"), Properties: map[string]any{
+			"must": append(users(6), mappedUser+"/"+fid(id)),
+		}})
+		if err == nil {
+			t.Errorf("a list naming %s after user000 was taken", id)
+		}
 	}
 }
 
