@@ -1,3 +1,5 @@
+import { agentWords, capitalized, kindNameWords, toolWords } from "./name-words"
+
 /** How one tool call reads to a person: an icon and one sentence in three
  * forms. The server writes it on every call (`agents` revision 25, decision
  * record 0381). A call without one, stored before that or sent by an older
@@ -35,8 +37,8 @@ export interface ToolLineCall {
   name: string
   callable?: string
   arguments?: string
-  /** The tool's input schema where the client has it. An argument it marks
-   * `format: password` is passed over. */
+  /** The tool's input schema where the client has it. An argument it marks as a
+   * secret is not shown. */
   input?: unknown
   /** What the server sent for it, unchecked. */
   line?: unknown
@@ -67,15 +69,16 @@ export function serverToolLine(value: unknown): ToolLine | undefined {
 }
 
 /** The line of a tool that declares none: its title, or its name in words, and
- * its first text argument from a fixed list. */
+ * its first text argument from a fixed list. Where nobody knows which arguments
+ * are secret, it shows none: a function's cannot be marked, and every other
+ * tool needs its schema. */
 export function plainToolLine(call: ToolLineCall, title = ""): ToolLine {
   const name = call.callable?.startsWith("mcp:") ? call.callable : call.name
-  let words = capitalized(lineText(title)) || nameInWords(name)
-  const args = decoded(call.arguments)
-  const schema = object(object(call.input).properties)
-  const shown = PLAIN_NAMES.filter(
-    (n) => object(schema[n]).format !== "password"
-  )
+  let words =
+    capitalized(lineText(title)) || capitalized(toolWords(name)) || "Tool"
+  const marksKnown = call.input || call.callable?.startsWith(FUNCTION)
+  const args = marksKnown ? decoded(call.arguments) : undefined
+  const shown = PLAIN_NAMES.filter((n) => !isSecret(object(call.input), n))
     .map((n) => lineText(args?.[n]))
     .find(Boolean)
   if (shown) words += `: “${shown}”`
@@ -124,7 +127,8 @@ const LINE_MAX = 100
 const ARGUMENTS_MAX = 64 << 10
 
 const AGENT = "substrate.reamde.dev/core/agent/"
-const HOST = "substrate.reamde.dev/core/function/substrate.reamde.dev/core/"
+const FUNCTION = "substrate.reamde.dev/core/function/"
+const HOST = FUNCTION + "substrate.reamde.dev/core/"
 const KIND = "substrate.reamde.dev/core/kind"
 
 type Args = Record<string, unknown>
@@ -183,7 +187,7 @@ function agentLine(callable: string, args: Args | undefined): ToolLine {
   return say(
     "agent",
     ["Ask", "Asking", "Asked"],
-    " " + nameInWords(callable) + (said && ": " + said)
+    " " + agentWords(callable) + (said && ": " + said)
   )
 }
 
@@ -358,6 +362,7 @@ function vocabularyLine(args: Args): ToolLine {
     .filter((doc) => doc.kind === KIND)
     .map((doc) => kindName(object(doc.metadata).id))
     .filter(Boolean)
+    .map((name) => kindNameWords(name).singular)
   const rest = kinds.length > 0 ? ` (${firstThree(kinds)})` : ""
   return args.plan === true
     ? say("write", CHECK, " a change to your collections" + rest)
@@ -402,7 +407,7 @@ function threadTaskLine(args: Args): ToolLine | undefined {
 function loadToolsLine(args: Args): ToolLine {
   const given: unknown[] = Array.isArray(args.names) ? args.names : [args.names]
   const tools = given
-    .map((n) => (isText(n) ? lineText(gapsAsSpaces(n)) : ""))
+    .map((n) => (isText(n) ? lineText(toolWords(n)) : ""))
     .filter(Boolean)
   if (tools.length > 0)
     return say("tools", LOAD, " tools: " + firstThree(tools))
@@ -425,15 +430,7 @@ function kindWords(
 ): { singular: string; plural: string } | undefined {
   const one = kindName(kind)
   if (!isText(kind) || !one) return undefined
-  const known = names.kind?.(kind)
-  if (known) return known
-  if (/[^aeiou]y$/.test(one)) {
-    return { singular: one, plural: one.slice(0, -1) + "ies" }
-  }
-  return {
-    singular: one,
-    plural: one + (/(s|x|ch|sh)$/.test(one) ? "es" : "s"),
-  }
+  return names.kind?.(kind) ?? kindNameWords(one)
 }
 
 function aRecordOf(kind: unknown, names: ToolLineNames): string {
@@ -442,9 +439,9 @@ function aRecordOf(kind: unknown, names: ToolLineNames): string {
 }
 
 /** "a user" and "an hour": the letter does not say how a word sounds. */
-function withArticle(word: string): string {
+export function withArticle(word: string): string {
   const vowel =
-    /^([aeiou]|hour|honest|honou?r|heir)/i.test(word) &&
+    /^([aeiou]|hour|honest|honou?r|heir|html|hrv|llm|mcp)/i.test(word) &&
     !/^(uni|use|usu|uti|ure|uro|eu|ewe|one\b|once|url|uri\b|uuid|usb)/i.test(
       word
     )
@@ -454,26 +451,40 @@ function withArticle(word: string): string {
 /** A property's name as words, `dueDate` and `due_date` both "due date". */
 function propertyWords(name: unknown): string {
   if (!isText(name) || !/^[A-Za-z][A-Za-z0-9_]{0,40}$/.test(name)) return ""
-  return gapsAsSpaces(humps(name))
-}
-
-/** A tool's or an agent's name as words: `mcp:x/search-meetings` reads "Search
- * meetings". */
-function nameInWords(name: string): string {
-  const words = humps(name.slice(name.search(/[^/:]*$/)))
-    .replace(/[\t\n\f\r\p{Z}_.-]+/gu, " ")
-    .replace(/[\p{Cc}\p{Cf}]/gu, "")
-    .trim()
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_\t\n\f\r ]+/g, " ")
     .toLowerCase()
-  return capitalized(words) || "Tool"
 }
 
-const humps = (name: string) => name.replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-const gapsAsSpaces = (name: string) =>
-  name.replace(/[_\t\n\f\r ]+/g, " ").toLowerCase()
+/** Whether an input schema marks an argument as a secret, in its own
+ * properties or in those of a choice. */
+function isSecret(schema: Args, name: string): boolean {
+  return (
+    marksSecret(object(object(schema.properties)[name])) ||
+    choices(schema).some((choice) => isSecret(choice, name))
+  )
+}
+
+/** Whether a value's schema, or one of its choices, is a password or may only
+ * be written. A reference to another schema is not followed, and counts as a
+ * secret. */
+function marksSecret(schema: Args): boolean {
+  return (
+    schema.format === "password" ||
+    schema.writeOnly === true ||
+    schema.$ref !== undefined ||
+    choices(schema).some(marksSecret)
+  )
+}
+
+const choices = (schema: Args): Args[] =>
+  [schema.anyOf, schema.oneOf, schema.allOf]
+    .flatMap((list): unknown[] => (Array.isArray(list) ? list : []))
+    .map(object)
 
 /** A text as a line shows it: its first line that says something, without
- * control characters, a web address as its host, 60 characters. */
+ * control characters, an address as its host, 60 characters. */
 function lineText(value: unknown): string {
   if (typeof value !== "string") return ""
   const line = value
@@ -481,24 +492,39 @@ function lineText(value: unknown): string {
     .map((l) => collapse(l.replace(/(?!\t)[\p{Cc}\p{Cf}]/gu, "")))
     .find(Boolean)
   if (!line) return ""
-  return cut(
-    collapse(line.replace(/https?:\/\/[^ ]+/gi, addressHost)),
-    VALUE_MAX
+  const hosts = line.replace(
+    ADDRESS,
+    (address, before: string | undefined = "") =>
+      before + addressHost(address.slice(before.length))
   )
+  return cut(collapse(hosts), VALUE_MAX)
 }
 
-/** A web address's host alone: the rest can hold a token. */
+/** An address with everything that hangs on it, up to the next space: after a
+ * scheme, after `//` or `www.`, and a host alone that a path, a query or a
+ * fragment follows. The last three start where a word does, so the folders of
+ * a path are none. */
+const ADDRESS = new RegExp(
+  "[a-z][a-z0-9+.-]*://[^ ]*" +
+    "|(^|[^\\p{L}\\p{N}._/@%+~-])(?:" +
+    "//(?:[^ /?#]*@[^ ]+|[^ /?#;:]+(?:[./?#;]|:[0-9])[^ ]*)" +
+    "|www\\.[^ ]+" +
+    "|(?:[^ /?#]*@)?(?:(?:[\\p{L}\\p{N}_-]+\\.)+\\p{L}[\\p{L}\\p{N}-]+|localhost|(?:[0-9]{1,3}\\.){3}[0-9]{1,3}|\\[[0-9a-f:.]+\\])\\.?(?::[0-9]+)?(?:[/\\\\][^ ]*|[?#;][^ ]+)" +
+    ")",
+  "giu"
+)
+
+/** An address's host alone: its sign-in, its path and what follows can hold a
+ * token. */
 function addressHost(address: string): string {
   const authority = address
-    .slice(address.indexOf("://") + 3)
-    .replace(/[/?#].*$/su, "")
+    .replace(/^(?:[a-z][a-z0-9+.-]*:)?\/\//i, "")
+    .replace(/[/?#\\].*$/su, "")
   const rest = authority.slice(authority.lastIndexOf("@") + 1)
-  const literal = /^\[.*?\]/.exec(rest)
-  if (literal) return literal[0].toLowerCase()
-  return rest
-    .replace(/:[0-9]*$/, "")
+  const host = /^(?:\[[^\]]*\]|[\p{L}\p{N}._-]*)/u.exec(rest)?.[0] ?? ""
+  return host
     .toLowerCase()
-    .replace(/[.,;:!?)\]}>"'”’]+$/, "")
+    .replace(/\.+$/, "")
     .replace(/^www\./, "")
 }
 
@@ -514,11 +540,6 @@ function cut(text: string, limit: number): string {
   const word = kept.lastIndexOf(" ")
   const end = word > Math.floor(limit / 2) ? word : kept.length
   return kept.slice(0, end).join("").replace(/ +$/, "") + "…"
-}
-
-function capitalized(text: string): string {
-  const [first = "", ...rest] = Array.from(text)
-  return first.toUpperCase() + rest.join("")
 }
 
 const quoted = (text: string) => (text ? ` “${text}”` : "")

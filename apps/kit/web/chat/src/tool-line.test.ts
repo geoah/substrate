@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest"
 import cases from "../cases/tool-lines.json"
 import {
+  ACRONYMS,
+  IRREGULAR_PLURALS,
+  kindNameWords,
+  NAME_VERBS,
+  NAME_WORDS,
+  PROPER_NAMES,
+} from "./name-words"
+import {
   approvalLineForm,
   plainToolLine,
   serverToolLine,
@@ -25,7 +33,7 @@ const query =
 describe("the shared cases", () => {
   it.each(cases.plain)("words a plain call: $name", (c) => {
     const { tool, title, input, want, ...call }: PlainCase = c
-    const schema = { properties: input }
+    const schema = input && { properties: input }
     expect(
       plainToolLine({ ...call, name: tool, input: schema }, title)
     ).toEqual({
@@ -34,6 +42,27 @@ describe("the shared cases", () => {
       doing: want,
       done: want,
     })
+  })
+
+  it.each(cases.address)("cuts an address to its host: $name", (c) => {
+    const call = { name: "query", callable: query }
+    const line = toolLine({ ...call, arguments: JSON.stringify({ q: c.text }) })
+    const shown = c.want && ` for “${c.want}”`
+    expect(line.done).toBe(
+      `${shown ? "Searched" : "Looked through"} your records${shown}`
+    )
+  })
+
+  it.each(cases.kinds)("names a kind: $name", ({ name, ...want }) => {
+    expect(kindNameWords(name)).toEqual(want)
+  })
+
+  it("splits names by the server's words", () => {
+    const { words, verbs, spelling, plurals } = cases.names
+    expect([...NAME_WORDS].join(" ")).toBe(words)
+    expect(NAME_VERBS.join(" ")).toBe(verbs)
+    expect({ ...ACRONYMS, ...PROPER_NAMES }).toEqual(spelling)
+    expect(IRREGULAR_PLURALS).toEqual(plurals)
   })
 
   it.each(cases.engine)("words an engine call: $name", (c) => {

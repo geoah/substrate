@@ -36,8 +36,10 @@ const text = line[toolLineForm({ ok: call.ok, job: call.job, held: call.held })]
 
 `toolLine` returns the server's line. For a call without one, stored before the
 server wrote lines or sent by an older server, it applies the server's rules to
-the call's name and arguments. Pass `names` to give your kinds and environments
-their own labels. `approvalLineForm` picks the form from an approval's state.
+the call's name and arguments: a kind reads as its name in words, and an
+argument that `input`, the tool's schema, marks as a secret is not shown.
+Without the schema, a remote tool reads as its name alone. Pass `names` to give
+your kinds their own labels. `approvalLineForm` picks the form from an approval's state.
 Say that a call failed or waits beside the line: the line never does.
 
 `toolIcon` answers the icon to draw. A word it does not know is `tool`, since
