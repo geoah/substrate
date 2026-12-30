@@ -480,6 +480,7 @@ func run() error {
 		Site:             siteDir,
 		Catalog:          cat,
 		ConsoleURL:       cfg.ConsoleURL,
+		OAuthCallbackURL: cfg.OAuthCallbackURL,
 		PublicURL:        cfg.PublicURL,
 		AgentPrograms:    agentPrograms,
 		OperatorDefaults: operatorDefaults != nil,

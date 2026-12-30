@@ -55,6 +55,10 @@ interface DiscoveryDoc {
   server?: { version?: string }
   features?: Feature[]
   surfaces?: Record<string, { endpoint?: string }>
+  /** `callbackUrl` is the redirect address a provider app must register:
+   * empty where the server has provider sign-in off, absent from a server
+   * below `discovery` revision 6. */
+  oauth?: { callbackUrl?: string }
   /** The deployment's own name, logo and landing page, where it sets one.
    * `readSite` (lib/site.ts) checks it before anything uses it. */
   site?: SiteInfo

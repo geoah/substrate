@@ -88,6 +88,10 @@ type Config struct {
 	// fallback redirect target. Empty posts to the page's own origin, where
 	// this server serves the console, and renders no redirect.
 	ConsoleURL string
+	// OAuthCallbackURL is the redirect URI every provider app registers
+	// (SUBSTRATE_OAUTH_CALLBACK_URL), which discovery tells clients. Empty is
+	// a server whose provider sign-in is off.
+	OAuthCallbackURL string
 	// RegistrationClosed refuses both registration calls, even with a
 	// matching InviteCode. Otherwise an empty code leaves registration open.
 	RegistrationClosed bool
@@ -207,8 +211,10 @@ type handler struct {
 	packages   appsetup.Catalog
 	refresher  packageRefresher
 	consoleURL string
-	draining   <-chan struct{}
-	site       *site.Site
+	// oauthCallbackURL is what discovery says a provider app registers.
+	oauthCallbackURL string
+	draining         <-chan struct{}
+	site             *site.Site
 	// The authorization flow's state, all of it in memory: the parked
 	// requests and codes, the document fetcher, and the per-address pace on
 	// the three bearer-less endpoints, kept apart from the door's limiter so
@@ -269,6 +275,7 @@ func New(cfg Config) http.Handler {
 		revokeRate:        newRateLimiter(revokeInterval, now),
 		catalog:           cfg.Catalog,
 		consoleURL:        strings.TrimRight(cfg.ConsoleURL, "/"),
+		oauthCallbackURL:  cfg.OAuthCallbackURL,
 		draining:          cfg.Draining,
 		site:              cfg.Site,
 		authz:             authorize.NewStore(now),

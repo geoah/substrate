@@ -261,23 +261,3 @@ function takeBody(
 ): BundleInstallRequest | undefined {
   return body && (body.confirm || body.expect) ? body : undefined
 }
-
-/** The substrate origin that actually receives the provider OAuth redirect —
- * NOT the console origin. The server is configured with
- * `SUBSTRATE_OAUTH_CALLBACK_URL`, and the console is often served elsewhere.
- * The provider matches the redirect URI EXACTLY, so deriving it from
- * `window.location.origin` would hand the owner a URI the authorization
- * request never sends — a guaranteed `redirect_uri_mismatch`. A deployment
- * setting must never be guessed in the browser, so it is baked at build time
- * and MUST be set to the same origin the server's callback URL carries. */
-const SUBSTRATE_ORIGIN =
-  import.meta.env.VITE_SUBSTRATE_ORIGIN ?? "https://substrate.example.com"
-
-/** The exact OAuth callback URL the owner must register in their provider
- * client — the `GET /api/v1/oauth/callback` the host serves, on the
- * substrate's own origin. KNOWN CONSTANT, not derived. */
-export const OAUTH_CALLBACK_URL = `${SUBSTRATE_ORIGIN}${rootPath("oauth", "callback")}`
-
-export function oauthCallbackURL(): string {
-  return OAUTH_CALLBACK_URL
-}

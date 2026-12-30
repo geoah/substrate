@@ -2,7 +2,7 @@
   {
     "name": "discovery",
     "stability": "stable",
-    "revision": 5,
+    "revision": 6,
     "routes": [
       "GET /.well-known/substrate/server.json",
       "GET /healthz"

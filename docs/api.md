@@ -1234,7 +1234,8 @@ stability, its revision and the `surfaces` that serve it:
                "password": "/password", "totp": "/totp",
                "authorize": "/oauth/authorize", "token": "/oauth/token"},
  "registration": {"closed": false, "inviteRequired": true, "totpRequired": true,
-                  "totpEnrollmentRequired": false, "nameHost": "substrate.example.com"}}
+                  "totpEnrollmentRequired": false, "nameHost": "substrate.example.com"},
+ "oauth": {"callbackUrl": "https://substrate.example.com/api/v1/oauth/callback"}}
 ```
 
 The example's feature list is abridged; [the features](#the-features) below
@@ -1276,6 +1277,12 @@ completed under at a registration and a rename, the host of
 typed whole ([the default name](auth.md#the-default-name)); a client previews
 the name with it.
 
+`oauth.callbackUrl`, since the `discovery` feature's revision 6, is the
+redirect URI to register on an app created with a provider
+([connecting an OAuth provider](bundles-catalog.md#connecting-an-oauth-provider)):
+the value of `SUBSTRATE_OAUTH_CALLBACK_URL`, empty where it is unset, and then
+no provider sign-in can start.
+
 ### The features
 
 A feature's entry carries:
@@ -1294,7 +1301,7 @@ them:
 
 | Feature | Stability | What it covers |
 | ------- | --------- | -------------- |
-| `discovery` | `stable` | This document and `GET /healthz`. Revision 5 distinguishes closed registration, optional enrollment and mandatory TOTP. |
+| `discovery` | `stable` | This document and `GET /healthz`. Revision 5 distinguishes closed registration, optional enrollment and mandatory TOTP. Revision 6 adds `oauth.callbackUrl`. |
 | `records` | `stable` | [The records route](#the-records-route), `GET` and `POST /api/v1/records`, the record path with its four verbs, and its `pin` and `release` (revision 4 adds them, and `marks` in place of `propertyMeta`) and `forget` (revision 7 adds it, and the record's `erasure`, `kept` among its fields, on a permanent delete's reply; revision 8 adds `me` in a filter on a reference to an actor; revision 9 adds the `referencedBy` filter arm). Revision 10 adds property selection with `select`. Revision 11 allows counts on windows without recurring kinds. |
 | `errors` | `stable` | The [error](#errors) shape and its closed code set. It holds no route: every route answers with it. |
 | `changefeed` | `stable` | `GET /api/v1/changes`, and the `watch=1` tail of the records route ([the changelog and watch](changelog.md)). |

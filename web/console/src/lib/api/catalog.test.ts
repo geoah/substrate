@@ -12,8 +12,6 @@ import {
   landedCatalog,
   landedId,
   localizeAuthority,
-  oauthCallbackURL,
-  OAUTH_CALLBACK_URL,
   rehomeAuthority,
   type CatalogItem,
 } from "./catalog"
@@ -190,20 +188,6 @@ describe("heldCopyOf", () => {
     const held = [copy({ id: "providers.substrate.reamde.dev/google" })]
     expect(heldCopyOf(item(), held)).toBe(held[0])
     expect(heldCopyOf(item(), [copy()])).toBeUndefined()
-  })
-})
-
-describe("oauthCallbackURL", () => {
-  it("is the substrate host's fixed callback, never the console origin", () => {
-    expect(oauthCallbackURL()).toBe(
-      "https://substrate.example.com/api/v1/oauth/callback"
-    )
-  })
-  it("does not depend on window.location — a deployment setting is not guessed", () => {
-    expect(oauthCallbackURL()).toBe(OAUTH_CALLBACK_URL)
-    expect(
-      OAUTH_CALLBACK_URL.startsWith("https://substrate.example.com/")
-    ).toBe(true)
   })
 })
 
