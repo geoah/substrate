@@ -116,7 +116,9 @@ var featureTable = []feature{
 	// 0270). Revision 4: `registration.nameHost`, the host a short name is
 	// completed under (decision 0288). Revision 5: registration.closed and
 	// totpEnrollmentRequired distinguish mandatory enrollment from verification.
-	{name: "discovery", stability: substrate.StabilityStable, revision: 5, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 6: `oauth.callbackUrl`, the redirect URI a provider app
+	// registers.
+	{name: "discovery", stability: substrate.StabilityStable, revision: 6, surfaces: []string{surfaceREST}, routes: []string{
 		"GET /.well-known/substrate/server.json",
 		"GET /healthz",
 	}},

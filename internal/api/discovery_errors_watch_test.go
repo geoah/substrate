@@ -53,6 +53,19 @@ func TestDiscoveryReportsVersionsAndBuild(t *testing.T) {
 	}
 }
 
+// Discovery carries the exact redirect URI a provider app registers, and an
+// empty one, not a missing field, where provider sign-in is off.
+func TestDiscoveryServesTheOAuthCallbackURL(t *testing.T) {
+	for _, url := range []string{"https://substrate.example.com/api/v1/oauth/callback", ""} {
+		env := newStubEnv(t, nil, func(c *Config) { c.OAuthCallbackURL = url })
+		rec := env.do(t, http.MethodGet, "/.well-known/substrate/server.json", "", nil)
+		wantStatus(t, rec, http.StatusOK)
+		if want, body := `"oauth":{"callbackUrl":"`+url+`"}`, rec.Body.String(); !strings.Contains(body, want) {
+			t.Fatalf("discovery does not carry %s: %s", want, body)
+		}
+	}
+}
+
 // The surface verdict is one object, not a stamp per feature: REST is the
 // supported developer interface (decision 0053), and MCP the assistants'
 // door, a preview (decision 0230). Each names its endpoint, and the object

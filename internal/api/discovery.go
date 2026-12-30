@@ -49,6 +49,9 @@ type discoveryDoc struct {
 	// Registration is what the register door ASKS FOR, which a client cannot
 	// infer from the paths alone.
 	Registration registrationInfo `json:"registration"`
+	// OAuth is what a person registers on an app they create with a
+	// provider. Added at the `discovery` feature's revision 6.
+	OAuth oauthInfo `json:"oauth"`
 	// Site is the deployer's brand and landing (SUBSTRATE_SITE_DIR), omitted
 	// where none is configured.
 	Site *substrate.SiteInfo `json:"site,omitempty"`
@@ -71,6 +74,17 @@ type registrationInfo struct {
 	// completes under the request's host. A client previews the name with
 	// it and sends what was typed; the door completes it.
 	NameHost string `json:"nameHost"`
+}
+
+// oauthInfo is public: the callback URL is in every authorization request a
+// provider sees.
+type oauthInfo struct {
+	// CallbackURL is SUBSTRATE_OAUTH_CALLBACK_URL, which a provider matches
+	// exactly, so a client shows this value and never one made from the
+	// address it reached the server at. Always present, and empty where no
+	// provider sign-in can start: a client tells that from an older server,
+	// which sends no field.
+	CallbackURL string `json:"callbackUrl"`
 }
 
 // grammarInfo states the kind grammar in the form a client can check against.
@@ -192,6 +206,7 @@ func (h *handler) getDiscovery(w http.ResponseWriter, _ *http.Request) {
 			TOTPEnrollmentRequired: required,
 			NameHost:               h.names.Host,
 		},
+		OAuth: oauthInfo{CallbackURL: h.oauthCallbackURL},
 	}
 	if h.site != nil {
 		info := h.site.Info()

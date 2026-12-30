@@ -1,13 +1,16 @@
 /** The OAuth callback URL, read-only with a copy button: the redirect
  * address a person registers on the app they create with a provider. It is
- * the SUBSTRATE's origin, baked at build time (`lib/api/catalog.ts`), never
- * the console's, because the provider matches the redirect exactly. Shown
+ * the one the server says it sends (discovery's `oauth.callbackUrl`), never
+ * one made from this page's address, because the provider matches the
+ * redirect exactly. Where the server names none, the note says so. Shown
  * where a person is about to paste a client ID: the provider page's
  * sign-in step and the sign-in details dialog. */
 
+import { useQuery } from "@tanstack/react-query"
+
 import { CopyButton } from "@/components/identity/copy-button"
 import { Callout } from "@/components/ui/callout"
-import { oauthCallbackURL } from "@/lib/api/catalog"
+import { discoveryQueryOptions } from "@/lib/api/discovery"
 import { cn } from "@/lib/utils"
 import { ExternalLink } from "@/components/external-link"
 
@@ -31,7 +34,8 @@ export function OAuthCallbackNote({
   providerId?: string
   className?: string
 }) {
-  const url = oauthCallbackURL()
+  const discovery = useQuery(discoveryQueryOptions)
+  const url = discovery.data?.oauth?.callbackUrl
   const docs = providerId
     ? PROVIDER_OAUTH_DOCS[providerId.slice(providerId.lastIndexOf("/") + 1)]
     : undefined
@@ -45,26 +49,39 @@ export function OAuthCallbackNote({
       <div className="font-medium text-foreground">
         Redirect address to register
       </div>
-      <div className="mt-1 flex items-center gap-1">
-        <span className="min-w-0 font-mono text-xs [overflow-wrap:anywhere]">
-          {url}
-        </span>
-        <CopyButton value={url} label="Copy the redirect address" />
-      </div>
-      <p className="mt-1 text-muted-foreground">
-        Paste it as the redirect URI of the app you create with the provider.
-        {docs && (
-          <>
-            {" "}
-            <ExternalLink
-              href={docs.href}
-              className="text-primary-text underline-offset-2 hover:underline"
-            >
-              {docs.label}
-            </ExternalLink>
-          </>
-        )}
-      </p>
+      {url ? (
+        <>
+          <div className="mt-1 flex items-center gap-1">
+            <span className="min-w-0 font-mono text-xs [overflow-wrap:anywhere]">
+              {url}
+            </span>
+            <CopyButton value={url} label="Copy the redirect address" />
+          </div>
+          <p className="mt-1 text-muted-foreground">
+            Paste it as the redirect URI of the app you create with the
+            provider.
+            {docs && (
+              <>
+                {" "}
+                <ExternalLink
+                  href={docs.href}
+                  className="text-primary-text underline-offset-2 hover:underline"
+                >
+                  {docs.label}
+                </ExternalLink>
+              </>
+            )}
+          </p>
+        </>
+      ) : (
+        <p className="mt-1 text-muted-foreground">
+          {discovery.isPending
+            ? "Asking the server…"
+            : url === ""
+              ? "This server has provider sign-in turned off. Its operator turns it on by setting SUBSTRATE_OAUTH_CALLBACK_URL."
+              : "This server didn’t say which address to register. Ask its operator for the value of SUBSTRATE_OAUTH_CALLBACK_URL."}
+        </p>
+      )}
     </Callout>
   )
 }

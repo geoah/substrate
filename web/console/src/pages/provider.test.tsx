@@ -74,6 +74,7 @@ const HOME = "ada.example.com"
 const STATUS_PATH = "/api/v1/substrate.reamde.dev/core/bundle/status"
 const BUNDLE_PATH = "/api/v1/substrate.reamde.dev/core/bundle"
 const CATALOG_PATH = "/api/v1/catalog"
+const CALLBACK_URL = "https://ada.example.com/api/v1/oauth/callback"
 const CONSENT_URL = "https://accounts.google.com/o/oauth2/v2/auth?x=1"
 const HOUR_AGO = new Date(Date.now() - 2 * 3600_000).toISOString()
 
@@ -413,6 +414,9 @@ describe("ProviderPage", () => {
       const method = init?.method ?? "GET"
       const path = String(url)
       const filter = filterOf(path)
+      if (path === "/.well-known/substrate/server.json") {
+        return jsonResponse(200, { oauth: { callbackUrl: CALLBACK_URL } })
+      }
       if (path === STATUS_PATH) {
         return jsonResponse(200, { items: wire.statuses ?? [status()] })
       }
@@ -592,9 +596,7 @@ describe("ProviderPage", () => {
       expect(
         within(details).getByText("Redirect address to register")
       ).toBeTruthy()
-      expect(
-        within(details).getByText(/\/api\/v1\/oauth\/callback$/)
-      ).toBeTruthy()
+      expect(await within(details).findByText(CALLBACK_URL)).toBeTruthy()
       expect(screen.getByText("Step 2 of 4")).toBeTruthy()
     })
 
