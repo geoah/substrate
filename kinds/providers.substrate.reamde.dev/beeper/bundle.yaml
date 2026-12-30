@@ -218,7 +218,11 @@ data:
   #    `account` says when its newest item is from (`newestItemAt`, 0390).
   #    `sendmessage` declares how a call of it reads (`line`, decision record
   #    0381), which needs dialect 10.
-  version: 37
+  # 38: the sandbox's refusal of a loopback address says that a server somebody
+  #    else runs reaches Beeper Desktop only with its operator's help, and that
+  #    a private address is allowed there too. The bundle's and `apiBase`'s
+  #    descriptions say it before an account is connected.
+  version: 38
 ---
 # ---- the bundle document: the install unit --------------------------------
 # NO `oauth2:` block: an oauth2 block demands a client input wearing the
@@ -231,9 +235,9 @@ data:
   authority: providers.substrate.reamde.dev
   package: beeper
   description: >-
-    Keeps a copy of your Beeper inbox — every network it bridges, the people
-    in it, your chats and their messages. It sends, edits, deletes, reacts
-    or marks read only when called, and downloads no media.
+    Copies your Beeper chats, people and messages, without media. Works only
+    if this server can reach the computer running Beeper Desktop, which a
+    hosted server usually can't. Writes only when called.
   inputs:
     connector:
       kind: providers.substrate.reamde.dev/beeper/config
@@ -329,9 +333,13 @@ data:
                   fix = ("Beeper Desktop runs on your computer, so that address works "
                          "only when this server runs on the same computer, and then "
                          "its operator must add 127.0.0.1 and ::1 to "
-                         "SUBSTRATE_SANDBOX_EGRESS_ALLOW. Otherwise set the Beeper "
-                         "config's API base to an address of your computer this "
-                         "server can reach, such as its tailnet address.")
+                         "SUBSTRATE_SANDBOX_EGRESS_ALLOW. If the server runs "
+                         "anywhere else, Beeper needs its operator's help: the "
+                         "server needs a private network to your computer, such as "
+                         "a tailnet, and your computer's address on it in "
+                         "SUBSTRATE_SANDBOX_EGRESS_ALLOW. Then turn on remote "
+                         "access in Beeper Desktop and set the Beeper config's API "
+                         "base to that address.")
               else:
                   fix = ("The server's operator must allow that address in "
                          "SUBSTRATE_SANDBOX_EGRESS_ALLOW.")
@@ -634,8 +642,9 @@ data:
       # Unlike every other provider here, loopback IS production: Beeper
       # Desktop serves this API on the machine it runs on.
       description: >-
-        the Beeper Desktop origin, default http://localhost:23373. Another
-        host works only if it is private and remote access is on
+        the Beeper Desktop origin. The default, http://localhost:23373, works
+        only on the server's own computer. Another must be private, with remote
+        access on, and allowed by the server's operator
 ---
 # ---- the account type: one connected Beeper Desktop ------------------------
 # accountconfig WITHOUT oauth2. The trait contracts tokenRef/tokenStatus/
@@ -3765,9 +3774,12 @@ data:
                 "Beeper Desktop runs on your computer, so that address works only "
                 "when this server runs on the same computer, and then its operator "
                 "must add 127.0.0.1 and ::1 to SUBSTRATE_SANDBOX_EGRESS_ALLOW. If "
-                "the server runs anywhere else, turn on remote access in Beeper "
-                "Desktop and set the Beeper config's API base to an address of "
-                "your computer this server can reach, such as its tailnet address.")
+                "the server runs anywhere else, Beeper needs its operator's help: "
+                "the server needs a private network to your computer, such as a "
+                "tailnet, and your computer's address on it in "
+                "SUBSTRATE_SANDBOX_EGRESS_ALLOW. Then turn on remote access in "
+                "Beeper Desktop and set the Beeper config's API base to that "
+                "address.")
         try:
             ipaddress.ip_address(host)
             allow = host
