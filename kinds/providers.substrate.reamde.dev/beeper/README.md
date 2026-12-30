@@ -34,6 +34,10 @@ entry every sync fails with
   config's `apiBase` to an address the server reaches Desktop at, a LAN or
   tailnet address such as `http://100.101.102.103:23373`, and list that
   address.
+- A server hosted for several people: Beeper does not work until its operator
+  does the step above for you. The list applies to every repository on the
+  server, so an address allowed for one person is reachable from everyone's
+  functions.
 
 The server reads the variable once, so restart it after setting it.
 `SUBSTRATE_EGRESS_ALLOW` is the gate for the server's own dials and does not

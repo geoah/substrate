@@ -277,6 +277,8 @@ class SayTest(unittest.TestCase):
             "This server's sandbox blocked the connection to Beeper Desktop at "
             "localhost:23373."), head)
         self.assertIn("SUBSTRATE_SANDBOX_EGRESS_ALLOW", head)
+        self.assertIn("Beeper needs its operator's help", head)
+        self.assertIn("your computer's address on it in SUBSTRATE_SANDBOX_EGRESS_ALLOW", head)
         self.assertIn("API base", head)
         self.assertIn("Max retries exceeded", detail)
 
