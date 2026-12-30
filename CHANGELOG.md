@@ -1,5 +1,82 @@
 # Changelog
 
+## [0.147.0](https://github.com/geoah/substrate/compare/v0.146.0...v0.147.0) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **vocabulary:** This release writes vocabulary dialect 10, so a server from before it refuses every repository this one has opened. Before upgrading, stop the server and back up the database, the data root and the archive together. To roll back, restore that copy before starting the previous server.
+* **beeper:** A client that builds the id of a `beeper/message` record from the chat id and the message number finds no message stored after the upgrade. Filter on `messageId` and the chat instead. Records from before keep their id. To fetch messages that a rebuilt Beeper Desktop replaced, set `rereadMessagesFrom` on the account to a time before the rebuild and wait until `rereadMessagesDone` equals it.
+
+### Added
+
+* **agents:** write a sentence that says what it does on every tool call ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **api:** gzip the record, units and trait reads for clients that ask ([#1946](https://github.com/geoah/substrate/issues/1946)) ([f50f519](https://github.com/geoah/substrate/commit/f50f519c8ca88698f3f5c454fa62b2422f83d0cf))
+* **apps:** install saved apps as PWAs with their own icons ([#1966](https://github.com/geoah/substrate/issues/1966)) ([69ff284](https://github.com/geoah/substrate/commit/69ff2845fbb6a97ee9041b46652a22d51e814d7f))
+* **assistant:** save a correction in the turn in which the owner says it ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **chat:** send pictures and retry interrupted console reads ([#1962](https://github.com/geoah/substrate/issues/1962)) ([cec6c19](https://github.com/geoah/substrate/commit/cec6c19fbfa44ca017b5fd0ff4ee4d3ac0935e26))
+* **chat:** share Console messages and controls across React apps ([#1963](https://github.com/geoah/substrate/issues/1963)) ([f259246](https://github.com/geoah/substrate/commit/f2592469b0685228ca6273f1808fa319b2fc5591))
+* **chat:** share picture input and voice choices across clients ([#1967](https://github.com/geoah/substrate/issues/1967)) ([a16c8d9](https://github.com/geoah/substrate/commit/a16c8d9effa9a58cb0b7e77fa2aa46e2c6efc103))
+* **cli:** request tokens for named kinds through browser approval ([#1935](https://github.com/geoah/substrate/issues/1935)) ([02eb563](https://github.com/geoah/substrate/commit/02eb563acf000364e54e9d5adaabec8c4a1491b8))
+* **console:** list what packages run on a schedule ([#1957](https://github.com/geoah/substrate/issues/1957)) ([f58c490](https://github.com/geoah/substrate/commit/f58c490138e221ff093ff66e78ea01b7dd30f83e))
+* **engine:** build a kind's indexes behind the apply, and only while it holds enough records ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **engine:** say when an account's newest item is from and warn of a quiet source ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **google:** send a tool to the account that has what it names ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **mcp:** keep a remote tool's title and declared line ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **records:** let clients select properties on lists and searches ([#1936](https://github.com/geoah/substrate/issues/1936)) ([9c604a1](https://github.com/geoah/substrate/commit/9c604a18d5c765e91eb7283656a0098f1720707d))
+* **records:** mark partial records returned by select ([9c604a1](https://github.com/geoah/substrate/commit/9c604a18d5c765e91eb7283656a0098f1720707d))
+* **runner:** let one list of a function carry its own timeout ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **scope:** allow up to 64 distinct OAuth scopes in one request ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **search:** preview matching text at its record version ([#1939](https://github.com/geoah/substrate/issues/1939)) ([5e6241d](https://github.com/geoah/substrate/commit/5e6241d63e5ca89c3760c5e3807e18fc4e3134b0))
+* **substratectl:** restore a reference index with `repository reindex --references`, for the kinds that `--kind` names ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **substratectl:** say what an apply waits for and show the indexes left to build ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **tasks:** let a closed suggestion wait again ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **today:** keep a suggestion that still matters from ending by age and record what age ended ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **today:** read what answered a suggestion wherever it was said ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **triggers:** start a matching trigger when the write commits ([#1945](https://github.com/geoah/substrate/issues/1945)) ([88bd419](https://github.com/geoah/substrate/commit/88bd419610f4680c80b4ef8879f180a772b4036f))
+* **vocabulary:** let a function or an agent declare how a call of it reads ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **window:** count records when no selected kind can repeat ([#1938](https://github.com/geoah/substrate/issues/1938)) ([9ac9166](https://github.com/geoah/substrate/commit/9ac9166a70552f3b4a188a76f2fa0030ee38651a))
+
+
+### Fixed
+
+* **agents:** answer a failed function without its traceback ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **assistant:** pin the newest memories when not all fit ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **beeper:** name a message by its chat, sort key and time ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **beeper:** say what a hosted server needs before Beeper can sync ([#1977](https://github.com/geoah/substrate/issues/1977)) ([940d162](https://github.com/geoah/substrate/commit/940d16243123d71c90dd42825db42736e387f517))
+* **chat:** open a first chat with Moss instead of the first agent listed ([#1940](https://github.com/geoah/substrate/issues/1940)) ([dc17e9c](https://github.com/geoah/substrate/commit/dc17e9cf65c32b6062882810e40413949ae2f059))
+* **console:** draw and read again only what changed in an open chat ([#1949](https://github.com/geoah/substrate/issues/1949)) ([ff14753](https://github.com/geoah/substrate/commit/ff14753e1b09130e7d9579486df598f3b1d3a2f8))
+* **console:** draw only the changed messages while a chat is open ([ff14753](https://github.com/geoah/substrate/commit/ff14753e1b09130e7d9579486df598f3b1d3a2f8))
+* **console:** share one change stream per tab, close it while hidden ([#1944](https://github.com/geoah/substrate/issues/1944)) ([9c9808b](https://github.com/geoah/substrate/commit/9c9808b0ba5daf15a40bfe175c6b5c74b37cc836))
+* **console:** show the server's own OAuth redirect address ([#1975](https://github.com/geoah/substrate/issues/1975)) ([eaef5c2](https://github.com/geoah/substrate/commit/eaef5c29303d2aa62271e00f74556e3212af7801))
+* **engine:** add to a long list of references without a lock for each entry ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **engine:** close a parked-deliveries alert once later runs succeed ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **engine:** derive the login timing hash on first use, not at init ([#1955](https://github.com/geoah/substrate/issues/1955)) ([8e5bab9](https://github.com/geoah/substrate/commit/8e5bab97be7acb0321a3b62589991bc67b0ccb5d))
+* **engine:** fill an import's batches across the pieces of an archive ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **engine:** look up a message by its id in the resolution sweep ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **engine:** raise a weekly job's unfinished alert at its first run ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **engine:** read an archive pass's snapshot off the shared pool ([#1956](https://github.com/geoah/substrate/issues/1956)) ([66bf70a](https://github.com/geoah/substrate/commit/66bf70abfd7daac2a007d0292b6473f30abbca51))
+* **engine:** read only a kind's own rows in a list of one kind ([#1942](https://github.com/geoah/substrate/issues/1942)) ([20a1e13](https://github.com/geoah/substrate/commit/20a1e135da9b265e4ff57294a180bf49a1275953))
+* **engine:** read only one kind's entries in a feed of that kind ([#1943](https://github.com/geoah/substrate/issues/1943)) ([8baff7a](https://github.com/geoah/substrate/commit/8baff7a7fe17b5ac18d29de116b3960533d2d082))
+* **engine:** say in the log what a slow write wrote ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **engine:** search and read one kind by its own indexes ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **engine:** stop a read of a background sweep after ten minutes ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **engine:** write only the archive rows a pass changes ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **google:** keep the start of a gmail delta cut between two pages ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **kit:** read the records changed while away in lists by id ([#1953](https://github.com/geoah/substrate/issues/1953)) ([d120127](https://github.com/geoah/substrate/commit/d1201271a94608dc3a5f33ddebcd932b666a6950))
+* **mcp:** page oversized list and object properties as JSON ([#1932](https://github.com/geoah/substrate/issues/1932)) ([134cc28](https://github.com/geoah/substrate/commit/134cc284795de521e262702221e339c2fbbcf8df))
+* **mcp:** preserve page cursors when shortening large results ([#1933](https://github.com/geoah/substrate/issues/1933)) ([5f46982](https://github.com/geoah/substrate/commit/5f46982a0495cd1f14e6d5583d2353b901d73160))
+* **providers:** call an account that an organization refuses erroring, and say what to do ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **providers:** run an hourly account every hour, not every second hour ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **search:** load the hits of a ranked search in one read ([#1948](https://github.com/geoah/substrate/issues/1948)) ([40ae9cd](https://github.com/geoah/substrate/commit/40ae9cd247c98282067f66280c1ea45c78ae1fde))
+* **today:** bound task checks and retry missing advice after delivery ([#1964](https://github.com/geoah/substrate/issues/1964)) ([983c76d](https://github.com/geoah/substrate/commit/983c76d0a9aadc6def5a79108eda0c059105b87d))
+* **today:** include evidence from owner replies and meeting decisions ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **today:** stop keeping a suggestion because somebody else was asked ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **vocabulary:** refuse an index over more than 31 properties at the apply ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **voice:** approve only a request that was read out whole ([dcf7075](https://github.com/geoah/substrate/commit/dcf7075cc83f5f1122264dc017cb91e2a718eb9b))
+* **voice:** keep turns in order and the composer still ([#1968](https://github.com/geoah/substrate/issues/1968)) ([15a9700](https://github.com/geoah/substrate/commit/15a9700f47a4eed8ca96b87d7440b9bb4f562490))
+* **window:** include the start of a series with only rdates ([#1934](https://github.com/geoah/substrate/issues/1934)) ([376ffcf](https://github.com/geoah/substrate/commit/376ffcf7a6db0e2915d9ee1d66a417a6dc10c4a0))
+
 ## [0.146.0](https://github.com/geoah/substrate/compare/v0.145.0...v0.146.0) (2026-12-25)
 
 

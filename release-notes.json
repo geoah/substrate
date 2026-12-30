@@ -1,5 +1,334 @@
 [
   {
+    "version": "0.147.0",
+    "date": "2026-12-30",
+    "inputs": {
+      "dcf7075cc83f": "85f1ba97f5fd7853",
+      "#1946@f50f519c8ca8": "d7adeed190eba9b7",
+      "#1966@69ff2845fbb6": "850e28c9646f35e6",
+      "dcf7075cc83f/2": "515335f37f83a6ec",
+      "#1962@cec6c19fbfa4": "6f7047da3dd04e9f",
+      "#1963@f2592469b068": "a94a8101e077816c",
+      "#1967@a16c8d9effa9": "f57d1cba0baa5b85",
+      "#1935@02eb563acf00": "c5099e5e3c13b55e",
+      "dcf7075cc83f/3": "b5faae976d427736",
+      "dcf7075cc83f/4": "35af5dc7abc45ce6",
+      "dcf7075cc83f/5": "f89c2c679ab8273d",
+      "dcf7075cc83f/6": "f69987eb4e74b8a7",
+      "#1936@9c604a18d5c7": "d6e4eae545e6d282",
+      "9c604a18d5c7": "f7a565df356699dd",
+      "dcf7075cc83f/7": "c2a0220364dae9cc",
+      "dcf7075cc83f/8": "5953bd72ac8099c7",
+      "#1939@5e6241d63e5c": "20867eb7b64f10e7",
+      "dcf7075cc83f/9": "222a92b1006a9fdd",
+      "dcf7075cc83f/10": "568e5878cbe60ace",
+      "dcf7075cc83f/11": "204e775670ee1a7f",
+      "dcf7075cc83f/12": "0bc5bb6c430ed89c",
+      "dcf7075cc83f/13": "0c39104fe1f7df48",
+      "#1945@88bd419610f4": "9b5edc841d0ca60b",
+      "dcf7075cc83f/14": "baf4a1e26664d6c3",
+      "#1938@9ac9166a7055": "04b34e0654b0ea78",
+      "dcf7075cc83f/15": "08571d286719f42d",
+      "dcf7075cc83f/16": "8449285c046b2ae9",
+      "dcf7075cc83f/17": "451cb0b9b39a0c22",
+      "#1949@ff14753e1b09": "d56c3d58a6885df6",
+      "ff14753e1b09": "9c10a188cd4e5de9",
+      "#1944@9c9808b0ba5d": "e6aa292573742022",
+      "dcf7075cc83f/18": "8ad9297cdda30a3a",
+      "dcf7075cc83f/19": "ebe97e6359ea7d7a",
+      "#1955@8e5bab97be7a": "c731ce3cae76aa49",
+      "dcf7075cc83f/20": "29322b06678855ae",
+      "dcf7075cc83f/21": "054e3398348be4e1",
+      "dcf7075cc83f/22": "2a5f4eaa59d750dc",
+      "#1956@66bf70abfd7d": "a41ef8475cfb4b3d",
+      "#1942@20a1e135da9b": "e78253436203d520",
+      "#1943@8baff7a7fe17": "3f303fcf8e16417d",
+      "dcf7075cc83f/23": "b7739ec8f4d9c6e8",
+      "dcf7075cc83f/24": "bfd3a0fc150c5573",
+      "dcf7075cc83f/25": "5b6b47f8786a536c",
+      "dcf7075cc83f/26": "1807781f55e98401",
+      "dcf7075cc83f/27": "d40d32b2ce89651e",
+      "#1953@d1201271a946": "9e35a297ea9b85e8",
+      "#1932@134cc284795d": "0513ce68f91483f4",
+      "#1933@5f46982a0495": "76d8db25b604b06a",
+      "dcf7075cc83f/28": "6938f4c62b5a1bfc",
+      "dcf7075cc83f/29": "e9a1feeee84f7c55",
+      "#1948@40ae9cd247c9": "eb45728c4dd876ae",
+      "#1964@983c76d0a9aa": "eda770fe42843c80",
+      "dcf7075cc83f/30": "6a2447451ce9cb62",
+      "dcf7075cc83f/31": "0848b186dfc818f5",
+      "dcf7075cc83f/32": "7eb4e7d8ef9d1d8f",
+      "dcf7075cc83f/33": "ab93513655f3cc9a",
+      "#1934@376ffcf7a6db": "5359e478dfe9c181"
+    },
+    "omitted": [
+      "dcf7075cc83f",
+      "dcf7075cc83f/2",
+      "dcf7075cc83f/3",
+      "dcf7075cc83f/4",
+      "dcf7075cc83f/5",
+      "dcf7075cc83f/6",
+      "dcf7075cc83f/7",
+      "dcf7075cc83f/8",
+      "dcf7075cc83f/9",
+      "dcf7075cc83f/10",
+      "dcf7075cc83f/23",
+      "dcf7075cc83f/24",
+      "dcf7075cc83f/25",
+      "dcf7075cc83f/26",
+      "dcf7075cc83f/27",
+      "dcf7075cc83f/28",
+      "dcf7075cc83f/29",
+      "dcf7075cc83f/30",
+      "dcf7075cc83f/31",
+      "dcf7075cc83f/32",
+      "dcf7075cc83f/33"
+    ],
+    "added": [
+      {
+        "scope": "Agents",
+        "text": "See what your packages run on a schedule beside what your agents put off, and filter or group the list by either.",
+        "sources": [
+          "#1957@f58c490138e2"
+        ]
+      },
+      {
+        "scope": "Console",
+        "text": "Console now compresses large JSON responses for faster page loads on slow networks when clients accept gzip compression.",
+        "sources": [
+          "#1946@f50f519c8ca8"
+        ]
+      },
+      {
+        "scope": "Apps",
+        "text": "You can install saved apps or dashboards as PWAs with their own icons and launch them directly from your home screen.",
+        "sources": [
+          "#1966@69ff2845fbb6"
+        ]
+      },
+      {
+        "scope": "Chat",
+        "text": "Chat messages can include up to four pictures, and the console retries interrupted reads to keep conversations visible during network interruptions.",
+        "sources": [
+          "#1962@cec6c19fbfa4"
+        ]
+      },
+      {
+        "scope": "Chat",
+        "text": "Console messages and controls are now shared across React apps, improving consistency and interaction with linked tables and query inspections.",
+        "sources": [
+          "#1963@f2592469b068"
+        ]
+      },
+      {
+        "scope": "Chat",
+        "text": "Picture input, voice choices, and voice model selection are shared across clients, and the chat composer uses the full width of the Agents pane for easier messaging.",
+        "sources": [
+          "#1967@a16c8d9effa9"
+        ]
+      },
+      {
+        "scope": "Account",
+        "text": "CLI scripts can request named read or write tokens through browser approval, with detailed token info shown after approval and partial approvals handled gracefully.",
+        "sources": [
+          "#1935@02eb563acf00"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "You can now select specific properties to return on record lists and searches, reducing response size and improving performance.",
+        "sources": [
+          "#1936@9c604a18d5c7",
+          "9c604a18d5c7"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Search results can include short text previews at the record version where matches occur, helping you see hits without fetching full records.",
+        "sources": [
+          "#1939@5e6241d63e5c"
+        ]
+      },
+      {
+        "scope": "Tasks",
+        "text": "Closed suggestions can now wait again and are stamped when put back.",
+        "sources": [
+          "dcf7075cc83f/11"
+        ]
+      },
+      {
+        "scope": "Today",
+        "text": "Suggestions that still matter won't end by age prematurely, and answers to suggestions are recorded wherever they were said.",
+        "sources": [
+          "dcf7075cc83f/12",
+          "dcf7075cc83f/13"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Record triggers now start running much faster after a matching write commits, reducing wait times from seconds to milliseconds.",
+        "sources": [
+          "#1945@88bd419610f4"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Functions and agents can now declare how a call of them reads, improving vocabulary handling.",
+        "sources": [
+          "dcf7075cc83f/14"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "You can now count records in a time range even when the selected kind cannot repeat, improving accuracy for queries like monthly meeting counts.",
+        "sources": [
+          "#1938@9ac9166a7055"
+        ]
+      }
+    ],
+    "fixed": [
+      {
+        "scope": "Providers",
+        "text": "Beeper says before you set it up that a hosted server usually can't reach Beeper Desktop on your computer.",
+        "sources": [
+          "#1977@940d16243123"
+        ]
+      },
+      {
+        "scope": "Chat",
+        "text": "A first chat opens with Moss, your assistant.",
+        "sources": [
+          "#1940@dc17e9cf65c3"
+        ]
+      },
+      {
+        "scope": "Providers",
+        "text": "See the correct redirect address to register when you connect Whoop, Google or GitHub.",
+        "sources": [
+          "#1975@eaef5c29303d"
+        ]
+      },
+      {
+        "scope": "Chat",
+        "text": "Voice calls keep what was said in the right order, and the message box stays still when you switch between Chat and Voice.",
+        "sources": [
+          "#1968@15a9700f47a4"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Improved engine performance by reducing locks when adding to long lists, writing only changed archive rows, and optimizing message lookups to speed up large repositories.",
+        "sources": [
+          "dcf7075cc83f/15",
+          "dcf7075cc83f/18",
+          "dcf7075cc83f/19",
+          "dcf7075cc83f/20",
+          "dcf7075cc83f/21",
+          "dcf7075cc83f/22"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Reduced startup time and memory use by deferring a costly password hash calculation until first login, speeding up commands like --help and get.",
+        "sources": [
+          "#1955@8e5bab97be7a"
+        ]
+      },
+      {
+        "scope": "Agents",
+        "text": "The assistant now pins the newest memories when not all memories fit in view.",
+        "sources": [
+          "dcf7075cc83f/16"
+        ]
+      },
+      {
+        "scope": "Providers",
+        "text": "Beeper messages are now named using their chat, sort key, and time for clearer identification.",
+        "sources": [
+          "dcf7075cc83f/17"
+        ]
+      },
+      {
+        "scope": "Console",
+        "text": "Console now redraws and rereads only changed messages in an open chat, improving performance during typing and streaming replies.",
+        "sources": [
+          "#1949@ff14753e1b09",
+          "ff14753e1b09"
+        ]
+      },
+      {
+        "scope": "Console",
+        "text": "Console shares one change stream per tab and closes it when the tab is hidden to reduce connection usage and improve loading of multiple tabs.",
+        "sources": [
+          "#1944@9c9808b0ba5d"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Fixed a hang when many archive passes run at once by improving how snapshot connections are managed.",
+        "sources": [
+          "#1956@66bf70abfd7d"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Improved list performance by adding indexes that let the server read only the relevant kind's rows.",
+        "sources": [
+          "#1942@20a1e135da9b"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Optimized change feeds for a single kind to read only that kind's entries, speeding up history loading.",
+        "sources": [
+          "#1943@8baff7a7fe17"
+        ]
+      },
+      {
+        "scope": "Apps",
+        "text": "Apps now batch-read changed records by IDs after being away, reducing requests and speeding up reopening.",
+        "sources": [
+          "#1953@d1201271a946"
+        ]
+      },
+      {
+        "scope": "Console",
+        "text": "Oversized list and object properties are now paged as JSON to avoid result size limits and improve reliability.",
+        "sources": [
+          "#1932@134cc284795d"
+        ]
+      },
+      {
+        "scope": "Console",
+        "text": "Preserved page cursors correctly when shortening large results to prevent cursor corruption.",
+        "sources": [
+          "#1933@5f46982a0495"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Ranked search results now load all hits in a single read, making searches faster and more reliable.",
+        "sources": [
+          "#1948@40ae9cd247c9"
+        ]
+      },
+      {
+        "scope": "Today",
+        "text": "Task checks are now limited per batch and retry missing advice after delivery to avoid delays in suggestion updates.",
+        "sources": [
+          "#1964@983c76d0a9aa"
+        ]
+      },
+      {
+        "scope": "General",
+        "text": "Reminder series that use only repeat dates now correctly include their start date, ensuring no missed reminders.",
+        "sources": [
+          "#1934@376ffcf7a6db"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.146.0",
     "date": "2026-12-25",
     "inputs": {
