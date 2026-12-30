@@ -232,6 +232,15 @@ pull request, outside a `BEGIN_COMMIT_OVERRIDE` block. For example,
 Release-note: Apps | Search your dashboards and keep your filters when you switch views.
 ```
 
+That line speaks for the one change the changelog links to the pull request.
+For another change of the same squash, name it as the changelog does, without
+the `**`. Changes given the same sentence become one note.
+
+```text
+Release-note (apps: remember the last filter): Apps | Search your dashboards and keep your filters.
+Release-note (engine: read a list in one query): omit
+```
+
 Use `Release-note: omit` to leave an operator-only change out. Keep the
 sentence to 220 characters of plain text. The next refresh reads the override
 and reuses unchanged drafts. A combined sentence is redrafted if one of its

@@ -1,6 +1,7 @@
 """Draft the console's release notes on main. 'check' is entirely offline."""
 import base64
 import collections
+import functools
 import hashlib
 import json
 import os
@@ -21,6 +22,8 @@ ENTRY = re.compile(
     r"\* (.+?)(?: \(\[#(\d+)\]\(https://github\.com/geoah/substrate/(?:issues|pull)/\d+\)\))?"
     r" \(\[[a-f0-9]+\]\(https://github\.com/geoah/substrate/commit/([a-f0-9]{40})\)\)"
 )
+# Release-note (scope: title of the change): Heading | Sentence.
+TITLED = re.compile(r"^Release-note \((.+?)\): (omit[ \r]*$|\w+ \|.*)$", re.M)
 
 
 def sections(changelog):
@@ -97,13 +100,35 @@ def read_file(name, sha):
               "-H", "Accept: application/vnd.github.raw+json")
 
 
+@functools.cache
+def pull_request(number):
+    body = gh(f"repos/{{owner}}/{{repo}}/pulls/{number}", "--jq", '.body // ""')
+    # The PR template gives examples inside comments. They are not evidence
+    # of a feature and must never be treated as a manual override.
+    return re.sub(r"<!--.*?-->", "", body, flags=re.S)
+
+
+@functools.cache
+def titled_overrides(sha):
+    """The overrides that name one change of a pull request with several.
+
+    The changelog links only one entry of a squash to its pull request, or
+    none, so the others find it through the commit.
+    """
+    number = gh(f"repos/{{owner}}/{{repo}}/commits/{sha}/pulls",
+                "--jq", "[.[] | select(.merged_at)][0].number // empty").strip()
+    overrides = {}
+    for title, text in TITLED.findall(pull_request(number)) if number else []:
+        if title in overrides:
+            raise ValueError(f"multiple Release-note lines for {title!r} in #{number}")
+        overrides[title] = text.strip()
+    return overrides
+
+
 def context(entry):
     _, title, pr, sha = entry
     message = gh(f"repos/{{owner}}/{{repo}}/commits/{sha}", "--jq", ".commit.message")
-    description = gh(f"repos/{{owner}}/{{repo}}/pulls/{pr}", "--jq", '.body // ""') if pr else ""
-    # The PR template gives examples inside comments. They are not evidence
-    # of a feature and must never be treated as a manual override.
-    description = re.sub(r"<!--.*?-->", "", description, flags=re.S)
+    description = pull_request(pr) if pr else ""
     overrides = [line.removeprefix("Release-note:").strip() for line in description.splitlines()
                  if line.startswith("Release-note:")]
     if len(overrides) > 1:
@@ -113,7 +138,7 @@ def context(entry):
         return re.split(r"(?m)^(?:BREAKING[ -]CHANGE:|## How it was checked)", text)[0].strip()[:1800]
 
     return ({"title": title, "commit": summary(message), "description": summary(description)},
-            overrides[0] if overrides else None)
+            overrides[0] if overrides else None if pr else titled_overrides(sha).get(title.replace("**", "")))
 
 
 IDS = {"type": "array", "items": {"type": "integer"}}
@@ -176,7 +201,14 @@ def draft(section, previous):
         else:
             scope, _, text = override.partition("|")
             check_text(scope.strip(), text.strip())
-            release.setdefault(kind, []).append({"scope": scope.strip(), "text": text.strip(), "sources": [ref]})
+            note = {"scope": scope.strip(), "text": text.strip()}
+            # Changes given the same words are one note.
+            for other in release.setdefault(kind, []):
+                if {**other, **note} == other:
+                    other["sources"].append(ref)
+                    break
+            else:
+                release[kind].append(dict(note, sources=[ref]))
 
     # release-please rewrites the branch. Reuse the last draft even if the
     # next version changed. Refresh a combined sentence as one unit.
