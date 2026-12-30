@@ -39,6 +39,10 @@ def completion(kind, batch):
 
 
 class ReleaseNotes(unittest.TestCase):
+    def setUp(self):
+        notes.pull_request.cache_clear()
+        notes.titled_overrides.cache_clear()
+
     @patch.dict("os.environ", OPENROUTER_API_KEY="test")
     def test_structured_request(self):
         response = {"choices": [{"message": {"content": "draft"}}]}
@@ -76,6 +80,34 @@ class ReleaseNotes(unittest.TestCase):
         draft["omitted"].remove(FILTER + "/2")
         with self.assertRaises(ValueError):
             notes.validate(draft, section)
+
+    def test_override_one_change_of_a_squash(self):
+        line = CHANGELOG.splitlines()[6]
+        section = next(notes.sections(CHANGELOG.replace(line, "\n".join(
+            line.replace("filter", title) for title in ["filter", "**apps:** sort (a to z)", "group", "hide"]))))
+        body = ("Release-note: Apps | Not for these.\r\n"
+                "Release-note (apps: sort (a to z)): Apps | Sort and group dashboards.\r\n"
+                "<!-- Release-note (filter): omit -->\r\n"
+                "Release-note (group): Apps | Sort and group dashboards.\r\n"
+                "Release-note (hide): omit\r\n")
+
+        def api(path, *_):
+            return "22\n" if path.endswith("b/pulls") else body if path.endswith("/pulls/22") else ""
+
+        answers = [json.dumps({"notes": [NOTE], "omitted": []}), '{"notes":[],"omitted":[0]}']
+        with patch.object(notes, "gh", side_effect=api), patch.object(notes, "complete", side_effect=answers) as model:
+            draft = notes.draft(section, {})
+        self.assertEqual(draft["added"], [
+            {"scope": "Apps", "text": "Sort and group dashboards.", "sources": [FILTER + "/2", FILTER + "/3"]},
+            {"scope": "Apps", "text": NOTE["text"], "sources": [SEARCH, FILTER]}])
+        self.assertEqual(draft["omitted"], [FILTER + "/4", CLEANUP])
+        self.assertEqual([change["title"] for change in model.call_args_list[0].args[1]], ["**apps:** search", "filter"])
+        twice = body + "Release-note (hide): omit\n"
+        notes.pull_request.cache_clear()
+        notes.titled_overrides.cache_clear()
+        with patch.object(notes, "gh", side_effect=lambda path, *_: "22" if path.endswith("b/pulls") else twice), \
+                self.assertRaises(ValueError):
+            notes.context(section[2][FILTER])
 
     @patch.object(notes, "context", context)
     def test_reuse_grouped_and_omitted_sources_after_version_bump(self):
