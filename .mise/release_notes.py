@@ -29,6 +29,7 @@ def sections(changelog):
     for i, match in enumerate(matches):
         version, date = match.groups()
         entries = {}
+        seen = collections.Counter()
         if version == BASELINE:
             yield version, date, entries
             return
@@ -43,8 +44,11 @@ def sections(changelog):
                     raise ValueError(f"unrecognized {kind} entry in {version}")
                 title, pr, sha = entry.groups()
                 ref = (f"#{pr}@" if pr else "") + sha[:12]
-                if ref in entries:
-                    raise ValueError(f"duplicate source {ref}")
+                # A squash of several conventional commits is one entry for
+                # each of them, all under one SHA: the second is `<ref>/2`.
+                seen[ref] += 1
+                if seen[ref] > 1:
+                    ref = f"{ref}/{seen[ref]}"
                 entries[ref] = (kind, title, pr, sha)
         yield version, date, entries
     raise ValueError("missing release notes baseline")

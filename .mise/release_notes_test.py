@@ -63,6 +63,21 @@ class ReleaseNotes(unittest.TestCase):
             next(notes.sections(CHANGELOG.replace("* filter", "* missing reference\n* filter")))
 
     @patch.object(notes, "context", context)
+    def test_one_commit_with_several_entries(self):
+        line = CHANGELOG.splitlines()[6]
+        section = next(notes.sections(CHANGELOG.replace(
+            line, line + "\n" + line.replace("filter", "sort"))))
+        self.assertEqual(list(section[2]), [SEARCH, FILTER, FILTER + "/2", CLEANUP])
+        self.assertEqual(section[2][FILTER + "/2"][1], "sort")
+        answers = [json.dumps({"notes": [NOTE], "omitted": [2]}), '{"notes":[],"omitted":[0]}']
+        with patch.object(notes, "complete", side_effect=answers):
+            draft = notes.draft(section, {})
+        self.assertEqual(draft["omitted"], [FILTER + "/2", CLEANUP])
+        draft["omitted"].remove(FILTER + "/2")
+        with self.assertRaises(ValueError):
+            notes.validate(draft, section)
+
+    @patch.object(notes, "context", context)
     def test_reuse_grouped_and_omitted_sources_after_version_bump(self):
         with patch.object(notes, "complete", side_effect=completion) as model:
             draft = notes.draft(SECTION, {})
