@@ -68,10 +68,17 @@ func TestTheCoachPersonasSeedAndReachTheirFirstCall(t *testing.T) {
 	ctx := context.Background()
 	ds := openInternalDataset(t)
 	endpoint := newFirstCallEndpoint(t)
-	// Laid out as a gateway's, as the weekly job runs it: a base path and a
-	// model slug of its own, so neither can be one the fixture writes itself.
-	wire := liveChainWire{key: "fixture-key", baseURL: endpoint.srv.URL + "/api", model: "anthropic/claude-haiku-4.5"}
+	// Laid out as a gateway's: a base path, and a model slug no provider has,
+	// so neither can be one the fixture writes itself.
+	wire := liveChainWire{key: "fixture-key", baseURL: endpoint.srv.URL + "/api", model: "gateway/fixture-model"}
 	c := seedCoachPersonas(t, ds, wire)
+	pc, err := ds.resolveProvider(ctx, "anthropic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := pc.pricing[wire.model]; !ok {
+		t.Fatalf("the provider row prices %v, want %q", pc.pricing, wire.model)
+	}
 	// The call ends on the endpoint's refusal; what it answers is the
 	// endpoint's, not the case's.
 	_, _ = ds.CallAgent(ctx, c.agent, coachPersonaCalls[0].say)

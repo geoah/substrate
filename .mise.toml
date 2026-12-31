@@ -299,9 +299,9 @@ description = "The LIVE suite: real completions from real providers, when the ke
 # shape. The engine half also wants a database, like every other *_db_test.go:
 # a pgvector container, or SUBSTRATE_TEST_DATABASE_URL.
 #
-# It SPENDS MONEY. A pass is a few cents and its ceilings hold it under a
-# dollar, but do not loop it. Each test binary holds its live cases to a request and a
-# token ceiling (internal/llm/livespend). CI runs it weekly through `ci:llm`.
+# It SPENDS MONEY. Cheap models keep a pass to an estimated few cents,
+# but do not loop it. Each test binary holds its live cases to request and
+# token ceilings (internal/llm/livespend), which bound tokens and not a price. CI runs it weekly through `ci:llm`.
 run = ".mise/dblock.sh go test -count=1 -run '^TestLive' -v ./internal/llm/... ./internal/engine/..."
 
 [tasks."test:e2e"]

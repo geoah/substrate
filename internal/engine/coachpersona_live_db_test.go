@@ -209,8 +209,8 @@ var coachPersonaCalls = []struct{ name, say string }{
 }
 
 // seedCoachPersonas is the personas' fixture: the provider row on wire's
-// endpoint with its key, the training package and the shipped coach, and the records the
-// calls meet. It calls no model, so it runs without a key
+// endpoint with its key, the training package and the shipped coach, and the
+// records the calls meet. It calls no model, so it runs without a key
 // (TestTheCoachPersonasSeedAndReachTheirFirstCall).
 func seedCoachPersonas(t *testing.T, ds *dataset, wire liveChainWire) coachPersonas {
 	t.Helper()

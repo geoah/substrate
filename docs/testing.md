@@ -691,13 +691,15 @@ ones skip, and the chain — which needs both — skips too.
 
 ### Cost, and the models
 
-The suite is deliberately cheap: tiny prompts, `maxTokens` capped at 256, and
+The suite is deliberately cheap: small prompts, `maxTokens` capped at 256 in
+the adapter cases and the chain (2,048 in the one case with thinking on), and
 the smallest tool-calling model on each wire — `gpt-4.1-mini` and
 `claude-haiku-4-5`. The adapter cases and the chain cost about a cent, most of
 it the one case that proves a prompt cache hit, whose prefix has to pass the
 model's minimum cacheable length. The coach personas cost more, because every
-turn carries the shipped coach's prompt of some 5,000 tokens: their ceiling
-below is about half a dollar. It is real money, so it is not something to loop.
+turn carries the shipped coach's prompt of some 5,000 tokens: a few cents, by
+estimate. The ceilings below bound requests and tokens and not a price, which
+is the model's. It is real money, so it is not something to loop.
 
 Either default can be re-pointed without touching the code, which is also how a
 key that lacks one of those models is made green:
@@ -745,7 +747,9 @@ a token ceiling, prompt and completion together, kept by a ledger in
 | agent chain (`internal/engine`) | 14 | 20,000 | a meter around every client the agent loop builds, sub-agents included, refuses the request past the ceiling before it is sent; the agents' own `maxTurns` and `maxToolCalls` budgets sit under it |
 | coach personas (`internal/engine`) | 48 | 400,000 | the chain's meter, with a ledger of its own |
 
-A run of `test:llm` therefore makes at most 98 completion requests. The
+A run of `test:llm` therefore makes at most 98 completion requests, and six
+more where [the Moss comparison](#comparing-how-moss-handles-corrections) is
+switched on, under a ledger of its own. The
 ceiling counts completions, not HTTP attempts: the anthropic adapter
 (`internal/llm/anthropic.go`) retries an attempt that failed on a connection
 error or a 408, 409, 429 or 5xx status up to twice inside one completion, and
@@ -753,7 +757,7 @@ the ledger does not see those retries. Tokens are known only
 once an answer reports its usage, so the request that crosses the token
 ceiling is paid for; every meter refuses each request after it, and in the
 adapter cases and the chain `maxTokens` keeps that request's answer to 256
-tokens.
+tokens, or 2,048 with thinking on.
 Crossing a ceiling fails the run even when every case passed. The
 adapter cases make about two dozen requests: the cache case's two calls each
 carry a prefix of some 6,000 tokens, and the replay cases send an earlier
