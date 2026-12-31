@@ -367,6 +367,11 @@ recorded in the PR that lands phase 2, and each with the fallback it decides:
    as the real Google records they are, and the timeline shows them; the
    walk grows no second expander to judge them (a Fable finding), and the
    read does not hide records (section 2).
+   Answered on 31 December 2026: they can be orphaned, and Google's own
+   calendar no longer draws them. Since package 65 the sync asks Google rather than
+   expanding: after a calendar's pages `_settle` reads `events/{id}/instances`
+   for an ended series that still has live exceptions past its end, and writes
+   `cancelled` on those the answer does not name.
 4. Does an incremental delta honour the initial `timeMin`? Either answer
    works; it decides whether the past edge is Google's or the sweep's.
 5. Does Google ever SHRINK a master's `EXDATE` lines (an undo, a client
