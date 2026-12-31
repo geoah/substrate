@@ -414,6 +414,9 @@ type dataset struct {
 	// it up to date behind the open.
 	reindexFrom int
 	reindex     backgroundPass
+	// tokenUsePass writes the token uses the table would not take
+	// (tokenuse.go).
+	tokenUsePass backgroundPass
 	// reindexOwed is a reindex a retake of the writer lease stopped and has
 	// not started again (leasefirst.go resetForRetake). It outlives a reset
 	// whose stop timed out: the run it canceled may be over by the next
@@ -450,8 +453,9 @@ func (ds *dataset) close() {
 	if ds.machines != nil {
 		ds.machines.close()
 	}
-	// Before the pool closes: the reindex and the reprojection write
-	// through it.
+	// Before the pool closes: the token uses, the reindex and the
+	// reprojection write through it.
+	ds.tokenUsePass.stop(ds, true, "token uses")
 	ds.stopSearchReindex(true)
 	ds.stopIndexReprojection(true)
 	ds.stopArchiver()
@@ -678,9 +682,10 @@ type txn struct {
 	// commit starts, the commit budget's from then on. Nil on a
 	// transaction that commits some other way.
 	wc *writeCtx
-	// tokensMoved is set when the transaction folded a token record, so the
-	// token cache fences its repository across the COMMIT (tokencache.go).
-	tokensMoved bool
+	// tokensMoved are the token records the transaction folded: the token
+	// cache fences its repository across the COMMIT where there is one
+	// (tokencache.go), and their uses are settled (tokenuse.go).
+	tokensMoved map[string]struct{}
 	// newestItems is when the newest item of each synced account the
 	// transaction brought one for is from (newestitem.go).
 	newestItems map[eref]time.Time
@@ -1076,6 +1081,9 @@ func (ds *dataset) inTxOn(ctx context.Context, db *sql.DB, actor substrate.Actor
 	if err := t.settleFold(); err != nil {
 		return err
 	}
+	if err := t.settleTokenUses(); err != nil {
+		return err
+	}
 	// After settleFold: the last entry's payload is final only once the
 	// transaction's late effects have merged into it, and the checksum covers
 	// the payload as stored.
@@ -1103,7 +1111,7 @@ func (ds *dataset) inTxOn(ctx context.Context, db *sql.DB, actor substrate.Actor
 	// cache before its COMMIT, and the fence stands until the outcome is
 	// proved (tokencache.go): a lookup in between reads the table.
 	repository := ds.scope.Repository
-	if t.tokensMoved {
+	if len(t.tokensMoved) > 0 {
 		ds.svc.tokens.fence(repository)
 	}
 	err = ds.commit(tx, t)
@@ -1118,7 +1126,7 @@ func (ds *dataset) inTxOn(ctx context.Context, db *sql.DB, actor substrate.Actor
 	if err == nil {
 		ds.settleActorCache(t)
 	}
-	if t.tokensMoved {
+	if len(t.tokensMoved) > 0 {
 		switch {
 		case t.committed:
 			ds.svc.tokens.unfence(repository)

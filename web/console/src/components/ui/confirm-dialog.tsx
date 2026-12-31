@@ -118,10 +118,13 @@ export function PauseDialog({
 
 /** Signing this browser out, from the account menu or from Settings. */
 export function SignOutDialog({
+  also = "",
   pending,
   onConfirm,
   onClose,
 }: {
+  /** What ends beside this sign-in, a sentence with a space before it. */
+  also?: string
   pending?: boolean
   onConfirm: () => void
   onClose: () => void
@@ -129,7 +132,7 @@ export function SignOutDialog({
   return (
     <ConfirmDialog
       title="Sign out?"
-      consequence="This browser will need your password again."
+      consequence={`This browser will need your password again.${also}`}
       confirm="Sign out"
       destructive
       pending={pending}

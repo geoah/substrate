@@ -79,9 +79,16 @@ function renderWithClient(ui: ReactElement) {
 
 describe("Signed in and API tokens", () => {
   const fetchMock = vi.fn<typeof fetch>()
+  // The page of scheduled actions the question before a revoke reads.
+  let scheduled: { records: unknown[]; cursor?: string }
 
   beforeEach(async () => {
-    vi.stubGlobal("fetch", fetchMock)
+    scheduled = { records: [] }
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
+      url.startsWith("/api/v1/records")
+        ? jsonResponse(200, scheduled)
+        : fetchMock(url, init)
+    )
     clearSession()
     // This browser holds tok-1.
     await saveSession("substrate_tok_current", "geoah", "tok-1")
@@ -436,6 +443,76 @@ describe("Signed in and API tokens", () => {
     expect(navigate).not.toHaveBeenCalled()
   })
 
+  it("says when each token was last used, and never only where it knows", async () => {
+    fetchMock.mockImplementation(async () =>
+      jsonResponse(200, {
+        items: [
+          {
+            ...TOKENS[1],
+            neverUsed: true,
+            usesRecordedFrom: TOKENS[1].createdAt,
+          },
+          { ...APP_TOKEN, usesRecordedFrom: "2026-08-20T12:00:00Z" },
+        ],
+      })
+    )
+    renderWithClient(<SignedInRows />)
+    const signIns = await screen.findByRole("table", { name: "Other sign-ins" })
+    within(signIns).getByRole("columnheader", { name: "Last used" })
+    expect(within(signIns).getAllByRole("cell")[1].textContent).toBe("Never")
+    cleanup()
+    renderWithClient(<AppTokenRows />)
+    const apps = await screen.findByRole("table", { name: "Approved apps" })
+    within(apps).getByRole("cell", { name: "Not since 2026-08-20" })
+  })
+
+  const heldTo = (id: string, i: number) => ({
+    kind: "substrate.reamde.dev/core/scheduledaction",
+    id: `sched-${i}`,
+    version: 1,
+    properties: {
+      heldTo: { tokens: [{ ref: `substrate.reamde.dev/core/token/${id}` }] },
+    },
+  })
+
+  it("counts them before a sign-in ends too", async () => {
+    scheduled = { records: [heldTo("tok-2", 0)] }
+    renderWithClient(<SignedInRows />)
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Sign out ci runner" })
+    )
+    await screen.findByText(
+      "It stops working straight away and has to sign in again. One thing scheduled through it fails."
+    )
+  })
+
+  it.each([
+    [["tok-app"], undefined, " One thing scheduled through it fails."],
+    [["tok-app", "tok-app"], undefined, " 2 things scheduled through it fail."],
+    [["tok-other"], undefined, ""],
+    // More than one page: what was read is no count.
+    [["tok-other"], "more", " Anything scheduled through it fails."],
+  ])(
+    "counts what was scheduled through an app before revoking it: %j, next page %j",
+    async (holders, cursor, sentence) => {
+      scheduled = { cursor, records: holders.map(heldTo) }
+      renderWithClient(<AppTokenRows />)
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Revoke Notes for Ada" })
+      )
+      const asked = await screen.findByRole("dialog")
+      await waitFor(() =>
+        expect(asked.textContent).toContain(`approve it again.${sentence}`)
+      )
+      if (!cursor) {
+        await waitFor(() =>
+          expect(asked.textContent).not.toContain("Anything scheduled")
+        )
+      }
+      if (!sentence) expect(asked.textContent).not.toContain("scheduled")
+    }
+  )
+
   it("mints a token and reveals the secret once", async () => {
     renderWithClient(<ApiTokens />)
     await screen.findByText("ci runner")
@@ -538,6 +615,18 @@ describe("Signed in and API tokens", () => {
       expect(
         await screen.findByText(/The 2 tokens made with it stop working too\./)
       ).toBeTruthy()
+    })
+
+    it("says so too when the app is the one it runs in", async () => {
+      await saveSession("substrate_tok_current", "geoah", "tok-console")
+      renderWithClient(<AppTokenRows />)
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Revoke Substrate" })
+      )
+      const dialog = await screen.findByRole("dialog")
+      expect(dialog.textContent).toContain(
+        "This browser will need your password again. The 2 tokens made with it stop working too."
+      )
     })
   })
 

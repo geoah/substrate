@@ -110,6 +110,8 @@ import (
 //     on this repository's behalf (operatorspend.go, decision 0235). It is
 //     the operator's data, never the repository's, so a rebuild or a restore
 //     leaves the day's allowance where it was.
+//   - token_uses: when each token was last used (tokenuse.go), which no
+//     changelog entry says. The tokens the replay reproduces keep theirs.
 //   - repositories — the control plane, one row per repository.
 
 // RebuildReport is what one rebuild did.

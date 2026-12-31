@@ -234,9 +234,10 @@ var featureTable = []feature{
 	// gives the repository a new name, its former one resolving for 90 days
 	// (decision 0287). Revision 6: read and acknowledge server release notes.
 	// Revision 7: a token an app's token minted names it (`mintedUnder`) and
-	// ends with it (decision 0344).
+	// ends with it (decision 0344). Revision 8: the token list says when each
+	// token was last used (`lastUsedAt`), and since when it knows.
 	{
-		name: "auth", stability: substrate.StabilityBeta, revision: 7, surfaces: []string{surfaceREST},
+		name: "auth", stability: substrate.StabilityBeta, revision: 8, surfaces: []string{surfaceREST},
 		routes: []string{
 			"POST /register/enroll",
 			"POST /register",
