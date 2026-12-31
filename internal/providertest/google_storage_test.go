@@ -111,8 +111,8 @@ func TestGoogleGmailOmitPayload(t *testing.T) {
 }
 
 // Google sends no cancellation for an edited occurrence past the end its
-// series was given, nor for a series it lists and no longer draws. What its
-// `instances` read names is what stays.
+// series was given. What its `instances` read names is what stays, and a series
+// with no end is not asked about.
 func TestGoogleCalendarRetractsWhatGoogleNoLongerShows(t *testing.T) {
 	requirePython(t)
 	t.Parallel()
@@ -152,20 +152,17 @@ func TestGoogleCalendarRetractsWhatGoogleNoLongerShows(t *testing.T) {
 			edited("ended", "2026-11-09"),
 			edited("ended", "2026-11-23"),
 			edited("ended", "2026-11-30"),
-			master("phantom", "RRULE:FREQ=WEEKLY;BYDAY=MO"),
 			master("running", "RRULE:FREQ=WEEKLY;BYDAY=MO"),
 		}})
 	})
-	shown := map[string][]any{
-		"ended":   {map[string]any{"id": "ended_2026-11-30", "status": "confirmed"}},
-		"phantom": {},
-		"running": {map[string]any{"id": "running_2099-11-30", "status": "confirmed"}},
-	}
 	mux.HandleFunc("/calendar/v3/calendars/work/events/{id}/instances", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("showDeleted") != "false" || r.URL.Query().Get("timeMin") == "" {
 			t.Errorf("instances asked with %q", r.URL.RawQuery)
 		}
-		writeJSON(w, map[string]any{"items": shown[r.PathValue("id")]})
+		if id := r.PathValue("id"); id != "ended" {
+			t.Errorf("instances asked of %q", id)
+		}
+		writeJSON(w, map[string]any{"items": []any{map[string]any{"id": "ended_2026-11-30", "status": "confirmed"}}})
 	})
 	fake.serve(t, mux)
 
@@ -194,7 +191,7 @@ func TestGoogleCalendarRetractsWhatGoogleNoLongerShows(t *testing.T) {
 	for _, series := range listLive(t, ds, googlePackage+"/calendarseries") {
 		rules[series.Properties["eventId"]] = series.Properties["recurrence"] != nil
 	}
-	if want := map[any]bool{"ended": true, "phantom": false, "running": true}; !maps.Equal(rules, want) {
+	if want := map[any]bool{"ended": true, "running": true}; !maps.Equal(rules, want) {
 		t.Fatalf("series with a rule: %v, want %v", rules, want)
 	}
 }

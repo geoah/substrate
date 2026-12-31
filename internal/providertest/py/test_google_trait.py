@@ -779,6 +779,49 @@ class CalendarVersionsTest(unittest.TestCase):
                           if op == "delete" and kind == SERIES],
                          [srefs[cid] for cid in calendars])
 
+    def failed_sync(self, phase, cals, requested=True, broken=False):
+        """`main` over a Google that answers 503: the calendars whose token it
+        cleared, and the host."""
+        host = _CalHost([])
+        crefs = {cid: CAL["_calendar_id"](host, ACCT, cid) for cid in ("work", "home")}
+        for cref in crefs.values():
+            host.store[CAL["CALENDAR_TYPE"], cref] = {
+                "id": cref, "properties": {"account": {"ref": CAL["ACCOUNT_TYPE"] + "/" + ACCT}}}
+            host.store[CAL["SYNC_TYPE"], cref] = {
+                "properties": {"syncToken": "old", "syncWalk": CAL["WALK"]}}
+        acct = {"id": ACCT, "kind": CAL["ACCOUNT_TYPE"], "token": "token",
+                "properties": {"enabledCalendar": True}}
+        cur = CAL["_fresh"]([ACCT])
+        cur.update({"phase": phase, "cals": cals, "requested": requested})
+        host.page = _Page(cur)
+
+        def fail(*_, **__):
+            raise urllib.error.HTTPError("u", 503, "x", {}, io.BytesIO(b""))
+
+        if broken:
+            host.records.get = fail
+        with patch.dict(CAL, {"_get": fail}):
+            CAL["main"]({"config": {"accounts": [acct]}, "envelope": {}}, host)
+        cleared = {rid for _, kind, rid, props in host.effects.ops
+                   if kind == CAL["SYNC_TYPE"] and props["syncToken"] is None}
+        return [cid for cid, cref in crefs.items() if cref in cleared], host
+
+    def test_a_sync_now_that_fails_still_owes_the_full_reads(self):
+        for phase, cals, requested, want in (
+                ("events", ["home"], True, ["home"]),
+                # It failed before it had its list of calendars.
+                ("calendars", [], True, ["work", "home"]),
+                ("events", ["work", "home"], False, []),
+                ("calendars", [], False, [])):
+            with self.subTest(phase=phase, requested=requested):
+                self.assertEqual(self.failed_sync(phase, cals, requested)[0], want)
+
+    def test_a_failure_is_stamped_though_the_owed_reads_are_not(self):
+        cleared, host = self.failed_sync("events", ["work"], broken=True)
+        self.assertEqual(cleared, [])
+        stamps = [p for op, _, rid, p in host.effects.ops if (op, rid) == ("patch", ACCT)]
+        self.assertEqual([p["calendarSyncState"] for p in stamps], ["erroring"])
+
     def test_only_full_reads_clear_previous_version_fields(self):
         host = _CalHost([])
         master = {"id": "m", "recurrence": ["RRULE:FREQ=WEEKLY"],
@@ -1032,9 +1075,8 @@ class DeletedSeriesTest(unittest.TestCase):
 
 
 class SettleTest(unittest.TestCase):
-    """What Google no longer shows leaves the day, though Google sent no
-    cancellation for it: an edited occurrence past the end its series was
-    given, and a series with no end that Google lists and never draws."""
+    """An edited occurrence past the end its series was given leaves the day
+    when Google no longer shows it, though Google sent no cancellation."""
 
     ENDED = dict(RULE, recurrence="RRULE:FREQ=WEEKLY;UNTIL=20261116T045959Z;BYDAY=MO")
 
@@ -1051,8 +1093,8 @@ class SettleTest(unittest.TestCase):
         """Settle these series; `shown` is what Google names, or a refusal."""
         asked = []
 
-        def ask(mid, since, first):
-            asked.append((mid, since, first))
+        def ask(mid, since):
+            asked.append((mid, since))
             if isinstance(shown, Exception):
                 raise shown
             return shown if shown is None else set(shown)
@@ -1072,7 +1114,7 @@ class SettleTest(unittest.TestCase):
         host = _CalHost([series, before, gone, moved, already])
         asked = self.settle(host, [series], ["m1_20261130"])
         # From a day before the earliest place either of them is drawn.
-        self.assertEqual(asked, [("m1", "2026-11-09T09:00:00Z", False)])
+        self.assertEqual(asked, [("m1", "2026-11-09T09:00:00Z")])
         self.assertEqual(host.effects.ops,
                          [("put", EVENT, gone["id"], {"status": "cancelled"})])
 
@@ -1082,46 +1124,35 @@ class SettleTest(unittest.TestCase):
         self.assertEqual(self.settle(host, [series]), [])
         self.assertEqual(host.effects.ops, [])
 
-    def test_an_endless_series_google_shows_nothing_of_is_stripped(self):
-        series = _series_row("m1", **RULE, **ZONE)
-        past = self.exception(series["id"], "20201123")
-        ahead = self.exception(series["id"], "20991123")
-        host = _CalHost([series, past, ahead])
-        self.assertEqual([(mid, first) for mid, _, first in self.settle(host, [series])],
-                         [("m1", True)])
-        self.assertEqual(host.effects.ops, [
-            ("put", EVENT, ahead["id"], {"status": "cancelled"}),
-            ("put", SERIES, series["id"], dict.fromkeys(RULE))])
-
-    def test_an_endless_series_google_still_shows_is_left_alone(self):
-        series = _series_row("m1", **RULE)
-        host = _CalHost([series, self.exception(series["id"], "20991123")])
-        self.assertEqual(len(self.settle(host, [series], ["m1_20991130"])), 1)
-        self.assertEqual(host.effects.ops, [])
-
-    def test_a_yearly_a_counted_and_a_stripped_series_are_not_asked_about(self):
-        rows = [_series_row("y", recurrence="RRULE:FREQ=YEARLY;INTERVAL=4"),
-                _series_row("c", recurrence="RRULE:FREQ=WEEKLY;COUNT=3"),
-                _series_row("s")]
-        host = _CalHost(rows)
+    def test_a_series_not_ended_by_a_date_is_not_asked_about(self):
+        # No instance from now on does not say a series is gone: the next one
+        # can lie past what Google expands, and the past ones are history.
+        rows = [_series_row("s")]
+        for i, rule in enumerate(("WEEKLY;BYDAY=MO", "MONTHLY;INTERVAL=12;BYDAY=1MO",
+                                  "YEARLY;INTERVAL=4", "WEEKLY;COUNT=3")):
+            rows.append(_series_row("m%d" % i, recurrence="RRULE:FREQ=" + rule))
+        ahead = [self.exception(row["id"], "20991123") for row in rows]
+        host = _CalHost(rows + ahead)
         self.assertEqual(self.settle(host, rows), [])
         self.assertEqual(host.effects.ops, [])
 
     def test_an_answer_google_did_not_finish_or_refused_changes_nothing(self):
-        series = _series_row("m1", **RULE)
-        ended = _series_row("m2", **self.ENDED)
-        rows = [series, ended, self.exception(ended["id"], "20261123")]
-        refusal = urllib.error.HTTPError("u", 403, "Forbidden", {}, io.BytesIO(b""))
-        for shown in (None, refusal):
+        series = _series_row("m1", **self.ENDED)
+        rows = [series, self.exception(series["id"], "20261123")]
+        # A 404 is the series or the whole calendar going after its pages were
+        # read, which its own tombstone answers.
+        for shown in (None, *(urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(b""))
+                              for code in (403, 404, 410))):
             host = _CalHost(rows)
             with self.subTest(shown=shown):
-                self.assertEqual(len(self.settle(host, [series, ended], shown)), 2)
+                self.assertEqual(len(self.settle(host, [series], shown)), 1)
                 self.assertEqual(host.effects.ops, [])
 
     def test_a_throttled_question_fails_the_run_so_it_retries(self):
-        series = _series_row("m1", **RULE)
+        series = _series_row("m1", **self.ENDED)
+        rows = [series, self.exception(series["id"], "20261123")]
         for code in (401, 429, 503):
-            host = _CalHost([series])
+            host = _CalHost(rows)
             limit = urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(b""))
             with self.subTest(code=code), self.assertRaises(urllib.error.HTTPError):
                 self.settle(host, [series], limit)
@@ -1129,15 +1160,15 @@ class SettleTest(unittest.TestCase):
 
     def test_the_time_box_goes_on_where_it_stopped(self):
         at_once = CAL["SETTLE_AT_ONCE"]
-        rows = [_series_row("m%02d" % i, **RULE) for i in range(3 * at_once)]
-        host = _CalHost(rows)
+        rows = [_series_row("m%02d" % i, **self.ENDED) for i in range(3 * at_once)]
+        host = _CalHost(rows + [self.exception(row["id"], "20261123") for row in rows])
         clock = [0.0]
         asked = []
 
-        def ask(mid, since, first):
+        def ask(mid, _since):
             asked.append(mid)
             clock[0] = 13.0 * -(-len(asked) // at_once)
-            return {"shown"}
+            return {"m1_20261123"}
 
         cur = {"check": [r["id"] for r in rows]}
         with patch.dict(CAL, {"_clock": lambda: clock[0]}):
@@ -1150,12 +1181,15 @@ class SettleTest(unittest.TestCase):
 
     def test_a_calendar_already_begun_may_finish_past_the_budget(self):
         budget, more = CAL["DRAIN_SECONDS"], CAL["STARTED_SECONDS"]
-        # Its last invocation still has to end inside the engine's two minutes.
-        self.assertLess(budget + more + CAL["TOMB_SECONDS"], 120)
+        # Its last invocation still has to end inside the engine's two minutes,
+        # whatever `drainBudgetMs` an owner set.
+        self.assertLess(budget, more)
+        self.assertLess(more + CAL["TOMB_SECONDS"], 120)
         for started, spent, hops, want in (
-                (True, budget + 1, 3, True), (True, budget + more, 3, False),
+                (True, budget + 1, 3, True), (True, more, 3, False),
                 (False, budget + 1, 3, False), (True, budget + 1, CAL["HOP_MAX"], False)):
-            cur = {"started": started, "startedAt": 1000.0, "hops": hops}
+            cur = {"started": started, "startedAt": 1000.0, "hops": hops,
+                   "drainBudgetMs": 110000}
             with self.subTest(started=started, spent=spent, hops=hops), \
                     patch.dict(CAL, {"_clock": lambda spent=spent: 1000.0 + spent}):
                 self.assertEqual(CAL["_may_finish"](cur), want)
@@ -1165,25 +1199,25 @@ class SettleTest(unittest.TestCase):
                  {"items": [{"id": "a", "status": "confirmed"},
                             {"id": "b", "status": "cancelled"}], "nextPageToken": "3"},
                  {"items": [{"id": "c"}]}]
-        for first, want, reads in ((True, {"a"}, 2), (False, {"a", "c"}, 3)):
-            seen = []
+        seen = []
 
-            def get(_base, _token, path, params, seen=seen):
-                seen.append((path, params.get("pageToken")))
-                return pages[len(seen) - 1]
+        def get(_base, _token, path, params):
+            seen.append((path, params.get("pageToken")))
+            return pages[len(seen) - 1]
 
-            with self.subTest(first=first), patch.dict(CAL, {"_get": get}):
-                self.assertEqual(CAL["_instances"]("", "", "work", "m1", NOW, first), want)
-                self.assertEqual(seen[0], (CAL["_events_path"]("work") + "/m1/instances", None))
-                self.assertEqual(len(seen), reads)
+        with patch.dict(CAL, {"_get": get}):
+            self.assertEqual(CAL["_instances"]("", "", "work", "m1", NOW), {"a", "c"})
+        path = CAL["_events_path"]("work") + "/m1/instances"
+        self.assertEqual(seen, [(path, None), (path, "2"), (path, "3")])
         with patch.dict(CAL, {"_get": lambda *_: {"nextPageToken": "more"}}):
             self.assertIsNone(CAL["_instances"]("", "", "work", "m1", NOW))
 
+        # A 404 is a refusal, never "Google shows nothing".
         def missing(*_):
             raise urllib.error.HTTPError("u", 404, "x", {}, io.BytesIO(b""))
 
-        with patch.dict(CAL, {"_get": missing}):
-            self.assertEqual(CAL["_instances"]("", "", "work", "m1", NOW), set())
+        with patch.dict(CAL, {"_get": missing}), self.assertRaises(urllib.error.HTTPError):
+            CAL["_instances"]("", "", "work", "m1", NOW)
 
     def test_a_read_checks_its_masters_and_the_series_of_its_live_exceptions(self):
         def exception(mid, status):

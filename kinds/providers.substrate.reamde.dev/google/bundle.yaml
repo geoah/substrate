@@ -378,15 +378,19 @@ data:
   #    account that has it (decision record 0393).
   # 65: a calendar read asks Google for the instances of the series it read
   #    and retracts what Google no longer shows: a live exception past its
-  #    series' end is written `cancelled`, and a series with no end and no
-  #    instance left is stripped to its shell. A "sync now" that runs out of
+  #    series' end is written `cancelled`. A "sync now" that runs out of
   #    time leaves the calendars it still owes without a sync token, so the
   #    run that resumes them reads them in full and sweeps. The walk is
   #    renamed, which gives every calendar one full read after the upgrade.
   # 66: a calendar read asks about six series at once, and a calendar already
   #    begun may run past the sync's 45 seconds, up to 85, instead of starting
   #    over on every run.
-  version: 66
+  # 67: only an ended series is asked about. 65 and 66 also stripped a series
+  #    with no end when Google named no instance from now on, which would have
+  #    taken its past meetings too. A series Google answers 404 for is left to
+  #    its own tombstone, and a "sync now" that fails, not only one that runs
+  #    out of time, leaves the calendars it still owes without a sync token.
+  version: 67
 ---
 kind: substrate.reamde.dev/core/bundle
 metadata:
@@ -14928,9 +14932,9 @@ data:
     read's floor could not have returned (`_read_covers`).
 
     WHAT GOOGLE STOPPED SHOWING IS ASKED ABOUT (`_settle`). After a calendar's
-    pages, the series they touched are compared with Google's own instances:
-    a live exception past its series' end and a series with no end and no
-    instance left are retracted, since Google sends no cancellation for them.
+    pages, the ended series they touched are compared with Google's own
+    instances: a live exception past its series' end that Google does not name
+    is retracted, since Google sends no cancellation for it.
 
     A COPY OF THE CALENDAR, in Google's own model. The walk is
     singleEvents=false: a recurring master is one `calendarseries` row
@@ -15480,29 +15484,23 @@ data:
             raise
 
 
-    def _instances(base, token, cid, mid, since, first=False):
+    def _instances(base, token, cid, mid, since):
         """The ids of the instances Google shows for one series, ending after
         `since`, cancelled ones left out: Google's own expansion, the one its
-        calendar draws. `first` stops at the first id. Empty when Google has
-        no such series (404, 410), and None when INSTANCE_PAGES did not reach
-        the end. Any other failure raises (`_refused`)."""
+        calendar draws. None when INSTANCE_PAGES did not reach the end. A
+        failure raises (`_refused`), a 404 too: the series, or the calendar,
+        went after the pages were read, and that is for its own tombstone."""
         path = "%s/%s/instances" % (_events_path(cid),
                                     urllib.parse.quote(mid, safe=""))
-        params = {"showDeleted": "false", "timeMin": since,
-                  "maxResults": 10 if first else 250,
+        params = {"showDeleted": "false", "timeMin": since, "maxResults": 250,
                   "fields": "items(id,status),nextPageToken"}
         found = set()
         for _ in range(INSTANCE_PAGES):
-            try:
-                resp = _get(base, token, path, params)
-            except urllib.error.HTTPError as e:
-                if _http_status(e) in (404, 410):
-                    return set()
-                raise
+            resp = _get(base, token, path, params)
             found |= {str(x.get("id") or "") for x in resp.get("items") or []
                       if str(x.get("status") or "") != "cancelled"}
             # Google may send an empty page and a token for the next one.
-            if not resp.get("nextPageToken") or (first and found):
+            if not resp.get("nextPageToken"):
                 return found
             params["pageToken"] = resp["nextPageToken"]
         return None
@@ -17412,12 +17410,12 @@ data:
     # sweep — the budget is not "how long may I run" but "how long may I run
     # before the next calendar might not fit".
     DRAIN_SECONDS = 45
-    # How much longer a calendar already begun may take. Nothing of a calendar
-    # is kept until its token commits, so stopping inside one starts it over,
-    # and one that needs more than DRAIN_SECONDS would start over on every run.
+    # When a calendar already begun has to stop too. Nothing of a calendar is
+    # kept until its token commits, so stopping inside one starts it over, and
+    # one that needs more than DRAIN_SECONDS would start over on every run.
     # With a last invocation of TOMB_SECONDS it still ends inside the engine's
-    # 120 s.
-    STARTED_SECONDS = 40
+    # 120 s. A longer `drainBudgetMs` is not extended.
+    STARTED_SECONDS = 85
 
 
     def _carry_budget(cur, nxt):
@@ -17459,7 +17457,7 @@ data:
         began = float(cur.get("startedAt") or 0)
         return (bool(cur.get("started"))
                 and int(cur.get("hops") or 0) < HOP_MAX
-                and _clock() - began < _drain_seconds(cur) + STARTED_SECONDS)
+                and _clock() - began < STARTED_SECONDS)
 
 
     def _fresh(queue):
@@ -17977,45 +17975,21 @@ data:
         return out
 
 
-    def _retract_unshown(host, cid, sref, mid, past, shown, endless):
-        """Write `cancelled` on the exceptions Google's answer does not name,
-        and strip an endless series, which it names no instance of."""
-        gone = [ent for ent in past
-                if str((ent.get("properties") or {}).get("eventId") or "")
-                not in shown]
-        for ent in gone:
-            host.effects.put(EVENT_TYPE, ent["id"],
-                             properties={"status": "cancelled"})
-        if endless:
-            _strip_to_shell(host, sref)
-            host.log("google-calendar: Google shows no instance of series %s "
-                     "of %s from now on; stripped to its shell, %d "
-                     "exception(s) cancelled" % (mid, cid, len(gone)))
-        else:
-            host.log("google-calendar: series %s of %s ended with %d live "
-                     "exception(s) past its end; Google shows %d of them and "
-                     "the rest are cancelled"
-                     % (mid, cid, len(past), len(past) - len(gone)))
-
-
     def _settle(host, cid, cur, ask):
-        """Retract what Google no longer SHOWS of the series this read touched
-        (`check`), after its pages: `ask(event id, since, first)` is
-        `_instances`. Two leftovers, neither of which Google sends a
-        cancellation for:
+        """Retract what Google no longer SHOWS of the ended series this read
+        touched (`check`), after its pages: `ask(event id, since)` is
+        `_instances`.
 
-        A LIVE EXCEPTION PAST ITS SERIES' END. Deleting or splitting a series
-        from one occurrence on ("this and following") writes an UNTIL into the
-        master, and an occurrence somebody had edited after that point stays
-        here as a row of its own, confirmed. The ones Google does not name are
+        Deleting or splitting a series from one occurrence on ("this and
+        following") writes an UNTIL into the master, and an occurrence somebody
+        had edited after that point stays here as a row of its own, confirmed:
+        Google sends no cancellation for it. The ones Google does not name are
         written `cancelled`, as `_tombstones` does. An occurrence moved out of
         the series by hand is named, and stays.
 
-        A SERIES WITH NO END AND NO INSTANCE LEFT. Google can go on listing
-        such a master, confirmed and with its rule, and every window read
-        would compute its occurrences for ever. It is stripped to its shell,
-        and its exceptions still ahead are cancelled. A yearly rule is not
-        asked about: its next instance can lie past what Google expands."""
+        A series with no end is not asked about: no instance in Google's answer
+        does not say the series is gone. Its next one can lie past what Google
+        expands, and its past ones are history."""
         check = list(cur.get("check") or [])
         if cur.get("checkOverflow"):
             host.log("google-calendar: %s sent more series than one read can "
@@ -18025,45 +17999,35 @@ data:
             cur.update({"check": [], "checkOverflow": False})
             return False
         batch = check[:SETTLE_PAGE]
-        now = _now()
-        ended, endless = {}, {}
+        ended = {}
         for sref, row in _rows(host, SERIES_TYPE, batch).items():
             props = row.get("properties") or {}
-            rule = _rule(props)
-            end = _until(rule)
+            end = _until(_rule(props))
             if end is not None:
-                ended[sref] = (props, end)
-            elif rule.get("FREQ") not in (None, "YEARLY") and "COUNT" not in rule:
-                endless[sref] = (props, now)
-        live = _live_exceptions(host, set(ended) | set(endless))
+                ended[sref] = (str(props.get("eventId") or ""), end)
+        live = _live_exceptions(host, ended)
         questions = []
         for index, sref in enumerate(batch):
-            if sref not in ended and sref not in endless:
+            if sref not in ended:
                 continue
-            props, bound = ended.get(sref) or endless[sref]
-            field = "originalAt" if sref in ended else "endsAt"
-            past = []
+            mid, end = ended[sref]
+            past, stamps = [], []
             for ent in live.get(sref) or []:
-                when = _parse((ent.get("properties") or {}).get(field))
-                if when is not None and when > bound:
+                held = ent.get("properties") or {}
+                slot = _parse(held.get("originalAt"))
+                if slot is not None and slot > end:
                     past.append(ent)
-            if sref in ended and not past:
-                continue
-            since = bound
-            if sref in ended:
+                    stamps += [slot, _parse(held.get("at")) or slot]
+            if past:
                 # From a day before the earliest of them, wherever it was
                 # moved to: `timeMin` bounds an instance's end.
-                stamps = [_parse((ent.get("properties") or {}).get(name))
-                          for ent in past for name in ("at", "originalAt")]
-                since = min(x for x in stamps if x is not None) \
-                    - _dt.timedelta(days=1)
-            questions.append((index, sref, str(props.get("eventId") or ""),
-                              past, _iso(since)))
+                since = min(stamps) - _dt.timedelta(days=1)
+                questions.append((index, mid, past, _iso(since)))
 
         def answer(question):
-            _, sref, mid, _, since = question
+            _, mid, _, since = question
             try:
-                return ask(mid, since, sref in endless), None
+                return ask(mid, since), None
             except Exception as e:  # judged below, in the order asked
                 return None, e
 
@@ -18075,7 +18039,7 @@ data:
                     cur["check"] = check[some[0][0]:]
                     return True
                 for question, (shown, failed) in zip(some, pool.map(answer, some)):
-                    _, sref, mid, past, _ = question
+                    _, mid, past, _ = question
                     if failed is not None:
                         if not isinstance(failed, urllib.error.HTTPError) \
                                 or not _refused(failed):
@@ -18084,10 +18048,18 @@ data:
                                  "instances of %s (%s), so it is left as it is"
                                  % (mid, _http_status(failed)))
                         continue
-                    if shown is None or (sref in endless and shown):
+                    if shown is None:
                         continue
-                    _retract_unshown(host, cid, sref, mid, past, shown,
-                                     sref in endless)
+                    gone = [ent for ent in past
+                            if str((ent.get("properties") or {}).get("eventId")
+                                   or "") not in shown]
+                    for ent in gone:
+                        host.effects.put(EVENT_TYPE, ent["id"],
+                                         properties={"status": "cancelled"})
+                    host.log("google-calendar: series %s of %s ended with %d "
+                             "live exception(s) past its end; Google shows %d "
+                             "of them and the rest are cancelled"
+                             % (mid, cid, len(past), len(past) - len(gone)))
         cur["check"] = check[len(batch):]
         return bool(cur["check"])
 
@@ -18290,8 +18262,8 @@ data:
             cals = list(cur.get("cals") or [])
             if cals and _settle(
                     host, cals[0], cur,
-                    ask=lambda mid, since, first, cid=cals[0]: _instances(
-                        base, token, cid, mid, since, first)):
+                    ask=lambda mid, since, cid=cals[0]: _instances(
+                        base, token, cid, mid, since)):
                 return {"more": host.page.more(cur)}
             if cals and cur.get("sweep"):
                 cur.update({"phase": "sweep", "after": "", "stage": "events"})
@@ -18326,6 +18298,29 @@ data:
         return _stamp(host, aid, acct, cur, notes)
 
 
+    def _owe_full_reads(host, aid, cur):
+        """A "SYNC NOW" OWES EVERY CALENDAR A FULL READ. The run that goes on
+        after one that stopped or failed may be a scheduled one, which would
+        read a delta on the stored token, sweep nothing and leave the request
+        answered. Without a token that run reads the calendar in full. A run
+        that failed before it had its list owes every stored calendar."""
+        if not cur.get("requested"):
+            return
+        crefs = [_calendar_id(host, aid, cid) for cid in cur.get("cals") or []]
+        after = None
+        while (cur.get("phase") or "plan") in ("plan", "calendars"):
+            page = host.records.list(CALENDAR_TYPE, where={"account": {"eq": aid}},
+                                     first=200, after=after)
+            crefs += [ent["id"] for ent in page.get("records") or []]
+            after = page.get("cursor") or None
+            if not after:
+                break
+        for cref in sorted(set(crefs)):
+            state = host.records.get(SYNC_TYPE, cref) or {}
+            if (state.get("properties") or {}).get("syncToken"):
+                _state(host, cref, {"syncToken": None})
+
+
     def _hand_back(host, aid, acct, cur, notes):
         """Stop cleanly with work owed, instead of letting the engine park us.
 
@@ -18343,16 +18338,7 @@ data:
         """
         props = acct.get("properties") or {}
         pending = [str(c) for c in (cur.get("cals") or []) if c]
-        # A "SYNC NOW" OWES EACH OF THESE A FULL READ, and the run that resumes
-        # them may be a scheduled one, which would read a delta on the stored
-        # token, sweep nothing and call the request done. Without a token that
-        # run reads the calendar in full.
-        if cur.get("requested"):
-            for cid in pending:
-                cref = _calendar_id(host, aid, cid)
-                state = host.records.get(SYNC_TYPE, cref) or {}
-                if (state.get("properties") or {}).get("syncToken"):
-                    _state(host, cref, {"syncToken": None})
+        _owe_full_reads(host, aid, cur)
         status = ("ok (%d pending)" % len(pending))
         stamp = _ack(props, {}, "calendar")
         stamp.update({"calendarPending": pending,
@@ -18463,6 +18449,11 @@ data:
             # calendar the phases after `calendars` are working on (the head of
             # `cals`). The log already carried the phase; the status line is what
             # the owner and the console read.
+            try:
+                _owe_full_reads(host, aid, cur)
+            except Exception as again:  # the first failure is what is stamped
+                host.log("google-calendar: the full reads %s is owed were not "
+                         "recorded: %s" % (aid, _reason(again)))
             _erroring(host, acct, _where(cur) + _reason(e), _retry_after(e),
                       scheduled=cur.get("scheduled"))
             rest = queue[1:]

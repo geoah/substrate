@@ -368,7 +368,7 @@ recorded in the PR that lands phase 2, and each with the fallback it decides:
    walk grows no second expander to judge them (a Fable finding), and the
    read does not hide records (section 2).
    Answered on 31 December 2026: they can be orphaned, and Google's own
-   calendar no longer draws them. Google package 65 asks Google rather than
+   calendar no longer draws them. Since package 65 the sync asks Google rather than
    expanding: after a calendar's pages `_settle` reads `events/{id}/instances`
    for an ended series that still has live exceptions past its end, and writes
    `cancelled` on those the answer does not name.
