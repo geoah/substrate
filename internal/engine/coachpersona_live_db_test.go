@@ -104,7 +104,8 @@ func TestLiveCoachPersonas(t *testing.T) {
 	}
 	ctx := context.Background()
 	ds := openInternalDataset(t)
-	c := seedCoachPersonas(t, ds, "https://api.anthropic.com/", key)
+	_, wire := liveChainWires("", key)
+	c := seedCoachPersonas(t, ds, wire)
 	agent, memory, routine, session, exercise, upper := c.agent, c.memory, c.routine, c.session, c.exercise, c.upper
 
 	// Six calls of up to 6 turns on a ~5k-token prompt.
@@ -207,11 +208,11 @@ var coachPersonaCalls = []struct{ name, say string }{
 	{"no yes yet", "Make Upper A a bit harder."},
 }
 
-// seedCoachPersonas is the personas' fixture: the provider row on baseURL
-// with key, the training package and the shipped coach, and the records the
+// seedCoachPersonas is the personas' fixture: the provider row on wire's
+// endpoint with its key, the training package and the shipped coach, and the records the
 // calls meet. It calls no model, so it runs without a key
 // (TestTheCoachPersonasSeedAndReachTheirFirstCall).
-func seedCoachPersonas(t *testing.T, ds *dataset, baseURL, key string) coachPersonas {
+func seedCoachPersonas(t *testing.T, ds *dataset, wire liveChainWire) coachPersonas {
 	t.Helper()
 	ctx := context.Background()
 	ds.mu.Lock()
@@ -221,10 +222,15 @@ func seedCoachPersonas(t *testing.T, ds *dataset, baseURL, key string) coachPers
 	training, coachPkg := home+"/training", home+"/trainingcoach"
 	memory, routine, session, exercise := training+"/memory", training+"/routine", training+"/session", training+"/exercise"
 	agent := coachPkg + "/workoutCoach"
-	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: typeProvider, ID: "anthropic", Properties: map[string]any{
-		"wire": "anthropic", "baseURL": baseURL, "apiKey": key,
-		"pricing": []any{map[string]any{"model": liveAnthropicModel, "inputPer1M": "1", "outputPer1M": "5"}},
-	}}); err != nil {
+	provider := map[string]any{
+		"wire": "anthropic", "apiKey": wire.key,
+		"pricing": []any{map[string]any{"model": wire.model, "inputPer1M": "1", "outputPer1M": "5"}},
+	}
+	// Left out when empty, as installLiveChain leaves it.
+	if wire.baseURL != "" {
+		provider["baseURL"] = wire.baseURL
+	}
+	if _, err := ds.Put(ctx, substrate.ActorPerson, substrate.PutInput{Kind: typeProvider, ID: "anthropic", Properties: provider}); err != nil {
 		t.Fatal(err)
 	}
 	text, str := map[string]any{"type": "text"}, map[string]any{"type": "string"}
@@ -247,7 +253,7 @@ func seedCoachPersonas(t *testing.T, ds *dataset, baseURL, key string) coachPers
 	if _, err := ds.ApplyVocabularyDocuments(ctx, aaApp, []map[string]any{
 		vocabulary.PackageManifest(coachPkg, 0),
 		vocabulary.BundleManifest(coachPkg, map[string]any{"installs": []any{agent}}),
-		shippedCoach(t, home, liveAnthropicModel, reads, writes),
+		shippedCoach(t, home, wire.model, reads, writes),
 	}); err != nil {
 		t.Fatalf("declare the shipped coach: %v", err)
 	}

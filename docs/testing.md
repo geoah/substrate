@@ -638,6 +638,11 @@ settles. What it asserts is durable state — the thread rows and their token an
 cost tallies, the child's `parent` reference, the tool result in the transcript, the
 roll-up onto the root — never the model's prose, which is nobody's to promise.
 
+**The coach personas** (`internal/engine/coachpersona_live_db_test.go`), one
+case on the Anthropic wire: the coach Substrate Workouts ships answers six
+messages, some of them hostile, and must leave the routine and the memories as
+the case says. It asserts records too, never prose.
+
 ### Running it
 
 ```bash
@@ -688,9 +693,11 @@ ones skip, and the chain — which needs both — skips too.
 
 The suite is deliberately cheap: tiny prompts, `maxTokens` capped at 256, and
 the smallest tool-calling model on each wire — `gpt-4.1-mini` and
-`claude-haiku-4-5`. A whole pass costs about a cent, most of it the one case
-that proves a prompt cache hit, whose prefix has to pass the model's minimum
-cacheable length. It is still real money, so it is not something to loop.
+`claude-haiku-4-5`. The adapter cases and the chain cost about a cent, most of
+it the one case that proves a prompt cache hit, whose prefix has to pass the
+model's minimum cacheable length. The coach personas cost more, because every
+turn carries the shipped coach's prompt of some 5,000 tokens: their ceiling
+below is about half a dollar. It is real money, so it is not something to loop.
 
 Either default can be re-pointed without touching the code, which is also how a
 key that lacks one of those models is made green:
@@ -717,8 +724,8 @@ that wire:
 | `SUBSTRATE_TEST_OPENAI_BASE_URL` | `https://api.openai.com/v1` |
 | `SUBSTRATE_TEST_ANTHROPIC_BASE_URL` | empty: the Anthropic wire's own endpoint |
 
-Both halves honor these too, and the chain writes them into the `baseURL` of
-the two `llm/provider` records it creates. A gateway names models its own way,
+Both halves honor these too: the chain and the coach personas write them into
+the `baseURL` of the `llm/provider` records they create. A gateway names models its own way,
 so its model slugs go in the two model variables above. CI runs through
 OpenRouter ([in CI](#in-ci)); to run a pass the same way, set both keys to one
 OpenRouter key and copy the four variables from the run step in
@@ -736,20 +743,22 @@ a token ceiling, prompt and completion together, kept by a ledger in
 | ---- | -------: | -----: | ------------------------------ |
 | adapter cases (`internal/llm`) | 36 | 40,000 | a meter around every client refuses the request past the ceiling before it is sent |
 | agent chain (`internal/engine`) | 14 | 20,000 | a meter around every client the agent loop builds, sub-agents included, refuses the request past the ceiling before it is sent; the agents' own `maxTurns` and `maxToolCalls` budgets sit under it |
+| coach personas (`internal/engine`) | 48 | 400,000 | the chain's meter, with a ledger of its own |
 
-A run of `test:llm` therefore makes at most 38 completion requests. The
+A run of `test:llm` therefore makes at most 98 completion requests. The
 ceiling counts completions, not HTTP attempts: the anthropic adapter
 (`internal/llm/anthropic.go`) retries an attempt that failed on a connection
 error or a 408, 409, 429 or 5xx status up to twice inside one completion, and
 the ledger does not see those retries. Tokens are known only
 once an answer reports its usage, so the request that crosses the token
-ceiling is paid for; both meters refuse every request after it, and
-`maxTokens` keeps that request's answer to 256 tokens.
-Crossing either ceiling fails the run even when every case passed. The
+ceiling is paid for; every meter refuses each request after it, and in the
+adapter cases and the chain `maxTokens` keeps that request's answer to 256
+tokens.
+Crossing a ceiling fails the run even when every case passed. The
 adapter cases make about two dozen requests: the cache case's two calls each
 carry a prefix of some 6,000 tokens, and the replay cases send an earlier
-run's exchange again, so a pass books under 30,000. Raising a ceiling is a deliberate edit to `live_test.go` or
-`agents_live_db_test.go`. Each binary prints its spend at the end of the run,
+run's exchange again, so a pass books under 30,000. Raising a ceiling is a deliberate edit to `live_test.go`,
+`agents_live_db_test.go` or `coachpersona_live_db_test.go`. Each binary prints its spend at the end of the run,
 one row per provider.
 
 ### In CI

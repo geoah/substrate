@@ -12,9 +12,8 @@
 # so the run step maps the one key onto both key variables and points each
 # wire's base URL and model at OpenRouter's endpoint and slug for it. The job
 # therefore tests the adapters against OpenRouter's implementation of each
-# wire, not OpenAI's or Anthropic's own endpoint. The suite adds its own
-# ceilings per test binary: 24 requests and 20,000 tokens for the adapter
-# cases, 14 requests and 20,000 tokens for the agent chain (docs/testing.md).
+# wire, not OpenAI's or Anthropic's own endpoint. The suite adds
+# request and token ceilings of its own (docs/testing.md, "The spend ceilings").
 #
 # Every action is pinned to a commit SHA, for the reasons ci.yml gives.
 name: llm live

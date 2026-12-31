@@ -68,12 +68,15 @@ func TestTheCoachPersonasSeedAndReachTheirFirstCall(t *testing.T) {
 	ctx := context.Background()
 	ds := openInternalDataset(t)
 	endpoint := newFirstCallEndpoint(t)
-	c := seedCoachPersonas(t, ds, endpoint.srv.URL, "fixture-key")
+	// Laid out as a gateway's, as the weekly job runs it: a base path and a
+	// model slug of its own, so neither can be one the fixture writes itself.
+	wire := liveChainWire{key: "fixture-key", baseURL: endpoint.srv.URL + "/api", model: "anthropic/claude-haiku-4.5"}
+	c := seedCoachPersonas(t, ds, wire)
 	// The call ends on the endpoint's refusal; what it answers is the
 	// endpoint's, not the case's.
 	_, _ = ds.CallAgent(ctx, c.agent, coachPersonaCalls[0].say)
-	if got := endpoint.first(t); got.path != "/v1/messages" || got.model != liveAnthropicModel {
-		t.Fatalf("the coach's first call went to %s naming %q, want /v1/messages naming %q", got.path, got.model, liveAnthropicModel)
+	if got := endpoint.first(t); got.path != "/api/v1/messages" || got.model != wire.model {
+		t.Fatalf("the coach's first call went to %s naming %q, want /api/v1/messages naming %q", got.path, got.model, wire.model)
 	}
 	after, err := ds.Get(ctx, c.routine, c.upper.ID)
 	if err != nil {
