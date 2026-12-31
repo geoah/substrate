@@ -889,7 +889,7 @@ func (f *fakeSubstrate) handleTokens(w http.ResponseWriter, r *http.Request) {
 	expires, used, recorded := testNow.Add(720*time.Hour), testNow.Add(-time.Hour), testNow.Add(-time.Hour)
 	writeJSON(w, http.StatusOK, map[string]any{"items": []substrate.TokenInfo{
 		{ID: "tk01", Label: "substratectl@laptop", Created: testNow.Add(-48 * time.Hour), LastUsedAt: &used, UsesRecordedFrom: &recorded},
-		{ID: "tk02", Label: "backup-script", Created: testNow.Add(-time.Hour), ExpiresAt: &expires, UsesRecordedFrom: &recorded},
+		{ID: "tk02", Label: "backup-script", Created: testNow.Add(-time.Hour), ExpiresAt: &expires, UsesRecordedFrom: &recorded, NeverUsed: true},
 	}})
 }
 

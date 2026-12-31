@@ -2008,10 +2008,11 @@ func TestLastUsedSaysNeverOnlyWhereItKnows(t *testing.T) {
 	}
 	const day = 24 * time.Hour
 	for want, info := range map[string]substrate.TokenInfo{
-		"<1d":                  {Created: *at(90 * day), UsesRecordedFrom: at(9 * day), LastUsedAt: at(23 * time.Hour)},
-		"3d":                   {Created: *at(90 * day), UsesRecordedFrom: at(9 * day), LastUsedAt: at(3 * day)},
-		"never":                {Created: *at(9 * day), UsesRecordedFrom: at(9 * day)},
-		"not since 2026-07-26": {Created: *at(90 * day), UsesRecordedFrom: at(9 * day)},
+		"<1d":   {Created: *at(90 * day), UsesRecordedFrom: at(9 * day), LastUsedAt: at(23 * time.Hour)},
+		"3d":    {Created: *at(90 * day), UsesRecordedFrom: at(9 * day), LastUsedAt: at(3 * day)},
+		"never": {Created: *at(9 * day), UsesRecordedFrom: at(9 * day), NeverUsed: true},
+		// Recorded by a server whose clock is behind the one that minted it.
+		"not since 2026-07-26": {Created: *at(8 * day), UsesRecordedFrom: at(9 * day)},
 		dash(""):               {Created: *at(90 * day)},
 	} {
 		if got := lastUsed(now, info); got != want {

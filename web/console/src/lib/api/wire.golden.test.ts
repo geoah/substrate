@@ -859,6 +859,7 @@ const tokenInfo: Shape<TokenInfo> = {
   identity: false,
   mintedUnder: false,
   lastUsedAt: false,
+  neverUsed: false,
   usesRecordedFrom: false,
 }
 

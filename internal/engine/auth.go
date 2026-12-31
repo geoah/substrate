@@ -1373,7 +1373,7 @@ func (t *txn) mintToken(in substrate.MintTokenInput, version time.Time) (substra
 	if err != nil {
 		return zero, "", err
 	}
-	if err := t.beginTokenUse(ent.ID, ent.CreatedAt); err != nil {
+	if err := t.beginTokenUse(ent.ID); err != nil {
 		return zero, "", err
 	}
 	// An app's approval is when its actor comes to be (decision 0270): the
@@ -1395,8 +1395,10 @@ func (t *txn) mintToken(in substrate.MintTokenInput, version time.Time) (substra
 // Tokens lists the repository's live token records, newest first. Metadata
 // only: the hash is a secret-typed property and never leaves the store.
 func (ds *dataset) Tokens(ctx context.Context) ([]substrate.TokenInfo, error) {
+	// Before the rows: a use written in between is then in one or both.
+	held := ds.svc.tokenUses.heldIn(ds.scope.Repository)
 	rows, err := ds.db.QueryContext(ctx, `
-		SELECT id, u.recorded_from, u.last_used_at, props->>'label', props->>'expiresAt', props->'scopes',
+		SELECT id, u.recorded_from, u.last_used_at, COALESCE(u.since_mint, false), props->>'label', props->>'expiresAt', props->'scopes',
 		       props->>'clientId', props->>'clientName', created_at,
 		       props->>'appAuthority', COALESCE((props->>'appLocal')::boolean, false),
 		       COALESCE((props->>'appAuthorityFromFile')::boolean, false), props,
@@ -1414,10 +1416,15 @@ func (ds *dataset) Tokens(ctx context.Context) ([]substrate.TokenInfo, error) {
 		var label, expires, clientID, clientName, appAuthority sql.NullString
 		var scopes, build []byte
 		var recorded, used sql.NullTime
-		if err := rows.Scan(&info.ID, &recorded, &used, &label, &expires, &scopes, &clientID, &clientName, &info.Created, &appAuthority, &info.AppLocal, &info.AppAuthorityFromFile, &build, &info.Identity); err != nil {
+		var sinceMint bool
+		if err := rows.Scan(&info.ID, &recorded, &used, &sinceMint, &label, &expires, &scopes, &clientID, &clientName, &info.Created, &appAuthority, &info.AppLocal, &info.AppAuthorityFromFile, &build, &info.Identity); err != nil {
 			return nil, err
 		}
+		if at, ok := held[tokenUseKey{ds.scope.Repository, info.ID}]; ok {
+			used = sql.NullTime{Time: at, Valid: true}
+		}
 		info.UsesRecordedFrom, info.LastUsedAt = utcOf(recorded), utcOf(used)
+		info.NeverUsed = sinceMint && !used.Valid
 		info.Label = label.String
 		info.ExpiresAt = ds.svc.tokenExpiry(info.Created, parseStamp(expires))
 		// A damaged grant is refused here as at Authenticate: listing it

@@ -6,9 +6,9 @@ import { relativeTime, shortDate, shortDateTime } from "@/lib/format"
 
 const DAY = 24 * 60 * 60 * 1000
 
-/** "Never" only where the server recorded the token's uses from its mint: one
- * from before that may have been used earlier, so it says since when nothing
- * used it. A server that records no uses sends neither instant. */
+/** "Never" only where the server says so: a token from before it recorded uses
+ * may have been used earlier, so it says since when nothing used it. A server
+ * that records no uses sends none of the three. */
 export function lastUsedWords(
   t: TokenInfo,
   now = Date.now()
@@ -22,10 +22,8 @@ export function lastUsedWords(
       title: `Noted ${shortDateTime(t.lastUsedAt)}, once a day at most`,
     }
   }
+  if (t.neverUsed) return { text: "Never" }
   if (!t.usesRecordedFrom) return { text: "Unknown" }
-  if (Date.parse(t.usesRecordedFrom) <= Date.parse(t.createdAt)) {
-    return { text: "Never" }
-  }
   return {
     text: `Not since ${shortDate(t.usesRecordedFrom)}`,
     title: "Uses before this day were not recorded",

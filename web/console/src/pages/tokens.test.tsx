@@ -440,7 +440,11 @@ describe("Signed in and API tokens", () => {
     fetchMock.mockImplementation(async () =>
       jsonResponse(200, {
         items: [
-          { ...TOKENS[1], usesRecordedFrom: TOKENS[1].createdAt },
+          {
+            ...TOKENS[1],
+            neverUsed: true,
+            usesRecordedFrom: TOKENS[1].createdAt,
+          },
           { ...APP_TOKEN, usesRecordedFrom: "2026-08-20T12:00:00Z" },
         ],
       })
@@ -456,16 +460,19 @@ describe("Signed in and API tokens", () => {
   })
 
   it.each([
-    [["tok-app"], " One thing scheduled through it fails."],
-    [["tok-app", "tok-app"], " 2 things scheduled through it fail."],
-    [["tok-other"], ""],
+    [["tok-app"], undefined, " One thing scheduled through it fails."],
+    [["tok-app", "tok-app"], undefined, " 2 things scheduled through it fail."],
+    [["tok-other"], undefined, ""],
+    // More than one page: what was read is no count.
+    [["tok-other"], "more", " Anything scheduled through it fails."],
   ])(
-    "counts what was scheduled through an app before revoking it: %j",
-    async (holders, sentence) => {
+    "counts what was scheduled through an app before revoking it: %j, next page %j",
+    async (holders, cursor, sentence) => {
       const answer = fetchMock.getMockImplementation()!
       fetchMock.mockImplementation(async (url, init) =>
         String(url).startsWith("/api/v1/records")
           ? jsonResponse(200, {
+              cursor,
               records: holders.map((id, i) => ({
                 kind: "substrate.reamde.dev/core/scheduledaction",
                 id: `sched-${i}`,
@@ -487,9 +494,11 @@ describe("Signed in and API tokens", () => {
       await waitFor(() =>
         expect(asked.textContent).toContain(`approve it again.${sentence}`)
       )
-      await waitFor(() =>
-        expect(asked.textContent).not.toContain("Anything scheduled")
-      )
+      if (!cursor) {
+        await waitFor(() =>
+          expect(asked.textContent).not.toContain("Anything scheduled")
+        )
+      }
       if (!sentence) expect(asked.textContent).not.toContain("scheduled")
     }
   )
@@ -596,6 +605,18 @@ describe("Signed in and API tokens", () => {
       expect(
         await screen.findByText(/The 2 tokens made with it stop working too\./)
       ).toBeTruthy()
+    })
+
+    it("says so too when the app is the one it runs in", async () => {
+      await saveSession("substrate_tok_current", "geoah", "tok-console")
+      renderWithClient(<AppTokenRows />)
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Revoke Substrate" })
+      )
+      const dialog = await screen.findByRole("dialog")
+      expect(dialog.textContent).toContain(
+        "This browser will need your password again. The 2 tokens made with it stop working too."
+      )
     })
   })
 

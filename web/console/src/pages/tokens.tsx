@@ -192,8 +192,8 @@ function alsoEnds(count: number): string {
 }
 
 /** What was scheduled through an app and fails once its access ends. The
- * question does not wait for the count: until it is read, or where it cannot
- * be, the sentence says what happens without one. */
+ * question does not wait for the count: until it is read whole, or where it
+ * cannot be, the sentence says what happens without one. */
 function alsoFails(scheduled: number | undefined): string {
   if (scheduled === undefined) return " Anything scheduled through it fails."
   if (scheduled === 0) return ""
@@ -249,7 +249,9 @@ function useSignOut() {
     ? alsoEnds(ending.size - 1) +
       (holds
         ? alsoFails(
-            scheduled.data && heldToTokens(scheduled.data.records, ending)
+            scheduled.data && !scheduled.data.cursor
+              ? heldToTokens(scheduled.data.records, ending)
+              : undefined
           )
         : "")
     : ""
@@ -257,6 +259,7 @@ function useSignOut() {
     pending &&
     (pending.id === currentId ? (
       <SignOutDialog
+        also={also}
         onConfirm={() => void logout()}
         onClose={() => setPending(null)}
       />

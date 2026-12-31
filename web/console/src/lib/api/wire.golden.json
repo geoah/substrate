@@ -1288,6 +1288,7 @@
     "label": true,
     "lastUsedAt": false,
     "mintedUnder": false,
+    "neverUsed": false,
     "retired": false,
     "scopes": false,
     "usesRecordedFrom": false

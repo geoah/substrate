@@ -26,11 +26,6 @@ func listedToken(t *testing.T, ds *dataset, id string) substrate.TokenInfo {
 	return substrate.TokenInfo{}
 }
 
-// neverUsed is the reading a client makes of the two instants.
-func neverUsed(info substrate.TokenInfo) bool {
-	return info.LastUsedAt == nil && info.UsesRecordedFrom != nil && !info.UsesRecordedFrom.After(info.Created)
-}
-
 func TestATokensLastUseIsRecordedOutsideTheChangelog(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -39,8 +34,8 @@ func TestATokensLastUseIsRecordedOutsideTheChangelog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
-	if got := listedToken(t, ds, tok.ID); !neverUsed(got) {
-		t.Fatalf("a token just minted lists %v recorded from %v, created %v: want never used", got.LastUsedAt, got.UsesRecordedFrom, got.Created)
+	if got := listedToken(t, ds, tok.ID); !got.NeverUsed || got.LastUsedAt != nil {
+		t.Fatalf("a token just minted lists never used %v, last used %v: want never used", got.NeverUsed, got.LastUsedAt)
 	}
 
 	head := func() (seq int64) {
@@ -52,8 +47,9 @@ func TestATokensLastUseIsRecordedOutsideTheChangelog(t *testing.T) {
 	}
 	before, started := head(), time.Now()
 	mustAuthenticate(t, ds, secret, "its first use")
-	first := listedToken(t, ds, tok.ID).LastUsedAt
-	if first == nil || first.Before(started.Add(-time.Second)) || first.After(time.Now().Add(time.Second)) {
+	used := listedToken(t, ds, tok.ID)
+	first := used.LastUsedAt
+	if used.NeverUsed || first == nil || first.Before(started.Add(-time.Second)) || first.After(time.Now().Add(time.Second)) {
 		t.Fatalf("last used %v, want about %v", first, started)
 	}
 	mustAuthenticate(t, ds, secret, "its second use")
@@ -94,7 +90,7 @@ func TestATokensLastUseIsRecordedOutsideTheChangelog(t *testing.T) {
 	if _, err := ds.svc.RebuildRepository(ctx, ds.scope.Repository); err != nil {
 		t.Fatalf("rebuild: %v", err)
 	}
-	if got := listedToken(t, ds, tok.ID); got.LastUsedAt == nil || got.UsesRecordedFrom == nil || got.UsesRecordedFrom.After(got.Created) {
+	if got := listedToken(t, ds, tok.ID); got.LastUsedAt == nil || got.NeverUsed || !got.UsesRecordedFrom.Equal(*used.UsesRecordedFrom) {
 		t.Fatalf("a rebuild left the use at %v, recorded from %v", got.LastUsedAt, got.UsesRecordedFrom)
 	}
 }
@@ -112,14 +108,19 @@ func TestATokenFromBeforeUsesWereRecordedIsNotListedAsNeverUsed(t *testing.T) {
 	if _, err := ds.db.ExecContext(ctx, `DELETE FROM token_uses`); err != nil {
 		t.Fatal(err)
 	}
-	if got := listedToken(t, ds, tok.ID); neverUsed(got) {
+	if got := listedToken(t, ds, tok.ID); got.NeverUsed {
 		t.Fatal("a token with no row is listed as never used")
 	}
 	if err := ds.checkTokenUses(ctx); err != nil {
 		t.Fatalf("the open's step: %v", err)
 	}
+	// The opening server's clock may be behind the one that minted the token,
+	// which must not make the recording look as old as the token.
+	if _, err := ds.db.ExecContext(ctx, `UPDATE token_uses SET recorded_from = $1`, tok.Created.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	got := listedToken(t, ds, tok.ID)
-	if got.UsesRecordedFrom == nil || neverUsed(got) || got.LastUsedAt != nil {
+	if got.UsesRecordedFrom == nil || got.NeverUsed || got.LastUsedAt != nil {
 		t.Fatalf("after the open it lists %v recorded from %v, created %v", got.LastUsedAt, got.UsesRecordedFrom, got.Created)
 	}
 	// A later token's mint settles the table and leaves this one's start.
@@ -153,5 +154,50 @@ func TestARevokedTokenLeavesNoUseBehind(t *testing.T) {
 	}
 	if rows != 0 {
 		t.Fatalf("a revoked token left %d rows", rows)
+	}
+}
+
+// A use the database would not take is listed all the same, and written
+// before the repository closes.
+func TestAUseTheDatabaseRefusedIsNeverListedAsNone(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	open, closeSvc := reopenableWidgetDataset(t)
+	ds := open()
+	tok, secret, err := ds.MintToken(ctx, substrate.MintTokenInput{Label: "yearly"})
+	if err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	// Reads pass this lock and writes wait for it, past the write's limit.
+	lock, err := ds.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Rollback() }()
+	if _, err := lock.ExecContext(ctx, `LOCK TABLE token_uses IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	mustAuthenticate(t, ds, secret, "while its use cannot be written")
+	stored := func(ds *dataset) (uses int) {
+		t.Helper()
+		if err := ds.db.QueryRowContext(ctx, `SELECT count(last_used_at) FROM token_uses WHERE token_id = $1`, tok.ID).Scan(&uses); err != nil {
+			t.Fatal(err)
+		}
+		return uses
+	}
+	if n := stored(ds); n != 0 {
+		t.Fatal("the use was written: the test proves nothing")
+	}
+	held := listedToken(t, ds, tok.ID)
+	if held.LastUsedAt == nil || held.NeverUsed {
+		t.Fatalf("a use the database refused lists as never used %v, last used %v", held.NeverUsed, held.LastUsedAt)
+	}
+	if err := lock.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	closeSvc()
+	ds = open()
+	if got := listedToken(t, ds, tok.ID); got.LastUsedAt == nil || got.NeverUsed || stored(ds) != 1 {
+		t.Fatalf("after a restart the token lists never used %v, last used %v", got.NeverUsed, got.LastUsedAt)
 	}
 }

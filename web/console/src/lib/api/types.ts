@@ -1331,10 +1331,12 @@ export interface TokenInfo {
    * 0344), which it ends with; absent on every other token. */
   mintedUnder?: string
   /** When it last signed a request in, noted at most once a day. Only the
-   * token list carries this and `usesRecordedFrom`. */
+   * token list carries this and the two below. */
   lastUsedAt?: string
-  /** Since when its uses are recorded: later than `createdAt` on a token
-   * that may have been used before anybody looked. */
+  /** Set where nothing has used it since it was made. */
+  neverUsed?: boolean
+  /** Since when its uses are recorded. With neither of the above it was not
+   * used since, and may have been before. */
   usesRecordedFrom?: string
 }
 

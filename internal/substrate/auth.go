@@ -208,11 +208,12 @@ type TokenInfo struct {
 	// LastUsedAt is when the token last authenticated a request, as the token
 	// list knows it: written at most once a day, so the newest use may be up
 	// to a day later than it says. Nil when no use was recorded.
-	// UsesRecordedFrom is since when uses are recorded: a token with no use,
-	// recorded from no later than Created, was never used; one recorded from
-	// later (a token from before the server kept this, or from a restored
-	// archive) may have been used before. Only the list fills the two.
+	// NeverUsed is set only where that means the token was never used: its
+	// uses were recorded from its mint. A token with neither (one from before
+	// the server recorded uses, or from a restored archive) may have been used
+	// before UsesRecordedFrom, and not since. Only the list fills the three.
 	LastUsedAt       *time.Time `json:"lastUsedAt,omitempty"`
+	NeverUsed        bool       `json:"neverUsed,omitempty"`
 	UsesRecordedFrom *time.Time `json:"usesRecordedFrom,omitempty"`
 }
 

@@ -171,19 +171,19 @@ func printTokenTable(w io.Writer, tokens []substrate.TokenInfo, now time.Time) e
 
 // lastUsed is a token's last use as an age. The server notes one use a day, so
 // a use inside the last day reads as that and no finer. "never" is said only of
-// a token whose uses were recorded from its mint: one from before that may have
-// been used earlier, and reads as not used since the recording began. A server
-// that does not record uses sends neither instant.
+// a token the server says it of: one from before the server recorded uses may
+// have been used earlier, and reads as not used since the recording began. A
+// server that does not record uses says nothing of either.
 func lastUsed(now time.Time, t substrate.TokenInfo) string {
 	switch {
 	case t.LastUsedAt != nil && now.Sub(*t.LastUsedAt) < 24*time.Hour:
 		return "<1d"
 	case t.LastUsedAt != nil:
 		return humanAge(now, *t.LastUsedAt)
+	case t.NeverUsed:
+		return "never"
 	case t.UsesRecordedFrom == nil:
 		return dash("")
-	case !t.UsesRecordedFrom.After(t.Created):
-		return "never"
 	}
 	return "not since " + t.UsesRecordedFrom.UTC().Format(time.DateOnly)
 }

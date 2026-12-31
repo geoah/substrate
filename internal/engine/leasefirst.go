@@ -269,6 +269,7 @@ var retakePasses = map[string]string{
 	"re-derive the indexes":          restartedOnRetake,
 	"archive":                        restartedOnRetake,
 	"compaction":                     restartedOnRetake,
+	"token uses":                     "uses held for tokens, each written only where the row's own is a day older",
 	"search statistics":              "a cache of the collection statistics a search ranks with; it writes nothing",
 	"warm functions":                 "prepares the bodies' processes; it writes nothing to the database",
 	"webhook spool drain":            "its position is this process's spool files themselves",

@@ -397,7 +397,10 @@ func (t *txn) noteFolded(op foldOp, res foldResult) {
 	}
 	t.countMove(op)
 	if op.Ref == kindToken {
-		t.tokensMoved = true
+		if t.tokensMoved == nil {
+			t.tokensMoved = map[string]struct{}{}
+		}
+		t.tokensMoved[op.ID] = struct{}{}
 	}
 	if res.version > 0 {
 		op.Version = json.Number(strconv.FormatInt(res.version, 10))
