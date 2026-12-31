@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -21,6 +22,8 @@ const (
 	// tokenUseRetry is how long a use that could not be written waits for the
 	// next try.
 	tokenUseRetry = time.Minute
+	// tokenUseRound bounds one round of tries, which a shutdown waits out.
+	tokenUseRound = 5 * time.Second
 	// tokenUsesMax bounds the noted uses held in memory; past it they start
 	// again, which costs each token one read.
 	tokenUsesMax = 4096
@@ -31,16 +34,18 @@ const (
 type tokenUses struct {
 	mu    sync.Mutex
 	noted map[tokenUseKey]time.Time
-	// held are the uses the table would not take yet. The token list reads
-	// them over the table, so a use it lacks is never listed as none, and one
-	// pass a repository writes them (writeHeldTokenUses).
+	// held are the uses the table does not have yet, being written or
+	// refused. The token list reads them over the table, so a use it lacks is
+	// never listed as none, and one pass a repository writes the refused ones
+	// (writeHeldTokenUses).
 	held map[tokenUseKey]time.Time
 }
 
 type tokenUseKey struct{ repository, token string }
 
 // claim answers whether a use at now is to be written, and takes it: of the
-// requests that arrive together, one writes.
+// requests that arrive together, one writes. The use is held until it is
+// written, so what the others did is not listed as no use meanwhile.
 func (u *tokenUses) claim(key tokenUseKey, now time.Time) bool {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -50,7 +55,10 @@ func (u *tokenUses) claim(key tokenUseKey, now time.Time) bool {
 	if u.noted == nil || len(u.noted) >= tokenUsesMax {
 		u.noted = map[tokenUseKey]time.Time{}
 	}
-	u.noted[key] = now
+	if u.held == nil {
+		u.held = map[tokenUseKey]time.Time{}
+	}
+	u.noted[key], u.held[key] = now, now
 	return true
 }
 
@@ -60,16 +68,6 @@ func (u *tokenUses) wrote(key tokenUseKey, at time.Time) {
 	defer u.mu.Unlock()
 	u.noted[key] = at
 	delete(u.held, key)
-}
-
-// hold keeps a use the table did not take.
-func (u *tokenUses) hold(key tokenUseKey, at time.Time) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if u.held == nil {
-		u.held = map[tokenUseKey]time.Time{}
-	}
-	u.held[key] = at
 }
 
 // heldIn answers the uses held for a repository's tokens.
@@ -104,7 +102,6 @@ func (ds *dataset) noteTokenUse(ctx context.Context, token string, now time.Time
 	if err := ds.storeTokenUse(ctx, key, now); err != nil {
 		slog.WarnContext(ctx, "substrate: a token's use was not recorded, and is tried again",
 			"repository", key.repository, "token", token, "error", err)
-		uses.hold(key, now)
 		ds.tokenUsePass.start(ds, "token uses", ds.writeHeldTokenUses)
 	}
 }
@@ -118,19 +115,22 @@ func (ds *dataset) writeHeldTokenUses(ctx context.Context) {
 		case <-ctx.Done():
 		case <-time.After(tokenUseRetry):
 		}
-		held := uses.heldIn(ds.scope.Repository)
-		var err error
-		for key, at := range held {
-			if err = ds.storeTokenUse(context.WithoutCancel(ctx), key, at); err != nil {
-				break
+		stopping := ctx.Err() != nil
+		// One token's locked row does not hold up the others.
+		round, cancel := context.WithTimeout(context.WithoutCancel(ctx), tokenUseRound)
+		var refused []error
+		for key, at := range uses.heldIn(ds.scope.Repository) {
+			if err := ds.storeTokenUse(round, key, at); err != nil {
+				refused = append(refused, fmt.Errorf("token %s: %w", key.token, err))
 			}
 		}
-		if err == nil {
+		cancel()
+		if len(refused) == 0 {
 			return
 		}
-		if ctx.Err() != nil {
+		if stopping {
 			ds.svc.log.Error("substrate: tokens' uses were lost: the database did not take them before the repository closed",
-				"repository", ds.scope.Repository, "tokens", len(held), "error", err)
+				"repository", ds.scope.Repository, "error", errors.Join(refused...))
 			return
 		}
 	}

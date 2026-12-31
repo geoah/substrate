@@ -428,8 +428,8 @@ What is recorded is kept beside the token and not on its record. It adds
 nothing to the changelog, `repository rebuild` keeps it, and an
 [archive](operations.md) does not carry it. It goes when the token ends. A use
 the database would not take is held in memory, listed from there, and tried
-again each minute and at a clean stop. A server that is killed first loses it;
-its log names the token.
+again each minute and at a clean stop. A server that is killed first, or whose
+database refuses that last try too, loses it; its log names the token.
 
 An unused token can still be what other work stands on. Revoking an app's
 token ends the tokens [made with it](#a-token-an-app-makes), and a scheduled

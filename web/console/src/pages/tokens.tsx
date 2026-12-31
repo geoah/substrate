@@ -191,7 +191,7 @@ function alsoEnds(count: number): string {
     : ` The ${count} tokens made with it stop working too.`
 }
 
-/** What was scheduled through an app and fails once its access ends. The
+/** What was scheduled through a token and fails once it ends. The
  * question does not wait for the count: until it is read whole, or where it
  * cannot be, the sentence says what happens without one. */
 function alsoFails(scheduled: number | undefined): string {
@@ -240,21 +240,17 @@ function useSignOut() {
     },
   })
   const ending = endingWith(tokens.data ?? [], pending?.id ?? "")
-  const holds = pending !== null && isAppToken(pending)
   const scheduled = useQuery({
     ...activeScheduledQueryOptions(),
-    enabled: holds,
+    enabled: pending !== null,
   })
-  const also = pending
-    ? alsoEnds(ending.size - 1) +
-      (holds
-        ? alsoFails(
-            scheduled.data && !scheduled.data.cursor
-              ? heldToTokens(scheduled.data.records, ending)
-              : undefined
-          )
-        : "")
-    : ""
+  const also =
+    alsoEnds(ending.size - 1) +
+    alsoFails(
+      scheduled.data && !scheduled.data.cursor
+        ? heldToTokens(scheduled.data.records, ending)
+        : undefined
+    )
   const dialog =
     pending &&
     (pending.id === currentId ? (

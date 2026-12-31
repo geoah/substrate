@@ -79,9 +79,16 @@ function renderWithClient(ui: ReactElement) {
 
 describe("Signed in and API tokens", () => {
   const fetchMock = vi.fn<typeof fetch>()
+  // The page of scheduled actions the question before a revoke reads.
+  let scheduled: { records: unknown[]; cursor?: string }
 
   beforeEach(async () => {
-    vi.stubGlobal("fetch", fetchMock)
+    scheduled = { records: [] }
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
+      url.startsWith("/api/v1/records")
+        ? jsonResponse(200, scheduled)
+        : fetchMock(url, init)
+    )
     clearSession()
     // This browser holds tok-1.
     await saveSession("substrate_tok_current", "geoah", "tok-1")
@@ -459,6 +466,26 @@ describe("Signed in and API tokens", () => {
     within(apps).getByRole("cell", { name: "Not since 2026-08-20" })
   })
 
+  const heldTo = (id: string, i: number) => ({
+    kind: "substrate.reamde.dev/core/scheduledaction",
+    id: `sched-${i}`,
+    version: 1,
+    properties: {
+      heldTo: { tokens: [{ ref: `substrate.reamde.dev/core/token/${id}` }] },
+    },
+  })
+
+  it("counts them before a sign-in ends too", async () => {
+    scheduled = { records: [heldTo("tok-2", 0)] }
+    renderWithClient(<SignedInRows />)
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Sign out ci runner" })
+    )
+    await screen.findByText(
+      "It stops working straight away and has to sign in again. One thing scheduled through it fails."
+    )
+  })
+
   it.each([
     [["tok-app"], undefined, " One thing scheduled through it fails."],
     [["tok-app", "tok-app"], undefined, " 2 things scheduled through it fail."],
@@ -468,24 +495,7 @@ describe("Signed in and API tokens", () => {
   ])(
     "counts what was scheduled through an app before revoking it: %j, next page %j",
     async (holders, cursor, sentence) => {
-      const answer = fetchMock.getMockImplementation()!
-      fetchMock.mockImplementation(async (url, init) =>
-        String(url).startsWith("/api/v1/records")
-          ? jsonResponse(200, {
-              cursor,
-              records: holders.map((id, i) => ({
-                kind: "substrate.reamde.dev/core/scheduledaction",
-                id: `sched-${i}`,
-                version: 1,
-                properties: {
-                  heldTo: {
-                    tokens: [{ ref: `substrate.reamde.dev/core/token/${id}` }],
-                  },
-                },
-              })),
-            })
-          : answer(url, init)
-      )
+      scheduled = { cursor, records: holders.map(heldTo) }
       renderWithClient(<AppTokenRows />)
       fireEvent.click(
         await screen.findByRole("button", { name: "Revoke Notes for Ada" })

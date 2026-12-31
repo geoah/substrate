@@ -177,7 +177,27 @@ func TestAUseTheDatabaseRefusedIsNeverListedAsNone(t *testing.T) {
 	if _, err := lock.ExecContext(ctx, `LOCK TABLE token_uses IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 		t.Fatal(err)
 	}
-	mustAuthenticate(t, ds, secret, "while its use cannot be written")
+	// Two requests together: the second does not wait for the first's write,
+	// and what it did is a use from then on.
+	first := make(chan error, 1)
+	go func() {
+		_, _, err := ds.svc.Authenticate(ctx, secret)
+		first <- err
+	}()
+	claimed := time.Now().Add(10 * time.Second)
+	for len(ds.svc.tokenUses.heldIn(ds.scope.Repository)) == 0 {
+		if time.Now().After(claimed) {
+			t.Fatal("the first request never claimed the token's use")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	mustAuthenticate(t, ds, secret, "beside the first")
+	if got := listedToken(t, ds, tok.ID); got.LastUsedAt == nil || got.NeverUsed {
+		t.Fatalf("a use being written lists as never used %v, last used %v", got.NeverUsed, got.LastUsedAt)
+	}
+	if err := <-first; err != nil {
+		t.Fatalf("authenticate while its use cannot be written: %v", err)
+	}
 	stored := func(ds *dataset) (uses int) {
 		t.Helper()
 		if err := ds.db.QueryRowContext(ctx, `SELECT count(last_used_at) FROM token_uses WHERE token_id = $1`, tok.ID).Scan(&uses); err != nil {
