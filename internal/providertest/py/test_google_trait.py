@@ -1128,14 +1128,15 @@ class SettleTest(unittest.TestCase):
             self.assertEqual(host.effects.ops, [])
 
     def test_the_time_box_goes_on_where_it_stopped(self):
-        rows = [_series_row("m%d" % i, **RULE) for i in range(5)]
+        at_once = CAL["SETTLE_AT_ONCE"]
+        rows = [_series_row("m%02d" % i, **RULE) for i in range(3 * at_once)]
         host = _CalHost(rows)
         clock = [0.0]
         asked = []
 
         def ask(mid, since, first):
             asked.append(mid)
-            clock[0] += 13
+            clock[0] = 13.0 * -(-len(asked) // at_once)
             return {"shown"}
 
         cur = {"check": [r["id"] for r in rows]}
@@ -1143,7 +1144,21 @@ class SettleTest(unittest.TestCase):
             calls = 1
             while CAL["_settle"](host, "work", cur, ask):
                 calls += 1
-        self.assertEqual((asked, calls), (["m0", "m1", "m2", "m3", "m4"], 3))
+        # Two rounds fit in the box, and no series is asked about twice.
+        self.assertEqual(calls, 2)
+        self.assertEqual(sorted(asked), ["m%02d" % i for i in range(3 * at_once)])
+
+    def test_a_calendar_already_begun_may_finish_past_the_budget(self):
+        budget, more = CAL["DRAIN_SECONDS"], CAL["STARTED_SECONDS"]
+        # Its last invocation still has to end inside the engine's two minutes.
+        self.assertLess(budget + more + CAL["TOMB_SECONDS"], 120)
+        for started, spent, hops, want in (
+                (True, budget + 1, 3, True), (True, budget + more, 3, False),
+                (False, budget + 1, 3, False), (True, budget + 1, CAL["HOP_MAX"], False)):
+            cur = {"started": started, "startedAt": 1000.0, "hops": hops}
+            with self.subTest(started=started, spent=spent, hops=hops), \
+                    patch.dict(CAL, {"_clock": lambda spent=spent: 1000.0 + spent}):
+                self.assertEqual(CAL["_may_finish"](cur), want)
 
     def test_instances_follow_empty_pages_and_leave_cancelled_ones_out(self):
         pages = [{"nextPageToken": "2"},
