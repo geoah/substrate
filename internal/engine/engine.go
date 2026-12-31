@@ -1001,6 +1001,8 @@ type service struct {
 	// and proofs the waits that lift a doubted commit's fence (dataset.go).
 	tokens tokenCache
 	proofs tokenProofs
+	// tokenUses is the last use noted of each token (tokenuse.go).
+	tokenUses tokenUses
 	// bg counts and bounds every detached task the engine starts
 	// (background.go); Close drains it before any pool closes.
 	bg *background
@@ -2204,6 +2206,8 @@ func (s *service) openNew(ctx context.Context, repo Repository) (*dataset, error
 		// After the upgrade, which declares the identity a person's actor
 		// names and the person a token acts for (people.go).
 		ds.settlePeople,
+		// After the people pass, which may end a token (tokenuse.go).
+		ds.checkTokenUses,
 		// After the people pass, which writes the person's own (actorfill.go).
 		ds.fillActorRecords,
 		// The repository's own record and its first person's actor after a

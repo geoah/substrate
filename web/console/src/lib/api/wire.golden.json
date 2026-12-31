@@ -1286,9 +1286,11 @@
     "id": true,
     "identity": false,
     "label": true,
+    "lastUsedAt": false,
     "mintedUnder": false,
     "retired": false,
-    "scopes": false
+    "scopes": false,
+    "usesRecordedFrom": false
   },
   "ToolLine": {
     "action": true,

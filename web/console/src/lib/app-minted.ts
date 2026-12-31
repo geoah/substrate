@@ -22,9 +22,9 @@ export function appHolding(
   return at?.clientId ? at : undefined
 }
 
-/** How many tokens end with `id` because they were made by it, or by one it
- * made. */
-export function endsWith(tokens: TokenInfo[], id: string): number {
+/** The tokens that end when `id` does: itself, those made by it, and those
+ * made by one it made. */
+export function endingWith(tokens: TokenInfo[], id: string): Set<string> {
   const ending = new Set([id])
   for (let grew = true; grew;) {
     grew = false
@@ -35,5 +35,5 @@ export function endsWith(tokens: TokenInfo[], id: string): number {
       }
     }
   }
-  return ending.size - 1
+  return ending
 }

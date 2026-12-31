@@ -59,12 +59,15 @@ import {
   revokeToken,
   tokensQueryOptions,
 } from "@/lib/api/auth"
+import { activeScheduledQueryOptions } from "@/lib/api/scheduled"
 import { getTokenId } from "@/lib/api/session"
 import { ApiError, type MintedToken, type TokenInfo } from "@/lib/api/types"
-import { appHolding, endsWith } from "@/lib/app-minted"
+import { appHolding, endingWith } from "@/lib/app-minted"
 import { FULL_ACCESS_SENTENCE, scopeWords } from "@/lib/app-scopes"
 import { isAssistantToken } from "@/lib/assistants"
 import { relativeTime, shortDateTime } from "@/lib/format"
+import { heldToTokens } from "@/lib/scheduled"
+import { lastUsedWords } from "@/lib/token-use"
 
 const TOKENS_KEY = tokensQueryOptions.queryKey
 
@@ -188,6 +191,17 @@ function alsoEnds(count: number): string {
     : ` The ${count} tokens made with it stop working too.`
 }
 
+/** What was scheduled through an app and fails once its access ends. The
+ * question does not wait for the count: until it is read, or where it cannot
+ * be, the sentence says what happens without one. */
+function alsoFails(scheduled: number | undefined): string {
+  if (scheduled === undefined) return " Anything scheduled through it fails."
+  if (scheduled === 0) return ""
+  return scheduled === 1
+    ? " One thing scheduled through it fails."
+    : ` ${scheduled} things scheduled through it fail.`
+}
+
 /** The app a token ends with, for its row: the name of the one that made it,
  * nothing for the app's own token or a sign-in. */
 function endsWithApp(tokens: TokenInfo[], t: TokenInfo): string | undefined {
@@ -225,7 +239,20 @@ function useSignOut() {
       })
     },
   })
-  const also = pending ? alsoEnds(endsWith(tokens.data ?? [], pending.id)) : ""
+  const ending = endingWith(tokens.data ?? [], pending?.id ?? "")
+  const holds = pending !== null && isAppToken(pending)
+  const scheduled = useQuery({
+    ...activeScheduledQueryOptions(),
+    enabled: holds,
+  })
+  const also = pending
+    ? alsoEnds(ending.size - 1) +
+      (holds
+        ? alsoFails(
+            scheduled.data && heldToTokens(scheduled.data.records, ending)
+          )
+        : "")
+    : ""
   const dialog =
     pending &&
     (pending.id === currentId ? (
@@ -367,8 +394,11 @@ export function SignedInRows() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Session</TableHead>
-                  <TableHead>Signed in</TableHead>
+                  <TableHead>Last used</TableHead>
                   <TableHead className="hidden sm:table-cell">
+                    Signed in
+                  </TableHead>
+                  <TableHead className="hidden md:table-cell">
                     Expires
                   </TableHead>
                   <TableHead className="text-right">
@@ -381,6 +411,7 @@ export function SignedInRows() {
                   const words = tokenWords(t, false)
                   const detail =
                     sessionSubtitle(t) ?? endsWithApp(tokens.data, t)
+                  const used = lastUsedWords(t)
                   return (
                     <TableRow key={t.id}>
                       <TableCell>
@@ -390,13 +421,19 @@ export function SignedInRows() {
                         )}
                       </TableCell>
                       <TableCell
-                        className="text-muted-foreground tabular-nums"
+                        className="whitespace-normal text-muted-foreground tabular-nums sm:whitespace-nowrap"
+                        title={used.title}
+                      >
+                        {used.text}
+                      </TableCell>
+                      <TableCell
+                        className="hidden text-muted-foreground tabular-nums sm:table-cell"
                         title={t.createdAt}
                       >
                         {relativeTime(t.createdAt)}
                       </TableCell>
                       <TableCell
-                        className="hidden text-muted-foreground tabular-nums sm:table-cell"
+                        className="hidden text-muted-foreground tabular-nums md:table-cell"
                         title={
                           t.expiresAt ? shortDateTime(t.expiresAt) : undefined
                         }
@@ -637,9 +674,9 @@ export function AppTokenRows() {
           <TableHeader>
             <TableRow>
               <TableHead>App</TableHead>
-              <TableHead className="hidden md:table-cell">Publisher</TableHead>
-              <TableHead>Access</TableHead>
-              <TableHead className="hidden sm:table-cell">Approved</TableHead>
+              <TableHead className="hidden lg:table-cell">Publisher</TableHead>
+              <TableHead className="hidden sm:table-cell">Access</TableHead>
+              <TableHead className="hidden sm:table-cell">Last used</TableHead>
               <TableHead className="hidden lg:table-cell">Expires</TableHead>
               <TableHead className="text-right">
                 <span className="sr-only">Actions</span>
@@ -652,6 +689,7 @@ export function AppTokenRows() {
               const host = appHost(t)
               const publisher = appPublisher(t)
               const isExpanded = expandedIds.has(t.id)
+              const used = lastUsedWords(t)
               const accessSummary =
                 t.scopes === undefined
                   ? "Full access"
@@ -678,19 +716,19 @@ export function AppTokenRows() {
                       )}
                     </TableCell>
                     <TableCell
-                      className="hidden text-muted-foreground md:table-cell"
+                      className="hidden text-muted-foreground lg:table-cell"
                       title={publisher.how}
                     >
                       {publisher.who}
                     </TableCell>
-                    <TableCell className="text-muted-foreground">
+                    <TableCell className="hidden text-muted-foreground sm:table-cell">
                       {accessSummary}
                     </TableCell>
                     <TableCell
                       className="hidden text-muted-foreground tabular-nums sm:table-cell"
-                      title={shortDateTime(t.createdAt)}
+                      title={used.title}
                     >
-                      {relativeTime(t.createdAt)}
+                      {used.text}
                     </TableCell>
                     <TableCell
                       className="hidden text-muted-foreground tabular-nums lg:table-cell"
@@ -904,6 +942,8 @@ export function AppTokenRows() {
                                 })}
                               </ul>
                             </dd>
+                            <dt className="text-faint">Last used</dt>
+                            <dd title={used.title}>{used.text}</dd>
                             <dt className="text-faint">Approved</dt>
                             <dd title={shortDateTime(t.createdAt)}>
                               {relativeTime(t.createdAt)}
@@ -964,6 +1004,7 @@ export function ApiTokens() {
                 <TableHead>Label</TableHead>
                 <TableHead>Id</TableHead>
                 <TableHead>Created</TableHead>
+                <TableHead>Last used</TableHead>
                 <TableHead>Expires</TableHead>
                 <TableHead className="text-right">Revoke</TableHead>
               </TableRow>
@@ -984,7 +1025,7 @@ export function ApiTokens() {
                       </div>
                     )}
                   </TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">
+                  <TableCell className="min-w-24 font-mono text-xs [overflow-wrap:anywhere] whitespace-normal text-muted-foreground">
                     {t.id}
                   </TableCell>
                   <TableCell
@@ -992,6 +1033,12 @@ export function ApiTokens() {
                     title={t.createdAt}
                   >
                     {relativeTime(t.createdAt)}
+                  </TableCell>
+                  <TableCell
+                    className="text-muted-foreground"
+                    title={lastUsedWords(t).title}
+                  >
+                    {lastUsedWords(t).text}
                   </TableCell>
                   <TableCell
                     className="text-muted-foreground"

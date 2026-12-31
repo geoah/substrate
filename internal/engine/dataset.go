@@ -1076,6 +1076,9 @@ func (ds *dataset) inTxOn(ctx context.Context, db *sql.DB, actor substrate.Actor
 	if err := t.settleFold(); err != nil {
 		return err
 	}
+	if err := t.settleTokenUses(); err != nil {
+		return err
+	}
 	// After settleFold: the last entry's payload is final only once the
 	// transaction's late effects have merged into it, and the checksum covers
 	// the payload as stored.

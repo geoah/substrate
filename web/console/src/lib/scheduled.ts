@@ -68,6 +68,20 @@ export interface ScheduledAction {
   updatedAt: string
 }
 
+/** How many of these schedules are held to one of `tokens`: the engine fails
+ * one whose token has ended, for good. */
+export function heldToTokens(
+  records: SubstrateRecord[],
+  tokens: ReadonlySet<string>
+): number {
+  return records.filter((record) => {
+    const held = object(record.properties.heldTo)?.tokens
+    return (
+      Array.isArray(held) && held.some((ref) => tokens.has(refId(ref) ?? ""))
+    )
+  }).length
+}
+
 const text = (value: unknown): string =>
   typeof value === "string" ? value.trim() : ""
 

@@ -1330,6 +1330,12 @@ export interface TokenInfo {
   /** The id of the app's token this one was minted or approved by (decision
    * 0344), which it ends with; absent on every other token. */
   mintedUnder?: string
+  /** When it last signed a request in, noted at most once a day. Only the
+   * token list carries this and `usesRecordedFrom`. */
+  lastUsedAt?: string
+  /** Since when its uses are recorded: later than `createdAt` on a token
+   * that may have been used before anybody looked. */
+  usesRecordedFrom?: string
 }
 
 /** One add-on an approval left waiting for the provider it extends. */

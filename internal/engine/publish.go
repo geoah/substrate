@@ -698,6 +698,7 @@ var releaseAdmission = map[string]struct {
 	"settleObserved":     {false, "settling the installer's own writes, which the admission does not make"},
 	"settleFold":         {false, "settling the installer's own writes, which the admission does not make"},
 	"settleForeign":      {false, "settling the installer's own writes, which the admission does not make"},
+	"settleTokenUses":    {false, "the tokens a transaction moved: a closure holds none"},
 	"settleChecksums":    {false, "settling the installer's own writes, which the admission does not make"},
 	"settleNewestItems":  {false, "settling the installer's own writes, which the admission does not make"},
 	"unsettledErr":       {false, "the installer's readiness to commit (its dataset settled), not the closure's"},

@@ -714,6 +714,7 @@ var repositoryScopedTables = []string{
 	"unit_graph", "unit_uses", "unit_uses_index",
 	"operator_spend_reservations", "archive_records", "archive_objects",
 	"changelog_foreign", "compaction_state", "compaction_marks", "compaction_held", "compaction_erasures", "compaction_erasure_progress", "archive_rewritten", "changelog_damage",
+	"token_uses",
 }
 
 func (s *service) repositoryByID(ctx context.Context, id string) (Repository, error) {

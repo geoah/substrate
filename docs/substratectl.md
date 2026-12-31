@@ -169,7 +169,8 @@ issued token and exits with an error. Check the grant before using it.
 Use `~` for local kinds. The CLI recognizes the current repository name
 but cannot verify a former name against the grant.
 
-`token list` and the console show the script label from its local client URL.
+`token list` and the console show the script label from its local client URL,
+and [when the token was last used](auth.md#when-a-token-was-last-used).
 Anyone on the device can claim a label. Use the token id to distinguish
 two copies and run `token revoke <id>` in the approving repository.
 A named kind scope cannot authorize MCP. See [assistant access](mcp.md).

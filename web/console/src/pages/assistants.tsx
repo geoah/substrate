@@ -50,6 +50,7 @@ import {
   isAssistantToken,
 } from "@/lib/assistants"
 import { relativeTime, shortDateTime } from "@/lib/format"
+import { lastUsedWords } from "@/lib/token-use"
 import { appActor } from "@/pages/tokens"
 
 async function copy(value: string, what: string) {
@@ -527,6 +528,7 @@ function AssistantFacts({
 }) {
   const app = assistantApp(t)
   const ended = hasEnded(t)
+  const used = lastUsedWords(t)
   return (
     <dl
       aria-label={`About ${assistantName(t)}`}
@@ -551,6 +553,9 @@ function AssistantFacts({
         <span title={shortDateTime(t.createdAt)}>
           {relativeTime(t.createdAt)}
         </span>
+      </Detail>
+      <Detail label="Last used">
+        <span title={used.title}>{used.text}</span>
       </Detail>
       <Detail label={ended ? "Stopped working" : "Stops working"}>
         {t.expiresAt ? (

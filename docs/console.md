@@ -2018,15 +2018,16 @@ its head and listed under Settings in the sidebar.
 
 **Sessions** (`/settings/sessions`): **Current session**, this browser, as
 one card with **Sign out…**; **Other sign-ins**, a table of every other
-browser and script holding a token, newest first, each with when it signed
-in, when it expires and **Sign out…**, folded after five behind **Show all
+browser and script holding a token, newest first, each with [when it was last
+used](auth.md#when-a-token-was-last-used), when it signed in, when it expires
+and **Sign out…**, folded after five behind **Show all
 _N_ sessions**; and **Sign out everywhere**. Signing one out asks the
 server to delete its token record.
 
 **Apps** (`/settings/apps`): a table of each app you approved through
-[app authorization](apps.md): the app, its publisher, its access, when you
-approved it and when it expires. **Details** on a row adds its client id, the
-name it claims, its scopes and the packages it set up (each a link to its
+[app authorization](apps.md): the app, its publisher, its access, when it was
+last used and when it expires. **Details** on a row adds when you approved it,
+its client id, the name it claims, its scopes and the packages it set up (each a link to its
 package page, where it is updated, paused and removed), and **Revoke…**
 ends it. An assistant is listed under AI assistants instead.
 
@@ -2039,7 +2040,7 @@ header and show it once ([connecting an assistant](mcp.md)).
 **Developer** (`/settings/developer`): **Show internal kinds**, the same
 preference as on All data, **System kinds**, which browses the
 substrate's own machinery under `substrate.reamde.dev`; **API tokens**, under
-**Manage** (label, created, expiry; mint one for a script or a device, each
+**Manage** (label, created, last used, expiry; mint one for a script or a device, each
 with full access, and revoke); and what this
 server says about itself at `/.well-known/substrate/server.json`: its
 version, its API endpoint and its features. The features are a table, one

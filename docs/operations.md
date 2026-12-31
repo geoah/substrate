@@ -3810,8 +3810,9 @@ so the triggers land where the archive says, not where the dump did.
 
 Runtime state is not in the archive: embedding vectors (queued again,
 below), OAuth flows in flight, a record trigger's scan position past rows
-that matched nothing, and the `Idempotency-Key` rows, so a retry carrying a
-key from before the restore runs its operation again. A consent flow in flight is started again: it is a nonce
+that matched nothing, [when each token was last
+used](auth.md#when-a-token-was-last-used), and the `Idempotency-Key` rows, so
+a retry carrying a key from before the restore runs its operation again. A consent flow in flight is started again: it is a nonce
 and a PKCE verifier with an expiry, and the callback fails once, so the user
 starts the flow over. A user's tokens are records, so they come back.
 Change cursors that clients saved (the console's tail, `substratectl watch

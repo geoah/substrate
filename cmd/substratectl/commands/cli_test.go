@@ -1985,9 +1985,9 @@ func TestTokenListShowsMetadataAndNeverASecret(t *testing.T) {
 	h := newHarness(t)
 	h.writeConfig()
 	out, _ := h.mustRun("token", "list")
-	want := "ID     LABEL                 CREATED   EXPIRES\n" +
-		"tk01   substratectl@laptop   2d        never\n" +
-		"tk02   backup-script         1h        2026-09-01T12:00:00Z\n"
+	want := "ID     LABEL                 CREATED   LAST USED   EXPIRES\n" +
+		"tk01   substratectl@laptop   2d        <1d         never\n" +
+		"tk02   backup-script         1h        never       2026-09-01T12:00:00Z\n"
 	if out != want {
 		t.Fatalf("token list =\n%q\nwant\n%q", out, want)
 	}
@@ -1996,6 +1996,27 @@ func TestTokenListShowsMetadataAndNeverASecret(t *testing.T) {
 	}
 	if got := h.lastRequest(); got != "GET /tokens" {
 		t.Errorf("list hit %q, want GET /tokens", got)
+	}
+}
+
+// "never" is said only of a token whose uses were recorded from its mint.
+func TestLastUsedSaysNeverOnlyWhereItKnows(t *testing.T) {
+	now := time.Date(2026, 8, 4, 12, 0, 0, 0, time.UTC)
+	at := func(ago time.Duration) *time.Time {
+		v := now.Add(-ago)
+		return &v
+	}
+	const day = 24 * time.Hour
+	for want, info := range map[string]substrate.TokenInfo{
+		"<1d":                  {Created: *at(90 * day), UsesRecordedFrom: at(9 * day), LastUsedAt: at(23 * time.Hour)},
+		"3d":                   {Created: *at(90 * day), UsesRecordedFrom: at(9 * day), LastUsedAt: at(3 * day)},
+		"never":                {Created: *at(9 * day), UsesRecordedFrom: at(9 * day)},
+		"not since 2026-07-26": {Created: *at(90 * day), UsesRecordedFrom: at(9 * day)},
+		dash(""):               {Created: *at(90 * day)},
+	} {
+		if got := lastUsed(now, info); got != want {
+			t.Errorf("last used of %+v = %q, want %q", info, got, want)
+		}
 	}
 }
 

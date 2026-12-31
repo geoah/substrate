@@ -205,6 +205,15 @@ type TokenInfo struct {
 	// expires, and no act that needs a person's own sign-in takes it. Empty
 	// on every other token.
 	MintedUnder string `json:"mintedUnder,omitempty"`
+	// LastUsedAt is when the token last authenticated a request, as the token
+	// list knows it: written at most once a day, so the newest use may be up
+	// to a day later than it says. Nil when no use was recorded.
+	// UsesRecordedFrom is since when uses are recorded: a token with no use,
+	// recorded from no later than Created, was never used; one recorded from
+	// later (a token from before the server kept this, or from a restored
+	// archive) may have been used before. Only the list fills the two.
+	LastUsedAt       *time.Time `json:"lastUsedAt,omitempty"`
+	UsesRecordedFrom *time.Time `json:"usesRecordedFrom,omitempty"`
 }
 
 // AppHeld reports whether an app holds the token: the owner approved it for

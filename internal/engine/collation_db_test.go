@@ -68,6 +68,7 @@ var identityColumns = [][2]string{
 	{"unit_uses", "record_id"},
 	{"index_reprojections", "kind"},
 	{"index_reprojections", "after_id"},
+	{"token_uses", "token_id"},
 	{"repositories", "id"},
 }
 

@@ -383,8 +383,10 @@ cannot move the version backwards.
 ## Tokens
 
 A token is a record of kind `substrate.reamde.dev/core/token` carrying a `label`, an
-optional `expiresAt`, and the SHA-256 of its secret. Nothing on it records
-use: authentication is a read, so a busy token never appends to the changelog.
+optional `expiresAt`, and the SHA-256 of its secret. Nothing on the record says
+when it was used: authentication is a read, so a busy token never appends to
+the changelog. The token list does say it ([when a token was last
+used](#when-a-token-was-last-used)).
 The secret itself is `substrate_tok_` followed by 40 hex characters, shown
 **exactly once** at mint. The prefix is there so leak scanners match it with no
 false positives.
@@ -402,6 +404,33 @@ An admin's full token mints a token for a person without a sign-in by
 naming their actor's id in `person` ([roles](#roles)); the token acts for
 that person and records who minted it (`mintedBy`), and every token minted
 standing on it carries the same. A person with a sign-in mints their own.
+
+### When a token was last used
+
+`GET /tokens`, the console and `substratectl token list` say when each token
+last authenticated a request, so a token nothing uses can be told from one
+that something does before it is revoked:
+
+| `lastUsedAt` | `usesRecordedFrom` | Reads as |
+| --- | --- | --- |
+| set | any | used then, or up to a day later: the server notes one use a day |
+| absent | at or before `createdAt` | never used |
+| absent | after `createdAt` | not used since then; it may have been used before |
+
+The third row is a token from before the server recorded uses, or one a
+restore brought back: `usesRecordedFrom` is when this server first opened the
+repository with it. A request the token was refused on is no use. A watch the
+token holds open is one, and so is a request that failed for another reason
+once the token was accepted.
+
+The two instants are kept beside the token and not on its record. They add
+nothing to the changelog, `repository rebuild` keeps them, and an
+[archive](operations.md) does not carry them. They go when the token ends.
+
+An unused token can still be what other work stands on. Revoking an app's
+token ends the tokens [made with it](#a-token-an-app-makes), and a scheduled
+action held to one that ended fails at its next run. The console counts both
+before it asks.
 
 ### A token an app makes
 

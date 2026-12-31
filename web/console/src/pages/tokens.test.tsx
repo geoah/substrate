@@ -436,6 +436,64 @@ describe("Signed in and API tokens", () => {
     expect(navigate).not.toHaveBeenCalled()
   })
 
+  it("says when each token was last used, and never only where it knows", async () => {
+    fetchMock.mockImplementation(async () =>
+      jsonResponse(200, {
+        items: [
+          { ...TOKENS[1], usesRecordedFrom: TOKENS[1].createdAt },
+          { ...APP_TOKEN, usesRecordedFrom: "2026-08-20T12:00:00Z" },
+        ],
+      })
+    )
+    renderWithClient(<SignedInRows />)
+    const signIns = await screen.findByRole("table", { name: "Other sign-ins" })
+    within(signIns).getByRole("columnheader", { name: "Last used" })
+    expect(within(signIns).getAllByRole("cell")[1].textContent).toBe("Never")
+    cleanup()
+    renderWithClient(<AppTokenRows />)
+    const apps = await screen.findByRole("table", { name: "Approved apps" })
+    within(apps).getByRole("cell", { name: "Not since 2026-08-20" })
+  })
+
+  it.each([
+    [["tok-app"], " One thing scheduled through it fails."],
+    [["tok-app", "tok-app"], " 2 things scheduled through it fail."],
+    [["tok-other"], ""],
+  ])(
+    "counts what was scheduled through an app before revoking it: %j",
+    async (holders, sentence) => {
+      const answer = fetchMock.getMockImplementation()!
+      fetchMock.mockImplementation(async (url, init) =>
+        String(url).startsWith("/api/v1/records")
+          ? jsonResponse(200, {
+              records: holders.map((id, i) => ({
+                kind: "substrate.reamde.dev/core/scheduledaction",
+                id: `sched-${i}`,
+                version: 1,
+                properties: {
+                  heldTo: {
+                    tokens: [{ ref: `substrate.reamde.dev/core/token/${id}` }],
+                  },
+                },
+              })),
+            })
+          : answer(url, init)
+      )
+      renderWithClient(<AppTokenRows />)
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Revoke Notes for Ada" })
+      )
+      const asked = await screen.findByRole("dialog")
+      await waitFor(() =>
+        expect(asked.textContent).toContain(`approve it again.${sentence}`)
+      )
+      await waitFor(() =>
+        expect(asked.textContent).not.toContain("Anything scheduled")
+      )
+      if (!sentence) expect(asked.textContent).not.toContain("scheduled")
+    }
+  )
+
   it("mints a token and reveals the secret once", async () => {
     renderWithClient(<ApiTokens />)
     await screen.findByText("ci runner")

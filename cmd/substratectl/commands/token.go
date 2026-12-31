@@ -154,7 +154,7 @@ func parseExpiry(in string, now time.Time) (*time.Time, error) {
 
 func printTokenTable(w io.Writer, tokens []substrate.TokenInfo, now time.Time) error {
 	tw := newTable(w)
-	fmt.Fprintln(tw, "ID\tLABEL\tCREATED\tEXPIRES")
+	fmt.Fprintln(tw, "ID\tLABEL\tCREATED\tLAST USED\tEXPIRES")
 	for _, t := range tokens {
 		label := t.Label
 		if t.AppLocal {
@@ -162,11 +162,30 @@ func printTokenTable(w io.Writer, tokens []substrate.TokenInfo, now time.Time) e
 				label = fmt.Sprintf("Local script %q (%s)", name, t.Label)
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n",
-			dash(t.ID), dash(label), humanAge(now, t.Created),
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n",
+			dash(t.ID), dash(label), humanAge(now, t.Created), lastUsed(now, t),
 			instant(t.ExpiresAt))
 	}
 	return tw.Flush()
+}
+
+// lastUsed is a token's last use as an age. The server notes one use a day, so
+// a use inside the last day reads as that and no finer. "never" is said only of
+// a token whose uses were recorded from its mint: one from before that may have
+// been used earlier, and reads as not used since the recording began. A server
+// that does not record uses sends neither instant.
+func lastUsed(now time.Time, t substrate.TokenInfo) string {
+	switch {
+	case t.LastUsedAt != nil && now.Sub(*t.LastUsedAt) < 24*time.Hour:
+		return "<1d"
+	case t.LastUsedAt != nil:
+		return humanAge(now, *t.LastUsedAt)
+	case t.UsesRecordedFrom == nil:
+		return dash("")
+	case !t.UsesRecordedFrom.After(t.Created):
+		return "never"
+	}
+	return "not since " + t.UsesRecordedFrom.UTC().Format(time.DateOnly)
 }
 
 // instant renders an optional timestamp; a token without an expiry lives until
