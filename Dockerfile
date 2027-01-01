@@ -42,7 +42,7 @@ ARG ARTIFACTS=source
 # The version here is held to .mise.toml's node pin by `lint:toolchain`,
 # exactly, because this stage must build the console on the node the console
 # is TESTED on.
-FROM --platform=$BUILDPLATFORM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392 AS web-tools
+FROM --platform=$BUILDPLATFORM node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f AS web-tools
 RUN npm install --global corepack@0.34.0
 RUN corepack enable
 
@@ -181,7 +181,7 @@ FROM ${ARTIFACTS} AS artifacts
 # are the release's own `.sha256` files for that version; a bumped pin with
 # stale checksums fails this stage rather than shipping an unverified binary.
 # It runs on the native build arch and only downloads, so no stage emulates.
-FROM --platform=$BUILDPLATFORM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6 AS uv
+FROM --platform=$BUILDPLATFORM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS uv
 ARG TARGETARCH
 ARG UV_VERSION=0.11.33
 ARG UV_SHA256_AMD64=3e95b84d8a8b3390c91584d4fd0c4d326e951da2b8fb15a76719368af2795424
@@ -208,7 +208,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6 AS socket-runtime
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS socket-runtime
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates
 USER 65532:65532
 
@@ -279,7 +279,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
       -X github.com/geoah/substrate/internal/build.commit=${COMMIT}" \
       -o /out/substrate-push-relay ./cmd/substrate-push-relay
 
-FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6 AS push-relay
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS push-relay
 # ca-certificates for Apple's TLS.
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates
 COPY --from=push-relay-build /out/substrate-push-relay /usr/local/bin/substrate-push-relay
@@ -303,7 +303,7 @@ ENTRYPOINT ["/usr/local/bin/substrate-push-relay"]
 # ---- sandbox ------------------------------------------------------------
 # Standalone sandbox worker (cmd/substrate-sandbox), built optionally via
 # `docker build --target sandbox .`.
-FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6 AS sandbox
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS sandbox
 ARG TARGETARCH
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates
 COPY --from=agent-build /out/linux-$TARGETARCH/substrate-sandbox /usr/local/bin/substrate-sandbox
@@ -340,7 +340,7 @@ ENTRYPOINT ["/usr/local/bin/guest"]
 # `python3~3.14` holds the minor every function body runs on: an Alpine
 # refresh that moves python3 to another minor fails this build instead of
 # shipping a different Python with no reviewed edit.
-FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # Alpine publishes fixed packages before a new base digest carries them.
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata python3~3.14
 # The tarball's entries carry the release builder's uid, so the copy sets
