@@ -53,7 +53,7 @@ function LearningSections() {
                 <Link
                   to="/getting-started"
                   search={{ step, lesson: r.id }}
-                  className="inline-block py-0.5 text-primary-text hover:underline"
+                  className="inline-flex min-h-6 items-center text-primary-text hover:underline [@media(pointer:coarse)]:min-h-10"
                 >
                   {r.shortTitle ?? r.title}
                 </Link>

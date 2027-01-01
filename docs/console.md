@@ -252,9 +252,11 @@ bookmarks or downloaded files.
 
 **Home** (`/`) opens with four cards. **Data** counts collections and
 shows how many are built in. **Providers** counts provider packages in use
-and AI models with a key. **Agents** and **Tools** list what you can use.
+and AI models with a key. **Agents** and **Tools** count what you can use.
 Each card links to its page. Your collections and favorites stay in the
-sidebar and All data. Conversations stay in Agents.
+sidebar and All data. Conversations stay in Agents. Home keeps the guide
+available after setup
+([decision 0395](decisions/0395-home-offers-setup-lessons-and-projects.md)).
 
 While an [alert](functions.md#driving-triggers) is open, **Needs attention**
 sits under the cards. Up to five alerts link to the agent or tool involved.
@@ -264,9 +266,9 @@ to the alert record where you can resolve it by hand
 
 ### Getting started
 
-**Getting started** (`/getting-started`) has three steps. Hide the checklist
-to make room on Home, or reopen it with **Show**. It checks the repository
-each time, including changes you made elsewhere.
+**Getting started** (`/getting-started`) has three optional steps. Home
+checks the repository for progress, including work you did elsewhere.
+Choose **Hide** to collapse the checklist or **Show** to reopen it.
 
 1. Connect a chat model to Moss, the built-in assistant. Choose a provider
    or enter an OpenAI-compatible endpoint, model ID and prices. Use a saved
@@ -278,16 +280,25 @@ each time, including changes you made elsewhere.
 3. Save the White Tower example or add a place of your own. The kind
    describes what every place can hold. One place is a record.
 
+When you open **Save a record** from Home, the guide prefers a starter
+collection whose fields still match its example. Use **Your collection**
+to switch. Collections filled by automations, such as Follow-ups and
+Snapshots, stay in the list and in **All data**.
+
 **Learn by doing** lists all lessons on one page. Choose a level on Home
 to jump to that section or open a lesson directly from its title. Beginners can
 connect Gmail or give Moss web search with Firecrawl. Intermediate lessons
 link visits to places, save a view, create an agent and use a trigger to
-flag a keyword. Advanced lessons turn matching Gmail messages into
-follow-ups or a shortlist of links. Finish the initial sync first. The
-trigger sees mail as it arrives, including older mail still being imported.
-The shortlist collects links without visiting them. To practice without
-a provider, track snapshots of one text field in a local collection.
-Rapid edits may share a snapshot.
+flag a keyword. In **Clean up a list** you make a function that trims
+each line, skips blank lines and can filter, remove duplicates or sort.
+
+The advanced Gmail lessons turn matching messages into follow-ups or a
+shortlist of links. The subject must contain the whole word or phrase,
+ignoring case. For example, `book` matches “Book club” and skips “Notebook”.
+Finish the initial sync first. The trigger sees mail as it arrives,
+including older mail still being imported. The shortlist collects links
+without visiting them. To practice without a provider, track snapshots of
+one text field in a local collection. Rapid edits may share a snapshot.
 
 **Build with Moss** starts with a goal. Pick a new kind, a saved view, a
 function to clean up a list of text, or a keyword automation on your own
@@ -297,6 +308,11 @@ more pair. Review the suggested changes, ask for revisions or apply them.
 The console builds the YAML and CLI command from the same proposal.
 For an automation, **Apply and enable** creates a collection and function
 before enabling the trigger. If the last write fails, retry just the trigger.
+
+The [guide screenshots](console/screenshots/getting-started/) include
+overviews of [Home](console/screenshots/getting-started/home.png),
+[Learn by doing](console/screenshots/getting-started/learn.png) and
+[Build with Moss](console/screenshots/getting-started/build.png).
 
 ## All data
 

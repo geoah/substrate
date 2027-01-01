@@ -79,18 +79,26 @@ function open({
     return Response.json({ records: [] })
   })
   vi.stubGlobal("fetch", api)
-  render(
-    <QueryClientProvider client={new QueryClient()}>
+  const client = new QueryClient()
+  const guide = (model?: string, localKinds = local) => (
+    <QueryClientProvider client={client}>
       <Build
         step={step}
-        local={local}
-        kinds={local}
+        local={localKinds}
+        kinds={localKinds}
         model={model}
         addRecord={addRecord}
       />
     </QueryClientProvider>
   )
-  return { api, writes, addRecord }
+  const { rerender } = render(guide(model))
+  return {
+    api,
+    writes,
+    addRecord,
+    refresh: (model?: string, kinds?: KindInfo[]) =>
+      rerender(guide(model, kinds)),
+  }
 }
 
 afterEach(() => {
@@ -99,6 +107,23 @@ afterEach(() => {
 })
 
 describe("Building from Getting started", () => {
+  it("lets a learner customize and apply the list function before setting up Moss", async () => {
+    const { writes } = open({ step: "intermediate" })
+    click(/Clean up a list/)
+    fireEvent.click(screen.getByLabelText("Sort alphabetically"))
+    fireEvent.change(screen.getByLabelText(/Keep lines containing/), {
+      target: { value: "lime" },
+    })
+    click("Review changes")
+    await screen.findByRole("button", { name: "Apply" })
+    expect(screen.getByText(/lime/)).toBeTruthy()
+    expect(writes).toHaveLength(0)
+    click("Apply")
+    await screen.findByText(/Your function is ready/)
+    expect(writes).toHaveLength(1)
+    expect(JSON.stringify(writes)).toContain("lime")
+  })
+
   it("offers starter examples before AI setup and applies exactly the reviewed declarations, without the example", async () => {
     const { writes, addRecord } = open()
     for (const r of recipes.filter((r) => r.action === "collection"))
@@ -167,6 +192,26 @@ describe("Building from Getting started", () => {
     expect(writes).toEqual([])
   })
 
+  it("does not silently link visits to an unrelated first collection", () => {
+    const kind = {
+      ...place,
+      name: "book",
+      identity: "~/shelf/book",
+      package: "shelf",
+    }
+    const { writes } = open({ step: "intermediate", local: [kind] })
+    click(/Link visits to places/)
+    expect(screen.getByText("Create Places")).toBeTruthy()
+    expect(
+      screen
+        .getByRole("button", { name: "Review changes" })
+        .hasAttribute("disabled")
+    ).toBe(true)
+    click("Create Places")
+    expect(screen.getByText("White Tower")).toBeTruthy()
+    expect(writes).toEqual([])
+  })
+
   it("links to Places even if its package was renamed", async () => {
     const { writes } = open({
       step: "intermediate",
@@ -188,6 +233,38 @@ describe("Building from Getting started", () => {
     click("Review changes")
     await screen.findByRole("button", { name: "Apply and enable" })
     expect(screen.getByText(/Rapid edits/)).toBeTruthy()
+  })
+
+  it("keeps the reviewed coach model and normalized budget when Moss changes", async () => {
+    const { refresh, writes } = open({ step: "intermediate", model: "first" })
+    click(/Make a writing coach/)
+    fireEvent.change(screen.getByLabelText("Daily budget (USD)"), {
+      target: { value: "$2.5" },
+    })
+    click("Review changes")
+    await screen.findByRole("button", { name: "Apply" })
+    refresh("second")
+    expect(screen.getByText("first")).toBeTruthy()
+    expect(screen.getByText(/US\$2\.50 daily budget/)).toBeTruthy()
+    click("Apply")
+    await screen.findByText("Start a chat")
+    expect(writes[0].documents[1]).toMatchObject({
+      data: {
+        runsOn: [{ ref: "substrate.reamde.dev/llm/model/first" }],
+        budgets: { spendCentsPerDay: 250 },
+      },
+    })
+  })
+
+  it("preserves a snapshot preview when the list of source fields refreshes", async () => {
+    const { refresh } = open({ step: "advanced", local: [place] })
+    click(/Track changes to a field/)
+    click("Review changes")
+    await screen.findByRole("button", { name: "Apply and enable" })
+    refresh(undefined, [])
+    expect(screen.getByText(/Rapid edits/)).toBeTruthy()
+    click("Edit details")
+    expect(screen.getByText(/collection with a text field first/)).toBeTruthy()
   })
 
   it("offers the prerequisite for a missing reference", () => {

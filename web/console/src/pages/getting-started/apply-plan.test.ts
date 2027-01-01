@@ -1,8 +1,73 @@
 import { afterEach, expect, it, vi } from "vitest"
+import { FUNCTION_KIND, KIND_KIND } from "@/lib/core-kinds"
 import { applyPlan } from "./apply-plan"
 import { automationPlan } from "./automations"
 
 afterEach(() => vi.unstubAllGlobals())
+
+it.each([
+  { resume: false, changed: false },
+  { resume: false, changed: true },
+  { resume: true, changed: false },
+  { resume: true, changed: true },
+])(
+  "verifies all saved declarations before enabling a trigger (resume $resume, changed $changed)",
+  async ({ resume, changed }) => {
+    const plan = automationPlan({
+      sourceKind: "~/trips/place",
+      property: "city",
+      keyword: "Paris",
+      packageName: "holidays",
+    })
+    let committed = resume
+    const installed = vi.fn()
+    let batches = 0
+    let triggers = 0
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+      if (init.method === "GET") {
+        const doc = plan.declarations.find((d) =>
+          decodeURIComponent(path).endsWith(`/${d.kind}/${d.metadata.id}`)
+        )
+        if (!committed || !doc)
+          return Response.json(
+            { error: { code: "not_found", message: "Missing" } },
+            { status: 404 }
+          )
+        const properties: Record<string, unknown> = {
+          ...doc.data,
+          title: "Projected title",
+          version: 1,
+        }
+        if (doc.kind === FUNCTION_KIND) {
+          properties.permissions = {
+            writes: [{ ref: `${KIND_KIND}/${plan.resultKind}` }],
+          }
+          if (changed) properties.source = "different"
+        }
+        return Response.json({
+          kind: doc.kind,
+          id: doc.metadata.id,
+          version: 1,
+          properties,
+        })
+      }
+      if (path.endsWith("/apply")) {
+        batches++
+        committed = true
+        throw new Error("Response lost")
+      }
+      if (init.method === "PUT") triggers++
+      return Response.json({})
+    })
+    const result = applyPlan(plan, false, installed, resume)
+    if (changed)
+      await expect(result).rejects.toThrow(resume ? /differs/ : /Response lost/)
+    else await expect(result).resolves.toBeUndefined()
+    expect(installed).toHaveBeenCalledTimes(changed ? 0 : 1)
+    expect(triggers).toBe(changed ? 0 : 1)
+    expect(batches).toBe(resume ? 0 : 1)
+  }
+)
 
 it("retries only the create-only trigger after a partial install", async () => {
   const plan = automationPlan({

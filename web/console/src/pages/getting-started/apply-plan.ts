@@ -5,8 +5,47 @@ import { applyVocabulary, planVocabulary } from "@/lib/api/kinds"
 import { fetchRecord, putRecord } from "@/lib/api/records"
 import { sessionRequest } from "@/lib/api/session"
 import { ApiError, readReference } from "@/lib/api/types"
+import { FUNCTION_KIND, KIND_KIND, PACKAGE_KIND } from "@/lib/core-kinds"
 
 import type { Document, Plan } from "./recipes"
+
+// A committed batch can lose its reply. Only accept the original version
+// of every document, including the function body and all of its grants.
+// Declaration records project a few extra fields and expand write grants.
+async function matchesDeclaration(doc: Document) {
+  const { authority, pkg, name } = splitKind(doc.kind)
+  const row = await fetchRecord(authority, pkg, name, doc.metadata.id)
+  if (
+    row.deletedAt ||
+    row.version !== 1 ||
+    row.id !== doc.metadata.id ||
+    row.kind !== doc.kind
+  )
+    return false
+  const saved = { ...row.properties }
+  delete saved.title
+  delete saved.version
+  if (doc.kind === PACKAGE_KIND) delete saved.declaredBy
+  if (
+    (doc.kind === PACKAGE_KIND || doc.kind === KIND_KIND) &&
+    saved.source === "installed"
+  )
+    delete saved.source
+  const wanted = { ...doc.data }
+  if (doc.kind === FUNCTION_KIND && wanted.permissions) {
+    const grants = wanted.permissions as { writes: string[] }
+    wanted.permissions = {
+      ...grants,
+      writes: grants.writes.map((id) => ({ ref: `${KIND_KIND}/${id}` })),
+    }
+  }
+  return hashKey([saved]) === hashKey([wanted])
+}
+
+async function installedPlan(plan: Plan) {
+  const checks = await Promise.all(plan.declarations.map(matchesDeclaration))
+  return checks.length > 0 && checks.every(Boolean)
+}
 
 // Vocabulary apply merges. A starter recipe is only for a *new* package.
 // Check against the server, including packages with no kinds of their own.
@@ -23,8 +62,18 @@ async function requireUnused(doc: Document) {
   )
 }
 
-export async function checkPlan({ declarations, trigger }: Plan) {
+export async function checkPlan(draft: Plan, resume = false) {
+  const { declarations, trigger } = draft
   const session = sessionRequest()
+  if (resume && trigger) {
+    await requireUnused(trigger)
+    session.check()
+    if (!(await installedPlan(draft)))
+      throw new Error(
+        "The saved collection or function differs from this plan. Check the original source field and package."
+      )
+    return
+  }
   await Promise.all([
     requireUnused(declarations[0]),
     ...(trigger ? [requireUnused(trigger)] : []),
@@ -44,13 +93,29 @@ export async function checkPlan({ declarations, trigger }: Plan) {
 export async function applyPlan(
   plan: Plan,
   installed: boolean,
-  onInstalled: () => void
+  onInstalled: () => void,
+  resume = false
 ) {
   const session = sessionRequest()
-  if (!installed) {
+  if (resume) {
+    await checkPlan(plan, true)
+    session.check()
+    onInstalled()
+  } else if (!installed) {
     await checkPlan(plan)
     session.check()
-    await applyVocabulary(plan.declarations)
+    try {
+      await applyVocabulary(plan.declarations)
+    } catch (error) {
+      session.check()
+      if (
+        error instanceof ApiError &&
+        error.status >= 400 &&
+        error.status < 500
+      )
+        throw error
+      if (!(await installedPlan(plan).catch(() => false))) throw error
+    }
     session.check()
     onInstalled()
   }
@@ -63,6 +128,7 @@ export async function applyPlan(
         properties,
         ifVersion: 0,
       })
+      session.check()
     } catch (error) {
       // We may have lost the response after the server enabled the trigger.
       // Never replace a different trigger, even during a retry.

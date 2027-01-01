@@ -66,9 +66,19 @@ function open(...replies: unknown[]) {
   vi.stubGlobal("fetch", fetch)
   const review = vi.fn<(plan: Plan) => void>()
   const client = new QueryClient()
-  const show = (local: KindInfo[]) => (
+  const show = (
+    local: KindInfo[],
+    reviewing = false,
+    revisionHint?: string
+  ) => (
     <QueryClientProvider client={client}>
-      <Workshop local={local} model="my-model" onPlan={review} />
+      <Workshop
+        local={local}
+        model="my-model"
+        onPlan={review}
+        reviewing={reviewing}
+        revisionHint={revisionHint}
+      />
     </QueryClientProvider>
   )
   const { rerender } = render(show([collection]))
@@ -76,6 +86,8 @@ function open(...replies: unknown[]) {
     requests,
     review,
     change: (local: KindInfo[]) => rerender(show(local)),
+    preview: () => rerender(show([collection], true)),
+    revise: (hint: string) => rerender(show([collection], false, hint)),
   }
 }
 
@@ -84,6 +96,9 @@ const click = (name: string) =>
 const answer = (name: string, value: string) =>
   fireEvent.change(screen.getByRole("textbox", { name }), { target: { value } })
 const goal = "What would you like to build?"
+const revision = "What would you like to change?"
+const summary = () =>
+  screen.getByRole("region", { name: "Current proposal" }).textContent
 
 afterEach(() => {
   cleanup()
@@ -108,16 +123,24 @@ describe("building with Moss", () => {
     click("Send answers")
     await screen.findByText(more.questions[0])
     expect(requests[1].message).toContain("Yes, numerically")
+    expect(screen.getByText(questions.questions[1])).toBeTruthy()
+    expect(screen.getByText("Yes, numerically")).toBeTruthy()
+    expect(screen.getByText("Use your judgment.")).toBeTruthy()
     answer(more.questions[0], "Five")
     click("Send answers")
     await waitFor(() => expect(review).toHaveBeenCalledOnce())
     expect(review.mock.calls[0][0].resultKind).toBe("~/library/book")
+    expect(summary()).toContain("~/library/book")
+    expect(
+      screen.getByRole("table", { name: "Example record" }).textContent
+    ).toContain("Little Women")
     click("Review again")
     expect(review.mock.calls[1][0]).toBe(review.mock.calls[0][0])
-    answer("What would you like to change?", "Use a different package")
+    answer(revision, "Use a different package")
     click("Revise proposal")
     await waitFor(() => expect(review).toHaveBeenCalledTimes(3))
     expect(review.mock.calls[2][0].resultKind).toBe("~/reading/book")
+    expect(summary()).toContain("~/reading/book")
     expect(requests[3].message).toContain("Use a different package")
     expect(requests.map((r) => r.thread)).toEqual([
       "",
@@ -135,17 +158,107 @@ describe("building with Moss", () => {
     ).toBe(true)
   })
 
-  it("requires two different questions before any proposal", async () => {
-    const { review } = open(book, {
-      ...questions,
-      questions: ["Same?", "Same?"],
-    })
+  it("suggests an editable correction from review without sending it automatically", async () => {
+    const { requests, preview, revise } = open(questions, book, book)
+    click("Books")
+    click("Plan with Moss")
+    await screen.findByText(questions.questions[0])
+    click("Let Moss choose")
+    await screen.findByText("Current proposal")
+    preview()
+    expect(screen.queryByText("Little Women")).toBeNull()
+    revise("Choose another package because library already exists.")
+    expect(screen.getByDisplayValue(/Choose another package/)).toBeTruthy()
+    expect(requests).toHaveLength(2)
+    answer(revision, "Call the package novels.")
+    click("Revise proposal")
+    await waitFor(() => expect(requests).toHaveLength(3))
+    expect(requests[2].message).toContain("Call the package novels.")
+    expect(requests[2].message).not.toContain("library already exists")
+  })
+
+  it("sends only safe field guidance on the next explicit retry", async () => {
+    const invalid = {
+      ...book,
+      fields: [
+        ...book.fields,
+        {
+          name: "stars",
+          type: "private-invalid-type",
+          example: "private-value",
+        },
+      ],
+    }
+    const { requests, review } = open(questions, invalid, book)
+    click("Books")
+    click("Plan with Moss")
+    await screen.findByText(questions.questions[0])
+    click("Let Moss choose")
+    const error = await screen.findByRole("alert")
+    expect(error.textContent).toContain("Field 2")
+    expect(error.textContent).not.toContain("private-")
+    expect(requests).toHaveLength(2)
+    click("Let Moss choose")
+    await waitFor(() => expect(review).toHaveBeenCalledOnce())
+    expect(requests[2].message).toContain("Field 2")
+    expect(requests[2].message).not.toContain("private-")
+  })
+
+  it("preserves unsupported goals and revisions and never substitutes another task", async () => {
+    const unsupported = { unsupported: "This function can only clean lists." }
+    const config = { package: "tidy", name: "clean", unique: true, sort: false }
+    const { requests, review } = open(
+      unsupported,
+      questions,
+      config,
+      unsupported
+    )
+    expect(screen.getByRole("group", { name: "Project" })).toBeTruthy()
+    click("Create a function")
+    expect(screen.getByText("list cleaner")).toBeTruthy()
+    answer(goal, "Download the latest news")
+    click("Plan with Moss")
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      unsupported.unsupported
+    )
+    expect(screen.getByDisplayValue("Download the latest news")).toBeTruthy()
+    expect(review).not.toHaveBeenCalled()
+    answer(goal, "Remove duplicates")
+    click("Plan with Moss")
+    await screen.findByText(questions.questions[0])
+    expect(requests[1].message).not.toContain(unsupported.unsupported)
+    click("Let Moss choose")
+    await screen.findByText("Current proposal")
+    answer(revision, "Send an email")
+    click("Revise proposal")
+    await screen.findByRole("alert")
+    expect(screen.getByDisplayValue("Send an email")).toBeTruthy()
+    expect(summary()).toContain("~/tidy/clean")
+    expect(review).toHaveBeenCalledOnce()
+  })
+
+  it("retries invalid first questions in one chat until the goal changes", async () => {
+    const { review, requests } = open(
+      book,
+      {
+        ...questions,
+        questions: ["Same?", "Same?"],
+      },
+      questions
+    )
     click("Travel logs")
     click("Plan with Moss")
     await screen.findByRole("alert")
     click("Plan with Moss")
     await screen.findByRole("alert")
     expect(review).not.toHaveBeenCalled()
+    expect(requests[1].thread).toBe("chat-1")
+    expect(requests[1].message).toContain("Correct the previous reply")
+    answer(goal, "Track train journeys")
+    click("Plan with Moss")
+    await screen.findByText(questions.questions[0])
+    expect(requests[2].thread).toBe("")
+    expect(requests[2].message).not.toContain("Correct the previous reply")
   })
 
   it("refuses a third round without discarding the answers", async () => {
@@ -170,6 +283,7 @@ describe("building with Moss", () => {
       { package: "flagged", keyword: "favorite" }
     )
     click("Create an automation")
+    expect(screen.getByText("linked follow-up")).toBeTruthy()
     answer(goal, "Flag favorites")
     click("Plan with Moss")
     await screen.findByText(questions.questions[0])
@@ -184,6 +298,8 @@ describe("building with Moss", () => {
       property: "name",
       keyword: "favorite",
     })
+    expect(summary()).toContain("“favorite”")
+    expect(summary()).toContain("~/flagged/followup")
   })
 
   it("turns list cleanup settings into a tool and rejects custom code", async () => {
@@ -204,6 +320,9 @@ describe("building with Moss", () => {
     click("Let Moss choose")
     await waitFor(() => expect(review).toHaveBeenCalledOnce())
     expect(review.mock.calls[0][0].tool).toEqual("~/tidy/cleanlist")
+    expect(summary()).toContain("~/tidy/cleanlist")
+    expect(summary()).toContain("Remove exact duplicates.")
+    expect(summary()).toContain("Keep the original order.")
   })
 
   it("limits view columns and filters to choices on the selected collection", async () => {
@@ -236,6 +355,10 @@ describe("building with Moss", () => {
         filter: "stars-yes",
       },
     })
+    expect(summary()).toContain("Rated books")
+    expect(summary()).toContain("Name, Stars")
+    expect(summary()).toContain("Stars is set")
+    expect(summary()).toContain("Stars, descending")
   })
 
   it("does not change the selected collection under a pending conversation", async () => {

@@ -1,5 +1,10 @@
-import { useId, useState, type ReactNode } from "react"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useId, useMemo, useState, type ReactNode } from "react"
+import {
+  hashKey,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { stringify } from "yaml"
 
@@ -8,21 +13,29 @@ import { Button, buttonVariants } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { useConsolePreferences } from "@/hooks/use-console-preferences"
 import { useUnits } from "@/hooks/use-units"
 import { splitKind } from "@/lib/api/http"
 import {
+  fetchRecord,
   putRecord,
   recordsQueryOptions,
   recordWriteReaches,
 } from "@/lib/api/records"
+import { sessionRequest } from "@/lib/api/session"
 import type { KindInfo, SubstrateRecord } from "@/lib/api/types"
-import { collectionViewOf } from "@/lib/collection-views"
+import {
+  collectionViewId,
+  collectionViewOf,
+  collectionViewsOf,
+  collectionViewsParams,
+} from "@/lib/collection-views"
 import { filterableProperties } from "@/lib/definition"
 import { saveBrowsePrefs } from "@/lib/filters"
 import { cellValue } from "@/lib/format"
 import { propertyLabel } from "@/lib/grid-values"
 import { displayPlural } from "@/lib/kind-names"
-import { newViewId } from "@/lib/saved-views"
+import { newViewId, viewNameProblem, viewsOf } from "@/lib/saved-views"
 import { loadTablePrefs, saveTablePrefs } from "@/lib/table-prefs"
 import {
   buildColumns,
@@ -65,7 +78,14 @@ export function ViewRecipe({
   if (!local.length)
     return (
       <p>
-        Create a collection first. A saved view changes how you see its records.
+        <Link
+          className="text-primary-text hover:underline"
+          to="/getting-started"
+          search={{ step: "build" }}
+        >
+          Create a collection
+        </Link>{" "}
+        first. A saved view changes how you see its records.
       </p>
     )
   const selector = (
@@ -130,11 +150,45 @@ function ViewEditor({
   const [plan, setPlan] = useState<ReturnType<typeof viewPlan>>()
   const filters = viewFilters(kind)
   const choices = [{ value: "all", label: "All records" }, ...filters]
+  const units = useUnits()
+  const { preferences, busy } = useConsolePreferences()
+  const tabs = useQuery({
+    ...recordsQueryOptions(collectionViewsParams(kind.identity)),
+    placeholderData: undefined,
+    retry: false,
+  })
+  // The collection's tab strip combines view records and personal views.
+  const existing = useMemo(
+    () => [
+      ...viewsOf(preferences.views ?? [], kind.identity),
+      ...collectionViewsOf(
+        tabs.data?.records ?? [],
+        kind.identity,
+        filterableProperties(kind),
+        {
+          idOf: columnIdOf,
+          all: buildColumns(units, kind, [kind]).map((c) => c.id!),
+        }
+      ),
+    ],
+    [preferences.views, kind, tabs.data, units]
+  )
+  const problem = name.trim()
+    ? viewNameProblem(
+        name,
+        existing,
+        plan && collectionViewId(plan.metadata.id)
+      )
+    : undefined
+  const checking = busy || tabs.isPending || tabs.isFetching
+  const unavailable = problem ?? tabs.error?.message
   if (plan)
     return (
       <ReviewView
         kind={kind}
         plan={plan}
+        checking={checking}
+        unavailable={unavailable}
         {...callbacks}
         filter={choices.find((c) => c.value === filter)?.label}
         back={() => setPlan(undefined)}
@@ -145,6 +199,7 @@ function ViewEditor({
       className="space-y-4"
       onSubmit={(e) => {
         e.preventDefault()
+        if (checking || unavailable) return
         try {
           setPlan(
             viewPlan(
@@ -221,21 +276,66 @@ function ViewEditor({
           onChange={setSort}
         />
       </Field>
-      {error && (
+      {(unavailable || error) && (
         <p role="alert" className="text-destructive">
-          {error}
+          {unavailable ?? error}
+          {tabs.isError && (
+            <Button
+              type="button"
+              variant="link"
+              onClick={() => void tabs.refetch()}
+            >
+              Try again
+            </Button>
+          )}
         </p>
       )}
-      <Button type="submit" disabled={!name.trim()}>
+      <Button
+        type="submit"
+        disabled={!name.trim() || checking || !!unavailable}
+      >
         Review changes
       </Button>
     </form>
   )
 }
 
+async function saveView(plan: ReturnType<typeof viewPlan>) {
+  const session = sessionRequest()
+  const { authority, pkg, name } = splitKind(plan.kind)
+  const { id, ifVersion } = plan.metadata
+  const { properties } = plan.data
+  try {
+    return await putRecord(authority, pkg, name, id, { ifVersion, properties })
+  } catch (error) {
+    // A lost response can leave the reviewed tab in place. Read its exact
+    // id without ever retrying as a replacement write.
+    session.check()
+    const saved = await fetchRecord(authority, pkg, name, id).catch(
+      () => undefined
+    )
+    session.check()
+    if (
+      !saved ||
+      saved.deletedAt ||
+      saved.kind !== plan.kind ||
+      saved.id !== id
+    )
+      throw error
+    // Ignore only the rendered title and the server's default value.
+    const actual = { ...saved.properties }
+    delete actual.title
+    if (actual.default === false) delete actual.default
+    if (hashKey([actual]) !== hashKey([properties])) throw error
+    return saved
+  }
+}
+
 function ReviewView({
   kind,
   plan,
+  checking,
+  unavailable,
   filter,
   back,
   setGuard,
@@ -243,6 +343,8 @@ function ReviewView({
 }: ViewCallbacks & {
   kind: KindInfo
   plan: ReturnType<typeof viewPlan>
+  checking: boolean
+  unavailable?: string
   filter?: string
   back: () => void
 }) {
@@ -263,13 +365,7 @@ function ReviewView({
   const apply = useMutation({
     onMutate: () => setGuard?.("applying"),
     onSettled: () => setGuard?.("idle"),
-    mutationFn: () => {
-      const { authority, pkg, name } = splitKind(plan.kind)
-      return putRecord(authority, pkg, name, plan.metadata.id, {
-        ifVersion: plan.metadata.ifVersion,
-        properties,
-      })
-    },
+    mutationFn: () => saveView(plan),
     onSuccess: (record) => {
       onApplied?.()
       return client.invalidateQueries({
@@ -383,14 +479,16 @@ function ReviewView({
           <Snippet title="CLI command" text="substratectl apply -f view.yaml" />
         </TabsContent>
       </Tabs>
-      {(preview.error || apply.error) && (
+      {(unavailable || preview.error || apply.error) && (
         <p role="alert" className="text-destructive">
-          {(preview.error ?? apply.error)?.message}
+          {unavailable ?? (preview.error ?? apply.error)?.message}
         </p>
       )}
       <div className="flex gap-2">
         <Button
-          disabled={!preview.isSuccess || apply.isPending}
+          disabled={
+            !preview.isSuccess || checking || !!unavailable || apply.isPending
+          }
           onClick={() => apply.mutate()}
         >
           {apply.isPending ? "Applying…" : "Apply"}

@@ -1,10 +1,19 @@
 // @vitest-environment jsdom
 import type { ReactNode } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { parse } from "yaml"
 
+import { ConsolePreferencesContext } from "@/hooks/use-console-preferences"
+import { DEFAULT_SETTINGS } from "@/lib/console-preferences"
+import type { SavedView } from "@/lib/saved-views"
 import type { KindInfo } from "@/lib/api/types"
 import { COLLECTION_VIEW_KIND, collectionViewId } from "@/lib/collection-views"
 import { loadBrowsePrefs } from "@/lib/filters"
@@ -54,13 +63,54 @@ const draft: ViewDraft = {
   sort: "city:asc",
 }
 
-function open(initial?: ViewDraft, error = false) {
+function open(
+  initial?: ViewDraft,
+  options: {
+    local?: KindInfo[]
+    error?: boolean
+    owner?: SavedView[]
+    tab?: string
+    tabError?: boolean
+    save?: "lost" | "conflict" | "different" | "deleted" | "missing"
+  } = {}
+) {
+  let saved:
+    | { id: string; kind: string; properties: Record<string, unknown> }
+    | undefined
+  let previewParams: URLSearchParams | undefined
   const setGuard = vi.fn()
   const onApplied = vi.fn()
   const writes: unknown[] = []
   const api = vi.fn(async (url: string, init: RequestInit) => {
-    if (init.method === "GET")
-      return error
+    if (init.method === "GET") {
+      if (url.startsWith(`/api/v1/${COLLECTION_VIEW_KIND}/`)) {
+        if (!saved || options.save === "missing")
+          return Response.json({}, { status: 404 })
+        return Response.json({
+          ...saved,
+          ...(options.save === "deleted" && {
+            deletedAt: "2027-01-01T00:00:00Z",
+          }),
+          properties: {
+            ...saved.properties,
+            title: saved.properties.name,
+            default: false,
+            ...(options.save === "different" && { columns: ["city", "name"] }),
+          },
+        })
+      }
+      const params = new URL(url, "https://example.test").searchParams
+      const filter = JSON.parse(params.get("filter")!)
+      if (filter.kinds.includes(COLLECTION_VIEW_KIND)) {
+        if (options.tabError) throw new Error("Couldn’t check existing views.")
+        return Response.json({
+          records: options.tab
+            ? [{ id: "saved", properties: { name: options.tab } }]
+            : [],
+        })
+      }
+      previewParams = params
+      return options.error
         ? Response.json(
             {
               error: {
@@ -78,30 +128,64 @@ function open(initial?: ViewDraft, error = false) {
               },
             ],
           })
+    }
     const body = JSON.parse(String(init.body))
     writes.push({ url, body })
-    return Response.json({
+    saved = {
       kind: COLLECTION_VIEW_KIND,
-      id: url.split("/").at(-1),
+      id: url.split("/").at(-1)!,
       properties: body.properties,
-    })
+    }
+    if (options.save === "lost") throw new Error("Lost response")
+    if (options.save)
+      return Response.json(
+        { error: { code: "conflict", message: "View already exists." } },
+        { status: 409 }
+      )
+    return Response.json(saved)
   })
   vi.stubGlobal("fetch", api)
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <ViewRecipe
-        local={[kind]}
-        initial={initial}
-        setGuard={setGuard}
-        onApplied={onApplied}
-      />
+      <ConsolePreferencesContext.Provider
+        value={{
+          preferences: {
+            ...DEFAULT_SETTINGS,
+            collapsed: [],
+            favorites: [],
+            sidebarOpen: true,
+            views: options.owner ?? [],
+          },
+          busy: false,
+          set: vi.fn(),
+          change: vi.fn(),
+        }}
+      >
+        <ViewRecipe
+          local={options.local ?? [kind]}
+          initial={initial}
+          setGuard={setGuard}
+          onApplied={onApplied}
+        />
+      </ConsolePreferencesContext.Provider>
     </QueryClientProvider>
   )
-  return { api, writes, setGuard, onApplied }
+  return { api, writes, setGuard, onApplied, preview: () => previewParams! }
 }
 
 function click(label: string) {
   fireEvent.click(screen.getByRole("button", { name: label }))
+}
+
+async function review() {
+  await waitFor(() =>
+    expect(
+      screen
+        .getByRole("button", { name: "Review changes" })
+        .hasAttribute("disabled")
+    ).toBe(false)
+  )
+  click("Review changes")
 }
 
 afterEach(() => {
@@ -134,18 +218,102 @@ describe("saved view recipe", () => {
       viewPlan(kind, { ...draft, filter: "code-yes" }, "one")
     ).toThrow(/filter/)
   })
+  it("does not read views for a missing collection", () => {
+    const { api } = open(draft, { local: [] })
+    expect(screen.getByText("Create a collection")).toBeTruthy()
+    expect(api).not.toHaveBeenCalled()
+  })
+  it("waits for a successful name check after an unavailable tab list", async () => {
+    const options = { tabError: true }
+    const { writes } = open(draft, options)
+    await screen.findByText("Couldn’t check existing views.")
+    click("Review changes")
+    expect(screen.queryByText("Apply")).toBeNull()
+    options.tabError = false
+    click("Try again")
+    await review()
+    await screen.findByText("White Tower")
+    expect(writes).toEqual([])
+  })
+  it("blocks the reserved tab in the Moss validator and the lesson", () => {
+    expect(() => viewPlan(kind, { ...draft, name: " All " }, "one")).toThrow(
+      /collection itself/
+    )
+    open()
+    fireEvent.change(screen.getByLabelText("View name"), {
+      target: { value: "ALL" },
+    })
+    expect(screen.getByRole("alert").textContent).toMatch(/collection itself/)
+    expect(
+      screen
+        .getByRole("button", { name: "Review changes" })
+        .hasAttribute("disabled")
+    ).toBe(true)
+  })
+  it("blocks an existing collection tab when reviewing a Moss suggestion", async () => {
+    const { writes } = open(draft, { tab: "BY CITY" })
+    await screen.findByText(/already a view called/)
+    click("Review changes")
+    expect(screen.queryByText("Apply")).toBeNull()
+    expect(writes).toEqual([])
+  })
+  it("checks personal tabs only in the selected collection", async () => {
+    open(undefined, {
+      owner: [
+        { id: "1", collection: kind.identity, name: "Big cities" },
+        { id: "2", collection: "~/elsewhere/place", name: "Other cities" },
+      ],
+    })
+    fireEvent.change(screen.getByLabelText("View name"), {
+      target: { value: "big cities " },
+    })
+    await screen.findByText(/already a view called/)
+    fireEvent.change(screen.getByLabelText("View name"), {
+      target: { value: "Other cities" },
+    })
+    await review()
+    await screen.findByText("White Tower")
+  })
+  it.each(["lost", "conflict"] as const)(
+    "accepts an exact read-back after %s without another write",
+    async (save) => {
+      const { writes, onApplied, setGuard } = open(
+        { ...draft, filter: "visited-no" },
+        { save }
+      )
+      await review()
+      await screen.findByText("White Tower")
+      click("Apply")
+      await screen.findByRole("link", { name: "Open By city" })
+      expect(onApplied).toHaveBeenCalledOnce()
+      expect(setGuard.mock.calls).toEqual([["applying"], ["idle"]])
+      expect(writes).toHaveLength(1)
+    }
+  )
+  it.each(["different", "deleted", "missing"] as const)(
+    "keeps a failed write visible when the stored view is %s",
+    async (save) => {
+      const { writes, onApplied, setGuard } = open(draft, { save })
+      await review()
+      await screen.findByText("White Tower")
+      click("Apply")
+      await screen.findByText("View already exists.")
+      expect(onApplied).not.toHaveBeenCalled()
+      expect(setGuard.mock.calls).toEqual([["applying"], ["idle"]])
+      expect(writes).toHaveLength(1)
+    }
+  )
   it("shows live rows, saves exactly the reviewed YAML and selects the new tab only on Open", async () => {
-    const { writes, api, setGuard, onApplied } = open({
+    const { writes, preview, setGuard, onApplied } = open({
       ...draft,
       filter: "visited-no",
     })
     expect(screen.getByLabelText("Show records").textContent).toBe(
       "Visited is no"
     )
-    click("Review changes")
+    await review()
     expect(await screen.findByText("Thessaloniki")).toBeTruthy()
-    const params = new URL(api.mock.calls[0][0], "http://localhost")
-      .searchParams
+    const params = preview()
     expect(JSON.parse(params.get("filter")!)).toEqual({
       kinds: [kind.identity],
       properties: { visited: { eq: false } },
@@ -196,13 +364,12 @@ describe("saved view recipe", () => {
     })
   })
   it("lets the owner remove a suggested filter before review", async () => {
-    const { api } = open({ ...draft, filter: "city-yes" })
+    const { preview } = open({ ...draft, filter: "city-yes" })
     fireEvent.click(screen.getByLabelText("Show records"))
     fireEvent.click(await screen.findByRole("option", { name: "All records" }))
-    click("Review changes")
+    await review()
     expect(await screen.findByText("White Tower")).toBeTruthy()
-    const params = new URL(api.mock.calls[0][0], "http://localhost")
-      .searchParams
+    const params = preview()
     expect(JSON.parse(params.get("filter")!)).toEqual({
       kinds: [kind.identity],
     })
@@ -213,7 +380,7 @@ describe("saved view recipe", () => {
       target: { value: "New places" },
     })
     fireEvent.click(screen.getByLabelText("City"))
-    click("Review changes")
+    await review()
     expect(await screen.findByText("White Tower")).toBeTruthy()
     expect(screen.queryByText("Thessaloniki")).toBeNull()
     click("Edit view")
@@ -221,8 +388,8 @@ describe("saved view recipe", () => {
     expect(writes).toEqual([])
   })
   it("blocks a write when the preview query fails", async () => {
-    const { writes } = open(draft, true)
-    click("Review changes")
+    const { writes } = open(draft, { error: true })
+    await review()
     expect(await screen.findByText("This order is unavailable.")).toBeTruthy()
     click("Apply")
     expect(writes).toEqual([])

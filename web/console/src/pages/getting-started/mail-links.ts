@@ -25,6 +25,7 @@ export function mailLinksPlan(input: {
       description:
         "Save up to ten distinct HTTPS links from a message without fetching them.",
       label: "Collect links from messages about",
+      wholeWords: true,
       // A thin message can receive its decoded body in a later sync.
       alsoWatch: "body",
       source: collectLinks,

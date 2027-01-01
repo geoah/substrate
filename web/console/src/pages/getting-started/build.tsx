@@ -12,13 +12,15 @@ import { Textarea } from "@/components/ui/textarea"
 import { scrollIntoPage } from "@/hooks/use-page-scroll"
 import { parseCapDollars } from "@/lib/agent-runs"
 import { splitKind } from "@/lib/api/http"
-import type { KindInfo } from "@/lib/api/types"
+import type { KindInfo, SubstrateRecord } from "@/lib/api/types"
 import { ASSISTANT_AGENT } from "@/lib/core-kinds"
 import { displayPlural } from "@/lib/kind-names"
 import { bundleParams } from "@/lib/providers"
 
 import { automationPlan } from "./automations"
 import { fieldHistoryPlan } from "./field-history"
+import { textFunctionPlan } from "./text-function"
+import { AssistantSetup } from "./AssistantSetup"
 import { isProject } from "@/lib/guide-steps"
 import type { useAssistantStatus } from "./use-assistant-status"
 import { mailLinksPlan } from "./mail-links"
@@ -26,6 +28,13 @@ import { ViewRecipe } from "./view-recipe"
 import { Workshop } from "./workshop"
 import { watchFields } from "./watch-fields"
 import { Preview } from "./preview"
+import { ExistingResource } from "./existing-resource"
+import {
+  lessonProgress,
+  lessonResource,
+  useLessonResults,
+  watchResult,
+} from "./lesson-state"
 import {
   coachPlan,
   courseSections,
@@ -117,17 +126,26 @@ function ProviderRecipe({
 }
 
 function SetupLink() {
+  const [setup, setSetup] = useState(false)
+  if (setup)
+    return (
+      <div className="space-y-3">
+        <AssistantSetup onComplete={() => setSetup(false)} />
+        <Button variant="outline" onClick={() => setSetup(false)}>
+          Back to lesson
+        </Button>
+      </div>
+    )
   return (
     <p>
-      <Link
-        className="text-primary-text hover:underline"
-        to="/getting-started"
-        search={{ step: "assistant" }}
+      <button
+        className="cursor-pointer text-primary-text hover:underline"
+        onClick={() => setSetup(true)}
       >
         Set up Moss
-      </Link>{" "}
+      </button>{" "}
       to use a model here. You can also build a collection from a beginner
-      recipe without a key.
+      lesson without a key.
     </p>
   )
 }
@@ -143,16 +161,16 @@ function existingCollection(recipe: Recipe, local: KindInfo[]) {
 
 function Configure({
   recipe,
+  rows,
   context,
   choose,
-  back,
   setGuard,
 }: {
   recipe: Recipe
+  rows: SubstrateRecord[]
   context: Context
   choose: (recipe: Recipe) => void
   setGuard: (guard: Guard) => void
-  back: () => void
 }) {
   const { kinds, local, model, addRecord } = context
   const [pkg, setPkg] = useState("package" in recipe ? recipe.package : "")
@@ -160,6 +178,8 @@ function Configure({
     recipe.action === "agent" ? recipe.prompt : ""
   )
   const [cap, setCap] = useState("1.00")
+  const [unique, setUnique] = useState(true)
+  const [sort, setSort] = useState(true)
   const [keyword, setKeyword] = useState(
     recipe.action === "watch" ? (recipe.keyword ?? "") : ""
   )
@@ -172,13 +192,47 @@ function Configure({
       : undefined
   )
   const [error, setError] = useState("")
+  // Keep the reviewed snapshot mounted even when a background refresh
+  // changes the model or the list of available source fields.
+  if (plan)
+    return (
+      <Preview
+        plan={plan}
+        resume={plan.resume}
+        setGuard={setGuard}
+        addRecord={addRecord}
+        back={() => setPlan(undefined)}
+      >
+        {plan.watch && recipe.action === "watch" && (
+          <WatchSummary
+            watch={plan.watch}
+            resume={plan.resume}
+            history={recipe.history}
+            mail={!!recipe.source}
+            extractLinks={recipe.extractLinks}
+          />
+        )}
+      </Preview>
+    )
+
   if (recipe.action === "view")
     return <ViewRecipe local={local} setGuard={setGuard} />
   if (recipe.action === "provider")
     return <ProviderRecipe recipe={recipe} model={model} />
+  const ready = lessonResource(recipe, rows)
+  if (!customize && ready)
+    return (
+      <ExistingResource
+        record={ready}
+        customize={() => {
+          setCustomize(true)
+          setPkg("")
+        }}
+      />
+    )
   if (recipe.action === "agent" && !model) return <SetupLink />
   const existingKind = existingCollection(recipe, local)
-  if (!plan && !customize && existingKind) {
+  if (!customize && existingKind) {
     const params = splitKind(existingKind.identity)
     return (
       <div className="space-y-3">
@@ -211,25 +265,42 @@ function Configure({
   const ref = recipe.action === "link" ? recipe.reference : undefined
   const chosen =
     ref &&
-    (local.find((k) => k.identity === (target || ref.target)) ??
-      local.find((k) => k.name === ref.target.split("/").pop()) ??
-      local[0])
+    (target
+      ? local.find((k) => k.identity === target)
+      : (local.find((k) => k.identity === ref.target) ??
+        local.find((k) => k.name === ref.target.split("/").pop())))
   const link =
     ref && chosen
       ? {
           ...ref,
           target: chosen.identity,
-          example: chosen.name === "place" ? ref.example : "An existing record",
+          property:
+            chosen.name === splitKind(ref.target).name
+              ? ref.property
+              : recipe.action === "link" &&
+                  recipe.fields.some((f) => f.name === chosen.name)
+                ? "related"
+                : chosen.name,
+          example:
+            chosen.name === splitKind(ref.target).name
+              ? ref.example
+              : "An existing record",
         }
-      : ref
+      : undefined
   const source = recipe.action === "watch" ? recipe.source : undefined
-  const needs = link?.target ?? source
-  if (needs && !kinds.some((k) => k.identity === needs)) {
-    const prerequisite = recipes.find((r) =>
+  const needs = ref?.target ?? source
+  const prerequisite =
+    needs &&
+    recipes.find((r) =>
       r.action === "provider"
         ? r.source === needs
         : r.action === "collection" && `~/${r.package}/${r.name}` === needs
     )
+  if (
+    needs &&
+    !(ref && local.length) &&
+    !kinds.some((k) => k.identity === needs)
+  ) {
     return (
       <p>
         Start with{" "}
@@ -243,65 +314,40 @@ function Configure({
         ) : (
           displayPlural(needs)
         )}
-        . This recipe needs that collection.
+        . This lesson uses that collection.
       </p>
     )
   }
   const fields = recipe.action === "watch" && !source ? watchFields(local) : []
-  const selected =
-    fields.find((f) => f.value === field) ??
-    fields.find((f) =>
-      f.value.endsWith(
-        recipe.action === "watch" && recipe.history ? "#reason" : "#name"
-      )
-    ) ??
-    fields[0]
+  const preferred =
+    recipe.action === "watch" && recipe.history ? "#reason" : "#name"
+  const selected = field
+    ? fields.find((f) => f.value === field)
+    : (fields.find((f) => f.value === "~/trips/place" + preferred) ??
+      fields.find((f) => f.value.endsWith(preferred)) ??
+      fields[0])
   const [watchKind, property] =
     source && recipe.action === "watch"
       ? [source, recipe.property]
       : (selected?.value ?? "").split("#")
-  if (recipe.action === "watch" && !watchKind)
+  if (recipe.action === "watch" && !source && !fields.length)
     return (
       <p>
         Build a collection with a text field first.{" "}
-        <Button variant="link" onClick={back}>
-          Browse recipes
-        </Button>
+        <Link
+          className="text-primary-text hover:underline"
+          to="/getting-started"
+          search={{ step: "build" }}
+        >
+          Choose an example
+        </Link>
       </p>
     )
 
-  if (plan)
-    return (
-      <Preview
-        plan={plan}
-        setGuard={setGuard}
-        addRecord={addRecord}
-        back={() => setPlan(undefined)}
-      >
-        {plan.agent && (
-          <>
-            <p>
-              Creates a writing coach with the chat model{" "}
-              <code className="wrap-anywhere">{model}</code> and its own US$
-              {cap} daily budget. It has no tools to look up or change records.
-            </p>
-            <blockquote className="rounded-lg bg-panel p-3 wrap-anywhere">
-              {prompt}
-            </blockquote>
-          </>
-        )}
-        {plan.watch && recipe.action === "watch" && (
-          <WatchSummary
-            watch={plan.watch}
-            history={recipe.history}
-            mail={!!source}
-            extractLinks={recipe.extractLinks}
-          />
-        )}
-      </Preview>
-    )
-
+  const needsChoice =
+    (ref && !link) || (recipe.action === "watch" && !watchKind)
   function review() {
+    if (needsChoice) return
     if (!wordInput(pkg))
       return setError(
         "Use up to 40 lowercase letters and digits, starting with a letter."
@@ -327,6 +373,17 @@ function Configure({
           )
           break
         }
+        case "function": {
+          const cleanup = {
+            package: pkg,
+            name: recipe.name,
+            unique,
+            sort,
+            ...(keyword.trim() && { contains: keyword.trim() }),
+          }
+          setPlan({ ...textFunctionPlan(cleanup), cleanup })
+          break
+        }
         case "watch": {
           const watch = {
             sourceKind: watchKind,
@@ -338,7 +395,8 @@ function Configure({
             : recipe.extractLinks
               ? mailLinksPlan
               : automationPlan
-          setPlan({ ...builder({ ...watch, packageName: pkg }), watch })
+          const input = { ...watch, packageName: pkg, mail: !!recipe.source }
+          setPlan({ ...builder(input), watch, resume: canResume })
           break
         }
       }
@@ -349,6 +407,9 @@ function Configure({
   }
 
   const existing = kinds.find((k) => k.authority === "~" && k.package === pkg)
+  const canResume =
+    recipe.action === "watch" &&
+    kinds.some((k) => k.identity === `~/${pkg}/${watchResult(recipe)}`)
   return (
     <form
       className="space-y-4"
@@ -357,7 +418,7 @@ function Configure({
         review()
       }}
     >
-      {link && (
+      {ref && (
         <div className="space-y-1">
           <label htmlFor="reference-target">Collection to link to</label>
           <PropertyChoice
@@ -368,26 +429,38 @@ function Configure({
               label: displayPlural(k),
               hint: k.identity,
             }))}
-            value={link.target}
+            value={link?.target ?? ""}
             onChange={setTarget}
           />
+          {!link && prerequisite && (
+            <p>
+              <button
+                type="button"
+                className="cursor-pointer text-primary-text hover:underline"
+                onClick={() => choose(prerequisite)}
+              >
+                Create {displayPlural(ref.target)}
+              </button>{" "}
+              or choose a collection for the reference.
+            </p>
+          )}
         </div>
       )}
       {recipe.action === "agent" && (
         <>
-          <label className="block">
+          <label className="block font-medium">
             Instructions
             <Textarea
-              className="mt-1"
+              className="mt-1 font-normal"
               required
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
             />
           </label>
-          <label className="block">
+          <label className="block font-medium">
             Daily budget (USD)
             <Input
-              className="mt-1 block w-32"
+              className="mt-1 block w-32 font-normal"
               required
               inputMode="decimal"
               value={cap}
@@ -395,6 +468,38 @@ function Configure({
             />
           </label>
         </>
+      )}
+      {recipe.action === "function" && (
+        <fieldset className="space-y-3">
+          <legend className="mb-2 font-medium">List cleanup</legend>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              className="size-4"
+              checked={unique}
+              onChange={(e) => setUnique(e.target.checked)}
+            />
+            Remove duplicate lines
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              className="size-4"
+              checked={sort}
+              onChange={(e) => setSort(e.target.checked)}
+            />
+            Sort alphabetically
+          </label>
+          <label className="block">
+            Keep lines containing this phrase (optional)
+            <Input
+              className="mt-1"
+              maxLength={200}
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+            />
+          </label>
+        </fieldset>
       )}
       {recipe.action === "watch" && (
         <>
@@ -408,6 +513,11 @@ function Configure({
                 value={selected?.value ?? ""}
                 onChange={setField}
               />
+              {!selected && (
+                <p role="alert">
+                  That field is no longer available. Choose another field.
+                </p>
+              )}
             </div>
           )}
           {!recipe.history && (
@@ -439,21 +549,28 @@ function Configure({
           required
         />
         <p className="text-[13px] text-muted-foreground">
-          A package groups related kinds, functions and agents. Each recipe
+          A package groups related kinds, functions and agents. Each lesson
           starts a new one.
         </p>
-        {existing && (
+        {canResume ? (
           <p>
-            This package is already in use. Choose a different name or{" "}
-            <Link
-              className="text-primary-text hover:underline"
-              to="/data/$authority/$pkg"
-              params={{ authority: existing.authority, pkg }}
-            >
-              open this package
-            </Link>
-            .
+            This collection exists. Review the trigger to finish setup.
+            Substrate checks the saved function and leaves it unchanged.
           </p>
+        ) : (
+          existing && (
+            <p>
+              This package is already in use. Choose a different name or{" "}
+              <Link
+                className="text-primary-text hover:underline"
+                to="/data/$authority/$pkg"
+                params={{ authority: existing.authority, pkg }}
+              >
+                open this package
+              </Link>
+              .
+            </p>
+          )
         )}
       </div>
       {error && (
@@ -461,8 +578,11 @@ function Configure({
           {error}
         </p>
       )}
-      <Button disabled={!!existing} type="submit">
-        Review changes
+      <Button
+        disabled={(!!existing && !canResume) || !!needsChoice}
+        type="submit"
+      >
+        {canResume ? "Review trigger" : "Review changes"}
       </Button>
     </form>
   )
@@ -472,12 +592,16 @@ type Guard = "idle" | "applying" | "partial"
 
 type ListProps = {
   local: KindInfo[]
+  kinds?: KindInfo[]
+  rows?: SubstrateRecord[]
   choose: (recipe: Recipe) => void
 }
 
 function RecipeList({
   lessons,
   local,
+  kinds = [],
+  rows = [],
   choose,
   starter,
 }: ListProps & { lessons: Recipe[]; starter?: boolean }) {
@@ -491,7 +615,10 @@ function RecipeList({
             onClick={() => choose(r)}
           >
             {!starter && (
-              <span className="w-5 text-center text-sm text-muted-foreground tabular-nums">
+              <span
+                aria-hidden
+                className="w-5 text-center text-sm text-muted-foreground tabular-nums"
+              >
                 {index + 1}
               </span>
             )}
@@ -500,7 +627,7 @@ function RecipeList({
               <span className="mt-0.5 block text-[13px] text-muted-foreground">
                 {existingCollection(r, local)
                   ? "Collection ready · Open or add a record"
-                  : r.description}
+                  : lessonProgress(r, kinds, rows)}
               </span>
             </span>
             <ChevronRightIcon aria-hidden className="size-4 text-faint" />
@@ -577,10 +704,13 @@ export function Build(context: Context) {
   })
   const [selected, setSelected] = useState<Recipe>()
   const [proposal, setProposal] = useState<Plan>()
+  const [revisionHint, setRevisionHint] = useState<string>()
   const { step, local, model, addRecord, navigate, lesson, assistantStatus } =
     context
   const workshop = isProject(step)
   const starter = step === "build" || !step
+  const rows = useLessonResults(!starter && !workshop)
+  const [projectKey, setProjectKey] = useState(0)
   const lessons = starter
     ? recipes.filter((r) => r.action === "collection")
     : (courseSections.find((section) => section.step === step)?.lessons ?? [])
@@ -617,12 +747,18 @@ export function Build(context: Context) {
         <>
           <div hidden={!!proposal}>
             <Workshop
+              key={projectKey}
+              reviewing={!!proposal}
+              revisionHint={revisionHint}
               local={local}
               model={model}
               initialAction={step}
               onStarted={setStarted}
               navigate={navigate}
-              onPlan={setProposal}
+              onPlan={(next) => {
+                setRevisionHint(undefined)
+                setProposal(next)
+              }}
             />
           </div>
           {proposal?.view ? (
@@ -651,12 +787,28 @@ export function Build(context: Context) {
                 onApplied={() => setApplied(true)}
                 addRecord={addRecord}
                 setGuard={setGuard}
-                back={() => setProposal(undefined)}
+                back={(hint) => {
+                  setRevisionHint(hint)
+                  setProposal(undefined)
+                }}
                 revise
               >
                 {proposal.watch && <WatchSummary watch={proposal.watch} />}
               </Preview>
             )
+          )}
+          {applied && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                setStarted(false)
+                setApplied(false)
+                setProposal(undefined)
+                setProjectKey((n) => n + 1)
+              }}
+            >
+              Start another project
+            </Button>
           )}
         </>
       ) : recipe ? (
@@ -675,11 +827,11 @@ export function Build(context: Context) {
           {!starter && recipe.lesson && <p>{recipe.lesson}</p>}
           <Configure
             key={recipe.title}
+            rows={rows}
             recipe={recipe}
             context={context}
             choose={setRecipe}
             setGuard={setGuard}
-            back={() => setRecipe(undefined)}
           />
           {!starter && recipe.practice && (
             <div className="space-y-1 rounded-lg bg-panel p-3">
@@ -717,7 +869,13 @@ export function Build(context: Context) {
               starter
             />
           ) : (
-            <LessonSections step={step} local={local} choose={setRecipe} />
+            <LessonSections
+              step={step}
+              local={local}
+              kinds={context.kinds}
+              rows={rows}
+              choose={setRecipe}
+            />
           )}
           {starter && (
             <Link
@@ -732,15 +890,15 @@ export function Build(context: Context) {
       )}
       {blocker.status === "blocked" && (
         <ConfirmDialog
-          title="Leave this recipe?"
+          title={workshop ? "Leave this project?" : "Leave this lesson?"}
           consequence={
             guard === "partial"
-              ? "Your collection and function will stay. Leave now and you’ll lose the option to retry the trigger here."
+              ? "Your collection and function will stay. The trigger couldn’t be confirmed. Leaving closes this draft."
               : guard === "applying"
                 ? "Wait for the changes to finish before leaving."
-                : "Your planning chat stays in Agents. Leaving discards the draft and any unsent answers."
+                : "Leaving discards your project draft and any unsent answers. Saved chats stay in Agents."
           }
-          confirm="Leave recipe"
+          confirm={workshop ? "Leave project" : "Leave lesson"}
           disabled={guard === "applying"}
           onConfirm={() => {
             blocker.proceed()
@@ -756,11 +914,13 @@ export function Build(context: Context) {
 
 function WatchSummary({
   watch,
+  resume,
   mail,
   extractLinks,
   history,
 }: {
   history?: boolean
+  resume?: boolean
   watch: NonNullable<Plan["watch"]>
   mail?: boolean
   extractLinks?: boolean
@@ -780,7 +940,9 @@ function WatchSummary({
           snapshots.
         </p>
         <p>
-          Apply creates the collection and function, then enables the trigger.
+          {resume
+            ? "Only the trigger will be enabled."
+            : "Apply creates the collection and function, then enables the trigger."}{" "}
           It uses no AI.
         </p>
       </div>
@@ -792,8 +954,8 @@ function WatchSummary({
         <strong>{displayPlural(watch.sourceKind)}</strong> and changes to{" "}
         <strong>{watch.property}</strong>
         {extractLinks ? " or the message body" : ""}. It runs a{" "}
-        <strong>function</strong> when {watch.property} contains “
-        {watch.keyword.trim()}”.
+        <strong>function</strong> when {watch.property} contains{" "}
+        {mail ? "the whole phrase " : ""}“{watch.keyword.trim()}”.
       </p>
       {extractLinks ? (
         <p>
@@ -803,13 +965,16 @@ function WatchSummary({
         </p>
       ) : (
         <p>
-          The function saves the matching text and a link to the record in
-          Follow-ups. Each record gets at most one follow-up.
+          The function saves the matching text and a link to the record in{" "}
+          {mail ? "your mail follow-up collection" : "Follow-ups"}. Each record
+          gets at most one follow-up.
         </p>
       )}
       <p>
-        Apply creates the collection and function first, then enables the
-        trigger. It skips unchanged records, uses no AI and sends no mail.
+        {resume
+          ? "Only the trigger will be enabled."
+          : "Apply creates the collection and function first, then enables the trigger."}{" "}
+        It skips unchanged records, uses no AI and sends no mail.
       </p>
       {mail && (
         <p>

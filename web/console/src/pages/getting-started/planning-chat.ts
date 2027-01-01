@@ -10,16 +10,29 @@ import { ApiError } from "@/lib/api/types"
 import { ASSISTANT_AGENT } from "@/lib/core-kinds"
 import { turnOutcome } from "@/lib/turn-outcome"
 
-function parseReply(reply: string): unknown {
-  const text = reply.trim()
-  const fenced = /^```(?:json)?([\s\S]*)```$/i.exec(text)
-  try {
-    return JSON.parse(fenced?.[1] ?? text) as unknown
-  } catch {
-    throw new Error(
-      "Moss didn’t return a usable reply. Try again with a shorter description."
-    )
+/** Only local guidance is safe to send back on the owner's next attempt. */
+export class InvalidPlanReply extends Error {
+  readonly thread: string
+
+  constructor(message: string, thread: string) {
+    super(message)
+    this.thread = thread
   }
+}
+
+function parseReply(reply: string, thread: string): unknown {
+  const parts = reply.split("```")
+  try {
+    if (parts.length === 1) return JSON.parse(reply) as unknown
+    if (parts.length === 3)
+      return JSON.parse(parts[1].replace(/^json\b/i, "")) as unknown
+  } catch {
+    // A parse error can contain part of the reply. Keep it out of retries.
+  }
+  throw new InvalidPlanReply(
+    "Moss didn’t return a usable reply. The reply must be a single JSON object.",
+    thread
+  )
 }
 
 /** Keep each turn in the same plan-only conversation. The engine blocks
@@ -138,5 +151,8 @@ export async function planTurn({
   if (!result.thread || (priorThread && result.thread !== priorThread)) {
     throw new Error("Moss lost the planning chat. Start over to try again.")
   }
-  return { thread: result.thread, reply: parseReply(result.reply) }
+  return {
+    thread: result.thread,
+    reply: parseReply(result.reply, result.thread),
+  }
 }

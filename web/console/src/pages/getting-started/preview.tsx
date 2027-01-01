@@ -5,6 +5,7 @@ import { Link } from "@tanstack/react-router"
 import { CopyButton } from "@/components/identity/copy-button"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { capWords } from "@/lib/agent-runs"
 import { splitKind } from "@/lib/api/http"
 import { displayName, displayPlural } from "@/lib/kind-names"
 import { TRIGGER_KIND } from "@/lib/core-kinds"
@@ -20,6 +21,7 @@ export function Snippet({ title, text }: { title: string; text: string }) {
         <CopyButton value={text} label={`Copy ${title}`} />
       </div>
       <pre
+        aria-label={title}
         tabIndex={0}
         className="max-h-72 overflow-auto p-3 text-[12.5px] leading-relaxed"
       >
@@ -110,13 +112,12 @@ function Result({
     return (
       <div className="space-y-3">
         <p role="status">
-          Your writing coach is ready. Try pasting a paragraph and asking for an
-          edit.
+          Your {plan.agent.label} is ready. Start a chat to try it.
         </p>
         <Link
           className="text-primary-text hover:underline"
           to="/agents"
-          search={{ agent: plan.agent }}
+          search={{ agent: plan.agent.id }}
         >
           Start a chat
         </Link>
@@ -165,15 +166,17 @@ export function Preview({
   children,
   setGuard,
   revise,
+  resume = false,
   back,
   addRecord,
 }: {
   plan: Plan
   onApplied?: () => void
   revise?: boolean
+  resume?: boolean
   children?: ReactNode
   setGuard: (guard: "applying" | "partial" | "idle") => void
-  back: () => void
+  back: (hint?: string) => void
   addRecord: (plan: Plan) => void
 }) {
   const client = useQueryClient()
@@ -183,7 +186,7 @@ export function Preview({
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let active = true
-    void checkPlan(plan).then(
+    void checkPlan(plan, resume).then(
       () => {
         if (active) setProblem("")
       },
@@ -194,16 +197,21 @@ export function Preview({
     return () => {
       active = false
     }
-  }, [plan, attempt])
+  }, [plan, attempt, resume])
   const apply = useMutation({
     mutationFn: async () => {
       setGuard("applying")
       let committed = installed
       try {
-        await applyPlan(plan, installed, () => {
-          committed = true
-          setInstalled(true)
-        })
+        await applyPlan(
+          plan,
+          installed,
+          () => {
+            committed = true
+            setInstalled(true)
+          },
+          resume && !installed
+        )
         onApplied?.()
         setGuard("idle")
       } catch (error) {
@@ -220,6 +228,7 @@ export function Preview({
     },
   })
   if (apply.isSuccess) return <Result plan={plan} addRecord={addRecord} />
+  const triggerOnly = resume || installed
   return (
     <div className="min-w-0 space-y-4 text-sm">
       <Tabs defaultValue="visual" className="min-w-0 gap-3">
@@ -229,6 +238,19 @@ export function Preview({
         </TabsList>
         <TabsContent value="visual" className="min-w-0 space-y-3">
           {children}
+          {plan.agent && (
+            <>
+              <p>
+                Creates a {plan.agent.label} with the chat model{" "}
+                <code className="wrap-anywhere">{plan.agent.model}</code> and
+                its own {capWords(plan.agent.cents)} daily budget. It has no
+                tools to look up or change records.
+              </p>
+              <blockquote className="rounded-lg bg-panel p-3 wrap-anywhere">
+                {plan.agent.prompt}
+              </blockquote>
+            </>
+          )}
           {plan.cleanup && (
             <div className="space-y-2 wrap-anywhere">
               <p>
@@ -272,11 +294,11 @@ export function Preview({
                   <>
                     A reference points to a record in{" "}
                     <strong>{displayPlural(plan.reference.target)}</strong>, so
-                    each visit can point to the same item.{" "}
+                    several records can point to the same item.{" "}
                   </>
                 )}
                 {plan.reference
-                  ? "Add your own visit after applying."
+                  ? `Add your own ${displayName(plan.resultKind).toLowerCase()} after applying.`
                   : "Apply creates an empty collection. You can save this example or add your own record next."}
               </p>
             </>
@@ -287,7 +309,14 @@ export function Preview({
             Apply here or save this as <code>recipe.yaml</code> and use the CLI
             in the same repository.
           </p>
-          <Snippet title="recipe.yaml" text={planYaml(plan)} />
+          <Snippet
+            title="recipe.yaml"
+            text={planYaml(
+              triggerOnly && plan.trigger
+                ? { declarations: [], trigger: plan.trigger }
+                : plan
+            )}
+          />
           <Snippet
             title="CLI command"
             text="substratectl apply -f recipe.yaml"
@@ -295,7 +324,7 @@ export function Preview({
         </TabsContent>
       </Tabs>
       <p className="text-[13px] text-muted-foreground">
-        New package{" "}
+        {triggerOnly ? "Installed package " : "New package "}
         <code className="wrap-anywhere">
           {plan.declarations[0].metadata.id}
         </code>{" "}
@@ -337,12 +366,25 @@ export function Preview({
               ? "Applying…"
               : installed
                 ? "Retry trigger"
-                : plan.trigger
-                  ? "Apply and enable"
-                  : "Apply"}
+                : resume
+                  ? "Enable trigger"
+                  : plan.trigger
+                    ? "Apply and enable"
+                    : "Apply"}
         </Button>
         {!installed && (
-          <Button variant="outline" disabled={apply.isPending} onClick={back}>
+          <Button
+            variant="outline"
+            disabled={apply.isPending}
+            onClick={() =>
+              back(
+                problem
+                  ? "Please revise the proposal to address this preview issue: " +
+                      problem
+                  : undefined
+              )
+            }
+          >
             {revise
               ? "Revise with Moss"
               : plan.example

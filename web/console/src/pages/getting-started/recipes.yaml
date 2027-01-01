@@ -156,18 +156,34 @@
   title: Make a writing coach
   level: Intermediate
   action: agent
+  agentLabel: writing coach
   lesson: >-
     An agent combines a model with instructions, permissions and a budget.
     Start with a coach that uses only the text you put in chat.
   practice: >-
     Paste two sentences into a new chat with the coach. Ask for an edit and
     check that its response follows your instructions.
-  description: Give a new agent its own instructions and daily budget.
+  description: A writing coach for text you share in chat.
   package: writing
   name: coach
   prompt: >-
     Help me revise what I paste into chat. Ask who it’s for, suggest one change
     at a time and explain why.
+- id: cleanlist
+  shortTitle: Functions
+  title: Clean up a list
+  level: Intermediate
+  action: function
+  package: tidy
+  name: cleanlist
+  description: Turn a pasted list into a reusable tool for agents.
+  lesson: >-
+    A function takes an input and returns a result. This one trims each line
+    and drops blank lines. Choose what else it should do.
+  practice: >-
+    Once the tool is ready, ask Moss to clean three lines in a new chat. Try
+    Pear, Apple and Pear again. Check which item comes first and how many
+    times Pear appears.
 - id: keyword
   shortTitle: Triggers
   title: Flag a keyword
@@ -196,8 +212,9 @@
     Build a work queue around a provider record. A function can read the subject
     passed by the trigger and write only to your queue.
   practice: >-
-    When a matching message syncs, mark its follow-up done. Edits to unrelated
-    fields leave that decision alone.
+    Send yourself an email with your chosen word or phrase in the subject.
+    For “invoice”, try “Invoice for April”. Wait for Gmail to sync, then open
+    the new follow-up and mark it done.
 - id: booklinks
   shortTitle: Book links
   title: Collect book links from mail
@@ -214,8 +231,10 @@
     and a reference back to the message. Change the keyword to movie if you
     prefer a watchlist.
   practice: >-
-    Inspect a shortlist entry and follow its reference to the email. Check
-    the original sender before opening any links.
+    Send yourself an email with your chosen word or phrase in the subject
+    and an HTTPS link in the body. For “book”, try “Book club”. Wait for Gmail
+    to sync, then open the shortlist entry and follow its reference back to
+    the email. Check the sender before opening any links.
 - id: history
   shortTitle: Field history
   title: Track changes to a field

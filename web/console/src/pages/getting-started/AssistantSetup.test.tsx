@@ -405,6 +405,26 @@ describe("setting up Moss", () => {
     expect(writes[2]).toEqual(writes[1])
   })
 
+  it("shows the custom destination and clears the key when that destination changes", async () => {
+    await openSetup()
+    fireEvent.click(screen.getByLabelText("AI provider"))
+    fireEvent.click(
+      await screen.findByRole("option", { name: /OpenAI-compatible/ })
+    )
+    fill("API base URL", "https://first.example/v1")
+    fill("API key", key)
+    expect(
+      screen.getByText(/Calls go to https:\/\/first\.example/)
+    ).toBeTruthy()
+    fill("API base URL", "https://first.example/v2")
+    expect(screen.getByDisplayValue(key)).toBeTruthy()
+    fill("API base URL", "https://second.example/v1")
+    expect(screen.queryByDisplayValue(key)).toBeNull()
+    expect(
+      screen.getByText(/Calls go to https:\/\/second\.example/)
+    ).toBeTruthy()
+  })
+
   it("clears keys on provider change, creates an independent endpoint, then prices and selects its model", async () => {
     const { done, submit, writes } = await openSetup()
     fill("API key", "do-not-transfer")

@@ -235,9 +235,10 @@ export const gettingStartedRoute = createRoute({
   path: "/getting-started",
   validateSearch: (
     search: Record<string, unknown>
-  ): { step?: string; lesson?: string } => ({
+  ): { step?: string; lesson?: string; kind?: string } => ({
     step: searchText(search.step),
     lesson: searchText(search.lesson),
+    kind: searchText(search.kind),
   }),
   component: GettingStartedPage,
 })

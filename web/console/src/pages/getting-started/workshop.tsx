@@ -12,8 +12,10 @@ import { displayPlural } from "@/lib/kind-names"
 
 import type { Plan } from "./recipes"
 import { AssistantSetup } from "./AssistantSetup"
+import { InvalidPlanReply } from "./planning-chat"
 import { watchFields } from "./watch-fields"
 import { consult, type Project, type Step } from "./workshop-plan"
+import { WorkshopSummary } from "./workshop-summary"
 
 const actions = [
   {
@@ -52,6 +54,8 @@ export function Workshop({
   local,
   model,
   initialAction = "collection",
+  reviewing = false,
+  revisionHint,
   onStarted,
   navigate,
   onPlan,
@@ -59,6 +63,8 @@ export function Workshop({
   local: KindInfo[]
   model?: string
   initialAction?: Project["action"]
+  reviewing?: boolean
+  revisionHint?: string
   onStarted?: (started: boolean) => void
   navigate?: (step: string) => void
   onPlan: (plan: Plan) => void
@@ -68,15 +74,22 @@ export function Workshop({
   const [target, setTarget] = useState("")
   const [goal, setGoal] = useState("")
   const [answers, setAnswers] = useState(["", ""])
-  const [revision, setRevision] = useState("")
+  const [edit, setRevision] = useState<string>()
+  const revision = edit ?? revisionHint ?? ""
   const [step, setStep] = useState<Step>()
   const [stopping, setStopping] = useState(false)
   const abort = useRef<AbortController | null>(null)
   useEffect(() => () => abort.current?.abort(), [])
-  const chat = useMutation({ mutationFn: consult })
+  const chat = useMutation({ mutationFn: consult, retry: false })
   const busy = chat.isPending
   const proposal = step && "plan" in step ? step.plan : undefined
   const questions = step && "ask" in step ? step : undefined
+
+  function changeGoal(value: string) {
+    if (chat.isError) chat.reset()
+    setGoal(value)
+    onStarted?.(!!value.trim())
+  }
 
   function reset(next: Project["action"]) {
     onStarted?.(false)
@@ -85,7 +98,7 @@ export function Workshop({
     setGoal("")
     setStep(undefined)
     setAnswers(["", ""])
-    setRevision("")
+    setRevision(undefined)
     chat.reset()
   }
 
@@ -135,13 +148,15 @@ export function Workshop({
         previous: step,
         answers,
         revision,
+        correction:
+          chat.error instanceof InvalidPlanReply ? chat.error : undefined,
         signal: abort.current.signal,
       },
       {
         onSuccess(next) {
           setStep(next)
           setAnswers(["", ""])
-          setRevision("")
+          setRevision(undefined)
           if ("plan" in next) onPlan(next.plan)
         },
         onSettled() {
@@ -166,7 +181,7 @@ export function Workshop({
             <div
               className="flex flex-wrap gap-2"
               role="group"
-              aria-label="Recipe"
+              aria-label="Project"
             >
               {actions.map((item) => (
                 <ToolbarToggle
@@ -184,6 +199,20 @@ export function Workshop({
                 </ToolbarToggle>
               ))}
             </div>
+            {action === "function" && (
+              <p>
+                This project builds a <strong>list cleaner</strong> an agent can
+                call. It trims each line and drops blank lines. You can also
+                filter by one phrase, remove duplicates and sort alphabetically.
+              </p>
+            )}
+            {action === "watch" && (
+              <p>
+                This project saves a <strong>linked follow-up</strong> when a
+                new or edited text field contains one phrase. It runs on future
+                changes and sends no messages.
+              </p>
+            )}
             {missing ? (
               <p>
                 <Link
@@ -199,13 +228,6 @@ export function Workshop({
               </p>
             ) : (
               <>
-                {action === "function" && (
-                  <p>
-                    A function is a tool an agent can call. Describe how to
-                    clean a list of text, including which lines to keep, how to
-                    handle duplicates and how to order them.
-                  </p>
-                )}
                 {needsSource && (
                   <div className="space-y-1">
                     <label className="font-medium" htmlFor="workshop-source">
@@ -217,13 +239,17 @@ export function Workshop({
                       disabled={busy}
                       choices={fields}
                       value={selected?.value ?? ""}
-                      onChange={setTarget}
+                      onChange={(value) => {
+                        if (chat.isError) chat.reset()
+                        setTarget(value)
+                      }}
                     />
-                    <p className="text-muted-foreground">
-                      {action === "watch"
-                        ? "When a new or edited field contains a phrase, a function saves a follow-up linked to the original record."
-                        : "A view shows selected columns in a saved order. Your records stay the same."}
-                    </p>
+                    {action === "view" && (
+                      <p className="text-muted-foreground">
+                        Pick columns, a sort order and an optional filter. A
+                        saved view leaves your records unchanged.
+                      </p>
+                    )}
                   </div>
                 )}
                 <div className="space-y-2">
@@ -240,19 +266,19 @@ export function Workshop({
                     maxLength={1600}
                     value={goal}
                     disabled={busy}
-                    onChange={(e) => setGoal(e.target.value)}
+                    onChange={(e) => changeGoal(e.target.value)}
                   />
                   {action === "collection" && (
-                    <div className="flex flex-wrap items-center gap-x-3 text-[13px] text-muted-foreground">
+                    <div className="flex flex-wrap items-center gap-1 text-[13px] text-muted-foreground">
                       Try an example
                       {Object.entries(ideas).map(([name, text]) => (
                         <Button
                           key={name}
                           type="button"
                           variant="link"
-                          className="h-auto px-0"
+                          className="min-h-9 px-2"
                           disabled={busy}
-                          onClick={() => setGoal(text)}
+                          onClick={() => changeGoal(text)}
                         >
                           {name}
                         </Button>
@@ -284,6 +310,16 @@ export function Workshop({
             </div>
             {questions && (
               <div key={questions.round} className="space-y-3">
+                {questions.round === 2 && (
+                  <dl className="space-y-2 border-l-2 pl-3 wrap-anywhere">
+                    {questions.answered.map(({ question, answer }) => (
+                      <div key={question}>
+                        <dt className="text-muted-foreground">{question}</dt>
+                        <dd>{answer}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
                 <p role="status" className="wrap-anywhere">
                   <strong>Moss</strong> · {questions.ask.summary}
                 </p>
@@ -312,6 +348,15 @@ export function Workshop({
                   Leave either answer blank for Moss to choose.
                 </p>
               </div>
+            )}
+            {proposal && !reviewing && (
+              <section
+                aria-label="Current proposal"
+                className="space-y-2 border-y py-3 wrap-anywhere"
+              >
+                <h3 className="font-medium">Current proposal</h3>
+                <WorkshopSummary plan={proposal} kind={kind} />
+              </section>
             )}
             {proposal && (
               <label className="block space-y-2 font-medium">

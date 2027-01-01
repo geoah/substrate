@@ -69,6 +69,14 @@ describe("drafting with Moss", () => {
     })
   })
 
+  it("accepts prose around one fenced draft and refuses to choose between blocks", async () => {
+    const block = "```json\n" + JSON.stringify(draft) + "\n```"
+    reply(`Here is the draft.\n${block}\nPlease review it.`)
+    await expect(draftKind(goal)).resolves.toEqual(draft)
+    reply(`${block}\nOr use this one.\n${block}`)
+    await expect(draftKind(goal)).rejects.toThrow(/single JSON object/)
+  })
+
   it.each([
     { package: "~/other" },
     { name: "hike/1" },

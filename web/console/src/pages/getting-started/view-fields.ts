@@ -7,6 +7,7 @@ import {
 } from "@/lib/definition"
 import { propertyLabel, titleBacking } from "@/lib/grid-values"
 import { kindDeclarationPath } from "@/lib/record-view"
+import { viewNameProblem } from "@/lib/saved-views"
 import { columnIdOf, propertyColumnId } from "@/pages/kind-browse-columns"
 
 export type ViewDraft = {
@@ -61,7 +62,9 @@ export function viewFilters(kind: KindInfo) {
 export function viewProperties(kind: KindInfo, draft: ViewDraft) {
   const fields = viewFields(kind)
   const name = draft.name.trim()
-  if (!name || name.length > 80 || /[\p{Cc}\p{Bidi_Control}]/u.test(name))
+  const problem = viewNameProblem(name, [])
+  if (problem) throw new Error(problem)
+  if (name.length > 80 || /[\p{Cc}\p{Bidi_Control}]/u.test(name))
     throw new Error("Give the view a short name on one line.")
   if (
     kind.identity !== draft.collection ||

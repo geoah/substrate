@@ -18,6 +18,7 @@ type Automation = {
   description: string
   label: string
   alsoWatch?: string
+  wholeWords?: boolean
   source: (resultKind: string) => string
 }
 
@@ -65,7 +66,13 @@ export function recordAutomation(
   ]
   if (term !== null) {
     // Quote the literal for RE2, then the whole pattern for the CEL string.
-    const pattern = "(?i)" + term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    const literal = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    // RE2's \b is ASCII-only. Match the whole phrase between separators
+    // even when its words include accents or end in punctuation like C++.
+    const separator = String.raw`[^\p{L}\p{M}\p{N}_]`
+    const pattern = recipe.wholeWords
+      ? `(?i)(^|${separator})${literal}($|${separator})`
+      : `(?i)${literal}`
     conditions.push(`${field}.matches(${JSON.stringify(pattern)})`)
   }
 
@@ -113,11 +120,24 @@ export function recordAutomation(
   return { declarations, trigger, resultKind }
 }
 
-export function automationPlan(watch: Watch & { keyword: string }) {
+export function automationPlan(
+  watch: Watch & { keyword: string; mail?: boolean }
+) {
+  const mail = watch.mail && watch.property === "subject"
+  const invoice =
+    mail &&
+    watch.packageName === "bills" &&
+    watch.keyword.trim().toLowerCase() === "invoice"
+  const singular = invoice
+    ? "Invoice follow-up"
+    : mail
+      ? "Mail follow-up"
+      : "Follow-up"
   return recordAutomation(watch, {
     kind: "followup",
+    wholeWords: mail,
     definition: {
-      label: { singular: "Follow-up", plural: "Follow-ups" },
+      label: { singular, plural: singular + "s" },
       description: `Text matched in ${watch.sourceKind} and a link to the original record.`,
       displayTemplate: "{text}",
       properties: {

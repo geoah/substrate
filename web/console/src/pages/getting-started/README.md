@@ -39,11 +39,17 @@ For example, a new collection needs only a YAML entry.
   choices as the form. Review shows up to three matching records.
   Applying saves a view record.
 - `agent` uses the configured chat model with an editable instruction and
-  its own budget. The writing coach has no tools.
+  its own budget. Set `agentLabel` for the preview. The writing coach has
+  no tools.
+- `function` uses [the list cleaner](text-function.ts) with a package and
+  a name. The owner chooses whether to remove duplicates, sort lines or
+  keep lines matching a phrase. This lesson needs no provider key.
 - `watch` uses a text field the owner chooses or a specific source kind
   and property. The console supplies the function and trigger. The mail
-  shortlist uses the Gmail message fields and a dedicated function. A history lesson watches a local field and
-  saves snapshots of delivered values instead of looking for a keyword.
+  shortlist uses the Gmail message fields and a dedicated function.
+  Mail subjects match whole words or phrases. Local fields match literal
+  substrings. A history lesson watches a local field and saves snapshots
+  of delivered values instead of looking for a keyword.
 
 ## Extend the builder
 
@@ -57,3 +63,9 @@ write, including any permissions, and shows it before Apply.
 Cover new actions with a test under this directory. Check that the YAML
 matches the request, that prerequisites work on a fresh repository, and
 that retrying a partial change preserves the owner's edits.
+
+[The fixture test](recipe-plans.test.ts) compares the generated YAML to
+the plans used by the engine test. When changing a plan, run
+`pnpm exec vitest run recipe-plans.test.ts -u` in `web/console`, review
+the fixture diff, then run `go test -count=1 -run '^TestGettingStartedPlans$' ./internal/engine`
+from the repository root.

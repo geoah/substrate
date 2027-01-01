@@ -4,7 +4,7 @@ import type { KindInfo } from "@/lib/api/types"
 
 import { automationPlan } from "./automations"
 import { draftLine, kindDraftSchema } from "./draft-kind"
-import { planTurn } from "./planning-chat"
+import { InvalidPlanReply, planTurn } from "./planning-chat"
 import { collectionPlan, type Plan } from "./recipes"
 import { textFunctionDraft, textFunctionPlan } from "./text-function"
 import { viewFields, viewFilters, viewProperties } from "./view-fields"
@@ -20,6 +20,7 @@ const questions = z.strictObject({
     .tuple([draftLine, draftLine])
     .refine(([a, b]) => a.trim() !== b.trim()),
 })
+const unsupported = z.strictObject({ unsupported: draftLine })
 const match = z.strictObject({
   package: kindDraftSchema.shape.package,
   keyword: draftLine.max(100).trim(),
@@ -32,7 +33,13 @@ const view = z.strictObject({
 })
 
 export type Step = { thread: string } & (
-  { round: 1 | 2; ask: z.infer<typeof questions> } | { plan: Plan }
+  | { round: 1; ask: z.infer<typeof questions> }
+  | {
+      round: 2
+      ask: z.infer<typeof questions>
+      answered: { question: string; answer: string }[]
+    }
+  | { plan: Plan }
 )
 
 function instructions(project: Project) {
@@ -85,6 +92,42 @@ function proposal(project: Project, reply: unknown): Plan {
   }
 }
 
+// A validator error can quote an arbitrary key or value. Translate its
+// location into one of the builder's rules before displaying or sending it.
+function correctionFor(project: Project, error: unknown) {
+  const issue = error instanceof z.ZodError ? error.issues[0] : undefined
+  if (issue?.code === "unrecognized_keys")
+    return "Include only the fields shown in the proposal format."
+  switch (issue?.path[0]) {
+    case "package":
+    case "name":
+      return project.action === "view"
+        ? "Use a view name of up to 80 characters on one line."
+        : "Start package and item names with a lowercase letter and use only lowercase letters and digits, up to 40 characters."
+    case "description":
+      return "Describe the kind on one line of up to 200 characters."
+    case "fields":
+      if (issue.path[2] === "name")
+        return "Use short camelCase field names. Avoid title, at, endsAt, dueAt, constructor and prototype."
+      if (typeof issue.path[1] === "number")
+        return `Field ${issue.path[1] + 1} needs a string, int, float, date or bool with a matching example. Use YYYY-MM-DD for dates.`
+      return "Use one to eight distinct fields, starting with name as a string."
+    case "keyword":
+      return "Match one nonempty phrase of up to 100 characters."
+    case "contains":
+      return "Use one phrase of up to 200 characters, or omit it to keep all lines."
+    case "unique":
+    case "sort":
+      if (project.action === "function")
+        return "Set unique and sort to true or false."
+  }
+  if (project.action === "view")
+    return "Choose available columns, a listed sort order and at most one listed filter."
+  if (project.action === "function")
+    return "Include package, name, unique and sort. Keep the two names under 64 characters combined."
+  return "Return a single complete proposal in the requested format."
+}
+
 export async function consult({
   project,
   goal,
@@ -92,6 +135,7 @@ export async function consult({
   previous,
   answers,
   revision,
+  correction,
   signal,
 }: {
   project: Project
@@ -100,6 +144,7 @@ export async function consult({
   previous?: Step
   answers: string[]
   revision: string
+  correction?: InvalidPlanReply
   signal: AbortSignal
 }): Promise<Step> {
   const start = !previous
@@ -108,18 +153,18 @@ export async function consult({
     "ask" in previous &&
     previous.round === 1 &&
     answers.some((a) => a?.trim())
-  const details =
+  const answered =
     previous && "ask" in previous
       ? previous.ask.questions.map((question, i) => ({
           question,
           answer: answers[i]?.trim() || "Use your judgment.",
         }))
-      : revision.trim()
+      : undefined
   const message = [
     `Goal: ${JSON.stringify(goal.trim())}`,
     instructions(project),
     "This is a design exercise in a guided form. Do not install anything, call a helper or use the ask tool. Review the available kinds for overlap and use relevant read-only lookups if needed. Keep private values out of the reply. Do not request passwords or keys. Reply only with JSON.",
-    !start && `Owner's input: ${JSON.stringify(details)}`,
+    !start && `Owner's input: ${JSON.stringify(answered ?? revision.trim())}`,
     start
       ? "First, give one useful observation and ask exactly two different short questions specific to this goal. Include practical choices. No proposal yet."
       : clarify
@@ -127,6 +172,8 @@ export async function consult({
         : "Return only the complete proposal now, incorporating the owner's input. No more questions.",
     (start || clarify) &&
       'Question format: {"summary":"One helpful sentence.","questions":["First question?","Second question?"]}',
+    correction && `Correct the previous reply. ${correction.message}`,
+    'At any stage, if this builder cannot meet the goal or requested change, reply instead with {"unsupported":"Briefly explain the limit and suggest a change within this builder."} Do not substitute a different project or silently drop a requirement.',
     "Keep each text value to one line of 200 characters or fewer. Names of packages, kinds and fields have at most 40 characters.",
   ]
     .filter(Boolean)
@@ -134,21 +181,27 @@ export async function consult({
   const { thread, reply } = await planTurn({
     message,
     model,
-    thread: previous?.thread,
+    thread: previous?.thread ?? correction?.thread,
     signal,
   })
+  const limit = unsupported.safeParse(reply)
+  if (limit.success)
+    throw new Error(`Moss can’t build that here. ${limit.data.unsupported}`)
   const ask = questions.safeParse(reply)
-  if (ask.success && (start || clarify))
-    return { thread, round: start ? 1 : 2, ask: ask.data }
+  if (ask.success && start) return { thread, round: 1, ask: ask.data }
+  if (ask.success && clarify && answered)
+    return { thread, round: 2, ask: ask.data, answered }
   if (start)
-    throw new Error(
-      "Moss didn’t return two questions. Try again or add a little more detail."
+    throw new InvalidPlanReply(
+      "Moss needs to give a short summary and ask exactly two different questions.",
+      thread
     )
   try {
     return { thread, plan: proposal(project, reply) }
-  } catch {
-    throw new Error(
-      "Moss couldn’t turn that into a valid proposal. Adjust your input and try again."
+  } catch (error) {
+    throw new InvalidPlanReply(
+      `Moss’s proposal needs a correction. ${correctionFor(project, error)}`,
+      thread
     )
   }
 }

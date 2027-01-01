@@ -125,6 +125,21 @@ it("places the reader back at Beginner from a long lesson", async () => {
   expect(scrollIntoPage).toHaveBeenLastCalledWith(beginner, { block: "start" })
 })
 
+it("preserves an unsent goal when the owner cancels a switch to another project", async () => {
+  const router = openGuide("/getting-started?step=collection")
+  const input = await screen.findByLabelText("What would you like to build?")
+  fireEvent.change(input, { target: { value: "Track my garden" } })
+  await click("Create a function")
+  await click("Cancel")
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  expect(screen.getByDisplayValue("Track my garden")).toBeTruthy()
+  fireEvent.change(input, { target: { value: "" } })
+  await click("Create a function")
+  await waitFor(() =>
+    expect(router.state.location.search).toEqual({ step: "function" })
+  )
+})
+
 it("keeps a partly applied recipe on cancel and needs one confirmation to leave", async () => {
   const router = openGuide("/getting-started?step=advanced&lesson=history")
   await click("Review changes")
@@ -136,8 +151,8 @@ it("keeps a partly applied recipe on cancel and needs one confirmation to leave"
   expect(screen.getByText("Retry trigger")).toBeTruthy()
   await click("All lessons")
   await screen.findByText(/Your collection and function will stay/)
-  await click("Leave recipe")
+  await click("Leave lesson")
   await screen.findByText("Follow up on invoices")
-  expect(screen.queryByText("Leave this recipe?")).toBeNull()
+  expect(screen.queryByText("Leave this lesson?")).toBeNull()
   expect(router.state.location.searchStr).not.toContain("lesson")
 })

@@ -32,9 +32,15 @@ const recipe = z.discriminatedUnion("action", [
   }),
   words.extend({
     action: z.literal("agent"),
+    agentLabel: z.string().min(1),
     package: z.string(),
     name: z.string(),
     prompt: z.string(),
+  }),
+  words.extend({
+    action: z.literal("function"),
+    package: kindDraftSchema.shape.package,
+    name: kindDraftSchema.shape.name,
   }),
   words.extend({ action: z.literal("view") }),
   words.extend({
@@ -55,7 +61,30 @@ const recipe = z.discriminatedUnion("action", [
   }),
 ])
 
-export const recipes = z.array(recipe).parse(parse(source))
+export const recipes = z
+  .array(recipe)
+  .refine(
+    (entries) => new Set(entries.map((r) => r.id)).size === entries.length,
+    "Each recipe needs a unique id."
+  )
+  .refine(
+    (entries) => entries.every((r) => !!r.lesson === !!r.practice),
+    "A lesson needs a practice exercise."
+  )
+  .refine(
+    (entries) =>
+      entries.every(
+        (r) =>
+          r.action !== "link" ||
+          entries.some(
+            (c) =>
+              c.action === "collection" &&
+              `~/${c.package}/${c.name}` === r.reference.target
+          )
+      ),
+    "A reference needs a matching starter collection."
+  )
+  .parse(parse(source))
 export type Recipe = z.infer<typeof recipe>
 
 // The same ordered sections feed the quick links on Home and the full guide.
@@ -73,11 +102,18 @@ export type Document = {
 
 export type Plan = {
   declarations: Document[]
+  resume?: boolean
   watch?: { sourceKind: string; property: string; keyword: string }
   view?: ViewDraft
   trigger?: Document
   resultKind?: string
-  agent?: string
+  agent?: {
+    id: string
+    label: string
+    model: string
+    prompt: string
+    cents: number
+  }
   tool?: string
   cleanup?: { contains?: string; unique: boolean; sort: boolean }
   example?: KindDraft
@@ -101,7 +137,10 @@ export function collectionPlan(
   const pkg = header(draft.package)
   const resultKind = `${pkg.metadata.id}/${draft.name}`
   const properties = Object.fromEntries(
-    draft.fields.map((field) => [field.name, { type: field.type }])
+    draft.fields.map((field) => [
+      field.name,
+      { type: field.type, ...(field.type === "bool" && { default: false }) },
+    ])
   )
   return {
     resultKind,
@@ -142,7 +181,7 @@ export function coachPlan(
   const pkg = header(coach.package)
   const agent = `${pkg.metadata.id}/${coach.name}`
   return {
-    agent,
+    agent: { id: agent, label: coach.agentLabel, model, prompt, cents },
     declarations: [
       pkg,
       {
@@ -150,7 +189,7 @@ export function coachPlan(
         metadata: { id: agent },
         data: {
           ...pkg.data,
-          description: "A writing coach for text you share in chat.",
+          description: coach.description,
           prompt,
           purpose: "primary",
           runsOn: runsOnValue([model]),

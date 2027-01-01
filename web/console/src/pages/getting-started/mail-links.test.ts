@@ -24,9 +24,8 @@ describe("shortlist from mail", () => {
     expect(record.when).toContain(
       '("subject" in change.changed || "body" in change.changed)'
     )
-    expect(record.when).toContain(
-      'record.properties["subject"].matches("(?i)movie")'
-    )
+    expect(record.when).toContain('record.properties["subject"].matches(')
+    expect(record.when).not.toContain('record.properties["body"].matches(')
   })
 
   it("installs a single local collection owned by the source message", () => {

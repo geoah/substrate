@@ -1,5 +1,5 @@
-import { useState } from "react"
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useEffect, useState } from "react"
+import { hashKey, useMutation, useQueryClient } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
 
 import { PageHeader } from "@/components/identity/page-header"
@@ -7,30 +7,80 @@ import { DocPage } from "@/components/identity/page-layout"
 import { PropertyChoice } from "@/components/record/property-choice"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { splitKind } from "@/lib/api/http"
+import { kindsQueryOptions } from "@/lib/api/kinds"
 import { createRecord, recordWriteReaches } from "@/lib/api/records"
-import { ASSISTANT_AGENT } from "@/lib/core-kinds"
+import { sessionRequest } from "@/lib/api/session"
+import type { KindInfo } from "@/lib/api/types"
+import { ASSISTANT_AGENT, KIND_KIND } from "@/lib/core-kinds"
+import { kindPurpose } from "@/lib/definition"
 import { displayPlural } from "@/lib/kind-names"
+import { serverAssignsID } from "@/lib/record-yaml"
 import { gettingStartedRoute } from "@/router"
 
 import { AssistantSetup } from "./AssistantSetup"
 import { Build } from "./build"
 import { Checklist } from "./checklist"
 import { Example } from "./preview"
-import { courseSections, type Plan } from "./recipes"
+import { collectionPlan, courseSections, recipes, type Plan } from "./recipes"
 import { guideTitle, isCourse, isProject } from "@/lib/guide-steps"
 import { useProgress } from "./progress"
+
+const starters = recipes
+  .filter((r) => r.action === "collection" || r.action === "link")
+  .map((r) => collectionPlan(r, r.action === "link" ? r.reference : undefined))
+
+// The owner may have changed a starter since applying it. Compare the whole
+// field declarations, including any new requirements or managed properties.
+function matchesExample(kind: KindInfo, plan: Plan) {
+  const declaration = plan.declarations.find((doc) => doc.kind === KIND_KIND)
+  return (
+    kind.identity === plan.resultKind &&
+    kindPurpose(kind) === "primary" &&
+    serverAssignsID(kind) &&
+    !kind.definition.traits &&
+    !!declaration?.data.properties &&
+    hashKey([kind.definition.properties]) ===
+      hashKey([declaration.data.properties])
+  )
+}
+
+function recordSelection(local: KindInfo[], selected?: string, draft?: Plan) {
+  const chosen = local.find((kind) => kind.identity === selected)
+  // Never redirect a stale link to a different collection.
+  if (selected && !chosen) return {}
+  for (const plan of draft ? [draft, ...starters] : starters) {
+    const kind = chosen ?? local.find((k) => k.identity === plan.resultKind)
+    if (kind && matchesExample(kind, plan)) return { kind: kind.identity, plan }
+  }
+  return { kind: (chosen ?? local[0])?.identity }
+}
 
 function AddRecord({ kind, plan }: { kind: string; plan?: Plan }) {
   const client = useQueryClient()
   const params = splitKind(kind)
   const { authority, pkg, name } = params
   const sample = useMutation({
-    mutationFn: (example: NonNullable<Plan["example"]>) =>
-      createRecord(authority, pkg, name, {
+    mutationFn: async (snapshot: Plan) => {
+      const session = sessionRequest()
+      const kinds = await client.fetchQuery({
+        ...kindsQueryOptions,
+        staleTime: 0,
+      })
+      session.check()
+      if (
+        !snapshot.example ||
+        snapshot.reference ||
+        !kinds.some((k) => matchesExample(k, snapshot))
+      )
+        throw new Error(
+          "This collection has changed. Add your own record instead."
+        )
+      return createRecord(authority, pkg, name, {
         properties: Object.fromEntries(
-          example.fields.map((f) => [f.name, f.example])
+          snapshot.example.fields.map((f) => [f.name, f.example])
         ),
-      }),
+      })
+    },
     onSuccess: (saved) =>
       client.invalidateQueries({
         predicate: (q) => recordWriteReaches(q.queryKey, kind, saved.id),
@@ -55,7 +105,7 @@ function AddRecord({ kind, plan }: { kind: string; plan?: Plan }) {
           {plan?.reference && (
             <p>
               Select a record from {displayPlural(plan.reference.target)} in the
-              new record form to link your visit.
+              new record form to link the two records.
             </p>
           )}
           <div className="flex flex-wrap gap-2">
@@ -70,7 +120,7 @@ function AddRecord({ kind, plan }: { kind: string; plan?: Plan }) {
               <Button
                 variant="outline"
                 disabled={sample.isPending}
-                onClick={() => plan.example && sample.mutate(plan.example)}
+                onClick={() => sample.mutate(plan)}
               >
                 {sample.isPending ? "Saving…" : "Save example"}
               </Button>
@@ -95,7 +145,7 @@ function AddRecord({ kind, plan }: { kind: string; plan?: Plan }) {
 }
 
 export function GettingStartedPage() {
-  const { step, lesson } = gettingStartedRoute.useSearch()
+  const { step, lesson, kind: selected } = gettingStartedRoute.useSearch()
   const navigate = useNavigate()
   const { status, registry, kinds, local, done } = useProgress()
   const learning = isCourse(step)
@@ -103,17 +153,30 @@ export function GettingStartedPage() {
   const building = isProject(step)
   const [plan, setPlan] = useState<Plan>()
   const [justSaved, setJustSaved] = useState(false)
-  const [collection, setCollection] = useState("")
-  const kind =
-    local.find((k) => k.identity === collection)?.identity ?? local[0]?.identity
+  const { kind, plan: example } =
+    step === "record" ? recordSelection(local, selected, plan) : {}
+  // A direct visit from Home starts without a choice. Pin the selection so a
+  // registry refresh cannot silently change where the next record will go.
+  useEffect(() => {
+    if (!selected && kind)
+      void navigate({
+        to: "/getting-started",
+        search: { step: "record", kind },
+        replace: true,
+        resetScroll: false,
+      })
+  }, [selected, kind, navigate])
   const current =
     learning || building
       ? step
       : step === "record" || step === "build"
         ? step
         : "assistant"
-  function go(next: string, lesson?: string) {
-    void navigate({ to: "/getting-started", search: { step: next, lesson } })
+  function go(next: string, lesson?: string, kind?: string) {
+    void navigate({
+      to: "/getting-started",
+      search: { step: next, lesson, kind },
+    })
   }
   return (
     <DocPage className="pb-16">
@@ -214,8 +277,7 @@ export function GettingStartedPage() {
               model={status.modelId}
               addRecord={(chosen) => {
                 setPlan(chosen)
-                setCollection(chosen.resultKind ?? "")
-                go("record")
+                go("record", undefined, chosen.resultKind)
               }}
             />
           </>
@@ -227,32 +289,38 @@ export function GettingStartedPage() {
               collection of places. A <strong>reference</strong> links one
               record to another, like a visit to the place you went.
             </p>
-            {kind ? (
-              <>
-                {local.length > 1 && (
-                  <div className="space-y-1">
-                    <label htmlFor="record-kind">Your collection</label>
-                    <PropertyChoice
-                      id="record-kind"
-                      label="Your collection"
-                      choices={local.map((k) => ({
-                        value: k.identity,
-                        label: displayPlural(k),
-                        hint: k.identity,
-                      }))}
-                      value={kind}
-                      onChange={setCollection}
-                    />
-                  </div>
-                )}
-                <AddRecord
-                  key={kind}
-                  kind={kind}
-                  plan={kind === plan?.resultKind ? plan : undefined}
+            {selected && !kind && (
+              <p role="alert">
+                That collection is unavailable. Choose another collection or
+                build one.
+              </p>
+            )}
+            {local.length > 1 || (!kind && local.length > 0) ? (
+              <div className="space-y-1">
+                <label htmlFor="record-kind">Your collection</label>
+                <PropertyChoice
+                  id="record-kind"
+                  label="Your collection"
+                  choices={local.map((k) => ({
+                    value: k.identity,
+                    label: displayPlural(k),
+                    hint: k.identity,
+                  }))}
+                  value={kind ?? ""}
+                  onChange={(value) => go("record", undefined, value)}
                 />
-              </>
+              </div>
+            ) : null}
+            {kind ? (
+              <AddRecord
+                key={kind}
+                kind={kind}
+                plan={registry.isError ? undefined : example}
+              />
             ) : (
-              <p>Start by creating a place or choosing another kind.</p>
+              !selected && (
+                <p>Start by creating a place or choosing another kind.</p>
+              )
             )}
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" onClick={() => go("build")}>

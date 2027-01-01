@@ -184,8 +184,8 @@ function SetupForm({
       : parsed.cents === 0
         ? "Moss needs a budget above zero to run."
         : null
-  const base = row && providerEndpoint(row)
-  const origin = base && URL.canParse(base) ? new URL(base).origin : null
+  const base = row ? providerEndpoint(row) : endpoint.trim()
+  const origin = URL.canParse(base) ? new URL(base).origin : null
 
   function problemForSelection() {
     if (shared && !replace && key.state === "setup")
@@ -412,7 +412,14 @@ function SetupForm({
               label="API base URL"
               type="url"
               value={endpoint}
-              onChange={setEndpoint}
+              onChange={(next) => {
+                if (
+                  origin &&
+                  (!URL.canParse(next) || new URL(next).origin !== origin)
+                )
+                  setChoice(NOTHING_TYPED)
+                setEndpoint(next)
+              }}
               placeholder="https://example.com/v1"
             />
           </>
@@ -465,7 +472,7 @@ function SetupForm({
           required
           disabled={saving}
           help={
-            origin
+            origin && (row || validEndpoint(endpoint))
               ? `Substrate stores your key encrypted. Calls go to ${origin} and are billed to your account.`
               : "Substrate stores your key encrypted. The provider bills your account for calls."
           }
