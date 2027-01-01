@@ -5,15 +5,22 @@ import { AGENT_KIND, KIND_KIND, PACKAGE_KIND } from "@/lib/core-kinds"
 import { runsOnValue } from "@/lib/llm-models"
 
 import { kindDraftSchema, type KindDraft } from "./draft-kind"
+import { marks, type Primitive } from "./primitives"
 import type { ViewDraft } from "./view-fields"
 import source from "./recipes.yaml?raw"
 
 const level = z.enum(["Beginner", "Intermediate", "Advanced"])
+const topic = z.enum(Object.keys(marks) as Primitive[])
 const words = z.object({
   id: z.string().min(1),
   level,
   title: z.string().min(1),
   shortTitle: z.string().min(1).optional(),
+  topics: z
+    .array(topic)
+    .min(1)
+    .refine((items) => new Set(items).size === items.length, "Duplicate topic.")
+    .optional(),
   lesson: z.string().optional(),
   practice: z.string().optional(),
   description: z.string().min(1),
@@ -68,8 +75,11 @@ export const recipes = z
     "Each recipe needs a unique id."
   )
   .refine(
-    (entries) => entries.every((r) => !!r.lesson === !!r.practice),
-    "A lesson needs a practice exercise."
+    (entries) =>
+      entries.every(
+        (r) => !!r.lesson === !!r.practice && !!r.lesson === !!r.topics
+      ),
+    "A lesson needs topics and a practice exercise."
   )
   .refine(
     (entries) =>

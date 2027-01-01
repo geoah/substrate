@@ -100,9 +100,9 @@ const click = async (name: string | RegExp) =>
 
 it("opens an advanced lesson from the beginner shortcut and returns to its section", async () => {
   const router = openGuide("/getting-started?step=beginner")
-  await click(/Track changes to a field/)
+  await click(/Save snapshots of a field/)
   const heading = await screen.findByRole("heading", {
-    name: "Track changes to a field",
+    name: "Save snapshots of a field",
   })
   expect(document.activeElement).toBe(heading)
   expect(scrollIntoPage).toHaveBeenLastCalledWith(heading, { block: "start" })
@@ -152,7 +152,7 @@ it("keeps a partly applied recipe on cancel and needs one confirmation to leave"
   await click("All lessons")
   await screen.findByText(/Your collection and function will stay/)
   await click("Leave lesson")
-  await screen.findByText("Follow up on invoices")
+  await screen.findByText("Create follow-ups from invoices")
   expect(screen.queryByText("Leave this lesson?")).toBeNull()
   expect(router.state.location.searchStr).not.toContain("lesson")
 })

@@ -1,7 +1,8 @@
 # The guide renders these in order. Collections and Moss drafts share a preview.
 - id: places
   shortTitle: Places
-  title: Save places to visit
+  title: Create a kind for places
+  topics: [kind, record]
   level: Beginner
   action: collection
   lesson: >-
@@ -76,10 +77,11 @@
       example: 18.5
 - id: gmail
   shortTitle: Gmail
-  title: Bring in Gmail
+  title: Connect Gmail
+  topics: [provider, record]
   level: Beginner
   action: provider
-  description: Connect Google and choose what to sync.
+  description: Sync your messages as records.
   provider: providers.substrate.reamde.dev/google
   source: providers.substrate.reamde.dev/google/gmailmessage
   lesson: >-
@@ -95,15 +97,16 @@
 - id: firecrawl
   shortTitle: Firecrawl
   title: Give Moss web search
+  topics: [provider, agent, function]
   level: Beginner
   action: provider
-  description: Connect Firecrawl and try a web search in chat.
+  description: Connect Firecrawl and try a search in chat.
   chat: true
   provider: providers.substrate.reamde.dev/firecrawl
   source: providers.substrate.reamde.dev/firecrawl/webdocument
   lesson: >-
-    Firecrawl gives Moss tools to search the public web, read a page and save
-    it as a document.
+    Firecrawl is a provider. Its search function is a tool Moss can call from
+    chat to find pages on the public web.
   steps:
     - Add Firecrawl. Supply a key if your server has none.
     - Connect a model to Moss if you skipped setup.
@@ -113,7 +116,8 @@
     a source. Open the tool call to see the search.
 - id: visits
   shortTitle: References
-  title: Link visits to places
+  title: Link visits to saved places
+  topics: [kind, reference]
   level: Intermediate
   action: link
   lesson: >-
@@ -138,10 +142,11 @@
     example: White Tower
 - id: view
   shortTitle: Views
-  title: Save a different view
+  title: Save a custom view
+  topics: [view, record]
   level: Intermediate
   action: view
-  description: Pick the columns and order for a collection.
+  description: Choose columns and a sort order.
   lesson: >-
     A view changes how a collection looks. Several views can show the same
     records without making copies.
@@ -150,7 +155,8 @@
     check that the same records appear.
 - id: coach
   shortTitle: Agents
-  title: Make a writing coach
+  title: Create a writing coach
+  topics: [agent, model, budget]
   level: Intermediate
   action: agent
   agentLabel: writing coach
@@ -168,12 +174,13 @@
     at a time and explain why.
 - id: cleanlist
   shortTitle: Functions
-  title: Clean up a list
+  title: Build a list cleaner
+  topics: [function, agent]
   level: Intermediate
   action: function
   package: tidy
   name: cleanlist
-  description: Turn a pasted list into a reusable tool for agents.
+  description: Trim, sort and filter pasted lists in chat.
   lesson: >-
     A function takes an input and returns a result. This one trims each line
     and drops blank lines. Choose what else it should do.
@@ -183,7 +190,8 @@
     times Pear appears.
 - id: keyword
   shortTitle: Triggers
-  title: Flag a keyword
+  title: Flag records by keyword
+  topics: [trigger, function, record]
   level: Intermediate
   action: watch
   description: Create a follow-up when a text field matches.
@@ -196,10 +204,11 @@
     in Follow-ups.
 - id: invoices
   shortTitle: Invoice follow-ups
-  title: Follow up on invoices
+  title: Create follow-ups from invoices
+  topics: [trigger, function, reference]
   level: Advanced
   action: watch
-  description: Turn matching email subjects into linked follow-ups.
+  description: Link each follow-up to its email in Gmail.
   package: bills
   source: providers.substrate.reamde.dev/google/gmailmessage
   property: subject
@@ -211,30 +220,34 @@
     Wait for Gmail to sync, then mark the follow-up done.
 - id: booklinks
   shortTitle: Book links
-  title: Collect book links from mail
+  title: Collect links from Gmail
+  topics: [trigger, function, reference]
   level: Advanced
   action: watch
-  description: Extract HTTPS links from matching mail into a shortlist.
+  description: Match emails by a phrase in the subject.
   package: readingqueue
   source: providers.substrate.reamde.dev/google/gmailmessage
   property: subject
   extractLinks: true
   keyword: book
   lesson: >-
-    Save book links from Gmail. Try “movie” for a watchlist instead.
+    Collect HTTPS links from emails that match a subject phrase. Try “book”
+    for a reading list or “movie” for a watchlist.
   practice: >-
     Email yourself an HTTPS link with your phrase in the subject, like “Book
     club”. Wait for Gmail to sync, then find the link in your shortlist.
 - id: history
   shortTitle: Field history
-  title: Track changes to a field
+  title: Save snapshots of a field
+  topics: [trigger, function, record]
   level: Advanced
   action: watch
   history: true
-  description: Keep a linked history of new values in your own collection.
+  description: Keep earlier values linked to the original record.
   package: snapshots
   lesson: >-
-    Keep earlier values of a text field as linked snapshots.
+    A trigger runs a function when a text field changes. Each snapshot records
+    the value and points back to the original record.
   practice: >-
     Edit the field, wait for a snapshot, then edit it again. Compare both
     versions in Snapshots.

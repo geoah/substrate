@@ -274,8 +274,8 @@ Choose **Hide** to collapse the checklist or **Show** to reopen it.
    or enter an OpenAI-compatible endpoint, model ID and prices. Use a saved
    secret or supply a key, then choose a daily budget. Saving does not
    contact the model. Try a chat to check the connection.
-2. Build a collection. You can start without a key. Choose **Save places to
-   visit** and compare the example with the YAML. **Apply** creates an
+2. Build a collection. You can start without a key. Choose **Create a kind
+   for places** and compare the example with the YAML. **Apply** creates an
    empty Places collection.
 3. Save the White Tower example or add a place of your own. The kind
    describes what every place can hold. One place is a record.
@@ -286,10 +286,12 @@ to switch. Collections filled by automations, such as Follow-ups and
 Snapshots, stay in the list and in **All data**.
 
 **Learn by doing** lists all lessons on one page. Choose a level on Home
-to jump to that section or open a lesson directly from its title. Beginners can
-connect Gmail or give Moss web search with Firecrawl. Intermediate lessons
+to jump to that section or open a lesson directly from its title. The
+pills beside each lesson name the concepts you’ll use. For example,
+**Give Moss web search** shows **Providers**, **Agents** and **Functions**.
+You connect Firecrawl so Moss can call its search function. Intermediate lessons
 link visits to places, save a view, create an agent and use a trigger to
-flag a keyword. In **Clean up a list** you make a function that trims
+flag a keyword. In **Build a list cleaner** you make a function that trims
 each line, skips blank lines and can filter, remove duplicates or sort.
 
 The advanced Gmail lessons turn matching messages into follow-ups or a

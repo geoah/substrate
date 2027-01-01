@@ -58,7 +58,7 @@ export function lessonProgress(
   rows: SubstrateRecord[]
 ) {
   if (r.action === "provider" && kinds.some((k) => k.identity === r.source))
-    return "Provider added · Check account setup"
+    return "Provider added · Check setup"
   const existing = lessonResource(r, rows)
   if (existing) {
     if (r.action === "agent") return "Agent ready · Start a chat"

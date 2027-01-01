@@ -1,11 +1,17 @@
 # Adding a lesson
 
 Start in [recipes.yaml](recipes.yaml). The guide reads entries in order.
-Each has a stable URL id, title, short description, level and action. Give it a `lesson`
-explaining one idea and a `practice` exercise with an observable result to
-include it in its **Learn by doing** section. Use `shortTitle` for the link
-on Home. Without one the link uses the full title. Every `collection` also appears in the
-first-run examples. For a starter only, omit the lesson and exercise.
+Each has a stable URL id, title, short description, level and action. Name
+the outcome in the title. Use `shortTitle` for the link on Home. Without
+one the link uses the full title.
+
+For **Learn by doing**, add a `lesson` explaining one idea, a `practice`
+exercise with an observable result and the `topics` the lesson teaches.
+Pick the main concepts from [the guide primitives](primitives.ts). For
+example, `topics: [kind, reference]` shows **Kinds** and **References**
+beside the Visits lesson and in its heading. The order is yours.
+Every `collection` also appears in the first-run examples. For a starter
+only, omit all three fields.
 
 For example, a new collection needs only a YAML entry.
 

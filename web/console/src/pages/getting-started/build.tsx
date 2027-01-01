@@ -30,7 +30,8 @@ import { ViewRecipe } from "./view-recipe"
 import { Workshop } from "./workshop"
 import { watchFields } from "./watch-fields"
 import { Preview } from "./preview"
-import { PrimitiveIcon, type Primitive } from "./primitive-icon"
+import { PrimitiveIcon, PrimitivePills } from "./primitive-icon"
+import type { Primitive } from "./primitives"
 import { KindGlyph } from "@/components/identity/kind-glyph"
 import { ExistingResource } from "./existing-resource"
 import {
@@ -651,28 +652,44 @@ function LessonMark({ recipe }: { recipe: Recipe }) {
 
 function RecipeList({
   lessons,
+  starter = false,
   local,
   kinds = [],
   rows = [],
   choose,
-}: ListProps & { lessons: Recipe[] }) {
+}: ListProps & { lessons: Recipe[]; starter?: boolean }) {
   return (
-    <ol className="divide-y border-y">
+    <ol className="@container divide-y border-y">
       {lessons.map((r) => (
         <li key={r.id}>
           <button
             type="button"
+            aria-labelledby={`title-${r.id}`}
+            aria-describedby={
+              `summary-${r.id}` +
+              (!starter && r.topics ? ` topics-${r.id}` : "")
+            }
             className="flex w-full cursor-pointer items-center gap-3 rounded-sm py-3 text-left hover:bg-hover"
             onClick={() => choose(r)}
           >
             <LessonMark recipe={r} />
-            <span className="flex-1">
-              <span className="block font-medium">{r.title}</span>
-              <span className="mt-0.5 block text-[13px] text-muted-foreground">
-                {existingCollection(r, local)
-                  ? "Collection ready · Open or add a record"
-                  : lessonProgress(r, kinds, rows)}
+            <span className="flex min-w-0 flex-1 flex-col gap-x-3 gap-y-1.5 @xl:flex-row @xl:items-center">
+              <span className="flex-1">
+                <span id={`title-${r.id}`} className="block font-medium">
+                  {r.title}
+                </span>
+                <span
+                  id={`summary-${r.id}`}
+                  className="mt-0.5 block text-[13px] text-muted-foreground"
+                >
+                  {existingCollection(r, local)
+                    ? "Collection ready · Open or add a record"
+                    : lessonProgress(r, kinds, rows)}
+                </span>
               </span>
+              {!starter && r.topics && (
+                <PrimitivePills id={`topics-${r.id}`} topics={r.topics} />
+              )}
             </span>
             <ChevronRightIcon aria-hidden className="size-4 text-faint" />
           </button>
@@ -696,18 +713,29 @@ function useLessonHeading(destination: string | undefined, atTop: boolean) {
   return heading
 }
 
-function LessonHeading({ recipe }: { recipe: Recipe }) {
+function LessonHeading({
+  recipe,
+  starter,
+}: {
+  recipe: Recipe
+  starter: boolean
+}) {
   const { title } = recipe
   const heading = useLessonHeading(title, true)
+  const topics = !starter && recipe.topics
   return (
-    <h2
-      ref={heading}
-      tabIndex={-1}
-      className="flex items-center gap-2.5 text-lg font-semibold outline-none"
-    >
-      <LessonMark recipe={recipe} />
-      {title}
-    </h2>
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+      <h2
+        ref={heading}
+        tabIndex={-1}
+        aria-describedby={topics ? "lesson-topics" : undefined}
+        className="flex items-center gap-2.5 text-lg font-semibold outline-none"
+      >
+        <LessonMark recipe={recipe} />
+        {title}
+      </h2>
+      {topics && <PrimitivePills id="lesson-topics" topics={topics} />}
+    </div>
   )
 }
 
@@ -870,7 +898,7 @@ export function Build(context: Context) {
             <ChevronLeftIcon />
             {starter ? "All examples" : "All lessons"}
           </Button>
-          <LessonHeading recipe={recipe} />
+          <LessonHeading recipe={recipe} starter={starter} />
           {!starter && recipe.lesson && <p>{recipe.lesson}</p>}
           <Configure
             key={recipe.title}
@@ -909,7 +937,12 @@ export function Build(context: Context) {
             </>
           )}
           {starter ? (
-            <RecipeList lessons={lessons} local={local} choose={setRecipe} />
+            <RecipeList
+              lessons={lessons}
+              starter
+              local={local}
+              choose={setRecipe}
+            />
           ) : (
             <LessonSections
               step={step}

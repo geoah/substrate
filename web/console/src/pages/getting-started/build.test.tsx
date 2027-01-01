@@ -109,7 +109,7 @@ afterEach(() => {
 describe("Building from Getting started", () => {
   it("lets a learner customize and apply the list function before setting up Moss", async () => {
     const { writes } = open({ step: "intermediate" })
-    click(/Clean up a list/)
+    click(/Build a list cleaner/)
     fireEvent.click(screen.getByLabelText("Sort alphabetically"))
     fireEvent.change(screen.getByLabelText(/Keep lines containing/), {
       target: { value: "lime" },
@@ -128,7 +128,8 @@ describe("Building from Getting started", () => {
     const { writes, addRecord } = open()
     for (const r of recipes.filter((r) => r.action === "collection"))
       expect(screen.getByText(r.title)).toBeTruthy()
-    click(/Save places to visit/)
+    expect(screen.queryByText("Kinds")).toBeNull()
+    click(/Create a kind for places/)
     expect(screen.getByText("White Tower")).toBeTruthy()
     fireEvent.click(screen.getByRole("tab", { name: /YAML/ }))
     const yaml = await screen.findByText(/kind: substrate.*package/)
@@ -147,6 +148,28 @@ describe("Building from Getting started", () => {
     )
   })
 
+  it("names what each lesson teaches before opening it and on the focused heading", () => {
+    open({ step: "beginner" })
+    for (const [name, topics] of [
+      ["Create a kind for places", ["Kinds", "Records"]],
+      ["Connect Gmail", ["Providers", "Records"]],
+      ["Give Moss web search", ["Providers", "Agents", "Functions"]],
+      ["Link visits to saved places", ["Kinds", "References"]],
+      ["Create a writing coach", ["Agents", "Models", "Budgets"]],
+      ["Save snapshots of a field", ["Triggers", "Functions", "Records"]],
+    ] as const) {
+      const row = within(screen.getByRole("button", { name }))
+      for (const topic of topics) expect(row.getByText(topic)).toBeTruthy()
+    }
+    click("Link visits to saved places")
+    expect(
+      screen.getByRole("heading", {
+        name: "Link visits to saved places",
+        description: "Kinds, References",
+      })
+    ).toBe(document.activeElement)
+  })
+
   it.each(["beginner", "intermediate", "advanced"])(
     "shows every lesson in its own section from the %s shortcut",
     (step) => {
@@ -163,9 +186,9 @@ describe("Building from Getting started", () => {
           )
         }
       }
-      click(/Track changes to a field/)
+      click(/Save snapshots of a field/)
       expect(
-        screen.getByRole("heading", { name: "Track changes to a field" })
+        screen.getByRole("heading", { name: "Save snapshots of a field" })
       ).toBeTruthy()
       expect(screen.getByText("Try it yourself")).toBeTruthy()
     }
@@ -184,7 +207,12 @@ describe("Building from Getting started", () => {
 
   it("reuses the starter collection on the first lesson without another apply", () => {
     const { writes } = open({ step: "beginner", local: [place] })
-    click(/Save places to visit/)
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Create a kind for places",
+        description: /Collection ready.*Kinds, Records/,
+      })
+    )
     expect(screen.getByText("Open Places")).toBeTruthy()
     expect(screen.getByText("Add a record")).toBeTruthy()
     expect(screen.getByText("Try it yourself")).toBeTruthy()
@@ -200,7 +228,7 @@ describe("Building from Getting started", () => {
       package: "shelf",
     }
     const { writes } = open({ step: "intermediate", local: [kind] })
-    click(/Link visits to places/)
+    click(/Link visits to saved places/)
     expect(screen.getByText("Create Places")).toBeTruthy()
     expect(
       screen
@@ -217,7 +245,7 @@ describe("Building from Getting started", () => {
       step: "intermediate",
       local: [{ ...place, package: "weekends", identity: "~/weekends/place" }],
     })
-    click(/Link visits to places/)
+    click(/Link visits to saved places/)
     click("Review changes")
     fireEvent.click(screen.getByRole("tab", { name: /YAML/ }))
     const yaml = await screen.findByText(/kind: substrate.*package/)
@@ -228,7 +256,7 @@ describe("Building from Getting started", () => {
 
   it("offers a snapshot trigger without Google or a model", async () => {
     open({ step: "advanced", local: [place] })
-    click(/Track changes to a field/)
+    click(/Save snapshots of a field/)
     expect(screen.queryByText("Text to match")).toBeNull()
     click("Review changes")
     await screen.findByRole("button", { name: "Apply and enable" })
@@ -237,7 +265,7 @@ describe("Building from Getting started", () => {
 
   it("keeps the reviewed coach model and normalized budget when Moss changes", async () => {
     const { refresh, writes } = open({ step: "intermediate", model: "first" })
-    click(/Make a writing coach/)
+    click(/Create a writing coach/)
     fireEvent.change(screen.getByLabelText("Daily budget (USD)"), {
       target: { value: "$2.5" },
     })
@@ -258,7 +286,7 @@ describe("Building from Getting started", () => {
 
   it("preserves a snapshot preview when the list of source fields refreshes", async () => {
     const { refresh } = open({ step: "advanced", local: [place] })
-    click(/Track changes to a field/)
+    click(/Save snapshots of a field/)
     click("Review changes")
     await screen.findByRole("button", { name: "Apply and enable" })
     refresh(undefined, [])
@@ -269,15 +297,15 @@ describe("Building from Getting started", () => {
 
   it("offers the prerequisite for a missing reference", () => {
     const { writes } = open({ step: "intermediate" })
-    click(/Link visits to places/)
-    click("Save places to visit")
+    click(/Link visits to saved places/)
+    click("Create a kind for places")
     expect(screen.getByText("White Tower")).toBeTruthy()
     expect(writes).toEqual([])
   })
 
   it("won’t merge into an existing package even when the local registry is stale", async () => {
     const { writes } = open({ existing: true })
-    click(/Save places to visit/)
+    click(/Create a kind for places/)
     await screen.findByRole("button", { name: "Apply" })
     click("Apply")
     expect((await screen.findByRole("alert")).textContent).toContain(
@@ -293,7 +321,7 @@ describe("Building from Getting started", () => {
     { blockers: ["In use"] },
   ])("refuses a plan that affects existing data (%j)", async (preview) => {
     const { writes } = open({ preview })
-    click(/Save places to visit/)
+    click(/Create a kind for places/)
     await screen.findByRole("button", { name: "Apply" })
     click("Apply")
     await screen.findByRole("alert")
