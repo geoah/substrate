@@ -85,7 +85,10 @@ struct ComposerBar: View {
                 .layoutPriority(1)
                 .arrives()
             }
-            GlassEffectContainer(spacing: ChatSpace.inset) {
+            // No larger than the gaps inside it: glass closer than the
+            // container's spacing starts to merge, and the field and the
+            // round buttons would be drawn towards each other at rest.
+            GlassEffectContainer(spacing: ChatSpace.apart) {
                 VStack(alignment: .trailing, spacing: ChatSpace.apart) {
                     if !atBottom {
                         Button(action: onJump) {
