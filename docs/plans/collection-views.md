@@ -197,9 +197,10 @@ held, the columns it cannot go to fade and say so:
   chains two transitions to get there, because each may stamp a time. If the
   server refuses anyway (`403 guard`, or `409 conflict` when somebody changed
   the record first), the card goes back and a message says why.
-- **A move that does more than change the state** is not offered. Approving a
+- **A transition with `onEnter`** is never offered. Approving a
   `recordpatchrequest` or a `recordmergerequest` applies a change or merges
-  records (`onEnter` on the transition). Those stay on their review pages.
+  records that way, so those stay on their review pages. A transition that
+  only stamps a time is an ordinary move.
 - **An enum's columns** accept any move, since an enum has no transitions.
 - **A record with no value** can exist for an enum, not for a state. It goes in
   a last column, "No interest", shown only when it holds something.
@@ -343,7 +344,7 @@ server to make them.
 | A view needs | Today |
 | --- | --- |
 | A page and a total per board column | Works: one list per column with `first=20&count=1` |
-| A month of a `temporal` kind, repeats included | Works: the [window read](../api.md#the-window-read), at most 500 a page |
+| A month by the date bound to `temporal`, repeats included | Works: the [window read](../api.md#the-window-read), at most 500 a page |
 | A month by any other date, such as `replyBy` | Works: a list with a range on that property |
 | What is already running when the month opens | Works with a second list (`at` before, `endsAt` after). It misses a repeating record whose range crosses that edge |
 | Records without a date | Works: the chosen property with `exists: false` and `count=1` |
@@ -352,10 +353,11 @@ server to make them.
 
 Two rules for whoever builds the calendar:
 
-- **Use `at` only to ask for a month of a `temporal` kind.** There it stands for
-  the date whatever the kind calls it, and a task needs it: a range on `dueAt`
-  returns the repeating task once and none of its later times. Everywhere else
-  use the chosen property. A dated task has no `at`, so `at` with
+- **Use `at` only to ask for a month by the date bound to `temporal`.** There it
+  stands for that date whatever the kind calls it, and a task needs it: a range
+  on `dueAt` returns the repeating task once and none of its later times.
+  Everywhere else use the chosen property, a task's `completedAt` included. A
+  dated task has no `at`, so `at` with
   `exists: false` would count every task as undated.
 - **Stop at 2,000 records a month and say so.** The window read refuses `count`
   for a kind that can repeat, so the page says "Showing the first 2,000" and
@@ -404,7 +406,8 @@ ships and is useful alone.
 
 The board goes first because it is the only one of the three that changes
 records from the overview, it needs nothing new from the server, and many kinds
-already have a state: every kind that binds `lifecycle`, tasks included.
+already have a status the board can use: every kind that binds `lifecycle`,
+tasks included.
 
 ## Decisions for the owner
 
