@@ -1,5 +1,6 @@
 # The guide renders these in order. Collections and Moss drafts share a preview.
 - id: places
+  shortTitle: Places
   title: Save places to visit
   level: Beginner
   action: collection
@@ -74,6 +75,7 @@
       type: float
       example: 18.5
 - id: gmail
+  shortTitle: Gmail
   title: Bring in Gmail
   level: Beginner
   action: provider
@@ -92,6 +94,7 @@
     Open a message in All data and find its subject. Later, you can watch
     this field for the word “invoice” without sending any mail.
 - id: firecrawl
+  shortTitle: Firecrawl
   title: Give Moss web search
   level: Beginner
   action: provider
@@ -112,6 +115,7 @@
     Ask Moss to find the opening hours of the White Tower in Thessaloniki
     and include a source. Open the tool call to see what it searched for.
 - id: visits
+  shortTitle: References
   title: Link visits to places
   level: Intermediate
   action: link
@@ -136,6 +140,7 @@
     target: ~/trips/place
     example: White Tower
 - id: view
+  shortTitle: Views
   title: Save a different view
   level: Intermediate
   action: view
@@ -147,6 +152,7 @@
     Save a view of Places sorted by city. Switch between the two tabs and
     check that the same records appear.
 - id: coach
+  shortTitle: Agents
   title: Make a writing coach
   level: Intermediate
   action: agent
@@ -163,6 +169,7 @@
     Help me revise what I paste into chat. Ask who it’s for, suggest one change
     at a time and explain why.
 - id: keyword
+  shortTitle: Triggers
   title: Flag a keyword
   level: Intermediate
   action: watch
@@ -176,6 +183,7 @@
     Add a new place with the keyword in its name. Open Follow-ups and follow
     the link back to the place. Try a name without the keyword too.
 - id: invoices
+  shortTitle: Invoice follow-ups
   title: Follow up on invoices
   level: Advanced
   action: watch
@@ -191,6 +199,7 @@
     When a matching message syncs, mark its follow-up done. Edits to unrelated
     fields leave that decision alone.
 - id: booklinks
+  shortTitle: Book links
   title: Collect book links from mail
   level: Advanced
   action: watch
@@ -208,6 +217,7 @@
     Inspect a shortlist entry and follow its reference to the email. Check
     the original sender before opening any links.
 - id: history
+  shortTitle: Field history
   title: Track changes to a field
   level: Advanced
   action: watch

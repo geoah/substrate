@@ -13,6 +13,7 @@ const words = z.object({
   id: z.string().min(1),
   level,
   title: z.string().min(1),
+  shortTitle: z.string().min(1).optional(),
   lesson: z.string().optional(),
   practice: z.string().optional(),
   description: z.string().min(1),
@@ -56,6 +57,13 @@ const recipe = z.discriminatedUnion("action", [
 
 export const recipes = z.array(recipe).parse(parse(source))
 export type Recipe = z.infer<typeof recipe>
+
+// The same ordered sections feed the quick links on Home and the full guide.
+export const courseSections = level.options.map((title) => ({
+  title,
+  step: title.toLowerCase(),
+  lessons: recipes.filter((r) => r.level === title && r.lesson),
+}))
 
 export type Document = {
   kind: string

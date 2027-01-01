@@ -278,7 +278,8 @@ each time, including changes you made elsewhere.
 3. Save the White Tower example or add a place of your own. The kind
    describes what every place can hold. One place is a record.
 
-**Learn by doing** offers practical lessons at three levels. Beginners can
+**Learn by doing** lists all lessons on one page. Choose a level on Home
+to jump to that section or open a lesson directly from its title. Beginners can
 connect Gmail or give Moss web search with Firecrawl. Intermediate lessons
 link visits to places, save a view, create an agent and use a trigger to
 flag a keyword. Advanced lessons turn matching Gmail messages into

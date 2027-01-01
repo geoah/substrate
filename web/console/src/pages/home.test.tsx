@@ -206,6 +206,15 @@ describe("Home", () => {
     expectStep("Beginner", "beginner")
     expectStep("Intermediate", "intermediate")
     expectStep("Advanced", "advanced")
+    for (const [heading, label, href] of [
+      ["Beginner", "Gmail", "beginner&lesson=gmail"],
+      ["Intermediate", "References", "intermediate&lesson=visits"],
+      ["Advanced", "Field history", "advanced&lesson=history"],
+    ]) {
+      const region = screen.getByRole("region", { name: heading })
+      expect(region.contains(screen.getByText(label))).toBe(true)
+      expectStep(label, href)
+    }
     expect(
       screen.getByRole("heading", { name: "Build with Moss" })
     ).toBeTruthy()

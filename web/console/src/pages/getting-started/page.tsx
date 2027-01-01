@@ -16,7 +16,7 @@ import { AssistantSetup } from "./AssistantSetup"
 import { Build } from "./build"
 import { Checklist } from "./checklist"
 import { Example } from "./preview"
-import type { Plan } from "./recipes"
+import { courseSections, type Plan } from "./recipes"
 import { guideTitle, isCourse, isProject } from "@/lib/guide-steps"
 import { useProgress } from "./progress"
 
@@ -99,24 +99,8 @@ export function GettingStartedPage() {
   const navigate = useNavigate()
   const { status, registry, kinds, local, done } = useProgress()
   const learning = isCourse(step)
+  const level = courseSections.find((s) => s.step === step)
   const building = isProject(step)
-  const lessons = [
-    [
-      "beginner",
-      "Beginner",
-      "Start with a collection. Then connect services that bring in data or give Moss new tools.",
-    ],
-    [
-      "intermediate",
-      "Intermediate",
-      "Use references and views to organize records. Give an agent a job or run a function when something changes.",
-    ],
-    [
-      "advanced",
-      "Advanced",
-      "Combine records, functions and triggers. Each lesson leaves you with a working automation.",
-    ],
-  ]
   const [plan, setPlan] = useState<Plan>()
   const [justSaved, setJustSaved] = useState(false)
   const [collection, setCollection] = useState("")
@@ -137,7 +121,9 @@ export function GettingStartedPage() {
         title={guideTitle(step)}
         description={
           learning
-            ? lessons.find((l) => l[0] === step)?.[2]
+            ? lesson && level?.lessons.some((r) => r.id === lesson)
+              ? level.title + " lesson"
+              : "Pick a lesson at any level. Each one walks you through a change you can try in your own repository."
             : building
               ? "Describe a goal, answer a few questions and review what Moss suggests. You decide what to apply."
               : "Substrate keeps your data in collections. Try an example, or tell Moss what you want to build."
@@ -155,29 +141,10 @@ export function GettingStartedPage() {
           </Link>
         }
       />
-      {learning ? (
-        <nav aria-label="Lesson level" className="my-6 flex flex-wrap gap-1">
-          {lessons.map(([id, label]) => (
-            <Link
-              key={id}
-              to="/getting-started"
-              search={{ step: id }}
-              aria-current={step === id ? "page" : undefined}
-              className={buttonVariants({
-                variant: step === id ? "secondary" : "ghost",
-                size: "sm",
-              })}
-            >
-              {label}
-            </Link>
-          ))}
-        </nav>
-      ) : (
-        !building && (
-          <div className="my-6 overflow-hidden rounded-surface border">
-            <Checklist current={current} {...done} />
-          </div>
-        )
+      {!learning && !building && (
+        <div className="my-6 overflow-hidden rounded-surface border">
+          <Checklist current={current} {...done} />
+        </div>
       )}
       <div className="mt-5 max-w-2xl space-y-4 text-sm">
         {registry.isError && registry.data && (

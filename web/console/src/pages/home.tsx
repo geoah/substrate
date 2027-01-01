@@ -12,16 +12,8 @@ import { collectionGroups } from "@/lib/collections"
 
 import { Checklist } from "./getting-started/checklist"
 import { useProgress } from "./getting-started/progress"
+import { courseSections } from "./getting-started/recipes"
 
-const courses = [
-  ["beginner", "Beginner", "Connect Gmail and give Moss web search."],
-  [
-    "intermediate",
-    "Intermediate",
-    "Link records, save a view and make an agent.",
-  ],
-  ["advanced", "Advanced", "Automate email and track field changes."],
-] as const
 const projects = [
   ["collection", "Create a kind", "Describe what you want to keep track of."],
   ["view", "Create a view", "Choose what to show and how to sort it."],
@@ -33,18 +25,55 @@ const projects = [
   ["watch", "Create an automation", "Flag a phrase in your own records."],
 ] as const
 
-function Paths({
-  title,
-  items,
-}: {
-  title: string
-  items: readonly (readonly [string, string, string])[]
-}) {
+function LearningSections() {
   return (
     <section className="min-w-0">
-      <h2 className="mb-2 text-[17px] font-semibold tracking-tight">{title}</h2>
+      <h2 className="mb-2 text-[17px] font-semibold tracking-tight">
+        Learn by doing
+      </h2>
+      {courseSections.map(({ title, step, lessons }) => (
+        <section
+          key={step}
+          aria-labelledby={`home-${step}`}
+          className="border-t py-3 text-sm"
+        >
+          <h3 id={`home-${step}`}>
+            <Link
+              to="/getting-started"
+              search={{ step }}
+              className="flex items-center gap-2 font-medium hover:underline"
+            >
+              {title}
+              <ChevronRightIcon className="size-4 text-faint" aria-hidden />
+            </Link>
+          </h3>
+          <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[13px]">
+            {lessons.map((r) => (
+              <li key={r.id}>
+                <Link
+                  to="/getting-started"
+                  search={{ step, lesson: r.id }}
+                  className="inline-block py-0.5 text-primary-text hover:underline"
+                >
+                  {r.shortTitle ?? r.title}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </section>
+  )
+}
+
+function Projects() {
+  return (
+    <section className="min-w-0">
+      <h2 className="mb-2 text-[17px] font-semibold tracking-tight">
+        Build with Moss
+      </h2>
       <ul className="divide-y border-t">
-        {items.map(([step, label, detail]) => (
+        {projects.map(([step, label, detail]) => (
           <li key={step}>
             <Link
               to="/getting-started"
@@ -162,8 +191,8 @@ export function HomePage() {
       <NeedsAttention />
       <GettingStarted key={getRepository()} progress={progress} />
       <div className="mt-7 grid gap-x-9 gap-y-6 md:grid-cols-2">
-        <Paths title="Learn by doing" items={courses} />
-        <Paths title="Build with Moss" items={projects} />
+        <LearningSections />
+        <Projects />
       </div>
     </DocPage>
   )

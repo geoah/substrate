@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Link, useBlocker } from "@tanstack/react-router"
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 
@@ -9,6 +9,7 @@ import { Button, buttonVariants } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
+import { scrollIntoPage } from "@/hooks/use-page-scroll"
 import { parseCapDollars } from "@/lib/agent-runs"
 import { splitKind } from "@/lib/api/http"
 import type { KindInfo } from "@/lib/api/types"
@@ -27,6 +28,7 @@ import { watchFields } from "./watch-fields"
 import { Preview } from "./preview"
 import {
   coachPlan,
+  courseSections,
   collectionPlan,
   recipes,
   type Plan,
@@ -385,7 +387,7 @@ function Configure({
           <label className="block">
             Daily budget (USD)
             <Input
-              className="mt-1 w-32"
+              className="mt-1 block w-32"
               required
               inputMode="decimal"
               value={cap}
@@ -468,6 +470,100 @@ function Configure({
 
 type Guard = "idle" | "applying" | "partial"
 
+type ListProps = {
+  local: KindInfo[]
+  choose: (recipe: Recipe) => void
+}
+
+function RecipeList({
+  lessons,
+  local,
+  choose,
+  starter,
+}: ListProps & { lessons: Recipe[]; starter?: boolean }) {
+  return (
+    <ol className="divide-y border-y">
+      {lessons.map((r, index) => (
+        <li key={r.id}>
+          <button
+            type="button"
+            className="flex w-full cursor-pointer items-center gap-3 rounded-sm py-3 text-left hover:bg-hover"
+            onClick={() => choose(r)}
+          >
+            {!starter && (
+              <span className="w-5 text-center text-sm text-muted-foreground tabular-nums">
+                {index + 1}
+              </span>
+            )}
+            <span className="flex-1">
+              <span className="block font-medium">{r.title}</span>
+              <span className="mt-0.5 block text-[13px] text-muted-foreground">
+                {existingCollection(r, local)
+                  ? "Collection ready · Open or add a record"
+                  : r.description}
+              </span>
+            </span>
+            <ChevronRightIcon aria-hidden className="size-4 text-faint" />
+          </button>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+// The guide changes its search parameters within a single shell page. Place
+// the reader at the lesson title or back at the section they came from.
+function useLessonHeading(destination: string | undefined, atTop: boolean) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    const target = heading.current
+    if (!target) return
+    target.focus({ preventScroll: true })
+    const page = atTop && target.closest('[data-slot="doc-page"]')
+    scrollIntoPage(page || target, { block: "start" })
+  }, [destination, atTop])
+  return heading
+}
+
+function LessonHeading({ title }: { title: string }) {
+  const heading = useLessonHeading(title, true)
+  return (
+    <h2
+      ref={heading}
+      tabIndex={-1}
+      className="text-lg font-semibold outline-none"
+    >
+      {title}
+    </h2>
+  )
+}
+
+function LessonSections({ step, ...list }: ListProps & { step?: string }) {
+  const heading = useLessonHeading(step, step === "beginner")
+  return (
+    <div className="space-y-7">
+      {courseSections.map((section) => (
+        <section key={section.step} aria-labelledby={`lessons-${section.step}`}>
+          <div className="mb-2 flex items-baseline gap-2">
+            <h2
+              id={`lessons-${section.step}`}
+              tabIndex={-1}
+              ref={step === section.step ? heading : undefined}
+              className="scroll-mt-6 text-[17px] font-semibold tracking-tight outline-none focus:text-primary-text"
+            >
+              {section.title}
+            </h2>
+            <span className="text-[13px] text-muted-foreground">
+              {section.lessons.length} lessons
+            </span>
+          </div>
+          <RecipeList lessons={section.lessons} {...list} />
+        </section>
+      ))}
+    </div>
+  )
+}
+
 export function Build(context: Context) {
   const [guard, setGuard] = useState<Guard>("idle")
   const [started, setStarted] = useState(false)
@@ -485,11 +581,9 @@ export function Build(context: Context) {
     context
   const workshop = isProject(step)
   const starter = step === "build" || !step
-  const lessons = recipes.filter((r) =>
-    starter
-      ? r.action === "collection"
-      : r.level.toLowerCase() === step && !!r.lesson
-  )
+  const lessons = starter
+    ? recipes.filter((r) => r.action === "collection")
+    : (courseSections.find((section) => section.step === step)?.lessons ?? [])
   const recipe = navigate ? lessons.find((r) => r.id === lesson) : selected
   function setRecipe(next?: Recipe) {
     if (!navigate) return setSelected(next)
@@ -577,7 +671,7 @@ export function Build(context: Context) {
             <ChevronLeftIcon />
             {starter ? "All examples" : "All lessons"}
           </Button>
-          <h2 className="text-lg font-semibold">{recipe.title}</h2>
+          <LessonHeading title={recipe.title} />
           {!starter && recipe.lesson && <p>{recipe.lesson}</p>}
           <Configure
             key={recipe.title}
@@ -615,32 +709,16 @@ export function Build(context: Context) {
               </p>
             </>
           )}
-          <ol className="divide-y border-y">
-            {lessons.map((r, index) => (
-              <li key={r.title}>
-                <button
-                  type="button"
-                  className="flex w-full cursor-pointer items-center gap-3 rounded-sm py-4 text-left hover:bg-hover"
-                  onClick={() => setRecipe(r)}
-                >
-                  {!starter && (
-                    <span className="w-5 text-center text-sm text-muted-foreground tabular-nums">
-                      {index + 1}
-                    </span>
-                  )}
-                  <span className="flex-1">
-                    <span className="block font-medium">{r.title}</span>
-                    <span className="mt-0.5 block text-[13px] text-muted-foreground">
-                      {existingCollection(r, local)
-                        ? "Collection ready · Open or add a record"
-                        : r.description}
-                    </span>
-                  </span>
-                  <ChevronRightIcon aria-hidden className="size-4 text-faint" />
-                </button>
-              </li>
-            ))}
-          </ol>
+          {starter ? (
+            <RecipeList
+              lessons={lessons}
+              local={local}
+              choose={setRecipe}
+              starter
+            />
+          ) : (
+            <LessonSections step={step} local={local} choose={setRecipe} />
+          )}
           {starter && (
             <Link
               className="block text-primary-text hover:underline"

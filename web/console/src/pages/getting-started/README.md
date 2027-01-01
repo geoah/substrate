@@ -3,7 +3,8 @@
 Start in [recipes.yaml](recipes.yaml). The guide reads entries in order.
 Each has a stable URL id, title, short description, level and action. Give it a `lesson`
 explaining one idea and a `practice` exercise with an observable result to
-include it in **Learn by doing**. Every `collection` also appears in the
+include it in its **Learn by doing** section. Use `shortTitle` for the link
+on Home. Without one the link uses the full title. Every `collection` also appears in the
 first-run examples. For a starter only, omit the lesson and exercise.
 
 For example, a new collection needs only a YAML entry.

@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { parseAllDocuments } from "yaml"
@@ -122,17 +123,26 @@ describe("Building from Getting started", () => {
   })
 
   it.each(["beginner", "intermediate", "advanced"])(
-    "lists hands-on %s lessons",
+    "shows every lesson in its own section from the %s shortcut",
     (step) => {
       open({ step })
-      const lessons = recipes.filter(
-        (r) => r.level.toLowerCase() === step && r.lesson
-      )
-      expect(lessons.length).toBeGreaterThanOrEqual(2)
-      for (const lesson of lessons) {
-        expect(lesson.practice).toBeTruthy()
-        expect(screen.getByText(lesson.title)).toBeTruthy()
+      for (const name of ["Beginner", "Intermediate", "Advanced"]) {
+        const section = within(screen.getByRole("region", { name }))
+        const lessons = recipes.filter((r) => r.level === name && r.lesson)
+        expect(lessons.length).toBeGreaterThanOrEqual(2)
+        expect(section.getAllByRole("button")).toHaveLength(lessons.length)
+        for (const lesson of lessons) {
+          expect(lesson.practice).toBeTruthy()
+          expect(section.getByText(lesson.title)).toBe(
+            screen.getByText(lesson.title)
+          )
+        }
       }
+      click(/Track changes to a field/)
+      expect(
+        screen.getByRole("heading", { name: "Track changes to a field" })
+      ).toBeTruthy()
+      expect(screen.getByText("Try it yourself")).toBeTruthy()
     }
   )
 

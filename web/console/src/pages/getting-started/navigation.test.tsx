@@ -17,8 +17,11 @@ import {
   waitFor,
 } from "@testing-library/react"
 
+import { scrollIntoPage } from "@/hooks/use-page-scroll"
 import type { KindInfo } from "@/lib/api/types"
 import { Build } from "./build"
+
+vi.mock("@/hooks/use-page-scroll", () => ({ scrollIntoPage: vi.fn() }))
 
 const local: KindInfo[] = [
   {
@@ -38,20 +41,22 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it("keeps a partly applied recipe on cancel and needs one confirmation to leave", async () => {
+function openGuide(entry: string) {
   const root = createRootRoute()
   const guide = createRoute({
     getParentRoute: () => root,
     path: "/getting-started",
-    validateSearch: (s): { lesson?: string } => ({
+    validateSearch: (s): { step?: string; lesson?: string } => ({
+      step: typeof s.step === "string" ? s.step : undefined,
       lesson: typeof s.lesson === "string" ? s.lesson : undefined,
     }),
     component: function Lessons() {
-      const { lesson } = guide.useSearch()
+      const { step, lesson } = guide.useSearch()
       const navigate = useNavigate()
       return (
         <Build
-          step="advanced"
+          key={step}
+          step={step}
           lesson={lesson}
           local={local}
           kinds={local}
@@ -66,7 +71,7 @@ it("keeps a partly applied recipe on cancel and needs one confirmation to leave"
   const router = createRouter({
     routeTree: root.addChildren([guide]),
     history: createMemoryHistory({
-      initialEntries: ["/getting-started?step=advanced&lesson=history"],
+      initialEntries: [entry],
     }),
   })
   vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
@@ -87,8 +92,41 @@ it("keeps a partly applied recipe on cancel and needs one confirmation to leave"
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
-  const click = async (name: string) =>
-    fireEvent.click(await screen.findByRole("button", { name }))
+  return router
+}
+
+const click = async (name: string | RegExp) =>
+  fireEvent.click(await screen.findByRole("button", { name }))
+
+it("opens an advanced lesson from the beginner shortcut and returns to its section", async () => {
+  const router = openGuide("/getting-started?step=beginner")
+  await click(/Track changes to a field/)
+  const heading = await screen.findByRole("heading", {
+    name: "Track changes to a field",
+  })
+  expect(document.activeElement).toBe(heading)
+  expect(scrollIntoPage).toHaveBeenLastCalledWith(heading, { block: "start" })
+  expect(router.state.location.search).toMatchObject({
+    step: "advanced",
+    lesson: "history",
+  })
+  await click("All lessons")
+  const advanced = await screen.findByRole("heading", { name: "Advanced" })
+  expect(document.activeElement).toBe(advanced)
+  expect(scrollIntoPage).toHaveBeenLastCalledWith(advanced, { block: "start" })
+  expect(router.state.location.search).toEqual({ step: "advanced" })
+})
+
+it("places the reader back at Beginner from a long lesson", async () => {
+  openGuide("/getting-started?step=beginner&lesson=places")
+  await click("All lessons")
+  const beginner = await screen.findByRole("heading", { name: "Beginner" })
+  expect(document.activeElement).toBe(beginner)
+  expect(scrollIntoPage).toHaveBeenLastCalledWith(beginner, { block: "start" })
+})
+
+it("keeps a partly applied recipe on cancel and needs one confirmation to leave", async () => {
+  const router = openGuide("/getting-started?step=advanced&lesson=history")
   await click("Review changes")
   await click("Apply and enable")
   await screen.findByText("Retry trigger")
