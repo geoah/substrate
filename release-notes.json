@@ -1,5 +1,37 @@
 [
   {
+    "version": "0.148.0",
+    "date": "2027-01-01",
+    "inputs": {},
+    "omitted": [],
+    "added": [
+      {
+        "scope": "Account",
+        "text": "See when a sign-in, app or token was last used and how many scheduled actions revoking it would affect.",
+        "sources": [
+          "0f9a530f8f80",
+          "#1984@36ef5e1f871c"
+        ]
+      },
+      {
+        "scope": "Console",
+        "text": "Start on Home to set up Moss, learn by building collections and automations, or describe a project in chat and review the changes before applying them.",
+        "sources": [
+          "#1985@463766a3f150"
+        ]
+      }
+    ],
+    "fixed": [
+      {
+        "scope": "Providers",
+        "text": "Canceled meetings from ended or split series leave the calendar.",
+        "sources": [
+          "#1980@ed1baf083ee3"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.147.0",
     "date": "2026-12-30",
     "inputs": {

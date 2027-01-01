@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.148.0](https://github.com/geoah/substrate/compare/v0.147.0...v0.148.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **auth:** Stop the server and back up PostgreSQL, the data root and the archive together before upgrading. Keep the credential key separately. On first start, migration 0038 adds the token_uses table to record when a token was last used. Older servers refuse the upgraded database. To roll back, stop the new server, restore the pre-upgrade database, data root and archive together, then start the previous version with its original credential key.
+
+### Added
+
+* **auth:** count scheduled actions affected by revoking a sign-in, app or token ([0f9a530](https://github.com/geoah/substrate/commit/0f9a530f8f80da86be2db2c68a6e44098a571384))
+* **auth:** show when a token was last used ([#1984](https://github.com/geoah/substrate/issues/1984)) ([36ef5e1](https://github.com/geoah/substrate/commit/36ef5e1f871c08d5a0c4e451acac4978473192b9))
+* **console:** guide setup, teach with hands-on lessons and build with Moss ([#1985](https://github.com/geoah/substrate/issues/1985)) ([463766a](https://github.com/geoah/substrate/commit/463766a3f150763f3ea21671f845f3c5cd0736a7))
+
+
+### Fixed
+
+* **google:** remove calendar meetings that Google no longer shows ([#1980](https://github.com/geoah/substrate/issues/1980)) ([ed1baf0](https://github.com/geoah/substrate/commit/ed1baf083ee39ee025272b6170933d4381d35cab))
+
 ## [0.147.0](https://github.com/geoah/substrate/compare/v0.146.0...v0.147.0) (2026-12-30)
 
 
