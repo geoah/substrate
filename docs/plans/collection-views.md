@@ -1,10 +1,11 @@
 # Calendar, board and gallery views of a collection
 
-Status: proposal, 2026-12-24. Nothing here is built. The screenshots are
-prototypes: a throwaway page drawn with the console's own components over
-invented records, and none of its code is in this change. The reads and
+Status: proposal, 2027-01-01. Nothing here is built. All three layouts are
+**experimental**: [what that means](#experimental-at-first) is below. The
+screenshots are prototypes: a throwaway page drawn with the console's own
+components over invented records, and its code was not kept. The reads and
 refusals described as today's were run against a server built from `main` at
-`9b7bf0bb0`.
+`00ab369d3`.
 
 ## The problem
 
@@ -19,6 +20,7 @@ compare flats by their photos.
 
 - **A layout is part of a saved view.** The saved view gains three optional
   fields: `layout`, `date` and `picture`. Kinds declare nothing new.
+- **All three ship as experimental**, and the "Show as" menu says so.
 - **Build the board first**, then the calendar, then the gallery. The board
   needs no server change. The gallery needs small copies of pictures, which
   the server cannot serve today.
@@ -64,12 +66,34 @@ Two other places were ruled out:
 - **`substrate.reamde.dev/console/recordview`.** It lays out the page of one
   record, not a list of them.
 
+### Experimental at first
+
+The board, the calendar and the gallery are `experimental` in the sense of
+[the stability labels](../stability.md#the-three-labels): each may change or go
+in any release, without notice. The table is not.
+
+- **In the console**, the "Show as" menu tags each of the three. The console
+  has tags for `alpha` and `beta` today, so the first slice adds
+  `experimental`, with the tooltip "Experimental: may change or go in any
+  release".
+- **In the stored fields.** `collectionview` is in the `console` package, which
+  is already `experimental`. The owner's views are in `core`, which is
+  `stable`, so the first slice lists `layout`, `date` and `picture` in
+  [stability.md](../stability.md#outside-the-promise-by-name) as outside that
+  label.
+- **If a layout goes**, a view that names it opens as a table with the same
+  filter and sort. No record is lost, because a layout stores nothing on the
+  records it shows.
+
+Each layout loses the tag on its own, by a later decision.
+
 ### Choosing a layout
 
 ![Prototype: the Show as menu open on a collection of job applications, with Gallery unavailable](collection-views/8-switcher.png)
 
 *Prototype, invented data. "Show as" lists the four layouts. One the kind
-cannot fill is disabled and says why.*
+cannot fill is disabled and says why. The tags were added to the picture
+afterwards.*
 
 Beside it, one control names the property in use: "Columns: Status",
 "Date: When" or "Picture: Photo". On a phone it moves inside the "Show as"
@@ -282,17 +306,21 @@ data:
   picture goes. So does a file the browser cannot draw.
 - **Loading.** Cards come 48 at a time, and a picture loads as it nears the
   screen. The picture is cropped to 3:2.
-- **Size.** The server returns only the original file, up to 64 MiB, so 48
-  phone photos could be hundreds of megabytes. The gallery therefore waits for
+- **Size.** The server returns only the original file, up to 64 MiB, so a page
+  of phone photos could be hundreds of megabytes. The gallery therefore waits for
   a read that returns a small copy, such as
   `GET /api/v1/blobs/{digest}?width=480`. The copy can be made again from the
   original at any time, so it stays out of the archive.
 
-**What depends on the media work.** Another change, in progress, covers
-several files on one property and pictures inside Markdown text. This proposal
-assumes only today's single `blobref`. Three things wait for that change: using
-the first of several files, using the first picture in a text, and sharing one
-way of loading pictures that need a sign-in.
+- **Several files on one property.** The card shows the first picture among
+  them. Pictures inside a `markdown` property are left out at first.
+
+Pictures as a property and the code that loads them landed while this was
+written ([#1896](https://github.com/geoah/substrate/pull/1896)), and the
+gallery uses both. That code already makes small pictures for the table, but
+in the browser: it downloads each original whole, skips files over 16 MiB, and
+makes them 256 pixels wide, too few for a card. So the gallery still needs the
+server to make them.
 
 ## What the server must offer
 
@@ -310,8 +338,9 @@ Two rules for whoever builds the calendar:
 - **Filter on `at` even when the kind calls its date `dueAt`.** Filtering a task
   by `dueAt` returns the repeating task once and none of its later times.
 - **Stop at 2,000 records a month and say so.** The window read refuses
-  `count`, so the page says "Showing the first 2,000". A read that counts per
-  day can wait until a real collection reaches this.
+  `count` for a kind that can repeat, so the page says "Showing the first
+  2,000" and cannot say of how many. A read that counts per day can wait until
+  a real collection reaches this.
 
 ## Phones, keyboard and screen readers
 
@@ -339,8 +368,8 @@ Two rules for whoever builds the calendar:
 Each slice ships and is useful alone.
 
 1. **Board with the Move button.** The three fields on both stored shapes, the
-   "Show as" menu, and a decision record. Enums sorting in declared order can
-   go in beside it.
+   "Show as" menu with its tags, the line in `stability.md`, and a decision
+   record. Enums sorting in declared order can go in beside it.
 2. **Dragging on the board.**
 3. **Calendar month**, for reading and adding.
 4. **Moving a record on the calendar**, and the week view.
@@ -352,6 +381,9 @@ records from the overview, it needs nothing new from the server, and many kinds
 already have a state: every kind that binds `lifecycle`, tasks included.
 
 ## Decisions for the owner
+
+Settled: all three layouts are experimental. Still open, each to be answered
+before the slice it affects:
 
 1. **Three fields on the saved view**, and nothing on kinds. Recommended: yes.
 2. **Board first, gallery last.** Recommended: yes. If pictures matter most,
