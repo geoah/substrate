@@ -112,8 +112,8 @@ export const CHAT_LIST_WINDOW = 100
  * messages. */
 export const THREAD_LISTS_KEY = ["records", [`${LLM_PACKAGE}/thread`]] as const
 
-/** Interactive conversations, most recently active first: Home's recent chats
- * and the fallback chat list before pin/archive marks. */
+/** Interactive conversations, most recently active first, for the fallback
+ * chat list before pin/archive marks. */
 export function conversationsQueryOptions(first = CHAT_LIST_WINDOW) {
   return recordsQueryOptions({
     authority: CORE_AUTHORITY,

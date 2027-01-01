@@ -47,6 +47,7 @@ import {
   InfoIcon,
 } from "lucide-react"
 
+import { ComposerFrame } from "./chat-surface"
 import { useChatImages } from "./chat-images"
 import { AgentMark } from "@/components/agent/agent-mark"
 import { ReviewChoices } from "@/components/agent/review-choices"
@@ -802,14 +803,7 @@ export function Composer({
           : "px-3.5 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-4 md:px-6"
       )}
     >
-      <div
-        className={cn(
-          "@container flex flex-col gap-2 rounded-2xl border border-border-strong bg-background transition-shadow focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/15",
-          variant === "landing"
-            ? "px-4 py-3 shadow-card"
-            : "px-3.5 py-2.5 shadow-[0_1px_3px_rgba(0,0,0,0.04)]"
-        )}
-      >
+      <ComposerFrame variant={variant}>
         {typed && attachments.previews}
         {spoken ? (
           <VoiceLine
@@ -1199,7 +1193,7 @@ export function Composer({
             )}
           </div>
         </div>
-      </div>
+      </ComposerFrame>
     </div>
   )
 }

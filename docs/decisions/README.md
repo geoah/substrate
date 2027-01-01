@@ -533,3 +533,4 @@ Those are a reviewer's, which is where `docscheck.sh` already draws its line.
 | [0392](0392-an-assistant-saves-what-its-owner-tells-it-to-remember-at-once.md) | An assistant saves what its owner tells it to remember at once | proposed |
 | [0393](0393-a-tool-of-several-accounts-goes-to-the-one-that-has-what-it-names.md) | A tool of several accounts goes to the one that has what it names | proposed |
 | [0394](0394-a-spoken-yes-approves-only-what-was-read-out-whole.md) | A spoken yes approves only what was read out whole | proposed |
+| [0395](0395-home-offers-setup-lessons-and-projects.md) | Home offers setup, lessons and projects | accepted |

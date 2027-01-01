@@ -25,6 +25,7 @@ import { AuthorityPage, PackagePage } from "@/pages/authority"
 import { ConnectPage } from "@/pages/connect"
 import { AuthorizePage } from "@/pages/authorize"
 import { ChangeRequestDetailPage } from "@/pages/change-request-detail"
+import { GettingStartedPage } from "@/pages/getting-started/page"
 import { HomePage } from "@/pages/home"
 import { LoginPage } from "@/pages/login"
 import { MergeRequestDetailPage } from "@/pages/merge-request-detail"
@@ -227,6 +228,19 @@ export const homeRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "/",
   component: HomePage,
+})
+
+export const gettingStartedRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: "/getting-started",
+  validateSearch: (
+    search: Record<string, unknown>
+  ): { step?: string; lesson?: string; kind?: string } => ({
+    step: searchText(search.step),
+    lesson: searchText(search.lesson),
+    kind: searchText(search.kind),
+  }),
+  component: GettingStartedPage,
 })
 
 // The changelog is History now; an old link lands there with its facets.
@@ -754,6 +768,7 @@ const routeTree = rootRoute.addChildren([
   connectRoute,
   shellRoute.addChildren([
     homeRoute,
+    gettingStartedRoute,
     changelogRoute,
     registryRoute,
     searchRoute,

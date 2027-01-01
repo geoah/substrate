@@ -1,0 +1,411 @@
+kind: substrate.reamde.dev/core/package
+metadata:
+  id: ~/trips
+data:
+  authority: "~"
+  package: trips
+---
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: ~/trips/place
+data:
+  authority: "~"
+  package: trips
+  names:
+    singular: place
+  description: Save a city and a reason to go with each place.
+  displayTemplate: "{name}"
+  properties:
+    name:
+      type: string
+    city:
+      type: string
+    reason:
+      type: string
+---
+kind: substrate.reamde.dev/core/package
+metadata:
+  id: ~/writing
+data:
+  authority: "~"
+  package: writing
+---
+kind: substrate.reamde.dev/core/agent
+metadata:
+  id: ~/writing/coach
+data:
+  authority: "~"
+  package: writing
+  description: A writing coach for text you share in chat.
+  prompt: Help me revise what I paste into chat. Ask who it’s for, suggest one change at a time and explain why.
+  purpose: primary
+  runsOn:
+    - ref: substrate.reamde.dev/llm/model/openai:gpt-6.2-sol
+  budgets:
+    spendCentsPerDay: 50
+---
+kind: substrate.reamde.dev/core/package
+metadata:
+  id: ~/tidy
+data:
+  authority: "~"
+  package: tidy
+---
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: ~/tidy/cleanlist
+data:
+  authority: "~"
+  package: tidy
+  description: Trim each line of a pasted list and drop empty lines. Keep only lines containing the saved phrase, ignoring case. Keep the first occurrence of each exact line. Sort A to Z, ignoring case.
+  runtime: python
+  effect: read
+  offer:
+    agents: true
+  arguments:
+    - name: text
+      type: string
+      required: true
+      description: The list, one item per line.
+  returns:
+    - name: text
+      type: string
+      description: The cleaned list.
+  line:
+    icon: tool
+    action: Clean a list
+    doing: Cleaning a list
+    done: Cleaned a list
+  source: |
+    def main(input, host):
+        lines = [line.strip() for line in input["args"]["text"].splitlines()]
+        lines = [line for line in lines if line]
+        phrase = "a.".casefold()
+        lines = [line for line in lines if phrase in line.casefold()]
+        lines = list(dict.fromkeys(lines))
+        lines.sort(key=str.casefold)
+        return {"output": {"text": "\n".join(lines)}}
+---
+kind: substrate.reamde.dev/core/package
+metadata:
+  id: ~/watchlist
+data:
+  authority: "~"
+  package: watchlist
+---
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: ~/watchlist/followup
+data:
+  authority: "~"
+  package: watchlist
+  names:
+    singular: followup
+  label:
+    singular: Follow-up
+    plural: Follow-ups
+  description: Text matched in ~/trips/place and a link to the original record.
+  displayTemplate: "{text}"
+  properties:
+    text:
+      type: string
+    source:
+      type: reference
+    done:
+      type: bool
+---
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: ~/watchlist/flag
+data:
+  authority: "~"
+  package: watchlist
+  description: Create one follow-up per match and keep any edits you make.
+  runtime: python
+  permissions:
+    writes:
+      - ~/watchlist/followup
+  source: |
+    def main(input, host):
+        record = (input.get("envelope") or {}).get("record")
+        if not record:
+            return {}
+        source = record["kind"] + "/" + record["id"]
+        host.effects.put(
+            "~/watchlist/followup", host.ids.minted(source),
+            properties={"text": record["properties"]["name"],
+                        "source": source, "done": False},
+            if_version=0, on_conflict="yield")
+        return {}
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: watchlist-followup
+  ifVersion: 0
+data:
+  properties:
+    label: Follow up on “Tower”
+    enabled: true
+    source:
+      record:
+        kinds:
+          - ~/trips/place
+        ops:
+          - create
+          - update
+        when: record != null && (change.op == "create" || ("changed" in change && "name" in change.changed)) && "name" in record.properties && type(record.properties["name"]) == string && record.properties["name"].matches("(?i)Tower")
+    callable: substrate.reamde.dev/core/function/~/watchlist/flag
+---
+kind: substrate.reamde.dev/core/package
+metadata:
+  id: ~/bills
+data:
+  authority: "~"
+  package: bills
+---
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: ~/bills/followup
+data:
+  authority: "~"
+  package: bills
+  names:
+    singular: followup
+  label:
+    singular: Invoice follow-up
+    plural: Invoice follow-ups
+  description: Text matched in providers.substrate.reamde.dev/google/gmailmessage and a link to the original record.
+  displayTemplate: "{text}"
+  properties:
+    text:
+      type: string
+    source:
+      type: reference
+    done:
+      type: bool
+---
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: ~/bills/flag
+data:
+  authority: "~"
+  package: bills
+  description: Create one follow-up per match and keep any edits you make.
+  runtime: python
+  permissions:
+    writes:
+      - ~/bills/followup
+  source: |
+    def main(input, host):
+        record = (input.get("envelope") or {}).get("record")
+        if not record:
+            return {}
+        source = record["kind"] + "/" + record["id"]
+        host.effects.put(
+            "~/bills/followup", host.ids.minted(source),
+            properties={"text": record["properties"]["subject"],
+                        "source": source, "done": False},
+            if_version=0, on_conflict="yield")
+        return {}
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: bills-followup
+  ifVersion: 0
+data:
+  properties:
+    label: Follow up on “invoice”
+    enabled: true
+    source:
+      record:
+        kinds:
+          - providers.substrate.reamde.dev/google/gmailmessage
+        ops:
+          - create
+          - update
+        when: record != null && (change.op == "create" || ("changed" in change && "subject" in change.changed)) && "subject" in record.properties && type(record.properties["subject"]) == string && record.properties["subject"].matches("(?i)(^|[^\\p{L}\\p{M}\\p{N}_])invoice($|[^\\p{L}\\p{M}\\p{N}_])")
+    callable: substrate.reamde.dev/core/function/~/bills/flag
+---
+kind: substrate.reamde.dev/core/package
+metadata:
+  id: ~/readingqueue
+data:
+  authority: "~"
+  package: readingqueue
+---
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: ~/readingqueue/shortlistentry
+data:
+  authority: "~"
+  package: readingqueue
+  names:
+    singular: shortlistentry
+  label:
+    singular: Shortlist entry
+    plural: Shortlist entries
+  description: Links from one matching email. Check the destination before opening a link.
+  displayTemplate: "{subject}"
+  properties:
+    subject:
+      type: string
+    links:
+      type: url
+      repeated: true
+    source:
+      type: reference
+      mustExist: true
+      onDelete: cascade
+    done:
+      type: bool
+---
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: ~/readingqueue/collectlinks
+data:
+  authority: "~"
+  package: readingqueue
+  description: Save up to ten distinct HTTPS links from a message without fetching them.
+  runtime: python
+  permissions:
+    writes:
+      - ~/readingqueue/shortlistentry
+  source: |
+    import re
+    from urllib.parse import urlsplit, urlunsplit
+
+    _CANDIDATE = re.compile(r"""(?<![\w./:=+-])https://[^\s<>"'\x60]+""", re.I | re.ASCII)
+    _DOMAIN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
+
+    def links_in(body):
+        links = []
+        for match in _CANDIDATE.finditer(body):
+            raw = match.group().rstrip(".,;:!?]")
+            # Drop Markdown's closing parenthesis, keeping a balanced pair in a path.
+            if raw.endswith(")") and raw.count(")") > raw.count("("):
+                raw = raw[:-1]
+            if (len(raw) > 2048 or not raw.isascii() or not raw.isprintable()
+                    or "\\" in raw or re.search(r"%(?![0-9a-fA-F]{2})", raw)):
+                continue
+            try:
+                parts = urlsplit(raw)
+            except ValueError:
+                continue
+            # Validate the whole authority to exclude userinfo, IPs and other ports.
+            host = parts.netloc.lower().removesuffix(":443")
+            if (len(host) > 253 or not _DOMAIN.fullmatch(host)
+                    or host.endswith((".localhost", ".local", ".internal", ".home.arpa"))):
+                continue
+            url = urlunsplit(("https", host, parts.path or "/", parts.query, parts.fragment))
+            if url not in links:
+                links.append(url)
+                if len(links) == 10:
+                    break
+        return links
+
+    def main(input, host):
+        record = (input.get("envelope") or {}).get("record")
+        if not record:
+            return {}
+        props = record["properties"]
+        links = links_in(props.get("body") or "")
+        if links:
+            source = record["kind"] + "/" + record["id"]
+            host.effects.put(
+                "~/readingqueue/shortlistentry", host.ids.minted(source),
+                properties={"subject": props["subject"], "links": links,
+                            "source": source, "done": False},
+                if_version=0, on_conflict="yield")
+        return {}
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: readingqueue-shortlistentry
+  ifVersion: 0
+data:
+  properties:
+    label: Collect links from messages about “book”
+    enabled: true
+    source:
+      record:
+        kinds:
+          - providers.substrate.reamde.dev/google/gmailmessage
+        ops:
+          - create
+          - update
+        when: record != null && (change.op == "create" || ("changed" in change && ("subject" in change.changed || "body" in change.changed))) && "subject" in record.properties && type(record.properties["subject"]) == string && record.properties["subject"].matches("(?i)(^|[^\\p{L}\\p{M}\\p{N}_])book($|[^\\p{L}\\p{M}\\p{N}_])")
+    callable: substrate.reamde.dev/core/function/~/readingqueue/collectlinks
+---
+kind: substrate.reamde.dev/core/package
+metadata:
+  id: ~/snapshots
+data:
+  authority: "~"
+  package: snapshots
+---
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: ~/snapshots/snapshot
+data:
+  authority: "~"
+  package: snapshots
+  names:
+    singular: snapshot
+  label:
+    singular: Snapshot
+    plural: Snapshots
+  description: The value of reason on ~/trips/place when the trigger ran.
+  displayTemplate: "{text}"
+  properties:
+    text:
+      type: text
+    sourceVersion:
+      type: int
+    source:
+      type: reference
+      kind: ~/trips/place
+      mustExist: true
+      onDelete: cascade
+---
+kind: substrate.reamde.dev/core/function
+metadata:
+  id: ~/snapshots/capture
+data:
+  authority: "~"
+  package: snapshots
+  description: Save one snapshot per version of the record observed by the trigger.
+  runtime: python
+  permissions:
+    writes:
+      - ~/snapshots/snapshot
+  source: |
+    def main(input, host):
+        record = (input.get("envelope") or {}).get("record")
+        if not record:
+            return {}
+        source = record["kind"] + "/" + record["id"]
+        version = host.version(record)
+        host.effects.put(
+            "~/snapshots/snapshot", host.ids.minted(source, str(version)),
+            properties={"source": source, "sourceVersion": version,
+                        "text": record["properties"]["reason"]},
+            if_version=0, on_conflict="yield")
+        return {}
+---
+kind: substrate.reamde.dev/core/trigger
+metadata:
+  id: snapshots-snapshot
+  ifVersion: 0
+data:
+  properties:
+    label: Save snapshots of ~/trips/place · reason
+    enabled: true
+    source:
+      record:
+        kinds:
+          - ~/trips/place
+        ops:
+          - create
+          - update
+        when: record != null && (change.op == "create" || ("changed" in change && "reason" in change.changed)) && "reason" in record.properties && type(record.properties["reason"]) == string
+    callable: substrate.reamde.dev/core/function/~/snapshots/capture

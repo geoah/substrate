@@ -1,0 +1,253 @@
+# The guide renders these in order. Collections and Moss drafts share a preview.
+- id: places
+  shortTitle: Places
+  title: Create a kind for places
+  topics: [kind, record]
+  level: Beginner
+  action: collection
+  lesson: >-
+    A kind is the form you reuse. A record is one filled-in form. Give each
+    place a city of its own so you can find all the places in one city later.
+  practice: >-
+    Save the example record, open Places and add another place in the same
+    city. Try filtering the collection by city.
+  description: Save a city and a reason to go with each place.
+  package: trips
+  name: place
+  fields:
+    - name: name
+      type: string
+      example: White Tower
+    - name: city
+      type: string
+      example: Thessaloniki
+    - name: reason
+      type: string
+      example: See the waterfront from the top
+- id: plants
+  title: Care for houseplants
+  level: Beginner
+  action: collection
+  description: Remember each plant’s room and watering schedule.
+  package: garden
+  name: plant
+  fields:
+    - name: name
+      type: string
+      example: Basil
+    - name: room
+      type: string
+      example: Kitchen
+    - name: waterEveryDays
+      type: int
+      example: 3
+- id: loans
+  title: Track things on loan
+  level: Beginner
+  action: collection
+  description: See who borrowed each item and whether it came back.
+  package: lending
+  name: loan
+  fields:
+    - name: name
+      type: string
+      example: Tent
+    - name: borrower
+      type: string
+      example: Alex
+    - name: returned
+      type: bool
+      example: false
+- id: coffee
+  title: Keep a tasting journal
+  level: Beginner
+  action: collection
+  description: Compare coffees by origin and brewing method.
+  package: brews
+  name: tasting
+  fields:
+    - name: name
+      type: string
+      example: Yirgacheffe
+    - name: method
+      type: string
+      example: Pour over
+    - name: grams
+      type: float
+      example: 18.5
+- id: gmail
+  shortTitle: Gmail
+  title: Connect Gmail
+  topics: [provider, record]
+  level: Beginner
+  action: provider
+  description: Sync your messages as records.
+  provider: providers.substrate.reamde.dev/google
+  source: providers.substrate.reamde.dev/google/gmailmessage
+  lesson: >-
+    The Google provider syncs Gmail messages as records. You choose which
+    account and services to connect.
+  steps:
+    - Add Google and set up an OAuth client if prompted.
+    - Choose your account, enable Gmail and review access before approving.
+    - Wait for the first sync before adding an automation.
+  practice: >-
+    In All data, open a message and find its subject. You can watch that field
+    for “invoice” without sending mail.
+- id: firecrawl
+  shortTitle: Firecrawl
+  title: Give Moss web search
+  topics: [provider, agent, function]
+  level: Beginner
+  action: provider
+  description: Connect Firecrawl and try a search in chat.
+  chat: true
+  provider: providers.substrate.reamde.dev/firecrawl
+  source: providers.substrate.reamde.dev/firecrawl/webdocument
+  lesson: >-
+    Firecrawl is a provider. Its search function is a tool Moss can call from
+    chat to find pages on the public web.
+  steps:
+    - Add Firecrawl. Supply a key if your server has none.
+    - Connect a model to Moss if you skipped setup.
+    - Start a chat. Searches send your query to Firecrawl and may cost credits.
+  practice: >-
+    Ask Moss for the opening hours of the White Tower in Thessaloniki with
+    a source. Open the tool call to see the search.
+- id: visits
+  shortTitle: References
+  title: Link visits to saved places
+  topics: [kind, reference]
+  level: Intermediate
+  action: link
+  lesson: >-
+    A reference links a visit to a place. Each visit can have its own date,
+    while the city and name stay on the place.
+  practice: >-
+    Open Visits and save two visits pointing to the same place. Follow the
+    link on either visit to see the original.
+  description: Connect each visit to a place you’ve saved.
+  package: outings
+  name: visit
+  fields:
+    - name: name
+      type: string
+      example: Sunday walk
+    - name: visited
+      type: date
+      example: "2027-01-01"
+  reference:
+    property: place
+    target: ~/trips/place
+    example: White Tower
+- id: view
+  shortTitle: Views
+  title: Save a custom view
+  topics: [view, record]
+  level: Intermediate
+  action: view
+  description: Choose columns and a sort order.
+  lesson: >-
+    A view changes how a collection looks. Several views can show the same
+    records without making copies.
+  practice: >-
+    Save a view of Places sorted by city. Switch between the two tabs and
+    check that the same records appear.
+- id: coach
+  shortTitle: Agents
+  title: Create a writing coach
+  topics: [agent, model, budget]
+  level: Intermediate
+  action: agent
+  agentLabel: writing coach
+  lesson: >-
+    An agent combines a model with instructions, permissions and a budget.
+    Start with a coach that uses only the text you put in chat.
+  practice: >-
+    Paste two sentences into a new chat with the coach. Ask for an edit and
+    check that its response follows your instructions.
+  description: A writing coach for text you share in chat.
+  package: writing
+  name: coach
+  prompt: >-
+    Help me revise what I paste into chat. Ask who it’s for, suggest one change
+    at a time and explain why.
+- id: cleanlist
+  shortTitle: Functions
+  title: Build a list cleaner
+  topics: [function, agent]
+  level: Intermediate
+  action: function
+  package: tidy
+  name: cleanlist
+  description: Trim, sort and filter pasted lists in chat.
+  lesson: >-
+    A function takes an input and returns a result. This one trims each line
+    and drops blank lines. Choose what else it should do.
+  practice: >-
+    Open the tool and enter Pear, Apple and Pear again on separate lines.
+    Check which item comes first and how many times Pear appears. You can
+    also ask Moss to run the tool in chat.
+- id: keyword
+  shortTitle: Triggers
+  title: Flag records by keyword
+  topics: [trigger, function, record]
+  level: Intermediate
+  action: watch
+  description: Create a follow-up when a text field matches.
+  package: watchlist
+  keyword: Tower
+  lesson: >-
+    A trigger runs a function when the text you choose appears.
+  practice: >-
+    Add a record with your keyword, then one without. Check which one appears
+    in Follow-ups.
+- id: invoices
+  shortTitle: Invoice follow-ups
+  title: Create follow-ups from invoices
+  topics: [trigger, function, reference]
+  level: Advanced
+  action: watch
+  description: Link each follow-up to its email in Gmail.
+  package: bills
+  source: providers.substrate.reamde.dev/google/gmailmessage
+  property: subject
+  keyword: invoice
+  lesson: >-
+    Flag invoices for follow-up without changing your inbox.
+  practice: >-
+    Email yourself with your phrase in the subject, like “Invoice for April”.
+    Wait for Gmail to sync, then mark the follow-up done.
+- id: booklinks
+  shortTitle: Book links
+  title: Collect links from Gmail
+  topics: [trigger, function, reference]
+  level: Advanced
+  action: watch
+  description: Match emails by a phrase in the subject.
+  package: readingqueue
+  source: providers.substrate.reamde.dev/google/gmailmessage
+  property: subject
+  extractLinks: true
+  keyword: book
+  lesson: >-
+    Collect HTTPS links from emails that match a subject phrase. Try “book”
+    for a reading list or “movie” for a watchlist.
+  practice: >-
+    Email yourself an HTTPS link with your phrase in the subject, like “Book
+    club”. Wait for Gmail to sync, then find the link in your shortlist.
+- id: history
+  shortTitle: Field history
+  title: Save snapshots of a field
+  topics: [trigger, function, record]
+  level: Advanced
+  action: watch
+  history: true
+  description: Keep earlier values linked to the original record.
+  package: snapshots
+  lesson: >-
+    A trigger runs a function when a text field changes. Each snapshot records
+    the value and points back to the original record.
+  practice: >-
+    Edit the field, wait for a snapshot, then edit it again. Compare both
+    versions in Snapshots.

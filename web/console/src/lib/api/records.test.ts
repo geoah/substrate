@@ -384,7 +384,7 @@ describe("countRecords (one-row offset probes, a server without count)", () => {
   })
 })
 
-describe("glanceCount (Home's collection sizes)", () => {
+describe("glanceCount (collection sizes)", () => {
   const fetchMock = vi.fn<typeof fetch>()
   beforeEach(() => vi.stubGlobal("fetch", fetchMock))
   afterEach(() => {

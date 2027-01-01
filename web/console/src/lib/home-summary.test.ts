@@ -1,13 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import type { BundleStatus, KindInfo } from "@/lib/api/types"
-import { collectionGroups } from "@/lib/collections"
-import {
-  dataSummary,
-  homeSections,
-  namesSummary,
-  providersSummary,
-} from "./home-summary"
+import type { BundleStatus } from "@/lib/api/types"
+import { dataSummary, namesSummary, providersSummary } from "./home-summary"
 
 function status(over: Partial<BundleStatus>): BundleStatus {
   return {
@@ -81,67 +75,15 @@ describe("providersSummary", () => {
 
 describe("dataSummary and namesSummary", () => {
   it("reads counts in words", () => {
-    expect(dataSummary(12, 2)).toEqual({
+    expect(dataSummary(12, 2, 5)).toEqual({
       big: "12 collections",
-      sub: "yours and from 2 providers",
+      sub: "5 built in · 2 providers",
     })
-    expect(dataSummary(1, 0)).toEqual({ big: "1 collection", sub: "all yours" })
+    expect(dataSummary(1, 0, 1)).toEqual({
+      big: "1 collection",
+      sub: "1 built in",
+    })
     expect(namesSummary(["a", "b", "c"])).toBe("a, b and c")
     expect(namesSummary(["a", "b", "c", "d", "e"])).toBe("a, b and 3 more")
-  })
-})
-
-function kind(identity: string): KindInfo {
-  const [authority, pkg, name] = identity.split("/")
-  return { identity, authority, package: pkg, name } as unknown as KindInfo
-}
-
-describe("homeSections", () => {
-  const yours = [
-    kind("~/tasks/task"),
-    kind("~/tasks/project"),
-    kind("~/people/person"),
-    kind("~/notes/note"),
-  ]
-  const google = ["calendarevent", "contact", "gmailthread"].map((n) =>
-    kind(`providers.substrate.reamde.dev/google/${n}`)
-  )
-
-  it("ranks yours together across packages, then each provider under its own heading", () => {
-    const sections = homeSections(
-      collectionGroups([...yours, ...google]),
-      () => true
-    )
-    expect(sections.map((s) => s.label)).toEqual(["Your data", "From Google"])
-    expect(sections[1].provider?.key).toBe("google")
-    expect(sections[1].kinds).toHaveLength(3)
-  })
-
-  it("leads with the collections that hold something", () => {
-    const sections = homeSections(
-      collectionGroups(yours),
-      (k) => k.name === "task"
-    )
-    expect(sections[0].kinds[0].name).toBe("task")
-  })
-
-  it("keeps to the cap, yours taking their share first", () => {
-    const sections = homeSections(
-      collectionGroups([...yours, ...google]),
-      () => true,
-      5,
-      4
-    )
-    expect(sections.map((s) => s.kinds.length)).toEqual([4, 1])
-  })
-
-  it("returns every primary collection when cap is Infinity", () => {
-    const sections = homeSections(
-      collectionGroups([...yours, ...google]),
-      () => true,
-      Infinity,
-      Infinity
-    )
-    expect(sections.map((s) => s.kinds.length)).toEqual([4, 3])
   })
 })

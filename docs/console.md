@@ -95,7 +95,7 @@ Collapsed, the sidebar peeks over the page while the pointer rests at the
 window's left side or on its toggle.
 
 The collections are sorted by the package that declares them, and every
-surface that lists collections (the sidebar, ⌘K, All data, Home) uses the
+surface that lists collections (the sidebar, ⌘K, All data) uses the
 same sections:
 
 - **One section per package** that holds your records, titled by the
@@ -115,7 +115,7 @@ same sections:
   ([0211](decisions/0211-the-console-groups-collections-by-package.md)).
 - **From _Provider_**: one section per provider (**From Google**, **From
   GitHub**), holding the copies that provider keeps up to date. The sidebar
-  and Home list it once the provider's four set-up steps on
+  lists it once the provider's four set-up steps on
   [Providers](#providers) are done, or while any of its collections holds a
   record, so a set-up started and left adds no empty collections there and
   what a disconnected provider brought in stays listed. All data, ⌘K and the
@@ -250,30 +250,71 @@ bookmarks or downloaded files.
 
 ## Home
 
-**Home** (`/`) is what the substrate holds, at a glance. Four compact cards
-come first, **Data**, **Providers**, **Agents** and **Tools**, each one
-line of what it counts (the collections; the provider packages added and the
-AI models with a key; the agents you chat with; the tools, and how many came
-from your providers) and a link to its page. Then **Favorites**, the
-collections you starred, and **Collections**: small tiles in the sidebar's
-sections, each with its record count, yours first and those holding
-something leading, up to twelve (six of your own). Where there are more, the
-heading says how many it shows and **Show all _N_ collections** lists the
-rest. **Recent chats** closes the page. Against a server that cannot count a
-collection, a tile reads at most 100 of its records once and says **many**
-past that.
+**Home** (`/`) opens with four cards. **Data** counts collections and
+shows how many are built in. **Providers** counts provider packages in use
+and AI models with a key. **Agents** and **Tools** count what you can use.
+Each card links to its page. Your collections and favorites stay in the
+sidebar and All data. Conversations stay in Agents. Home keeps the guide
+available after setup
+([decision 0395](decisions/0395-home-offers-setup-lessons-and-projects.md)).
 
 While an [alert](functions.md#driving-triggers) is open, **Needs attention**
-sits under the cards: how many alerts are open, and up to five of them, each
-with its level and summary, linking to the agent's or tool's page it is about.
-That page, and the provider's page for the provider's tools and agents, lists
-the open alerts about it with the last error, when each was first and last
-seen, its count, and a link to the alert's record, where it can be resolved by
-hand. Apart from the open alerts, which link to the pages that explain them,
-nothing on Home asks you to act; with no alert open, nothing on Home does
-([decision 0148](decisions/0148-an-ongoing-problem-is-one-alert-record-written-under-the-callable-it-is-about.md) amends
-[0130](decisions/0130-the-console-serves-four-things-and-its-navigation-follows-them.md)
-for this).
+sits under the cards. Up to five alerts link to the agent or tool involved.
+Its page shows the last error, first and last occurrence, count and a link
+to the alert record where you can resolve it by hand
+([decision 0148](decisions/0148-an-ongoing-problem-is-one-alert-record-written-under-the-callable-it-is-about.md)).
+
+### Getting started
+
+**Getting started** (`/getting-started`) has three optional steps. Home
+checks the repository for progress, including work you did elsewhere.
+Choose **Hide** to collapse the checklist or **Show** to reopen it.
+
+1. Connect a chat model to Moss, the built-in assistant. Choose a provider
+   or enter an OpenAI-compatible endpoint, model ID and prices. Use a saved
+   secret or supply a key, then choose a daily budget. Saving does not
+   contact the model. Try a chat to check the connection.
+2. Build a collection. You can start without a key. Choose **Create a kind
+   for places** and compare the example with the YAML. **Apply** creates an
+   empty Places collection.
+3. Save the White Tower example or add a place of your own. The kind
+   describes what every place can hold. One place is a record.
+
+When you open **Save a record** from Home, the guide prefers a starter
+collection whose fields still match its example. Use **Your collection**
+to switch. Collections filled by automations, such as Follow-ups and
+Snapshots, stay in the list and in **All data**.
+
+**Learn by doing** lists all lessons on one page. Choose a level on Home
+to jump to that section or open a lesson directly from its title. The
+pills beside each lesson name the concepts you’ll use. For example,
+**Give Moss web search** shows **Providers**, **Agents** and **Functions**.
+You connect Firecrawl so Moss can call its search function. Intermediate lessons
+link visits to places, save a view, create an agent and use a trigger to
+flag a keyword. In **Build a list cleaner** you make a function that trims
+each line, skips blank lines and can filter, remove duplicates or sort.
+
+The advanced Gmail lessons turn matching messages into follow-ups or a
+shortlist of links. The subject must contain the whole word or phrase,
+ignoring case. For example, `book` matches “Book club” and skips “Notebook”.
+Finish the initial sync first. The trigger sees mail as it arrives,
+including older mail still being imported. The shortlist collects links
+without visiting them. To practice without a provider, track snapshots of
+one text field in a local collection. Rapid edits may share a snapshot.
+
+**Build with Moss** starts with a goal. Pick a new kind, a saved view, a
+function to clean up a list of text, or a keyword automation on your own
+records. Moss uses a planning chat that can read your records
+and spends from its model budget. It asks two questions and can ask one
+more pair. Review the suggested changes, ask for revisions or apply them.
+The console builds the YAML and CLI command from the same proposal.
+For an automation, **Apply and enable** creates a collection and function
+before enabling the trigger. If the last write fails, retry just the trigger.
+
+The [guide screenshots](console/screenshots/getting-started/) include
+overviews of [Home](console/screenshots/getting-started/home.png),
+[Learn by doing](console/screenshots/getting-started/learn.png) and
+[Build with Moss](console/screenshots/getting-started/build.png).
 
 ## All data
 

@@ -35,6 +35,8 @@ export interface RequestOpts {
   anonymous?: boolean
   /** Carry this token instead of the stored one (login verification). */
   token?: string
+  /** Reuse only for a retry of the exact same write. */
+  idempotencyKey?: string
   signal?: AbortSignal
 }
 
@@ -178,6 +180,7 @@ export async function request<T>(
     Accept: "application/json",
   }
   if (body !== undefined) headers["Content-Type"] = "application/json"
+  if (opts.idempotencyKey) headers["Idempotency-Key"] = opts.idempotencyKey
   const session = sessionRequest(opts.signal)
   const token = opts.token ?? (opts.anonymous ? null : session.token)
   session.check()
