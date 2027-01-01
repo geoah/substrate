@@ -49,15 +49,22 @@ views (`substrate.reamde.dev/console/collectionview`) and the owner's own
 (`views` on `substrate.reamde.dev/core/consolepreference`). Both changes are
 additive.
 
-An older console shows such a view as a table. It also drops the new fields
-from the owner's views when it saves any view, because it writes the whole
-list back without the fields it does not know (`viewsFrom` in
-`web/console/src/lib/saved-views.ts`). That matters for the Apple app, which
-carries its own copy of the console and may be older than the server. The
-first slice makes the console keep fields it does not know, so the next added
-field is safe. In the other direction, a console on a server that does not
-declare the fields yet still shows every layout, and says the layout cannot be
-saved there.
+**An older console** shows such a view as a table, and can erase the new fields
+from the owner's views. Any change to a preference, even a favorite, writes the
+whole list of views back without the fields that console does not know
+(`viewsFrom` in `web/console/src/lib/saved-views.ts`). The Apple app carries its
+own copy of the console, so it can be older than the server. So:
+
+- A release before the first layout makes the console keep fields it does not
+  know, and write the views only when a view changed.
+- An app build older than that release can still erase a layout. The view
+  itself survives, as a table. The release note says to update the app first.
+
+**An older server** refuses fields it does not declare. The console still shows
+the layout there, and says it cannot be saved. The gallery is the exception: it
+is offered only where the server lists the `blobs` revision that adds small
+copies, because an older server ignores the request for one and sends the
+original.
 
 Two other places were ruled out:
 
@@ -81,8 +88,10 @@ in any release, without notice. The table is not.
   `stable`, so the first slice lists `layout`, `date` and `picture` in
   [stability.md](../stability.md#outside-the-promise-by-name) as outside that
   label.
-- **If a layout goes**, a view that names it opens as a table with the same
-  filter and sort. No record is lost, because a layout stores nothing on the
+- **If a layout goes**, its value stays valid in storage, and a view that names
+  it opens as a table with the same filter and sort. The declaration marks the value `deprecated` instead of
+  removing it, because the server refuses an upgrade that removes what stored
+  records still hold. No record is lost: a layout stores nothing on the
   records it shows.
 
 Each layout loses the tag on its own, by a later decision.
@@ -104,11 +113,12 @@ sort are, so a link opens the same view.
 
 | Layout | First choice | Otherwise |
 | --- | --- | --- |
-| Board | the state the kind binds to `lifecycle` | the only state, else the only enum |
+| Board | the status the kind binds to `lifecycle`, a state or an enum | the only state, else the only enum |
 | Calendar | the date the kind binds to `temporal` | the only `date` or `datetime` |
 | Gallery | the only `blobref` that accepts images | |
 
-With several candidates the console asks. It cannot take "the first one
+Only properties that hold one value count for a board or a calendar, as for
+grouping today. With several candidates the console asks. It cannot take "the first one
 declared", because the server does not keep the order properties were declared
 in. With no candidate the layout is disabled. Saving a view stores the
 property on show, so a property added to the kind later does not change it.
@@ -176,7 +186,7 @@ data:
 them. "On cards" chooses the properties a card shows.*
 
 **Moving a card.** Dropping "Translator, Quillfeather Press" on Interview
-writes `status: interview` with the version the board read. While a card is
+sends a `PATCH` of `status` with the version the board read (`ifVersion`). While a card is
 held, the columns it cannot go to fade and say so:
 
 ![Prototype: a card dragged from Applied to Interview while the other columns are faded](collection-views/2-board-drag.png)
@@ -187,9 +197,16 @@ held, the columns it cannot go to fade and say so:
   chains two transitions to get there, because each may stamp a time. If the
   server refuses anyway (`403 guard`, or `409 conflict` when somebody changed
   the record first), the card goes back and a message says why.
+- **A move that does more than change the state** is not offered. Approving a
+  `recordpatchrequest` or a `recordmergerequest` applies a change or merges
+  records (`onEnter` on the transition). Those stay on their review pages.
 - **An enum's columns** accept any move, since an enum has no transitions.
 - **A record with no value** can exist for an enum, not for a state. It goes in
   a last column, "No interest", shown only when it holds something.
+- **The view's filter** still applies. A column whose value the filter excludes
+  is not shown, so a view of open tasks has no Done column.
+- **Nested collections** are drawn flat, each record in the column of its own
+  value. The view keeps its nesting for when it is shown as a table.
 - **Long columns** load 20 cards and a total, then "Show more".
 - **Order inside a column** is the view's sort. There is no hand ordering: it
   would write a position into every record moved. A kind that wants one
@@ -307,11 +324,10 @@ data:
 - **Loading.** Cards come 48 at a time, and a picture loads as it nears the
   screen. The picture is cropped to 3:2.
 - **Size.** The server returns only the original file, up to 64 MiB, so a page
-  of phone photos could be hundreds of megabytes. The gallery therefore waits for
-  a read that returns a small copy, such as
+  of phone photos could be hundreds of megabytes. The gallery therefore waits
+  for a read that returns a small copy, such as
   `GET /api/v1/blobs/{digest}?width=480`. The copy can be made again from the
   original at any time, so it stays out of the archive.
-
 - **Several files on one property.** The card shows the first picture among
   them. Pictures inside a `markdown` property are left out at first.
 
@@ -319,7 +335,7 @@ Pictures as a property and the code that loads them landed while this was
 written ([#1896](https://github.com/geoah/substrate/pull/1896)), and the
 gallery uses both. That code already makes small pictures for the table, but
 in the browser: it downloads each original whole, skips files over 16 MiB, and
-makes them 256 pixels wide, too few for a card. So the gallery still needs the
+makes them at most 256 pixels on the longer side, too few for a card. So the gallery still needs the
 server to make them.
 
 ## What the server must offer
@@ -327,20 +343,25 @@ server to make them.
 | A view needs | Today |
 | --- | --- |
 | A page and a total per board column | Works: one list per column with `first=20&count=1` |
-| A month, repeats included | Works: the [window read](../api.md#the-window-read), at most 500 a page |
+| A month of a `temporal` kind, repeats included | Works: the [window read](../api.md#the-window-read), at most 500 a page |
+| A month by any other date, such as `replyBy` | Works: a list with a range on that property |
 | What is already running when the month opens | Works with a second list (`at` before, `endsAt` after). It misses a repeating record whose range crosses that edge |
-| Records without a date | Works: `at` with `exists: false` and `count=1` |
+| Records without a date | Works: the chosen property with `exists: false` and `count=1` |
 | Cards by interest, high to low | Missing: an enum sorts by its text, giving medium, low, high. It should sort in declared order |
 | Small copies of pictures | Missing |
 
 Two rules for whoever builds the calendar:
 
-- **Filter on `at` even when the kind calls its date `dueAt`.** Filtering a task
-  by `dueAt` returns the repeating task once and none of its later times.
-- **Stop at 2,000 records a month and say so.** The window read refuses
-  `count` for a kind that can repeat, so the page says "Showing the first
-  2,000" and cannot say of how many. A read that counts per day can wait until
-  a real collection reaches this.
+- **Use `at` only to ask for a month of a `temporal` kind.** There it stands for
+  the date whatever the kind calls it, and a task needs it: a range on `dueAt`
+  returns the repeating task once and none of its later times. Everywhere else
+  use the chosen property. A dated task has no `at`, so `at` with
+  `exists: false` would count every task as undated.
+- **Stop at 2,000 records a month and say so.** The window read refuses `count`
+  for a kind that can repeat, so the page says "Showing the first 2,000" and
+  cannot say of how many. It also names any series the server could not expand
+  (`problems`). A read that counts per day can wait until a real collection
+  reaches this.
 
 ## Phones, keyboard and screen readers
 
@@ -355,21 +376,26 @@ Two rules for whoever builds the calendar:
   columns the card may go to. It is the way to move a card by touch, keyboard
   or screen reader, so dragging is never the only way. After a move the page
   announces "Moved Translator, Quillfeather Press to Interview", and focus
-  stays with the card.
+  stays with the card. If the card is no longer on the page, because of the
+  filter or the column's length, focus goes to the next card or the column's
+  heading.
 - **Calendar.** A phone shows dots on the days and lists the chosen day below.
   The month is a grid that the arrow, Page Up and Page Down keys move through,
   as in the console's date picker. A screen reader hears the date and how many
-  records it holds.
+  records it holds, or "at least" that many when the month is incomplete.
 - **Gallery.** Cards are a list of links in reading order. The picture has no
   text of its own because the title follows it.
 
 ## Order of work
 
-Each slice ships and is useful alone.
+Before the first layout, one small release makes the console keep the fields of
+a view it does not know ([why](#where-a-view-is-declared)). Then each slice
+ships and is useful alone.
 
-1. **Board with the Move button.** The three fields on both stored shapes, the
-   "Show as" menu with its tags, the line in `stability.md`, and a decision
-   record. Enums sorting in declared order can go in beside it.
+1. **Board with the Move button.** As the first layout it also brings what all
+   three share: the fields on both stored shapes, the "Show as" menu with its
+   tags, the line in `stability.md`, and a decision record. Enums sorting in
+   declared order can go in beside it.
 2. **Dragging on the board.**
 3. **Calendar month**, for reading and adding.
 4. **Moving a record on the calendar**, and the week view.
@@ -387,7 +413,7 @@ before the slice it affects:
 
 1. **Three fields on the saved view**, and nothing on kinds. Recommended: yes.
 2. **Board first, gallery last.** Recommended: yes. If pictures matter most,
-   slices 5 and 6 can go first, since they need only the fields from slice 1.
+   slices 5 and 6 can go first, and then bring the shared parts of slice 1.
 3. **No hand ordering of cards.** Notion has it, so people will ask.
    Recommended: leave it out until they do.
 4. **No all-day mark on `temporal`.** Midnight to midnight stands in for it.
