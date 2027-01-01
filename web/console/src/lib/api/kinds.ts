@@ -31,6 +31,7 @@ import type {
   OperationalList,
   Page,
   SubstrateRecord,
+  VocabularyPlan,
 } from "./types"
 
 // The registry is the core `kind` kind's records, named in `filter.kinds`.
@@ -271,4 +272,10 @@ export function applyVocabulary(
     rootPath("vocabulary", "apply"),
     { documents }
   )
+}
+
+export function planVocabulary(documents: Array<Record<string, unknown>>) {
+  return request<VocabularyPlan>("POST", rootPath("vocabulary", "plan"), {
+    documents,
+  })
 }

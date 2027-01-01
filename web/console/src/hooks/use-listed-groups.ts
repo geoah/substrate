@@ -1,4 +1,4 @@
-/** The collection groups the sidebar and Home list: every group but a
+/** The collection groups the sidebar lists: every group but a
  * provider's whose set-up was started and left (`collectionsListed`), its
  * steps read the way the Providers pages read them. All data, the command
  * menu and the provider's own page list its collections either way, so they

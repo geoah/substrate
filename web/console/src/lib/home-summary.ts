@@ -1,10 +1,8 @@
 /** The lines Home's overview cards read, from the reads the other pages
  * already make. Pure, so the words are checked without a page. */
 
-import { type ProviderInfo } from "@/lib/actor-identity"
 import { listedProvider } from "@/lib/bundles"
-import type { BundleStatus, KindInfo } from "@/lib/api/types"
-import type { CollectionGroup } from "@/lib/collections"
+import type { BundleStatus } from "@/lib/api/types"
 
 export interface CardSummary {
   big: string
@@ -32,7 +30,7 @@ export function providersSummary(
   if (!count) {
     return {
       big: "None in use",
-      sub: "Bring in your mail, calendar or contacts",
+      sub: "Connect mail or a calendar",
     }
   }
   const connected = providers.filter(
@@ -52,13 +50,18 @@ export function providersSummary(
 
 export function dataSummary(
   collections: number,
-  providers: number
+  providers: number,
+  builtIn: number
 ): CardSummary {
   return {
     big: plural(collections, "collection", "collections"),
-    sub: providers
-      ? `yours and from ${plural(providers, "provider", "providers")}`
-      : "all yours",
+    sub:
+      [
+        builtIn && `${builtIn} built in`,
+        providers && plural(providers, "provider", "providers"),
+      ]
+        .filter(Boolean)
+        .join(" · ") || "in your repository",
   }
 }
 
@@ -66,52 +69,4 @@ export function dataSummary(
 export function namesSummary(names: string[], shown = 2): string {
   if (names.length <= shown + 1) return andList(names)
   return `${names.slice(0, shown).join(", ")} and ${names.length - shown} more`
-}
-
-/** One heading of Home's collections: "Your data", the owner's packages
- * ranked together, or "From Google" with the provider it names. */
-export interface HomeSection {
-  id: string
-  label: string
-  provider?: ProviderInfo
-  kinds: KindInfo[]
-}
-
-/** Home's collections. Up to `cap` cards: the owner's packages take at least
- * `yoursAtLeast` places, ranked together across packages with the ones that
- * hold something first (a heading per package would spend the cards on
- * headings), and the providers' kinds fill what is left in the sidebar's
- * order. `held` says whether a kind holds any records. */
-export function homeSections(
-  groups: readonly CollectionGroup[],
-  held: (kind: KindInfo) => boolean,
-  cap = 9,
-  yoursAtLeast = 6
-): HomeSection[] {
-  const unlimited = !Number.isFinite(cap)
-  const yours = groups
-    .filter((g) => g.type === "package")
-    .flatMap((g) => g.primary)
-    .map((k, i) => ({ k, i, held: held(k) }))
-    .sort((a, b) => Number(b.held) - Number(a.held) || a.i - b.i)
-    .map(({ k }) => k)
-  const providers = groups.filter((g) => g.type === "provider")
-  const provided = providers.reduce((n, g) => n + g.primary.length, 0)
-  const shownYours = unlimited
-    ? yours
-    : yours.slice(0, Math.min(cap, Math.max(yoursAtLeast, cap - provided)))
-  const out: HomeSection[] = []
-  if (shownYours.length) {
-    out.push({ id: "group:yours", label: "Your data", kinds: shownYours })
-  }
-  let left = unlimited ? Infinity : cap - shownYours.length
-  for (const g of providers) {
-    if (!unlimited && left <= 0) break
-    const kinds = unlimited ? g.primary : g.primary.slice(0, left)
-    if (!unlimited) left -= kinds.length
-    if (kinds.length) {
-      out.push({ id: g.id, label: g.label, provider: g.provider, kinds })
-    }
-  }
-  return out
 }

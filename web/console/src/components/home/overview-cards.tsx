@@ -91,7 +91,9 @@ export function OverviewCards({
         groups
           .filter((g) => g.type !== "system")
           .reduce((n, g) => n + g.primary.length, 0),
-        groups.filter((g) => g.type === "provider").length
+        groups.filter((g) => g.type === "provider").length,
+        groups.flatMap((g) => g.primary).filter((k) => k.source === "builtin")
+          .length
       )
     : undefined
   // A failed check says so, never a count that guessed: Providers would

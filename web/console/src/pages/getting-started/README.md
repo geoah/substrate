@@ -1,0 +1,58 @@
+# Adding a lesson
+
+Start in [recipes.yaml](recipes.yaml). The guide reads entries in order.
+Each has a stable URL id, title, short description, level and action. Give it a `lesson`
+explaining one idea and a `practice` exercise with an observable result to
+include it in **Learn by doing**. Every `collection` also appears in the
+first-run examples. For a starter only, omit the lesson and exercise.
+
+For example, a new collection needs only a YAML entry.
+
+```yaml
+- id: cookbook
+  title: Keep a cookbook
+  level: Beginner
+  action: collection
+  description: Save dishes and how long they take.
+  package: cookbook
+  name: dish
+  fields:
+    - name: name
+      type: string
+      example: Lemon potatoes
+    - name: minutes
+      type: int
+      example: 45
+```
+
+## Reuse an action
+
+- `collection` and `link` share a field table, a package name and the
+  option to add a record after Apply. A link also names the target kind.
+- `provider` names a catalog package and the collection it brings. The
+  provider page handles account consent and secrets. Keep credentials out
+  of recipes, examples and chat. Model setup reuses the console's secret
+  picker, provider records and Moss override.
+- `view` lets the owner select a collection, columns, filter and order.
+  Moss can suggest columns, a sort order and one filter from the same
+  choices as the form. Review shows up to three matching records.
+  Applying saves a view record.
+- `agent` uses the configured chat model with an editable instruction and
+  its own budget. The writing coach has no tools.
+- `watch` uses a text field the owner chooses or a specific source kind
+  and property. The console supplies the function and trigger. The mail
+  shortlist uses the Gmail message fields and a dedicated function. A history lesson watches a local field and
+  saves snapshots of delivered values instead of looking for a keyword.
+
+## Extend the builder
+
+[recipes.ts](recipes.ts) validates the catalog and defines the plan shared
+by [build.tsx](build.tsx) and [workshop-plan.ts](workshop-plan.ts). Add a
+new action there when the existing forms cannot express the operation.
+Keep declarations and scripts in typed builders. Moss supplies validated
+parameters through a plan-only conversation. The console constructs each
+write, including any permissions, and shows it before Apply.
+
+Cover new actions with a test under this directory. Check that the YAML
+matches the request, that prerequisites work on a fresh repository, and
+that retrying a partial change preserves the owner's edits.

@@ -25,7 +25,7 @@ A kind's tile: its stable icon on its stable hue
 - `kind`: a registry entry or a full kind reference
 - `size`: `xs` 16px, `sm` 20px (default), `md` 28px, `lg` 40px
 
-Used by the sidebar, ⌘K, the breadcrumb, Home's collection cards, the record
+Used by the sidebar, ⌘K, the breadcrumb, the record
 head, pickers, and inside `KindRef` and `RecordRef`. **Rule:** a kind is
 never marked by an icon of a page's own choosing.
 
@@ -100,7 +100,7 @@ shield). Plain names on the page; the raw actor id is in the hover card.
 `ActorMark` is the mark alone (`identity`, `size` `xs` to `lg`), for a place
 that names the actor another way. Used by History, the record's history and
 details, the ownership detail, the grid's row detail, the tool page, merge
-and change requests, Home's recent chats. **Rule:** an actor is never a raw
+and change requests. **Rule:** an actor is never a raw
 id on the page, and every actor mark opens the same card.
 
 ### AgentRef and AgentMark
@@ -141,7 +141,7 @@ into substrate".
 reading the package rows so an agent's app reads "Made by _agent_"
 (`lib/packages.ts`, decision 0109).
 
-Used by tool cards and the tool page, Home's collection cards, a kind's hover
+Used by tool cards and the tool page, a kind's hover
 card, All data's **Made by** column, the package page and the ownership chip.
 **Rule:** one rendering of "yours / from _Provider_ / made by _agent_".
 

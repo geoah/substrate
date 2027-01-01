@@ -1,0 +1,222 @@
+# The guide renders these in order. Collections and Moss drafts share a preview.
+- id: places
+  title: Save places to visit
+  level: Beginner
+  action: collection
+  lesson: >-
+    A kind is the form you reuse. A record is one filled-in form. Give each
+    place a city of its own so you can find all the places in one city later.
+  practice: >-
+    Save the example record, open Places and add another place in the same
+    city. Try filtering the collection by city.
+  description: Save a city and a reason to go with each place.
+  package: trips
+  name: place
+  fields:
+    - name: name
+      type: string
+      example: White Tower
+    - name: city
+      type: string
+      example: Thessaloniki
+    - name: reason
+      type: string
+      example: See the waterfront from the top
+- id: plants
+  title: Care for houseplants
+  level: Beginner
+  action: collection
+  description: Remember each plant’s room and watering schedule.
+  package: garden
+  name: plant
+  fields:
+    - name: name
+      type: string
+      example: Basil
+    - name: room
+      type: string
+      example: Kitchen
+    - name: waterEveryDays
+      type: int
+      example: 3
+- id: loans
+  title: Track things on loan
+  level: Beginner
+  action: collection
+  description: See who borrowed each item and whether it came back.
+  package: lending
+  name: loan
+  fields:
+    - name: name
+      type: string
+      example: Tent
+    - name: borrower
+      type: string
+      example: Alex
+    - name: returned
+      type: bool
+      example: false
+- id: coffee
+  title: Keep a tasting journal
+  level: Beginner
+  action: collection
+  description: Compare coffees by origin and brewing method.
+  package: brews
+  name: tasting
+  fields:
+    - name: name
+      type: string
+      example: Yirgacheffe
+    - name: method
+      type: string
+      example: Pour over
+    - name: grams
+      type: float
+      example: 18.5
+- id: gmail
+  title: Bring in Gmail
+  level: Beginner
+  action: provider
+  description: Connect Google and choose what to sync.
+  provider: providers.substrate.reamde.dev/google
+  source: providers.substrate.reamde.dev/google/gmailmessage
+  lesson: >-
+    A data provider copies messages into records and keeps them up to date.
+    Adding Google installs its kinds and functions. You choose which account
+    and services to connect.
+  steps:
+    - Add Google. Set up an OAuth client if your server needs one.
+    - Connect your account, enable Gmail and approve the requested access.
+    - Wait for the first sync before adding an automation.
+  practice: >-
+    Open a message in All data and find its subject. Later, you can watch
+    this field for the word “invoice” without sending any mail.
+- id: firecrawl
+  title: Give Moss web search
+  level: Beginner
+  action: provider
+  description: Connect Firecrawl and try a web search in chat.
+  chat: true
+  provider: providers.substrate.reamde.dev/firecrawl
+  source: providers.substrate.reamde.dev/firecrawl/webdocument
+  lesson: >-
+    A tool is a function an agent can call. Firecrawl offers two tools to
+    Moss. One searches the public web. The other reads a page and can save
+    it as a document.
+  steps:
+    - Add Firecrawl and supply a key if the server has none.
+    - Set up a model for Moss if you skipped that step.
+    - Start a new chat. Searches send your query to Firecrawl and may cost
+      credits.
+  practice: >-
+    Ask Moss to find the opening hours of the White Tower in Thessaloniki
+    and include a source. Open the tool call to see what it searched for.
+- id: visits
+  title: Link visits to places
+  level: Intermediate
+  action: link
+  lesson: >-
+    A reference links a visit to a place. Each visit can have its own date,
+    while the city and name stay on the place.
+  practice: >-
+    Open Visits and save two visits pointing to the same place. Follow the
+    link on either visit to see the original.
+  description: Connect each visit to a place you’ve saved.
+  package: outings
+  name: visit
+  fields:
+    - name: name
+      type: string
+      example: Sunday walk
+    - name: visited
+      type: date
+      example: "2027-01-01"
+  reference:
+    property: place
+    target: ~/trips/place
+    example: White Tower
+- id: view
+  title: Save a different view
+  level: Intermediate
+  action: view
+  description: Pick the columns and order for a collection.
+  lesson: >-
+    A view changes how a collection looks. Several views can show the same
+    records without making copies.
+  practice: >-
+    Save a view of Places sorted by city. Switch between the two tabs and
+    check that the same records appear.
+- id: coach
+  title: Make a writing coach
+  level: Intermediate
+  action: agent
+  lesson: >-
+    An agent combines a model with instructions, permissions and a budget.
+    Start with a coach that uses only the text you put in chat.
+  practice: >-
+    Paste two sentences into a new chat with the coach. Ask for an edit and
+    check that its response follows your instructions.
+  description: Give a new agent its own instructions and daily budget.
+  package: writing
+  name: coach
+  prompt: >-
+    Help me revise what I paste into chat. Ask who it’s for, suggest one change
+    at a time and explain why.
+- id: keyword
+  title: Flag a keyword
+  level: Intermediate
+  action: watch
+  description: Create a follow-up when a text field matches.
+  package: watchlist
+  keyword: Tower
+  lesson: >-
+    A trigger decides when to run a function. Here the function creates a
+    follow-up and links it to the record that matched.
+  practice: >-
+    Add a new place with the keyword in its name. Open Follow-ups and follow
+    the link back to the place. Try a name without the keyword too.
+- id: invoices
+  title: Follow up on invoices
+  level: Advanced
+  action: watch
+  description: Turn matching email subjects into linked follow-ups.
+  package: bills
+  source: providers.substrate.reamde.dev/google/gmailmessage
+  property: subject
+  keyword: invoice
+  lesson: >-
+    Build a work queue around a provider record. A function can read the subject
+    passed by the trigger and write only to your queue.
+  practice: >-
+    When a matching message syncs, mark its follow-up done. Edits to unrelated
+    fields leave that decision alone.
+- id: booklinks
+  title: Collect book links from mail
+  level: Advanced
+  action: watch
+  description: Extract HTTPS links from matching mail into a shortlist.
+  package: readingqueue
+  source: providers.substrate.reamde.dev/google/gmailmessage
+  property: subject
+  extractLinks: true
+  keyword: book
+  lesson: >-
+    Combine a subject filter, a function that extracts links from the body
+    and a reference back to the message. Change the keyword to movie if you
+    prefer a watchlist.
+  practice: >-
+    Inspect a shortlist entry and follow its reference to the email. Check
+    the original sender before opening any links.
+- id: history
+  title: Track changes to a field
+  level: Advanced
+  action: watch
+  history: true
+  description: Keep a linked history of new values in your own collection.
+  package: snapshots
+  lesson: >-
+    Follow one text field over time. A trigger passes changes to a function
+    that saves a snapshot with a reference to the original record.
+  practice: >-
+    Watch the reason on a place. Change it, wait for a snapshot, then change
+    it again. Open the history to compare both versions.

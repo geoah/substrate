@@ -10,6 +10,7 @@ import { useQuery } from "@tanstack/react-query"
 import { Link, Outlet, useRouterState } from "@tanstack/react-router"
 import { SearchIcon } from "lucide-react"
 
+import { guideTitle } from "@/lib/guide-steps"
 import { ConsolePreferencesProvider } from "@/components/console-preferences"
 import { AppSidebar, type SidebarPeek } from "@/components/app-sidebar"
 import { CommandMenu } from "@/components/command-menu"
@@ -157,11 +158,17 @@ function collectionCrumbs(
 /** Route depth as crumbs. Pure over the path and the reader's mode, so every
  * route the router serves can be checked to read as where it sits. */
 // eslint-disable-next-line react-refresh/only-export-components -- a pure route reading, exported for its test
-export function crumbsFor(pathname: string, technical = false): Crumb[] {
+export function crumbsFor(
+  pathname: string,
+  technical = false,
+  guideStep?: unknown
+): Crumb[] {
   const [head, ...rest] = pathname.split("/").filter(Boolean).map(decode)
   switch (head) {
     case undefined:
       return [{ label: "Home" }]
+    case "getting-started":
+      return [{ label: guideTitle(guideStep) }]
     case "history":
     case "changelog":
       return [{ label: "History" }]
@@ -404,7 +411,11 @@ export function pageContainerOverflow(
  * record's title has landed, and only after the reader has moved (the first
  * page is announced by the browser itself). */
 function usePageTitle(pathname: string): string {
-  const crumbs = useMemo(() => crumbsFor(pathname), [pathname])
+  const step = useRouterState({ select: (s) => s.location.search.step })
+  const crumbs = useMemo(
+    () => crumbsFor(pathname, false, step),
+    [pathname, step]
+  )
   const record = crumbs.find((c) => c.record)?.record
   const kinds = useQuery(kindsQueryOptions)
   const known = Boolean(record && kindByIdentity(kinds.data ?? [], record.kind))
@@ -475,7 +486,8 @@ function CrumbBody({ crumb }: { crumb: Crumb }) {
 function ShellBreadcrumb() {
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const [technical] = useTechnicalDetails()
-  const crumbs = crumbsFor(pathname, technical)
+  const step = useRouterState({ select: (s) => s.location.search.step })
+  const crumbs = crumbsFor(pathname, technical, step)
   return (
     <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
       <ol className="flex min-w-0 items-center gap-1 text-[13px] text-muted-foreground">
