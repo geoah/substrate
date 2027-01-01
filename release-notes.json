@@ -2,15 +2,14 @@
   {
     "version": "0.148.0",
     "date": "2027-01-01",
-    "inputs": {
-      "0f9a530f8f80": "6b0e7dac68f3fab1"
-    },
+    "inputs": {},
     "omitted": [],
     "added": [
       {
         "scope": "Account",
-        "text": "See when each sign-in, app and token was last used, so you know which ones you can revoke.",
+        "text": "See when a sign-in, app or token was last used and how many scheduled actions revoking it would affect.",
         "sources": [
+          "0f9a530f8f80",
           "#1984@36ef5e1f871c"
         ]
       },
@@ -19,13 +18,6 @@
         "text": "Start on Home to set up Moss, learn by building collections and automations, or describe a project in chat and review the changes before applying them.",
         "sources": [
           "#1985@463766a3f150"
-        ]
-      },
-      {
-        "scope": "Account",
-        "text": "You can now see when each token was last used and how many scheduled actions will be affected if you revoke a sign-in, app, or token.",
-        "sources": [
-          "0f9a530f8f80"
         ]
       }
     ],
