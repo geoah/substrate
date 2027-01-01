@@ -3,6 +3,7 @@ import { Link, useBlocker } from "@tanstack/react-router"
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 
 import { TakeButton } from "@/components/providers/bundle-actions"
+import { ProviderLogo } from "@/components/providers/provider-marks"
 import { useProviders } from "@/components/providers/use-providers"
 import { PropertyChoice } from "@/components/record/property-choice"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -18,6 +19,7 @@ import { displayPlural } from "@/lib/kind-names"
 import { bundleParams } from "@/lib/providers"
 
 import { automationPlan } from "./automations"
+import { AutomationFlow } from "./automation-flow"
 import { fieldHistoryPlan } from "./field-history"
 import { textFunctionPlan } from "./text-function"
 import { AssistantSetup } from "./AssistantSetup"
@@ -28,6 +30,8 @@ import { ViewRecipe } from "./view-recipe"
 import { Workshop } from "./workshop"
 import { watchFields } from "./watch-fields"
 import { Preview } from "./preview"
+import { PrimitiveIcon, type Primitive } from "./primitive-icon"
+import { KindGlyph } from "@/components/identity/kind-glyph"
 import { ExistingResource } from "./existing-resource"
 import {
   lessonProgress,
@@ -75,33 +79,55 @@ function ProviderRecipe({
     )
   if (data.pending) return <p role="status">Checking available providers…</p>
   if (!entry) return <p>This provider isn’t available on this server.</p>
+  const adding = entry.standing.tone === "add"
   return (
-    <div className="space-y-3">
-      <ol className="list-decimal space-y-2 pl-5">
-        {recipe.steps.map((step) => (
-          <li key={step}>{step}</li>
+    <div className="@container space-y-4">
+      <ol aria-label="Provider setup" className="space-y-3">
+        {recipe.steps.map((step, index) => (
+          <li key={step} className="flex items-start gap-2.5">
+            <span
+              aria-hidden
+              className="grid size-5 shrink-0 place-content-center rounded-full border text-xs font-medium tabular-nums"
+            >
+              {index + 1}
+            </span>
+            {step}
+          </li>
         ))}
       </ol>
-      {entry.standing.tone === "add" ? (
-        <TakeButton
-          row={entry.row}
-          chain={data.chains(entry.row)}
-          name={entry.info.name}
-          label={`Add ${entry.info.name}`}
-          variant="default"
-        />
-      ) : (
-        <>
-          <p>{entry.standing.line}</p>
+      <div className="flex flex-wrap items-center gap-3 border-t pt-4">
+        <ProviderLogo info={entry.info} />
+        <div className="min-w-0 flex-1">
+          <p className="font-medium">{entry.info.name}</p>
+          {!adding && (
+            <p className="text-[13px] text-muted-foreground">
+              {entry.standing.line}
+            </p>
+          )}
+        </div>
+        {adding ? (
+          <TakeButton
+            row={entry.row}
+            chain={data.chains(entry.row)}
+            name={entry.info.name}
+            label={`Add ${entry.info.name}`}
+            variant="default"
+            className="h-8 w-full text-sm @sm:w-auto"
+          />
+        ) : (
           <Link
-            className={buttonVariants()}
+            className={buttonVariants({ className: "w-full @sm:w-auto" })}
             to="/providers/$authority/$pkg"
             params={bundleParams(recipe.provider)}
           >
             Open provider setup
           </Link>
+        )}
+      </div>
+      {!adding && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <Link
-            className="ml-3 text-primary-text hover:underline"
+            className={buttonVariants({ variant: "link", className: "px-0" })}
             to="/data/$authority/$pkg/$name"
             params={splitKind(recipe.source)}
           >
@@ -110,7 +136,10 @@ function ProviderRecipe({
           {recipe.chat &&
             (model ? (
               <Link
-                className="block text-primary-text hover:underline"
+                className={buttonVariants({
+                  variant: "link",
+                  className: "px-0",
+                })}
                 to="/agents"
                 search={{ agent: ASSISTANT_AGENT }}
               >
@@ -119,7 +148,7 @@ function ProviderRecipe({
             ) : (
               <SetupLink />
             ))}
-        </>
+        </div>
       )}
     </div>
   )
@@ -206,6 +235,7 @@ function Configure({
         {plan.watch && recipe.action === "watch" && (
           <WatchSummary
             watch={plan.watch}
+            plan={plan}
             resume={plan.resume}
             history={recipe.history}
             mail={!!recipe.source}
@@ -597,31 +627,45 @@ type ListProps = {
   choose: (recipe: Recipe) => void
 }
 
+const concepts = {
+  collection: "kind",
+  link: "reference",
+  provider: "provider",
+  function: "function",
+  view: "view",
+  watch: "trigger",
+  agent: "agent",
+} satisfies Record<Recipe["action"], Primitive>
+
+function LessonMark({ recipe }: { recipe: Recipe }) {
+  return recipe.action === "collection" ? (
+    <KindGlyph
+      kind={`~/${recipe.package}/${recipe.name}`}
+      size="md"
+      className="size-8"
+    />
+  ) : (
+    <PrimitiveIcon type={concepts[recipe.action]} />
+  )
+}
+
 function RecipeList({
   lessons,
   local,
   kinds = [],
   rows = [],
   choose,
-  starter,
-}: ListProps & { lessons: Recipe[]; starter?: boolean }) {
+}: ListProps & { lessons: Recipe[] }) {
   return (
     <ol className="divide-y border-y">
-      {lessons.map((r, index) => (
+      {lessons.map((r) => (
         <li key={r.id}>
           <button
             type="button"
             className="flex w-full cursor-pointer items-center gap-3 rounded-sm py-3 text-left hover:bg-hover"
             onClick={() => choose(r)}
           >
-            {!starter && (
-              <span
-                aria-hidden
-                className="w-5 text-center text-sm text-muted-foreground tabular-nums"
-              >
-                {index + 1}
-              </span>
-            )}
+            <LessonMark recipe={r} />
             <span className="flex-1">
               <span className="block font-medium">{r.title}</span>
               <span className="mt-0.5 block text-[13px] text-muted-foreground">
@@ -652,14 +696,16 @@ function useLessonHeading(destination: string | undefined, atTop: boolean) {
   return heading
 }
 
-function LessonHeading({ title }: { title: string }) {
+function LessonHeading({ recipe }: { recipe: Recipe }) {
+  const { title } = recipe
   const heading = useLessonHeading(title, true)
   return (
     <h2
       ref={heading}
       tabIndex={-1}
-      className="text-lg font-semibold outline-none"
+      className="flex items-center gap-2.5 text-lg font-semibold outline-none"
     >
+      <LessonMark recipe={recipe} />
       {title}
     </h2>
   )
@@ -745,22 +791,21 @@ export function Build(context: Context) {
     <>
       {workshop ? (
         <>
-          <div hidden={!!proposal}>
-            <Workshop
-              key={projectKey}
-              reviewing={!!proposal}
-              revisionHint={revisionHint}
-              local={local}
-              model={model}
-              initialAction={step}
-              onStarted={setStarted}
-              navigate={navigate}
-              onPlan={(next) => {
-                setRevisionHint(undefined)
-                setProposal(next)
-              }}
-            />
-          </div>
+          <Workshop
+            key={projectKey}
+            reviewing={!!proposal}
+            applied={applied}
+            revisionHint={revisionHint}
+            local={local}
+            model={model}
+            initialAction={step}
+            onStarted={setStarted}
+            navigate={navigate}
+            onPlan={(next) => {
+              setRevisionHint(undefined)
+              setProposal(next)
+            }}
+          />
           {proposal?.view ? (
             <>
               {!applied && (
@@ -793,7 +838,9 @@ export function Build(context: Context) {
                 }}
                 revise
               >
-                {proposal.watch && <WatchSummary watch={proposal.watch} />}
+                {proposal.watch && (
+                  <WatchSummary watch={proposal.watch} plan={proposal} />
+                )}
               </Preview>
             )
           )}
@@ -823,7 +870,7 @@ export function Build(context: Context) {
             <ChevronLeftIcon />
             {starter ? "All examples" : "All lessons"}
           </Button>
-          <LessonHeading title={recipe.title} />
+          <LessonHeading recipe={recipe} />
           {!starter && recipe.lesson && <p>{recipe.lesson}</p>}
           <Configure
             key={recipe.title}
@@ -848,8 +895,8 @@ export function Build(context: Context) {
                 What would you like to keep track of?
               </h2>
               <p>
-                Use a new <strong>kind</strong> when you want the same fields on
-                every item. Start with an example or{" "}
+                A <strong>kind</strong> defines the fields each record shares.
+                Pick one or{" "}
                 <Link
                   className="text-primary-text hover:underline"
                   to="/getting-started"
@@ -862,12 +909,7 @@ export function Build(context: Context) {
             </>
           )}
           {starter ? (
-            <RecipeList
-              lessons={lessons}
-              local={local}
-              choose={setRecipe}
-              starter
-            />
+            <RecipeList lessons={lessons} local={local} choose={setRecipe} />
           ) : (
             <LessonSections
               step={step}
@@ -914,6 +956,7 @@ export function Build(context: Context) {
 
 function WatchSummary({
   watch,
+  plan,
   resume,
   mail,
   extractLinks,
@@ -922,66 +965,42 @@ function WatchSummary({
   history?: boolean
   resume?: boolean
   watch: NonNullable<Plan["watch"]>
+  plan: Plan
   mail?: boolean
   extractLinks?: boolean
 }) {
-  if (history)
-    return (
-      <div className="space-y-2 wrap-anywhere">
+  const label = plan.declarations.find((d) => d.metadata.id === plan.resultKind)
+    ?.data.label as { plural: string } | undefined
+  return (
+    <div className="min-w-0 space-y-3">
+      <AutomationFlow
+        watch={watch}
+        target={label?.plural}
+        history={history}
+        mail={mail}
+        extractLinks={extractLinks}
+      />
+      <div className="space-y-1 text-[13px] leading-5 text-muted-foreground">
+        {mail && (
+          <p>
+            Wait for the first sync to finish. Imported mail, including sent
+            mail, can match.
+          </p>
+        )}
+        {extractLinks && (
+          <p>
+            Check links before opening them. Permanently deleting the email
+            removes its entry.
+          </p>
+        )}
+        {history && (
+          <p>Permanently deleting the original removes its snapshots.</p>
+        )}
         <p>
-          A <strong>trigger</strong> watches <strong>{watch.property}</strong>{" "}
-          in {displayPlural(watch.sourceKind)}. A <strong>function</strong>{" "}
-          saves the text, record version and a link to the original in
-          Snapshots.
-        </p>
-        <p>
-          Only new records and changes to this field count. Rapid edits may
-          share a snapshot. Permanently removing the original also removes its
-          snapshots.
-        </p>
-        <p>
-          {resume
-            ? "Only the trigger will be enabled."
-            : "Apply creates the collection and function, then enables the trigger."}{" "}
-          It uses no AI.
+          {resume && <strong>Only the trigger will be enabled. </strong>}
+          This automation uses no AI and sends no mail.
         </p>
       </div>
-    )
-  return (
-    <div className="space-y-2 wrap-anywhere">
-      <p>
-        A <strong>trigger</strong> watches new records in{" "}
-        <strong>{displayPlural(watch.sourceKind)}</strong> and changes to{" "}
-        <strong>{watch.property}</strong>
-        {extractLinks ? " or the message body" : ""}. It runs a{" "}
-        <strong>function</strong> when {watch.property} contains{" "}
-        {mail ? "the whole phrase " : ""}“{watch.keyword.trim()}”.
-      </p>
-      {extractLinks ? (
-        <p>
-          The function saves up to ten distinct HTTPS links per message in one
-          shortlist entry. It skips messages without links. Permanently removing
-          the source message also removes its entry. These links are unverified.
-        </p>
-      ) : (
-        <p>
-          The function saves the matching text and a link to the record in{" "}
-          {mail ? "your mail follow-up collection" : "Follow-ups"}. Each record
-          gets at most one follow-up.
-        </p>
-      )}
-      <p>
-        {resume
-          ? "Only the trigger will be enabled."
-          : "Apply creates the collection and function first, then enables the trigger."}{" "}
-        It skips unchanged records, uses no AI and sends no mail.
-      </p>
-      {mail && (
-        <p>
-          Wait for the initial sync to finish first. Mail still being imported,
-          including sent mail, can match.
-        </p>
-      )}
     </div>
   )
 }

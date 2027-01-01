@@ -25,6 +25,7 @@ import {
 } from "lucide-react"
 
 import { ExternalLink } from "@/components/external-link"
+import { UserBubble } from "./chat-surface"
 import { AgentMark } from "@/components/agent/agent-mark"
 import { ChangesList } from "@/components/agent/changes"
 import { PictureGallery } from "@/components/media/picture"
@@ -360,16 +361,7 @@ const SummaryTurn = memo(function SummaryTurn({ turn }: { turn: TurnView }) {
 const UserTurn = memo(function UserTurn({ turn }: { turn: TurnView }) {
   const waiting = turn.queued === "waiting"
   const bubble = (
-    <div
-      data-slot="user-message"
-      data-queued={waiting ? "" : undefined}
-      className={cn(
-        "max-w-[85%] self-end rounded-2xl rounded-br-md border border-border/90 bg-secondary px-4 py-2.5 text-[14.5px] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap shadow-[0_1px_1px_rgba(0,0,0,0.02)] sm:max-w-[75%]",
-        // Its width is the column's that holds it and its mark.
-        waiting &&
-          "max-w-full border-dashed border-border-strong bg-transparent text-muted-foreground"
-      )}
-    >
+    <UserBubble waiting={waiting}>
       {turn.images?.length ? (
         <div className="mb-2 w-80 max-w-full">
           <PictureGallery
@@ -381,7 +373,7 @@ const UserTurn = memo(function UserTurn({ turn }: { turn: TurnView }) {
         </div>
       ) : null}
       {turn.content}
-    </div>
+    </UserBubble>
   )
   if (!turn.contextRecords?.length && !waiting) return bubble
   return (

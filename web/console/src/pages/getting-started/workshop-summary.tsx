@@ -2,7 +2,8 @@ import type { KindInfo } from "@/lib/api/types"
 import { propertyLabel } from "@/lib/grid-values"
 import { displayPlural } from "@/lib/kind-names"
 
-import { Example } from "./preview"
+import { AutomationFlow } from "./automation-flow"
+import { Example, FunctionPreview, PreviewTitle } from "./preview"
 import type { Plan } from "./recipes"
 import { viewFields, viewFilters } from "./view-fields"
 
@@ -15,36 +16,18 @@ export function WorkshopSummary({
   plan: Plan
   kind?: KindInfo
 }) {
-  const { example, resultKind, watch, cleanup, tool, view } = plan
+  const { example, resultKind, watch, cleanup, view } = plan
   if (example)
     return (
       <>
-        <p>
-          <code>{resultKind}</code> · {example.description}
-        </p>
         <Example plan={plan} />
+        <code className="block text-xs text-muted-foreground">
+          {resultKind}
+        </code>
       </>
     )
-  if (watch)
-    return (
-      <p>
-        When a new or edited <strong>{propertyLabel(watch.property)}</strong>{" "}
-        field in {displayPlural(watch.sourceKind)} contains “{watch.keyword}”,
-        ignoring case, save a linked follow-up in <code>{resultKind}</code>.
-      </p>
-    )
-  if (cleanup)
-    return (
-      <p>
-        <code>{tool}</code> trims each line and drops empty lines.{" "}
-        {cleanup.contains &&
-          `Keep only lines containing “${cleanup.contains}”, ignoring case. `}
-        {cleanup.unique ? "Remove exact duplicates." : "Keep duplicates."}{" "}
-        {cleanup.sort
-          ? "Sort alphabetically, ignoring case."
-          : "Keep the original order."}
-      </p>
-    )
+  if (watch) return <AutomationFlow watch={watch} resultKind={resultKind} />
+  if (cleanup) return <FunctionPreview plan={plan} />
   if (view) {
     const columns = new Set(kind ? [viewFields(kind).columns[0]] : [])
     view.columns.forEach((column) => columns.add(column))
@@ -55,12 +38,13 @@ export function WorkshopSummary({
     const [sort, direction] = (view.sort ?? "updatedAt:desc").split(":")
     return (
       <>
-        <p>
-          <strong>{view.name}</strong> in{" "}
-          {displayPlural(kind ?? view.collection)}
-        </p>
+        <PreviewTitle
+          type="view"
+          title={view.name}
+          detail={displayPlural(kind ?? view.collection)}
+        />
         <p>{[...columns].map(propertyLabel).join(", ")}</p>
-        <p>
+        <p className="text-[13px] text-muted-foreground">
           {filter ?? view.filter ?? "All records"} · {propertyLabel(sort)},{" "}
           {direction === "asc" ? "ascending" : "descending"}
         </p>

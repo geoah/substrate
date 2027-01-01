@@ -20,6 +20,7 @@ import { gettingStartedRoute } from "@/router"
 import { AssistantSetup } from "./AssistantSetup"
 import { Build } from "./build"
 import { Checklist } from "./checklist"
+import { PrimitiveIcon } from "./primitive-icon"
 import { Example } from "./preview"
 import { collectionPlan, courseSections, recipes, type Plan } from "./recipes"
 import { guideTitle, isCourse, isProject } from "@/lib/guide-steps"
@@ -182,14 +183,19 @@ export function GettingStartedPage() {
     <DocPage className="pb-16">
       <PageHeader
         title={guideTitle(step)}
+        glyph={
+          building ? (
+            <span aria-hidden className="text-xl">
+              ✨
+            </span>
+          ) : undefined
+        }
         description={
           learning
             ? lesson && level?.lessons.some((r) => r.id === lesson)
               ? level.title + " lesson"
-              : "Pick a lesson at any level. Each one walks you through a change you can try in your own repository."
-            : building
-              ? "Describe a goal, answer a few questions and review what Moss suggests. You decide what to apply."
-              : "Substrate keeps your data in collections. Try an example, or tell Moss what you want to build."
+              : "Pick a lesson to try in your repository."
+            : undefined
         }
         actions={
           <Link
@@ -283,12 +289,10 @@ export function GettingStartedPage() {
           </>
         ) : (
           <>
-            <h2 className="text-lg font-semibold">Save a record</h2>
-            <p>
-              A <strong>record</strong> is one item, like the White Tower in a
-              collection of places. A <strong>reference</strong> links one
-              record to another, like a visit to the place you went.
-            </p>
+            <h2 className="flex items-center gap-2 text-lg font-semibold">
+              <PrimitiveIcon type="record" /> Save a record
+            </h2>
+            <p>A record is one item in your collection.</p>
             {selected && !kind && (
               <p role="alert">
                 That collection is unavailable. Choose another collection or
@@ -333,10 +337,10 @@ export function GettingStartedPage() {
           </>
         )}
         {(current === "build" || current === "record") && (
-          <div className="mt-7 border-t pt-4 text-[13px] leading-relaxed text-muted-foreground">
-            <h2 className="mb-1 font-medium text-foreground">
+          <details className="mt-7 border-t pt-4 text-[13px] leading-relaxed text-muted-foreground">
+            <summary className="mb-1 cursor-pointer font-medium text-foreground">
               Which kinds are mine?
-            </h2>
+            </summary>
             <p>
               In{" "}
               <Link className="text-primary-text hover:underline" to="/data">
@@ -347,7 +351,7 @@ export function GettingStartedPage() {
               built-in kinds like Contact. Providers maintain the kinds they
               bring in, like email messages.
             </p>
-          </div>
+          </details>
         )}
       </div>
     </DocPage>

@@ -106,6 +106,27 @@ afterEach(() => {
 })
 
 describe("building with Moss", () => {
+  it("uses Enter to send and keeps the owner's words in the planning chat", async () => {
+    const { requests, review } = open(questions, book)
+    const composer = screen.getByRole("textbox", { name: goal })
+    answer(goal, "Track my books")
+    fireEvent.keyDown(composer, { key: "Enter", shiftKey: true })
+    fireEvent.keyDown(composer, { key: "Enter", isComposing: true })
+    expect(requests).toHaveLength(0)
+    fireEvent.keyDown(composer, { key: "Enter" })
+    await screen.findByText(questions.questions[0])
+    const conversation = screen.getByRole("region", { name: "Planning chat" })
+    expect(
+      conversation.querySelector('[data-slot="user-message"]')?.textContent
+    ).toBe("Track my books")
+    answer(questions.questions[0], "Keep all editions together")
+    click("Send answers")
+    await waitFor(() => expect(review).toHaveBeenCalledOnce())
+    fireEvent.click(screen.getByText("Questions and revisions"))
+    expect(screen.getByText("Keep all editions together")).toBeTruthy()
+    expect(requests).toHaveLength(2)
+  })
+
   it("asks relevant questions in one plan-only chat, keeps the preview and revises on request", async () => {
     const { requests, review } = open(questions, more, book, {
       ...book,

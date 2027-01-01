@@ -33,14 +33,18 @@ const view = z.strictObject({
 })
 
 export type Step = { thread: string } & (
-  | { round: 1; ask: z.infer<typeof questions> }
-  | {
-      round: 2
-      ask: z.infer<typeof questions>
-      answered: { question: string; answer: string }[]
-    }
-  | { plan: Plan }
+  { round: 1 | 2; ask: z.infer<typeof questions> } | { plan: Plan }
 )
+
+export function answersFor(
+  step: Extract<Step, { ask: unknown }>,
+  answers: string[]
+) {
+  return step.ask.questions.map((question, i) => ({
+    question,
+    answer: answers[i]?.trim() || "Use your judgment.",
+  }))
+}
 
 function instructions(project: Project) {
   switch (project.action) {
@@ -154,12 +158,7 @@ export async function consult({
     previous.round === 1 &&
     answers.some((a) => a?.trim())
   const answered =
-    previous && "ask" in previous
-      ? previous.ask.questions.map((question, i) => ({
-          question,
-          answer: answers[i]?.trim() || "Use your judgment.",
-        }))
-      : undefined
+    previous && "ask" in previous ? answersFor(previous, answers) : undefined
   const message = [
     `Goal: ${JSON.stringify(goal.trim())}`,
     instructions(project),
@@ -190,7 +189,7 @@ export async function consult({
   const ask = questions.safeParse(reply)
   if (ask.success && start) return { thread, round: 1, ask: ask.data }
   if (ask.success && clarify && answered)
-    return { thread, round: 2, ask: ask.data, answered }
+    return { thread, round: 2, ask: ask.data }
   if (start)
     throw new InvalidPlanReply(
       "Moss needs to give a short summary and ask exactly two different questions.",

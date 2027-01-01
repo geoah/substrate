@@ -11,18 +11,25 @@ import { getRepository } from "@/lib/api/session"
 import { collectionGroups } from "@/lib/collections"
 
 import { Checklist } from "./getting-started/checklist"
+import { PrimitiveIcon } from "./getting-started/primitive-icon"
 import { useProgress } from "./getting-started/progress"
 import { courseSections } from "./getting-started/recipes"
 
 const projects = [
-  ["collection", "Create a kind", "Describe what you want to keep track of."],
-  ["view", "Create a view", "Choose what to show and how to sort it."],
+  ["collection", "kind", "Create a kind", "Track books, recipes or trips."],
+  ["view", "view", "Create a view", "Filter and sort a collection."],
   [
     "function",
+    "function",
     "Create a function",
-    "Turn a list cleanup into a reusable tool.",
+    "Build a tool to clean up lists.",
   ],
-  ["watch", "Create an automation", "Flag a phrase in your own records."],
+  [
+    "watch",
+    "automation",
+    "Create an automation",
+    "Flag a phrase in your records.",
+  ],
 ] as const
 
 function LearningSections() {
@@ -68,18 +75,22 @@ function LearningSections() {
 
 function Projects() {
   return (
-    <section className="min-w-0">
-      <h2 className="mb-2 text-[17px] font-semibold tracking-tight">
-        Build with Moss
+    <section className="min-w-0 self-start rounded-xl border border-kind-purple-fg/15 bg-kind-purple-bg/30 px-4 pt-3.5 pb-1">
+      <h2 className="flex items-center gap-2 text-[17px] font-semibold tracking-tight">
+        <span aria-hidden>✨</span> Build with Moss
       </h2>
-      <ul className="divide-y border-t">
-        {projects.map(([step, label, detail]) => (
+      <p className="mt-1 text-[13px] text-muted-foreground">
+        Describe an idea in chat. Review it before you apply.
+      </p>
+      <ul className="mt-2 divide-y divide-kind-purple-fg/10">
+        {projects.map(([step, type, label, detail]) => (
           <li key={step}>
             <Link
               to="/getting-started"
               search={{ step }}
-              className="flex items-center gap-2 rounded-sm py-3 text-sm hover:bg-hover"
+              className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-2.5 text-sm hover:bg-kind-purple-bg/70"
             >
+              <PrimitiveIcon type={type} />
               <span className="flex-1">
                 <span className="block font-medium">{label}</span>
                 <span className="mt-0.5 block text-[13px] text-muted-foreground">

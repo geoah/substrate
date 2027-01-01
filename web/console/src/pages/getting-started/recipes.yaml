@@ -83,16 +83,15 @@
   provider: providers.substrate.reamde.dev/google
   source: providers.substrate.reamde.dev/google/gmailmessage
   lesson: >-
-    A data provider copies messages into records and keeps them up to date.
-    Adding Google installs its kinds and functions. You choose which account
-    and services to connect.
+    The Google provider syncs Gmail messages as records. You choose which
+    account and services to connect.
   steps:
-    - Add Google. Set up an OAuth client if your server needs one.
-    - Connect your account, enable Gmail and approve the requested access.
+    - Add Google and set up an OAuth client if prompted.
+    - Choose your account, enable Gmail and review access before approving.
     - Wait for the first sync before adding an automation.
   practice: >-
-    Open a message in All data and find its subject. Later, you can watch
-    this field for the word “invoice” without sending any mail.
+    In All data, open a message and find its subject. You can watch that field
+    for “invoice” without sending mail.
 - id: firecrawl
   shortTitle: Firecrawl
   title: Give Moss web search
@@ -103,17 +102,15 @@
   provider: providers.substrate.reamde.dev/firecrawl
   source: providers.substrate.reamde.dev/firecrawl/webdocument
   lesson: >-
-    A tool is a function an agent can call. Firecrawl offers two tools to
-    Moss. One searches the public web. The other reads a page and can save
+    Firecrawl gives Moss tools to search the public web, read a page and save
     it as a document.
   steps:
-    - Add Firecrawl and supply a key if the server has none.
-    - Set up a model for Moss if you skipped that step.
-    - Start a new chat. Searches send your query to Firecrawl and may cost
-      credits.
+    - Add Firecrawl. Supply a key if your server has none.
+    - Connect a model to Moss if you skipped setup.
+    - Start a chat. Searches send your query to Firecrawl and may cost credits.
   practice: >-
-    Ask Moss to find the opening hours of the White Tower in Thessaloniki
-    and include a source. Open the tool call to see what it searched for.
+    Ask Moss for the opening hours of the White Tower in Thessaloniki with
+    a source. Open the tool call to see the search.
 - id: visits
   shortTitle: References
   title: Link visits to places
@@ -193,11 +190,10 @@
   package: watchlist
   keyword: Tower
   lesson: >-
-    A trigger decides when to run a function. Here the function creates a
-    follow-up and links it to the record that matched.
+    A trigger runs a function when the text you choose appears.
   practice: >-
-    Add a new place with the keyword in its name. Open Follow-ups and follow
-    the link back to the place. Try a name without the keyword too.
+    Add a record with your keyword, then one without. Check which one appears
+    in Follow-ups.
 - id: invoices
   shortTitle: Invoice follow-ups
   title: Follow up on invoices
@@ -209,12 +205,10 @@
   property: subject
   keyword: invoice
   lesson: >-
-    Build a work queue around a provider record. A function can read the subject
-    passed by the trigger and write only to your queue.
+    Flag invoices for follow-up without changing your inbox.
   practice: >-
-    Send yourself an email with your chosen word or phrase in the subject.
-    For “invoice”, try “Invoice for April”. Wait for Gmail to sync, then open
-    the new follow-up and mark it done.
+    Email yourself with your phrase in the subject, like “Invoice for April”.
+    Wait for Gmail to sync, then mark the follow-up done.
 - id: booklinks
   shortTitle: Book links
   title: Collect book links from mail
@@ -227,14 +221,10 @@
   extractLinks: true
   keyword: book
   lesson: >-
-    Combine a subject filter, a function that extracts links from the body
-    and a reference back to the message. Change the keyword to movie if you
-    prefer a watchlist.
+    Save book links from Gmail. Try “movie” for a watchlist instead.
   practice: >-
-    Send yourself an email with your chosen word or phrase in the subject
-    and an HTTPS link in the body. For “book”, try “Book club”. Wait for Gmail
-    to sync, then open the shortlist entry and follow its reference back to
-    the email. Check the sender before opening any links.
+    Email yourself an HTTPS link with your phrase in the subject, like “Book
+    club”. Wait for Gmail to sync, then find the link in your shortlist.
 - id: history
   shortTitle: Field history
   title: Track changes to a field
@@ -244,8 +234,7 @@
   description: Keep a linked history of new values in your own collection.
   package: snapshots
   lesson: >-
-    Follow one text field over time. A trigger passes changes to a function
-    that saves a snapshot with a reference to the original record.
+    Keep earlier values of a text field as linked snapshots.
   practice: >-
-    Watch the reason on a place. Change it, wait for a snapshot, then change
-    it again. Open the history to compare both versions.
+    Edit the field, wait for a snapshot, then edit it again. Compare both
+    versions in Snapshots.

@@ -5,7 +5,9 @@ import { Link } from "@tanstack/react-router"
 import { PropertyChoice } from "@/components/record/property-choice"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
+import { UserBubble } from "@/components/agent/chat-surface"
+import { MessageText } from "@/components/agent/message-text"
+import { ArrowUpIcon, RotateCcwIcon } from "lucide-react"
 import { ToolbarToggle } from "@/components/ui/toolbar-toggle"
 import type { KindInfo } from "@/lib/api/types"
 import { displayPlural } from "@/lib/kind-names"
@@ -14,29 +16,45 @@ import type { Plan } from "./recipes"
 import { AssistantSetup } from "./AssistantSetup"
 import { InvalidPlanReply } from "./planning-chat"
 import { watchFields } from "./watch-fields"
-import { consult, type Project, type Step } from "./workshop-plan"
+import { answersFor, consult, type Project, type Step } from "./workshop-plan"
+import { PrimitiveIcon } from "./primitive-icon"
+import {
+  EarlierMessages,
+  MossTurn,
+  PlanningInput,
+  PlanningStatus,
+  type Exchange,
+} from "./workshop-chat"
 import { WorkshopSummary } from "./workshop-summary"
 
 const actions = [
   {
     action: "collection",
+    icon: "kind",
+    label: "Kind",
     title: "Create a kind",
     example:
       "I lend tools to friends. I want to track who has each tool and when it’s due back.",
   },
   {
     action: "view",
+    icon: "view",
+    label: "View",
     title: "Create a view",
     example: "Show only the details I need when checking recent entries.",
   },
   {
     action: "function",
+    icon: "function",
+    label: "Function",
     title: "Create a function",
     example:
       "I paste reading lists from friends. Remove repeats and sort the titles alphabetically.",
   },
   {
     action: "watch",
+    icon: "automation",
+    label: "Automation",
     title: "Create an automation",
     example: "Flag mentions of upcoming renewals so I can follow up.",
   },
@@ -55,6 +73,7 @@ export function Workshop({
   model,
   initialAction = "collection",
   reviewing = false,
+  applied = false,
   revisionHint,
   onStarted,
   navigate,
@@ -64,6 +83,7 @@ export function Workshop({
   model?: string
   initialAction?: Project["action"]
   reviewing?: boolean
+  applied?: boolean
   revisionHint?: string
   onStarted?: (started: boolean) => void
   navigate?: (step: string) => void
@@ -73,6 +93,9 @@ export function Workshop({
   const [action, setAction] = useState(initialAction)
   const [target, setTarget] = useState("")
   const [goal, setGoal] = useState("")
+  const [exchanges, setExchanges] = useState<Exchange[]>([])
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const conversation = useRef<HTMLDivElement>(null)
   const [answers, setAnswers] = useState(["", ""])
   const [edit, setRevision] = useState<string>()
   const revision = edit ?? revisionHint ?? ""
@@ -84,6 +107,14 @@ export function Workshop({
   const busy = chat.isPending
   const proposal = step && "plan" in step ? step.plan : undefined
   const questions = step && "ask" in step ? step : undefined
+  const pending = questions
+    ? answersFor(questions, answers)
+    : proposal
+      ? revision.trim()
+      : undefined
+  useEffect(() => {
+    if (step) conversation.current?.scrollIntoView?.({ block: "nearest" })
+  }, [step, reviewing])
 
   function changeGoal(value: string) {
     if (chat.isError) chat.reset()
@@ -96,6 +127,7 @@ export function Workshop({
     setAction(next)
     setTarget("")
     setGoal("")
+    setExchanges([])
     setStep(undefined)
     setAnswers(["", ""])
     setRevision(undefined)
@@ -154,6 +186,7 @@ export function Workshop({
       },
       {
         onSuccess(next) {
+          if (pending) setExchanges((prev) => [...prev, pending])
           setStep(next)
           setAnswers(["", ""])
           setRevision(undefined)
@@ -167,26 +200,30 @@ export function Workshop({
     )
   }
 
+  const history = <EarlierMessages exchanges={exchanges} />
+  const active = actions.find((item) => item.action === action)!
+  if (applied) return null
   return (
     <>
       <form
-        className="space-y-4 text-sm"
+        className="flex min-w-0 flex-col gap-5 text-sm"
         onSubmit={(event) => {
           event.preventDefault()
           send()
         }}
       >
-        {!step ? (
+        {!step && !busy ? (
           <>
             <div
-              className="flex flex-wrap gap-2"
+              className="grid grid-cols-2 gap-1.5 sm:grid-cols-4"
               role="group"
               aria-label="Project"
             >
               {actions.map((item) => (
                 <ToolbarToggle
                   key={item.action}
-                  disabled={busy}
+                  aria-label={item.title}
+                  className="h-11 justify-start gap-2 border-transparent px-2 text-sm hover:bg-hover aria-pressed:border-primary/25"
                   active={item.action === action}
                   onClick={() => {
                     if (action !== item.action) {
@@ -195,188 +232,203 @@ export function Workshop({
                     }
                   }}
                 >
-                  {item.title}
+                  <PrimitiveIcon
+                    type={item.icon}
+                    className="size-6 rounded-md"
+                  />
+                  {item.label}
                 </ToolbarToggle>
               ))}
             </div>
-            {action === "function" && (
-              <p>
-                This project builds a <strong>list cleaner</strong> an agent can
-                call. It trims each line and drops blank lines. You can also
-                filter by one phrase, remove duplicates and sort alphabetically.
-              </p>
-            )}
-            {action === "watch" && (
-              <p>
-                This project saves a <strong>linked follow-up</strong> when a
-                new or edited text field contains one phrase. It runs on future
-                changes and sends no messages.
-              </p>
-            )}
-            {missing ? (
-              <p>
-                <Link
-                  className="text-primary-text hover:underline"
-                  to="/getting-started"
-                  search={{ step: "build" }}
-                >
-                  Create a collection
-                </Link>{" "}
-                {action === "watch"
-                  ? "with a text field to watch first."
-                  : "first, then choose how to display it."}
-              </p>
-            ) : (
-              <>
-                {needsSource && (
-                  <div className="space-y-1">
-                    <label className="font-medium" htmlFor="workshop-source">
-                      {label}
-                    </label>
-                    <PropertyChoice
-                      id="workshop-source"
-                      label={label}
-                      disabled={busy}
-                      choices={fields}
-                      value={selected?.value ?? ""}
-                      onChange={(value) => {
-                        if (chat.isError) chat.reset()
-                        setTarget(value)
-                      }}
-                    />
-                    {action === "view" && (
-                      <p className="text-muted-foreground">
-                        Pick columns, a sort order and an optional filter. A
-                        saved view leaves your records unchanged.
-                      </p>
-                    )}
-                  </div>
-                )}
-                <div className="space-y-2">
-                  <label className="block font-medium" htmlFor="workshop-goal">
-                    What would you like to build?
-                  </label>
-                  <Textarea
-                    id="workshop-goal"
-                    className="min-h-24"
-                    placeholder={
-                      actions.find((a) => a.action === action)?.example
-                    }
-                    required
-                    maxLength={1600}
-                    value={goal}
-                    disabled={busy}
-                    onChange={(e) => changeGoal(e.target.value)}
-                  />
-                  {action === "collection" && (
-                    <div className="flex flex-wrap items-center gap-1 text-[13px] text-muted-foreground">
-                      Try an example
-                      {Object.entries(ideas).map(([name, text]) => (
-                        <Button
-                          key={name}
-                          type="button"
-                          variant="link"
-                          className="min-h-9 px-2"
-                          disabled={busy}
-                          onClick={() => changeGoal(text)}
-                        >
-                          {name}
-                        </Button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <p className="text-muted-foreground">
-                  Moss can read your records and uses your model budget in a
-                  saved chat. It asks two questions, then one more pair if
-                  needed. You review every change before applying it.
+            <MossTurn>
+              {action === "collection" && (
+                <p>
+                  What would you like to keep track of? I’ll help you choose the
+                  fields for each record.
                 </p>
-              </>
+              )}
+              {action === "function" && (
+                <p>
+                  Let’s make a <strong>list cleaner</strong>. Should it sort
+                  lines, filter them or remove duplicates?
+                </p>
+              )}
+              {action === "watch" && (
+                <p>
+                  I can save a <strong>linked follow-up</strong> when a phrase
+                  appears in a new or edited record. What should I look for?
+                </p>
+              )}
+              {action === "view" && (
+                <p>Which records and columns should this view show?</p>
+              )}
+              {missing ? (
+                <p>
+                  <Link
+                    className="text-primary-text hover:underline"
+                    to="/getting-started"
+                    search={{ step: "build" }}
+                  >
+                    Create a collection
+                  </Link>{" "}
+                  {action === "watch"
+                    ? "with a text field to watch first."
+                    : "first, then choose how to display it."}
+                </p>
+              ) : (
+                action === "collection" && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {Object.entries(ideas).map(([name, text]) => (
+                      <Button
+                        key={name}
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="min-h-8 rounded-full px-3 [@media(pointer:coarse)]:min-h-10"
+                        onClick={() => {
+                          changeGoal(text)
+                          inputRef.current?.focus()
+                        }}
+                      >
+                        {name}
+                      </Button>
+                    ))}
+                  </div>
+                )
+              )}
+            </MossTurn>
+            {needsSource && !missing && (
+              <div className="space-y-1">
+                <label className="font-medium" htmlFor="workshop-source">
+                  {label}
+                </label>
+                <PropertyChoice
+                  id="workshop-source"
+                  label={label}
+                  choices={fields}
+                  value={selected?.value ?? ""}
+                  onChange={(value) => {
+                    if (chat.isError) chat.reset()
+                    setTarget(value)
+                  }}
+                />
+              </div>
             )}
           </>
         ) : (
-          <>
-            <div className="flex items-start justify-between gap-3">
-              <p className="wrap-anywhere whitespace-pre-wrap">{goal}</p>
-              <Button
-                type="button"
-                variant="link"
-                disabled={busy}
-                className="h-auto p-0"
-                onClick={() => reset(action)}
-              >
-                Start over
-              </Button>
-            </div>
-            {questions && (
-              <div key={questions.round} className="space-y-3">
-                {questions.round === 2 && (
-                  <dl className="space-y-2 border-l-2 pl-3 wrap-anywhere">
-                    {questions.answered.map(({ question, answer }) => (
-                      <div key={question}>
-                        <dt className="text-muted-foreground">{question}</dt>
-                        <dd>{answer}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                )}
-                <p role="status" className="wrap-anywhere">
-                  <strong>Moss</strong> · {questions.ask.summary}
-                </p>
-                {questions.ask.questions.map((question, index) => (
-                  <label
-                    key={index}
-                    className="block space-y-1 font-medium wrap-anywhere"
-                  >
-                    {question}
-                    <Input
-                      className="font-normal"
-                      maxLength={600}
-                      disabled={busy}
-                      value={answers[index] ?? ""}
-                      onChange={(e) => {
-                        const next = [...answers]
-                        next[index] = e.target.value
-                        setAnswers(next)
-                      }}
-                    />
-                  </label>
-                ))}
-                <p className="text-muted-foreground">
-                  {questions.round === 2 &&
-                    "These are the last two questions. "}
-                  Leave either answer blank for Moss to choose.
-                </p>
-              </div>
-            )}
-            {proposal && !reviewing && (
-              <section
-                aria-label="Current proposal"
-                className="space-y-2 border-y py-3 wrap-anywhere"
-              >
-                <h3 className="font-medium">Current proposal</h3>
-                <WorkshopSummary plan={proposal} kind={kind} />
-              </section>
-            )}
-            {proposal && (
-              <label className="block space-y-2 font-medium">
-                What would you like to change?
-                <Textarea
-                  className="font-normal"
-                  maxLength={1600}
-                  value={revision}
+          <div
+            className="flex min-w-0 flex-col gap-4"
+            ref={conversation}
+            aria-label="Planning chat"
+            role="region"
+          >
+            <div className="flex items-center justify-between gap-2 text-[13px] text-muted-foreground">
+              <span className="flex min-w-0 items-center gap-2 wrap-anywhere">
+                <PrimitiveIcon type={active.icon} className="size-6" />
+                {active.label}
+                {selected && " · " + selected.label}
+              </span>
+              {!reviewing && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
                   disabled={busy}
-                  onChange={(e) => setRevision(e.target.value)}
-                />
-              </label>
+                  onClick={() => reset(action)}
+                >
+                  <RotateCcwIcon aria-hidden />
+                  Start over
+                </Button>
+              )}
+            </div>
+            <UserBubble>{goal}</UserBubble>
+            {proposal && exchanges.length ? (
+              <details className="text-[13px] text-muted-foreground">
+                <summary className="cursor-pointer hover:text-foreground">
+                  Questions and revisions
+                </summary>
+                <div className="mt-3 flex flex-col gap-3 text-sm text-foreground">
+                  {history}
+                </div>
+              </details>
+            ) : (
+              history
             )}
-            {!project && (
+            {busy ? (
+              <>
+                {pending && <EarlierMessages exchanges={[pending]} />}
+                <PlanningStatus
+                  stopping={stopping}
+                  stop={() => {
+                    setStopping(true)
+                    abort.current?.abort()
+                  }}
+                />
+              </>
+            ) : questions ? (
+              <MossTurn key={questions.round}>
+                <div role="status">
+                  <MessageText text={questions.ask.summary} />
+                </div>
+                <div className="mt-3 space-y-3 rounded-xl border bg-panel p-3 text-sm sm:p-4">
+                  {questions.ask.questions.map((question, index) => (
+                    <label
+                      key={index}
+                      className="block space-y-1.5 font-medium wrap-anywhere"
+                    >
+                      <span>{question}</span>
+                      <Input
+                        className="bg-background font-normal"
+                        maxLength={600}
+                        value={answers[index] ?? ""}
+                        onChange={(e) => {
+                          const next = [...answers]
+                          next[index] = e.target.value
+                          setAnswers(next)
+                        }}
+                      />
+                    </label>
+                  ))}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[13px] text-muted-foreground">
+                      {questions.round === 2 ? "Final questions. " : ""}Leave
+                      blank for Moss to choose.
+                    </span>
+                    <Button type="submit" disabled={!canSend}>
+                      {answers.some((a) => a.trim())
+                        ? "Send answers"
+                        : "Let Moss choose"}
+                      <ArrowUpIcon aria-hidden />
+                    </Button>
+                  </div>
+                </div>
+              </MossTurn>
+            ) : (
+              proposal && (
+                <MossTurn>
+                  {reviewing ? (
+                    <p>
+                      Here’s my proposal. You can review it or ask for changes.
+                    </p>
+                  ) : (
+                    <section
+                      aria-label="Current proposal"
+                      className="space-y-2 text-sm wrap-anywhere"
+                    >
+                      <h3 className="font-medium">Current proposal</h3>
+                      <WorkshopSummary plan={proposal} kind={kind} />
+                    </section>
+                  )}
+                </MossTurn>
+              )
+            )}
+            {!project && !reviewing && (
               <p role="alert">
                 This collection or field is no longer available. Start over to
                 choose another.
               </p>
             )}
-          </>
+          </div>
         )}
         {chat.error?.message === "Draft canceled." ? (
           <p role="status">{chat.error.message}</p>
@@ -387,52 +439,30 @@ export function Workshop({
             </p>
           )
         )}
-        {!missing && model && !settingUp && (
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={!canSend}>
-              {busy
-                ? stopping
-                  ? "Stopping…"
-                  : "Planning…"
-                : proposal
-                  ? "Revise proposal"
-                  : questions
-                    ? answers.some((a) => a?.trim())
-                      ? "Send answers"
-                      : "Let Moss choose"
-                    : "Plan with Moss"}
-            </Button>
-            {busy && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={stopping}
-                onClick={() => {
-                  setStopping(true)
-                  abort.current?.abort()
-                }}
-              >
-                Cancel
-              </Button>
+        {!busy && !reviewing && !questions && !missing && !settingUp && (
+          <>
+            <PlanningInput
+              revision={!!proposal}
+              value={proposal ? revision : goal}
+              onChange={proposal ? setRevision : changeGoal}
+              placeholder={
+                proposal ? "What would you like to change?" : active.example
+              }
+              inputRef={inputRef}
+              canSend={canSend}
+              canReview={!!project}
+              review={proposal ? () => onPlan(proposal) : undefined}
+              configure={model ? undefined : () => setSettingUp(true)}
+            />
+            {!step && (
+              <p className="-mt-2 text-[13px] text-muted-foreground">
+                Moss can read your records. This chat is saved and uses your
+                model budget. Only you can apply changes.
+              </p>
             )}
-            {proposal && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy || !project}
-                onClick={() => onPlan(proposal)}
-              >
-                Review again
-              </Button>
-            )}
-          </div>
+          </>
         )}
       </form>
-      {!missing && !model && !settingUp && (
-        <Button className="mt-3" onClick={() => setSettingUp(true)}>
-          Set up Moss to continue
-        </Button>
-      )}
       {settingUp && (
         <div className="mt-5 space-y-3 border-t pt-5">
           <h2 className="font-semibold">Set up Moss to plan this project</h2>

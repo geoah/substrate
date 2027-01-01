@@ -43,7 +43,7 @@ import {
   columnValue,
 } from "@/pages/kind-browse-columns"
 
-import { Snippet } from "./preview"
+import { PreviewTitle, Snippet } from "./preview"
 import {
   viewFields,
   viewFilters,
@@ -107,8 +107,7 @@ export function ViewRecipe({
   return (
     <div className="min-w-0 space-y-4 text-sm">
       <p>
-        A saved view adds a tab to a collection. It keeps your columns, filter
-        and sort order without changing the records.
+        A view saves these settings in a new tab. Your records stay unchanged.
       </p>
       {kind ? (
         <ViewEditor
@@ -425,10 +424,13 @@ function ReviewView({
           <TabsTrigger value="yaml">YAML & commands</TabsTrigger>
         </TabsList>
         <TabsContent value="visual" className="min-w-0 space-y-3">
-          <p>
-            <strong>{name}</strong> in {displayPlural(kind)} · {filter} ·{" "}
-            {sortLabel(sort)}
-          </p>
+          <PreviewTitle
+            type="view"
+            title={name}
+            detail={[displayPlural(kind), filter, sortLabel(sort)]
+              .filter(Boolean)
+              .join(" · ")}
+          />
           <div className="overflow-auto rounded-lg border">
             <table className="w-full text-left text-sm">
               <caption className="sr-only">

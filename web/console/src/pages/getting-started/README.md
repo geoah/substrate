@@ -53,6 +53,16 @@ For example, a new collection needs only a YAML entry.
 
 ## Extend the builder
 
+Use [the guide icons](primitive-icon.tsx) for concepts and the console’s
+`KindGlyph` for a specific collection. A kind preview pairs its fields
+with an example record. A function shows input and output. Reuse
+[the automation sequence](automation-flow.tsx) to show the trigger,
+function and resulting record. Keep the practice exercise short.
+
+The guided conversation shares the agent chat’s message renderer,
+composer frame and stop control. Render only the owner’s input and
+validated replies in the guide. Keep the final write behind Apply.
+
 [recipes.ts](recipes.ts) validates the catalog and defines the plan shared
 by [build.tsx](build.tsx) and [workshop-plan.ts](workshop-plan.ts). Add a
 new action there when the existing forms cannot express the operation.

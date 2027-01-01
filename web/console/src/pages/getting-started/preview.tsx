@@ -1,16 +1,19 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
+import { ArrowRightIcon, ShieldCheckIcon } from "lucide-react"
 
 import { CopyButton } from "@/components/identity/copy-button"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { capWords } from "@/lib/agent-runs"
 import { splitKind } from "@/lib/api/http"
+import { propertyLabel } from "@/lib/grid-values"
 import { displayName, displayPlural } from "@/lib/kind-names"
 import { TRIGGER_KIND } from "@/lib/core-kinds"
 
 import { applyPlan, checkPlan } from "./apply-plan"
+import { PrimitiveIcon } from "./primitive-icon"
 import { planYaml, type Plan } from "./recipes"
 
 export function Snippet({ title, text }: { title: string; text: string }) {
@@ -31,38 +34,69 @@ export function Snippet({ title, text }: { title: string; text: string }) {
   )
 }
 
-export function Example({ plan }: { plan: Plan }) {
-  const { example, reference } = plan
-  if (!example) return null
+export function PreviewTitle({
+  type,
+  title,
+  detail,
+}: {
+  type: "view" | "agent" | "function"
+  title: string
+  detail: ReactNode
+}) {
   return (
-    <div className="overflow-hidden rounded-lg border">
+    <div className="flex min-w-0 items-center gap-2.5 wrap-anywhere">
+      <PrimitiveIcon type={type} />
+      <div className="min-w-0">
+        <h3 className="font-semibold">{title}</h3>
+        <div className="text-[13px] text-muted-foreground">{detail}</div>
+      </div>
+    </div>
+  )
+}
+
+const fieldTypes = {
+  string: "Text",
+  float: "Number",
+  int: "Whole number",
+  date: "Date",
+  bool: "Yes or no",
+}
+
+export function Example({ plan }: { plan: Plan }) {
+  const { example, reference, resultKind } = plan
+  if (!example || !resultKind) return null
+  return (
+    <div className="overflow-hidden rounded-surface border">
       <table className="w-full table-fixed text-left text-sm wrap-anywhere">
         <caption className="sr-only">Example record</caption>
-        <thead className="bg-panel text-xs text-muted-foreground">
+        <thead className="border-b bg-panel">
           <tr>
-            <th className="w-1/3 px-3 py-2 font-medium">Field</th>
-            <th className="w-1/4 py-2 font-medium">Type</th>
-            <th className="px-3 py-2 font-medium">Example</th>
+            <th scope="col" className="w-[45%] p-3">
+              <span className="flex items-center gap-2 font-semibold">
+                <PrimitiveIcon type="kind" />
+                <span>{displayName(resultKind)} kind</span>
+              </span>
+            </th>
+            <th scope="col" className="border-l p-3">
+              <span className="flex items-center gap-2 font-semibold">
+                <PrimitiveIcon type="record" />
+                Example record
+              </span>
+            </th>
           </tr>
         </thead>
         <tbody className="divide-y">
           {example.fields.map((f) => (
             <tr key={f.name}>
-              <th className="px-3 py-2 font-medium first-letter:uppercase">
-                {f.name.replace(/([A-Z])/g, " $1").toLowerCase()}
+              <th scope="row" className="px-3 py-2 font-medium">
+                <span className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between sm:gap-2">
+                  {propertyLabel(f.name)}
+                  <span className="text-xs font-normal text-muted-foreground">
+                    {fieldTypes[f.type]}
+                  </span>
+                </span>
               </th>
-              <td className="text-muted-foreground">
-                {
-                  {
-                    string: "Text",
-                    float: "Number",
-                    int: "Whole number",
-                    date: "Date",
-                    bool: "Yes or no",
-                  }[f.type]
-                }
-              </td>
-              <td className="px-3 py-2">
+              <td className="border-l px-3 py-2">
                 {typeof f.example === "boolean"
                   ? f.example
                     ? "Yes"
@@ -73,15 +107,116 @@ export function Example({ plan }: { plan: Plan }) {
           ))}
           {reference && (
             <tr>
-              <th className="px-3 py-2 font-medium first-letter:uppercase">
-                {reference.property}
+              <th scope="row" className="px-3 py-2 font-medium">
+                {propertyLabel(reference.property)}
+                <span className="block text-xs font-normal text-muted-foreground">
+                  Reference to {displayPlural(reference.target)}
+                </span>
               </th>
-              <td className="text-muted-foreground">Reference</td>
-              <td className="px-3 py-2">{reference.example}</td>
+              <td className="border-l px-3 py-2">
+                <span className="flex items-center gap-2">
+                  <PrimitiveIcon
+                    type="reference"
+                    className="size-6 rounded-md [&_svg]:size-3.5"
+                  />
+                  {reference.example}
+                </span>
+              </td>
             </tr>
           )}
         </tbody>
       </table>
+    </div>
+  )
+}
+
+function AgentPreview({ agent }: { agent: NonNullable<Plan["agent"]> }) {
+  return (
+    <div className="divide-y overflow-hidden rounded-surface border wrap-anywhere">
+      <div className="bg-panel p-3">
+        <PreviewTitle
+          type="agent"
+          title={agent.label.charAt(0).toUpperCase() + agent.label.slice(1)}
+          detail="Chat agent · No record access"
+        />
+      </div>
+      <div className="flex flex-wrap gap-x-5 gap-y-2 p-3 text-[13px]">
+        <span className="flex min-w-0 items-center gap-2">
+          <PrimitiveIcon type="model" className="size-6 rounded-md" />
+          <span className="sr-only">Model</span>
+          <code>{agent.model}</code>
+        </span>
+        <span className="flex items-center gap-2">
+          <PrimitiveIcon type="budget" className="size-6 rounded-md" />
+          {capWords(agent.cents)} daily budget
+        </span>
+      </div>
+      <div className="space-y-1 p-3">
+        <h4 className="text-xs font-medium text-muted-foreground">
+          Instructions
+        </h4>
+        <blockquote className="whitespace-pre-wrap">{agent.prompt}</blockquote>
+      </div>
+    </div>
+  )
+}
+
+export function FunctionPreview({ plan }: { plan: Plan }) {
+  const { cleanup, tool } = plan
+  if (!cleanup || !tool) return null
+  // Use the list in the lesson so a reader can try this example in chat.
+  const input = ["  Pear", "Apple", "Pear"]
+  const match = cleanup.contains?.toLowerCase()
+  let output = input
+    .map((line) => line.trim())
+    .filter((line) => !match || line.toLowerCase().includes(match))
+  if (cleanup.unique) output = [...new Set(output)]
+  if (cleanup.sort) output.sort()
+  return (
+    <div className="divide-y overflow-hidden rounded-surface border wrap-anywhere">
+      <div className="bg-panel p-3">
+        <PreviewTitle
+          type="function"
+          title="List cleanup function"
+          detail={<code>{tool}</code>}
+        />
+      </div>
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 px-3 py-2.5">
+        <div>
+          <h4 className="mb-1 text-xs font-medium text-muted-foreground">
+            Input
+          </h4>
+          <pre className="text-[13px]">{input.join("\n")}</pre>
+        </div>
+        <ArrowRightIcon aria-hidden className="size-4 text-muted-foreground" />
+        <div className="self-start">
+          <h4 className="mb-1 text-xs font-medium text-muted-foreground">
+            Output
+          </h4>
+          {output.length ? (
+            <pre className="text-[13px]">{output.join("\n")}</pre>
+          ) : (
+            <span className="text-[13px] text-muted-foreground">
+              No matching lines
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="space-y-2 p-3 text-[13px]">
+        <p>
+          Trim lines and skip blanks.{" "}
+          {cleanup.contains &&
+            `Keep “${cleanup.contains}” matches, ignoring case. `}
+          {cleanup.unique ? "Remove exact duplicates." : "Keep duplicates."}{" "}
+          {cleanup.sort
+            ? "Sort A to Z, ignoring case."
+            : "Keep the original order."}
+        </p>
+        <p className="flex items-center gap-1.5 text-muted-foreground">
+          <ShieldCheckIcon aria-hidden className="size-3.5 shrink-0" />
+          No record or network access
+        </p>
+      </div>
     </div>
   )
 }
@@ -238,68 +373,17 @@ export function Preview({
         </TabsList>
         <TabsContent value="visual" className="min-w-0 space-y-3">
           {children}
-          {plan.agent && (
-            <>
-              <p>
-                Creates a {plan.agent.label} with the chat model{" "}
-                <code className="wrap-anywhere">{plan.agent.model}</code> and
-                its own {capWords(plan.agent.cents)} daily budget. It has no
-                tools to look up or change records.
-              </p>
-              <blockquote className="rounded-lg bg-panel p-3 wrap-anywhere">
-                {plan.agent.prompt}
-              </blockquote>
-            </>
-          )}
-          {plan.cleanup && (
-            <div className="space-y-2 wrap-anywhere">
-              <p>
-                Creates <code>{plan.tool}</code> for agents to use on a list of
-                text.
-              </p>
-              <ol className="list-decimal space-y-1 pl-5">
-                <li>Trim each line and discard blank lines.</li>
-                {plan.cleanup.contains && (
-                  <li>
-                    Keep lines containing “{plan.cleanup.contains}”, ignoring
-                    case.
-                  </li>
-                )}
-                {plan.cleanup.unique && (
-                  <li>Keep the first copy of each identical line.</li>
-                )}
-                <li>
-                  {plan.cleanup.sort
-                    ? "Sort alphabetically, ignoring case."
-                    : "Keep the original order."}
-                </li>
-              </ol>
-              <p>
-                The function works only on the text it receives. It has no
-                record or network access.
-              </p>
-            </div>
-          )}
+          {plan.agent && <AgentPreview agent={plan.agent} />}
+          {plan.cleanup && <FunctionPreview plan={plan} />}
           {plan.example && plan.resultKind && (
             <>
-              <p>
-                Creates <strong>{displayPlural(plan.resultKind)}</strong> in
-                your repository. The{" "}
-                <strong>{displayName(plan.resultKind)}</strong> kind defines the
-                fields for every record in this collection.
-              </p>
               <Example plan={plan} />
-              <p className="text-muted-foreground">
-                {plan.reference && (
-                  <>
-                    A reference points to a record in{" "}
-                    <strong>{displayPlural(plan.reference.target)}</strong>, so
-                    several records can point to the same item.{" "}
-                  </>
-                )}
+              <p className="text-[13px] text-muted-foreground">
+                Apply creates an empty{" "}
+                <strong>{displayPlural(plan.resultKind)}</strong> collection.{" "}
                 {plan.reference
-                  ? `Add your own ${displayName(plan.resultKind).toLowerCase()} after applying.`
-                  : "Apply creates an empty collection. You can save this example or add your own record next."}
+                  ? `Choose a record from ${displayPlural(plan.reference.target)} when you add one.`
+                  : "You can save this example next."}
               </p>
             </>
           )}
