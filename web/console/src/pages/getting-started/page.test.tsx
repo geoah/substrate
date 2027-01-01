@@ -142,6 +142,28 @@ it("does not silently substitute a different kind when the linked collection dis
   expect(writes).toEqual([])
 })
 
+it("retries Save example with the same key if the server's reply was lost", async () => {
+  open([places])
+  await screen.findByText("White Tower")
+  const send = globalThis.fetch
+  const keys: (string | null)[] = []
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const result = await send(url, init)
+    if (init.method === "POST") {
+      keys.push(new Headers(init.headers).get("Idempotency-Key"))
+      if (keys.length === 1) throw new Error("Reply lost")
+    }
+    return result
+  })
+  const save = screen.getByRole("button", { name: "Save example" })
+  fireEvent.click(save)
+  await screen.findByText("Reply lost")
+  fireEvent.click(save)
+  await screen.findByText(/Example saved/)
+  expect(keys[0]).toBeTruthy()
+  expect(keys).toEqual([keys[0], keys[0]])
+})
+
 it("does not offer an example after the kind acquires a new required field", async () => {
   const { kinds } = open([places])
   kinds[0].properties.properties = {

@@ -185,9 +185,9 @@
     A function takes an input and returns a result. This one trims each line
     and drops blank lines. Choose what else it should do.
   practice: >-
-    Once the tool is ready, ask Moss to clean three lines in a new chat. Try
-    Pear, Apple and Pear again. Check which item comes first and how many
-    times Pear appears.
+    Open the tool and enter Pear, Apple and Pear again on separate lines.
+    Check which item comes first and how many times Pear appears. You can
+    also ask Moss to run the tool in chat.
 - id: keyword
   shortTitle: Triggers
   title: Flag records by keyword

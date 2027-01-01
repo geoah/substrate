@@ -115,7 +115,8 @@ function GettingStarted({
   const key = "substrate.guide.collapsed." + getRepository()
   const [collapsed, setCollapsed] = useState<boolean | undefined>(() => {
     try {
-      return localStorage.getItem(key) === "yes" || undefined
+      const choice = localStorage.getItem(key)
+      return choice === null ? undefined : choice === "yes"
     } catch {
       return undefined
     }
@@ -124,8 +125,8 @@ function GettingStarted({
   function toggle() {
     setCollapsed(!hidden)
     try {
-      if (hidden) localStorage.removeItem(key)
-      else localStorage.setItem(key, "yes")
+      if (hidden && count < 3) localStorage.removeItem(key)
+      else localStorage.setItem(key, hidden ? "no" : "yes")
     } catch {
       // The page still remembers the choice until the next visit.
     }

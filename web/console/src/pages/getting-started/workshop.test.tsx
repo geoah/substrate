@@ -115,6 +115,9 @@ describe("building with Moss", () => {
     expect(requests).toHaveLength(0)
     fireEvent.keyDown(composer, { key: "Enter" })
     await screen.findByText(questions.questions[0])
+    expect(document.activeElement).toBe(
+      screen.getByRole("textbox", { name: questions.questions[0] })
+    )
     const conversation = screen.getByRole("region", { name: "Planning chat" })
     expect(
       conversation.querySelector('[data-slot="user-message"]')?.textContent
@@ -143,6 +146,9 @@ describe("building with Moss", () => {
     answer(questions.questions[1], "Yes, numerically")
     click("Send answers")
     await screen.findByText(more.questions[0])
+    expect(document.activeElement).toBe(
+      screen.getByRole("textbox", { name: more.questions[0] })
+    )
     expect(requests[1].message).toContain("Yes, numerically")
     expect(screen.getByText(questions.questions[1])).toBeTruthy()
     expect(screen.getByText("Yes, numerically")).toBeTruthy()
@@ -152,6 +158,9 @@ describe("building with Moss", () => {
     await waitFor(() => expect(review).toHaveBeenCalledOnce())
     expect(review.mock.calls[0][0].resultKind).toBe("~/library/book")
     expect(summary()).toContain("~/library/book")
+    expect(document.activeElement).toBe(
+      screen.getByRole("textbox", { name: revision })
+    )
     expect(
       screen.getByRole("table", { name: "Example record" }).textContent
     ).toContain("Little Women")

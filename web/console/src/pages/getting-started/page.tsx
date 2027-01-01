@@ -60,6 +60,11 @@ function AddRecord({ kind, plan }: { kind: string; plan?: Plan }) {
   const client = useQueryClient()
   const params = splitKind(kind)
   const { authority, pkg, name } = params
+  // AddRecord is keyed by kind. Retrying here after a lost reply must
+  // recover the original example, even though the server assigns its id.
+  const [exampleKey] = useState(() =>
+    crypto.getRandomValues(new Uint32Array(4)).join(".")
+  )
   const sample = useMutation({
     mutationFn: async (snapshot: Plan) => {
       const session = sessionRequest()
@@ -76,11 +81,17 @@ function AddRecord({ kind, plan }: { kind: string; plan?: Plan }) {
         throw new Error(
           "This collection has changed. Add your own record instead."
         )
-      return createRecord(authority, pkg, name, {
-        properties: Object.fromEntries(
-          snapshot.example.fields.map((f) => [f.name, f.example])
-        ),
-      })
+      return createRecord(
+        authority,
+        pkg,
+        name,
+        {
+          properties: Object.fromEntries(
+            snapshot.example.fields.map((f) => [f.name, f.example])
+          ),
+        },
+        exampleKey
+      )
     },
     onSuccess: (saved) =>
       client.invalidateQueries({
@@ -226,7 +237,11 @@ export function GettingStartedPage() {
         )}
         {current === "assistant" ? (
           <>
-            <h2 className="text-lg font-semibold">Connect a model to Moss</h2>
+            <h2 className="text-lg font-semibold">
+              {status.ready
+                ? "Moss model and budget"
+                : "Connect a model to Moss"}
+            </h2>
             {status.ready && (
               <div className="space-y-2">
                 <p>{status.summary}</p>
@@ -323,7 +338,7 @@ export function GettingStartedPage() {
               />
             ) : (
               !selected && (
-                <p>Start by creating a place or choosing another kind.</p>
+                <p>Build a collection first, then save a record in it.</p>
               )
             )}
             <div className="flex flex-wrap gap-2">

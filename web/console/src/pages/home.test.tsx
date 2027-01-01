@@ -120,7 +120,7 @@ describe("Home", () => {
       finish = resolve
     })
     const fetcher = withBook().mockReturnValueOnce(records)
-    openHome(fetcher)
+    const home = openHome(fetcher)
     expect(screen.getByRole("status")).toBeTruthy()
     expect(screen.queryByText(/of 3/)).toBeNull()
     expect(checklist()).toBeNull()
@@ -131,6 +131,14 @@ describe("Home", () => {
     expect(checklist()).toBeNull()
     fireEvent.click(screen.getByRole("button", { name: "Show" }))
     expect(screen.getAllByText("Complete")).toHaveLength(3)
+    home.unmount()
+    openHome(
+      withBook().mockResolvedValueOnce(
+        Response.json({ records: [{ id: "one" }] })
+      )
+    )
+    await screen.findByText("3 of 3")
+    expect(checklist()).toBeTruthy()
   })
 
   it("retries a failed first record read without reporting incomplete steps", async () => {

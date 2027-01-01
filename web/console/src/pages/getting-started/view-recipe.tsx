@@ -43,7 +43,7 @@ import {
   columnValue,
 } from "@/pages/kind-browse-columns"
 
-import { PreviewTitle, Snippet } from "./preview"
+import { PreviewTitle, ResultStatus, Snippet } from "./preview"
 import {
   viewFields,
   viewFilters,
@@ -402,9 +402,9 @@ function ReviewView({
   if (apply.isSuccess)
     return (
       <div className="space-y-3">
-        <p role="status">
+        <ResultStatus>
           Saved “{name}” as a tab in {displayPlural(kind)}.
-        </p>
+        </ResultStatus>
         <Link
           className={buttonVariants()}
           to="/data/$authority/$pkg/$name"

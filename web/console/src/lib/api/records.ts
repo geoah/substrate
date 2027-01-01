@@ -696,21 +696,17 @@ export async function createRecord(
   authority: string,
   pkg: string,
   name: string,
-  input: RecordWrite
+  input: RecordWrite,
+  idempotencyKey?: string
 ): Promise<SubstrateRecord> {
   // A chosen id is a PUT at the record path: POST refuses an id in the body,
   // because minting under a supplied one would be a second door to one write.
   if (input.id) {
     const { id, ...rest } = input
-    return putRecord(authority, pkg, name, id, rest)
+    return putRecord(authority, pkg, name, id, rest, idempotencyKey)
   }
   const body: PutInput = { kind: joinKind(authority, pkg, name), ...input }
-  const session = sessionRequest()
-  await restoreHeldBlobs(input.properties)
-  session.check()
-  const saved = await request<SubstrateRecord>("POST", RECORDS_PATH, body)
-  releaseHeldBlobs(input.properties)
-  return saved
+  return writeRecord("POST", RECORDS_PATH, body, idempotencyKey)
 }
 
 /** Upsert one record by id: `PUT /{authority}/{package}/{name}/{id}`. The
@@ -722,16 +718,29 @@ export async function putRecord(
   pkg: string,
   name: string,
   id: string,
-  input: RecordWrite
+  input: RecordWrite,
+  idempotencyKey?: string
+): Promise<SubstrateRecord> {
+  return writeRecord(
+    "PUT",
+    `${collectionPath(authority, pkg, name)}/${seg(id)}`,
+    input,
+    idempotencyKey
+  )
+}
+
+async function writeRecord(
+  method: "POST" | "PUT",
+  path: string,
+  input: RecordWrite,
+  idempotencyKey?: string
 ): Promise<SubstrateRecord> {
   const session = sessionRequest()
   await restoreHeldBlobs(input.properties)
   session.check()
-  const saved = await request<SubstrateRecord>(
-    "PUT",
-    `${collectionPath(authority, pkg, name)}/${seg(id)}`,
-    input
-  )
+  const saved = idempotencyKey
+    ? await request<SubstrateRecord>(method, path, input, { idempotencyKey })
+    : await request<SubstrateRecord>(method, path, input)
   releaseHeldBlobs(input.properties)
   return saved
 }

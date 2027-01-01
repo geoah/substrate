@@ -1,9 +1,24 @@
 import { afterEach, expect, it, vi } from "vitest"
 import { FUNCTION_KIND, KIND_KIND } from "@/lib/core-kinds"
-import { applyPlan } from "./apply-plan"
+import { applyPlan, checkPlan } from "./apply-plan"
 import { automationPlan } from "./automations"
 
 afterEach(() => vi.unstubAllGlobals())
+
+it("explains a deleted trigger name when resuming a lesson", async () => {
+  const plan = automationPlan({
+    sourceKind: "~/trips/place",
+    property: "city",
+    keyword: "Paris",
+    packageName: "holidays",
+  })
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ deletedAt: "2027-01-01T12:00:00Z" })
+  )
+  await expect(checkPlan(plan, true)).rejects.toThrow(
+    "holidays-followup was deleted. Choose a new package name"
+  )
+})
 
 it.each([
   { resume: false, changed: false },

@@ -52,7 +52,11 @@ async function installedPlan(plan: Plan) {
 async function requireUnused(doc: Document) {
   const { authority, pkg, name } = splitKind(doc.kind)
   try {
-    await fetchRecord(authority, pkg, name, doc.metadata.id)
+    const saved = await fetchRecord(authority, pkg, name, doc.metadata.id)
+    if (saved.deletedAt)
+      throw new Error(
+        `${doc.metadata.id} was deleted. Choose a new package name to start again.`
+      )
   } catch (error) {
     if (error instanceof ApiError && error.code === "not_found") return
     throw error

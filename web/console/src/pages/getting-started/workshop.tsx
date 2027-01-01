@@ -95,6 +95,8 @@ export function Workshop({
   const [goal, setGoal] = useState("")
   const [exchanges, setExchanges] = useState<Exchange[]>([])
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const firstAnswer = useRef<HTMLInputElement>(null)
+  const reviewPrompt = useRef<HTMLParagraphElement>(null)
   const conversation = useRef<HTMLDivElement>(null)
   const [answers, setAnswers] = useState(["", ""])
   const [edit, setRevision] = useState<string>()
@@ -113,8 +115,14 @@ export function Workshop({
       ? revision.trim()
       : undefined
   useEffect(() => {
-    if (step) conversation.current?.scrollIntoView?.({ block: "nearest" })
-  }, [step, reviewing])
+    if (busy || (!step && !chat.isError)) return
+    // A turn replaces the focused control. Leave focus alone if the user
+    // moved elsewhere while waiting for Moss.
+    if (document.activeElement !== document.body) return
+    conversation.current?.scrollIntoView?.({ block: "nearest" })
+    const next = firstAnswer.current ?? reviewPrompt.current ?? inputRef.current
+    next?.focus()
+  }, [step, reviewing, busy, chat.isError])
 
   function changeGoal(value: string) {
     if (chat.isError) chat.reset()
@@ -378,6 +386,7 @@ export function Workshop({
                     >
                       <span>{question}</span>
                       <Input
+                        ref={index === 0 ? firstAnswer : undefined}
                         className="bg-background font-normal"
                         maxLength={600}
                         value={answers[index] ?? ""}
@@ -407,7 +416,11 @@ export function Workshop({
               proposal && (
                 <MossTurn>
                   {reviewing ? (
-                    <p>
+                    <p
+                      tabIndex={-1}
+                      ref={reviewPrompt}
+                      className="outline-none"
+                    >
                       Here’s my proposal. You can review it or ask for changes.
                     </p>
                   ) : (

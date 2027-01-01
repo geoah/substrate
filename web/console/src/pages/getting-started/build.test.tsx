@@ -115,11 +115,14 @@ describe("Building from Getting started", () => {
       target: { value: "lime" },
     })
     click("Review changes")
-    await screen.findByRole("button", { name: "Apply" })
+    const apply = await screen.findByRole("button", { name: "Apply" })
     expect(screen.getByText(/lime/)).toBeTruthy()
     expect(writes).toHaveLength(0)
-    click("Apply")
-    await screen.findByText(/Your function is ready/)
+    apply.focus()
+    fireEvent.click(apply)
+    expect(await screen.findByText(/Your function is ready/)).toBe(
+      document.activeElement
+    )
     expect(writes).toHaveLength(1)
     expect(JSON.stringify(writes)).toContain("lime")
   })
@@ -134,7 +137,7 @@ describe("Building from Getting started", () => {
     fireEvent.click(screen.getByRole("tab", { name: /YAML/ }))
     const yaml = await screen.findByText(/kind: substrate.*package/)
     const docs = parseAllDocuments(yaml.textContent).map((d) => d.toJS())
-    expect(screen.getByText("substratectl apply -f recipe.yaml")).toBeTruthy()
+    await screen.findByText("substratectl apply -f recipe.yaml")
     expect(writes).toEqual([])
     await screen.findByRole("button", { name: "Apply" })
     click("Apply")
@@ -311,6 +314,9 @@ describe("Building from Getting started", () => {
     expect((await screen.findByRole("alert")).textContent).toContain(
       "already exists"
     )
+    fireEvent.click(screen.getByRole("tab", { name: /YAML/ }))
+    expect(screen.queryByText("substratectl apply -f recipe.yaml")).toBeNull()
+    expect(screen.queryByText(/use the CLI/)).toBeNull()
     expect(writes).toEqual([])
   })
 

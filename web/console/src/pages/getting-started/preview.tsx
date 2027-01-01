@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { ArrowRightIcon, ShieldCheckIcon } from "lucide-react"
@@ -221,6 +221,18 @@ export function FunctionPreview({ plan }: { plan: Plan }) {
   )
 }
 
+export function ResultStatus({ children }: { children: ReactNode }) {
+  const status = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (document.activeElement === document.body) status.current?.focus()
+  }, [])
+  return (
+    <p ref={status} role="status" tabIndex={-1} className="outline-none">
+      {children}
+    </p>
+  )
+}
+
 function Result({
   plan,
   addRecord,
@@ -231,9 +243,10 @@ function Result({
   if (plan.tool)
     return (
       <div className="space-y-2">
-        <p role="status">
-          Your function is ready. Ask Moss to use it on a list in a new chat.
-        </p>
+        <ResultStatus>
+          Your function is ready. Open the tool to try it or ask Moss to use it
+          in chat.
+        </ResultStatus>
         <Link
           className="text-primary-text hover:underline"
           to="/tools/$authority/$pkg/$name"
@@ -246,9 +259,9 @@ function Result({
   if (plan.agent)
     return (
       <div className="space-y-3">
-        <p role="status">
+        <ResultStatus>
           Your {plan.agent.label} is ready. Start a chat to try it.
-        </p>
+        </ResultStatus>
         <Link
           className="text-primary-text hover:underline"
           to="/agents"
@@ -261,9 +274,11 @@ function Result({
   if (!plan.resultKind) return null
   return (
     <div className="space-y-3">
-      <p role="status" className="font-medium">
-        Created the {displayPlural(plan.resultKind)} collection.
-      </p>
+      <ResultStatus>
+        <span className="font-medium">
+          Created the {displayPlural(plan.resultKind)} collection.
+        </span>
+      </ResultStatus>
       {plan.trigger ? (
         <p>
           New matches will appear here.{" "}
@@ -364,6 +379,8 @@ export function Preview({
   })
   if (apply.isSuccess) return <Result plan={plan} addRecord={addRecord} />
   const triggerOnly = resume || installed
+  const canApply = problem === "" && !apply.isPending
+  const offerCommand = canApply && !apply.isError
   return (
     <div className="min-w-0 space-y-4 text-sm">
       <Tabs defaultValue="visual" className="min-w-0 gap-3">
@@ -389,10 +406,12 @@ export function Preview({
           )}
         </TabsContent>
         <TabsContent value="yaml" className="min-w-0 space-y-3">
-          <p>
-            Apply here or save this as <code>recipe.yaml</code> and use the CLI
-            in the same repository.
-          </p>
+          {offerCommand && (
+            <p>
+              Apply here or save this as <code>recipe.yaml</code> and use the
+              CLI in the same repository.
+            </p>
+          )}
           <Snippet
             title="recipe.yaml"
             text={planYaml(
@@ -401,10 +420,12 @@ export function Preview({
                 : plan
             )}
           />
-          <Snippet
-            title="CLI command"
-            text="substratectl apply -f recipe.yaml"
-          />
+          {offerCommand && (
+            <Snippet
+              title="CLI command"
+              text="substratectl apply -f recipe.yaml"
+            />
+          )}
         </TabsContent>
       </Tabs>
       <p className="text-[13px] text-muted-foreground">
@@ -440,10 +461,7 @@ export function Preview({
         </div>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button
-          disabled={apply.isPending || problem !== ""}
-          onClick={() => apply.mutate()}
-        >
+        <Button disabled={!canApply} onClick={() => apply.mutate()}>
           {problem === null
             ? "Checking…"
             : apply.isPending
