@@ -82,6 +82,12 @@ export const LLM_MODEL_KIND = `${LLM_PACKAGE}/model`
 /** Per-agent chat, voice and budget preferences for this repository. */
 export const AGENT_OVERRIDE_KIND = `${LLM_PACKAGE}/agentoverride`
 
+/** Connected external agent bridge instance serving a runtime:external agent. */
+export const AGENT_BRIDGE_KIND = `${LLM_PACKAGE}/agentbridge`
+
+/** Selectable workspace/repository target advertised by an external agent bridge. */
+export const AGENT_TARGET_KIND = `${LLM_PACKAGE}/agenttarget`
+
 /** One sandbox execution environment record paired with its mcpserver row. */
 export const ENVIRONMENT_KIND = `${LLM_PACKAGE}/environment`
 

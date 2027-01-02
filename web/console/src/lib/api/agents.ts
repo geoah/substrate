@@ -47,7 +47,9 @@ import {
   type ToolLine,
 } from "./types"
 import {
+  AGENT_BRIDGE_KIND,
   AGENT_OVERRIDE_KIND,
+  AGENT_TARGET_KIND,
   AGENT_KIND,
   ENVIRONMENT_KIND,
   GRANT_KIND,
@@ -880,6 +882,28 @@ export async function readAgentStream(
 /** One chat turn as the client sends it (substrate.ChatInput): the message,
  * the thread it continues, and the two fields the server renders into the
  * turn context after the message (decision 0196). */
+/** Connected external agent bridges (`llm/agentbridge`). */
+export function agentBridgesQueryOptions(enabled = true) {
+  return queryOptions({
+    ...recordsQueryOptions({
+      kinds: [AGENT_BRIDGE_KIND],
+      first: 100,
+    }),
+    enabled,
+  })
+}
+
+/** Selectable targets (`llm/agenttarget`) advertised by external bridges. */
+export function agentTargetsQueryOptions(enabled = true) {
+  return queryOptions({
+    ...recordsQueryOptions({
+      kinds: [AGENT_TARGET_KIND],
+      first: 200,
+    }),
+    enabled,
+  })
+}
+
 /** The sandbox environment records: paired with llm/mcpserver rows, carrying
  * repository, base, directory, githubAccount, and runtime. */
 export function environmentsQueryOptions(enabled = true, catalog = false) {
@@ -1046,6 +1070,17 @@ export function cancelWorkspaceWatch(watchId: string, version: number) {
   })
 }
 
+export interface ExternalChatOptions {
+  /** Selectable llm/agenttarget id for starting a new external thread. */
+  target?: string
+  /** Opaque model id advertised by the bridge. */
+  model?: string
+  /** Opaque session mode id advertised by the bridge or target. */
+  mode?: string
+  /** Optional harness-specific options. */
+  options?: Record<string, unknown>
+}
+
 export interface ChatRequest {
   images?: string[]
   /** Continues an existing thread; empty or absent opens one. */
@@ -1062,6 +1097,8 @@ export interface ChatRequest {
   reasoningEffort?: string
   /** Pin one granted sandbox or use @none to exclude all sandbox tools. */
   environment?: string
+  /** External runtime options (`EXTERNAL_AGENT_REVISION`). */
+  external?: ExternalChatOptions
   /** Allowlist of connected provider account paths (`<kind>/<id>`) for the session. */
   accounts?: string[]
   /** Previous llm/thread id whose context is handed off into this new thread. */
@@ -1131,6 +1168,9 @@ export const AGENT_SANDBOX_REVISION = 18
  * the thread keeps. Below it the server refuses one. */
 export const CHAT_MODEL_SWITCH_REVISION = 22
 
+/** External agent runtimes, bridges, targets and `ChatRequest.external`. */
+export const EXTERNAL_AGENT_REVISION = 26
+
 /** Approvals on older servers have no desktop expiry to filter on. */
 export const DESKTOP_STOP_REVISION = 10
 
@@ -1171,6 +1211,7 @@ export function streamChat(
     model?: string
     reasoningEffort?: string
     environment?: string
+    external?: ExternalChatOptions
     accounts?: string[]
     handoffFrom?: string
     /** The id this client chose for the message (`newMessageId`). Left out
@@ -1196,6 +1237,7 @@ export function streamChat(
   if (opts.model) body.model = opts.model
   if (opts.reasoningEffort) body.reasoningEffort = opts.reasoningEffort
   if (opts.environment) body.environment = opts.environment
+  if (opts.external) body.external = opts.external
   if (opts.accounts !== undefined) body.accounts = opts.accounts
   if (opts.handoffFrom) body.handoffFrom = opts.handoffFrom
   if (opts.repliesTo && opts.messageId) body.repliesTo = opts.repliesTo

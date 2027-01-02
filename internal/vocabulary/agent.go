@@ -229,11 +229,19 @@ const (
 	MaxAgentCompactionTokens     = 1000000
 )
 
+// AgentRuntime values declare where an agent's loop executes.
+const (
+	AgentRuntimeNative   = "native"
+	AgentRuntimeExternal = "external"
+)
+
 // Agent is one parsed agent: the loop's declaration, nothing more.
 type Agent struct {
 	Name string
 	// Package is the identity of the package that declares it.
 	Package string
+	// Runtime is "native" (default when omitted) or "external".
+	Runtime string
 	// Description is model-facing and REQUIRED: the agent is its own tool
 	// card wherever it appears as a sub-agent.
 	Description string
@@ -443,6 +451,10 @@ type AgentCompaction struct {
 	ReplayTools      string
 }
 
+// IsExternal reports whether this agent's execution loop runs outside the
+// substrate server behind an external agent bridge.
+func (a *Agent) IsExternal() bool { return a != nil && a.Runtime == AgentRuntimeExternal }
+
 // Identity is "<authority>/<package>/<name>".
 func (a *Agent) Identity() string { return a.Package + "/" + a.Name }
 
@@ -478,7 +490,14 @@ var agentDataKeys = map[string]bool{
 	"provider": true, "model": true, "providerInput": true, "models": true, "runsOn": true, "params": true,
 	"tools": true, "toolsFrom": true, "subagents": true, "budgets": true, "permissions": true,
 	"hiddenFromChat": true, "resume": true, "purpose": true, "compaction": true,
-	"context": true, "voice": true, "line": true,
+	"context": true, "voice": true, "line": true, "runtime": true,
+}
+
+// externalDisallowedAgentKeys are native-loop keys forbidden when runtime is external.
+var externalDisallowedAgentKeys = []string{
+	"prompt", "provider", "model", "providerInput", "models", "runsOn",
+	"params", "tools", "toolsFrom", "subagents", "budgets", "compaction",
+	"permissions", "resume", "context", "voice",
 }
 
 var agentVoiceKeys = map[string]bool{
@@ -591,6 +610,30 @@ func (l *loader) parseAgent(d Document) *Agent {
 	if a.Description == "" {
 		l.errf("%s: data.description is required — the agent is its own tool card", where)
 		return nil
+	}
+	if raw, has := d.Data["runtime"]; has {
+		rt, ok := raw.(string)
+		if !ok || (rt != AgentRuntimeNative && rt != AgentRuntimeExternal) {
+			l.errf("%s: data.runtime: %v — %q or %q (absent means %q)", where, raw, AgentRuntimeNative, AgentRuntimeExternal, AgentRuntimeNative)
+			return nil
+		}
+		a.Runtime = rt
+	}
+	if a.IsExternal() {
+		for _, k := range externalDisallowedAgentKeys {
+			if _, present := d.Data[k]; present {
+				l.errf("%s: data.%s is not allowed when data.runtime is %q", where, k, AgentRuntimeExternal)
+				return nil
+			}
+		}
+		a.HiddenFromChat = mbool(d.Data, "hiddenFromChat")
+		if !l.parseAgentPurpose(where, d.Data, a) {
+			return nil
+		}
+		if a.Line, ok = l.parseLine(where, d.Data, agentLineInput); !ok {
+			return nil
+		}
+		return a
 	}
 	a.Prompt = mstr(d.Data, "prompt")
 	if strings.TrimSpace(a.Prompt) == "" {
@@ -1247,8 +1290,11 @@ func (r *Registry) resolvePackageAgents(g *Package) []string {
 			}
 		}
 		for _, ident := range a.Subagents {
-			if _, err := r.ResolveAgent(ident); err != nil {
+			sub, err := r.ResolveAgent(ident)
+			if err != nil {
 				problems = append(problems, fmt.Sprintf("%s: data.subagents: unknown agent %q", where, ident))
+			} else if sub.IsExternal() {
+				problems = append(problems, fmt.Sprintf("%s: data.subagents: external agent %q cannot be called as a native sub-agent", where, ident))
 			}
 		}
 		problems = append(problems, r.resolveAgentContext(a)...)

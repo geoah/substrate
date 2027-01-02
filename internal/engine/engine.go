@@ -2134,6 +2134,7 @@ func (s *service) openNew(ctx context.Context, repo Repository) (*dataset, error
 		info: substrate.RepositoryInfo{ID: repo.ID, State: repo.info().State},
 	}
 	ds.machines = newMachineLinks(ds)
+	ds.bridges = newBridgeLinks(ds)
 	ds.reg.SetNames(ds.answersTo)
 	// The lease before the directory: the open ladder appends (the dialect
 	// stamps, the shipped-vocabulary upgrade), so a process that is not this

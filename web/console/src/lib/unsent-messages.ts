@@ -30,6 +30,7 @@ export interface SentRequest {
   model?: string
   reasoningEffort?: string
   environment?: string
+  external?: ChatRequest["external"]
   accounts?: string[]
   handoffFrom?: string
   context?: string[]

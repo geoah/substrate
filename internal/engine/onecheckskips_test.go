@@ -27,6 +27,14 @@ import (
 var oneCheckSkips = map[string]string{
 	"agentoverride_upgrade.go:consolidateAgentOverrides": "internal: the shipped upgrade copies per-agent model, voice and budget settings into overrides and tombstones the old rows together",
 
+	"agentbridge.go:setBridgeStatus":                     "exempt (bridge): bridge connection status and lastSeen transition",
+	"agentbridge.go:NewBridgeToken":                      "exempt (bridge): SHA-256 hash of a freshly minted bridge token, after personalControl check",
+	"agentbridge.go:SyncBridgeCatalog":                   "exempt (bridge): bridge capabilities, models, modes and targets (preserving owner enabled toggles)",
+	"agentbridge.go:SyncBridgeData":                      "exempt (bridge): mirrored external threads, messages, interactions and backfill read marks",
+	"agentbridge.go:chatExternalAgent":                   "exempt (bridge): owner-initiated external thread and message rows, after personalControl check",
+	"agentbridge.go:settleExternalStartFailure":          "exempt (bridge): error status on a thread whose initial bridge start RPC failed",
+	"agentbridge.go:dispatchExternalInteractionResponse": "exempt (bridge): delivery state and error for forwarding an owner interaction resolution",
+
 	"machinelinks.go:write":                         "exempt (machine): how a machine and its environments stand, as its own agent or the connection to it says",
 	"machines.go:noteMachine":                       "exempt (machine): the hash of a token that the owner asked for, after their hand was checked, and what an owner's change of a machine or a repository takes back from the environments and grants there",
 	"machines.go:endDrafts":                         "exempt (conversation): the drafts of an environment closed, once the write that takes it off its machine passed its own check",

@@ -73,6 +73,23 @@ func (t *txn) recordResolution(ty *vocabulary.Kind, rec *erow, note *resolutionN
 	if threadID == "" {
 		return nil
 	}
+	trow, err := t.loadRow(eref{Kind: typeThread, ID: threadID}, false)
+	if err != nil {
+		return err
+	}
+	if isExternalThread(trow) {
+		if !t.bridgeOrigin && ty.Identity == vocabulary.KindLLMInteraction &&
+			(note.state == interactionAnswered || note.state == interactionDismissed) &&
+			propString(rec, "externalRequestId") != "" {
+			ds, iid := t.ds, rec.ID
+			t.afterCommit = append(t.afterCommit, func() {
+				ds.spawn("external interaction response", func(context.Context) {
+					ds.dispatchExternalInteractionResponse(iid)
+				})
+			})
+		}
+		return nil
+	}
 	env, err := t.resolutionEnvelope(ty, rec, note)
 	if err != nil {
 		return err
@@ -529,7 +546,7 @@ func (ds *dataset) lastWord(ctx context.Context, thread *erow, since time.Time) 
 // thread.
 func (ds *dataset) continueThreadFrom(ctx context.Context, r deferredResume, opened func()) {
 	row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: r.thread})
-	if err != nil || row == nil || row.DeletedAt != nil {
+	if err != nil || row == nil || row.DeletedAt != nil || isExternalThread(row) {
 		return
 	}
 	err = ds.continueThread(ctx, row, r, opened)
@@ -840,7 +857,7 @@ func (ds *dataset) unconsumedResolutions(ctx context.Context) ([]string, error) 
 		WITH settled AS MATERIALIZED (
 		  SELECT t.id, `+unread+` AS unread_since, t.props ? '`+propThreadPaused+`' AS paused
 		  FROM records t
-		  WHERE t.kind = $1 AND t.deleted_at IS NULL AND `+resumable+`
+		  WHERE t.kind = $1 AND t.deleted_at IS NULL AND t.props->>'bridge' IS NULL AND `+resumable+`
 		)
 		SELECT s.id FROM settled s
 		WHERE s.paused OR EXISTS (
@@ -867,7 +884,7 @@ func (ds *dataset) unconsumedResolutions(ctx context.Context) ([]string, error) 
 		)
 		SELECT t.id FROM resolved r
 		JOIN records t ON t.kind = $1 AND t.id = r.id
-		WHERE t.deleted_at IS NULL AND `+resumable+`
+		WHERE t.deleted_at IS NULL AND t.props->>'bridge' IS NULL AND `+resumable+`
 		  AND r.newest > `+unread+`
 		ORDER BY t.id`,
 			[]any{typeThread, typeMessage, threadOK, threadOverBudget, msgRoleSystem, vocabulary.RecordPath(typeThread, "")}

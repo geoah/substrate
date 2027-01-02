@@ -414,12 +414,19 @@ var featureTable = []feature{
 	// Revision 25: a tool call says how it reads to a person, `line`, on both
 	// tool events, on the stored message's `toolCalls` and on an approval
 	// (decision 0381).
-	{name: "agents", stability: substrate.StabilityExperimental, revision: 25, surfaces: []string{surfaceREST}, routes: []string{
+	// Revision 26: runtime:external agents, llm/agentbridge, llm/agenttarget,
+	// ChatInput.external and /api/v1/bridges/* endpoints.
+	{name: "agents", stability: substrate.StabilityExperimental, revision: 26, surfaces: []string{surfaceREST}, routes: []string{
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
 		"POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
 		"GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",
 		"POST /api/v1/substrate.reamde.dev/llm/thread/{id}/stop",
 		"POST /api/v1/substrate.reamde.dev/llm/thread/{id}/continue",
+		"POST /api/v1/bridges/{id}/token",
+		"GET /api/v1/bridges/connect",
+		"POST /api/v1/bridges/catalog",
+		"POST /api/v1/bridges/sync",
+		"POST /api/v1/bridges/events",
 		"POST /api/v1/substrate.reamde.dev/llm/task/{id}/close",
 		"POST /webhooks/sandbox/{repository}/{watch}",
 	}},

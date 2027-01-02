@@ -318,6 +318,23 @@ const MaxChatImages = 4
 // message, the thread it continues, and the turn context the engine renders
 // after the message, the clock in the owner's zone and the records the
 // message is about.
+// ExternalChatInput selects a target, model, mode and opaque options when
+// chatting with a runtime:external agent.
+type ExternalChatInput struct {
+	Target  string         `json:"target,omitempty"`
+	Model   string         `json:"model,omitempty"`
+	Mode    string         `json:"mode,omitempty"`
+	Options map[string]any `json:"options,omitempty"`
+}
+
+// BridgeToken is the answer of POST /api/v1/bridges/{id}/token, the only
+// response that carries the cleartext bridge bearer token.
+type BridgeToken struct {
+	Bridge string `json:"bridge"`
+	Token  string `json:"token"`
+}
+
+// ChatInput is the body of POST /api/v1/.../chat.
 type ChatInput struct {
 	// Thread continues an existing thread; empty or absent opens one.
 	Thread  string   `json:"thread,omitempty"`
@@ -366,4 +383,7 @@ type ChatInput struct {
 	// HandoffFrom optionally names a source llm/thread whose context seeds a
 	// new chat thread on the target agent.
 	HandoffFrom string `json:"handoffFrom,omitempty"`
+	// External selects target, model, mode and opaque options for a
+	// runtime:external agent. Refused for native agents.
+	External *ExternalChatInput `json:"external,omitempty"`
 }

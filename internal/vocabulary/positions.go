@@ -128,7 +128,8 @@ var declarationPositions = map[string]map[string]keyClass{
 		"model": atWord, "models": atWord,
 		"params": atText, "permissions": atObject("agentPermissionKeys"), "prompt": atPrompt,
 		"provider": atRef, "providerInput": atText, "purpose": atWord, "resume": atWord,
-		"runsOn": atRef, "subagents": atRef, "tools": atObject("agentToolKeys"),
+		"runtime": atWord,
+		"runsOn":  atRef, "subagents": atRef, "tools": atObject("agentToolKeys"),
 		"toolsFrom": atObject("agentToolsFromKeys"), "voice": atObject("agentVoiceKeys"),
 	},
 	"agentVoiceKeys": {

@@ -1,5 +1,5 @@
 {
-  "dialect": 10,
+  "dialect": 11,
   "keys": {
     "agentBudgetKeys": [
       "deadlineSeconds",
@@ -42,6 +42,7 @@
       "purpose",
       "resume",
       "runsOn",
+      "runtime",
       "subagents",
       "tools",
       "toolsFrom",
@@ -408,6 +409,7 @@
     },
     "agentDataKeys": {
       "line": 10,
+      "runtime": 11,
       "voice": 8
     },
     "agentToolsFromKeys": {

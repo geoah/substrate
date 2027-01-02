@@ -524,6 +524,11 @@ func (h *handler) mountResources(r chi.Router) {
 		// A machine's agent proves itself with a token of its own, which no
 		// other route takes (machines.go).
 		r.With(noStore).Get("/machines/connect", h.getMachineConnect)
+		// External agent bridges authenticate exclusively with sbr_ tokens.
+		r.With(noStore).Get("/bridges/connect", h.getBridgeConnect)
+		r.With(noStore).Post("/bridges/catalog", h.postBridgeCatalog)
+		r.With(noStore).Post("/bridges/sync", h.postBridgeSync)
+		r.With(noStore).Post("/bridges/events", h.postBridgeEvents)
 
 		// The bearer routes whose answer is itself a secret. noStore
 		// wraps the bearer check, so its 401 is not stored either.
@@ -537,6 +542,7 @@ func (h *handler) mountResources(r chi.Router) {
 			r.Post("/oauth/consent", h.postOAuthConsent)
 			r.Post("/mcp/servers/{id}/oauth/start", h.postMCPOAuthStart)
 			r.Post("/machines/{provider}/token", h.postMachineToken)
+			r.Post("/bridges/{id}/token", h.postBridgeToken)
 			// A live speech session: its answer is the vendor's credential
 			// (speech.go).
 			r.Post(speechSessionsRoute, h.postSpeechSession)

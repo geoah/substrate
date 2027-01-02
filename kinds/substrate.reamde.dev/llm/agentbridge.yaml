@@ -1,0 +1,118 @@
+# One connected external agent bridge instance (for example one T3 Code host,
+# Claude Code daemon, or Pi daemon). Its token authenticates only the bridge
+# routes and is strictly scoped to this record and its bound external agent.
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/llm/agentbridge
+data:
+  authority: substrate.reamde.dev
+  package: llm
+  description: >-
+    One connected external agent bridge instance serving a runtime:external
+    agent, with its advertised capabilities, models, modes and connection
+    state.
+  version: 1
+  purpose: internal
+  ids:
+    type: named
+  names:
+    singular: agentbridge
+  label:
+    singular: Agent bridge
+    plural: Agent bridges
+  displayTemplate: "{label}"
+  properties:
+    label:
+      type: string
+      required: true
+      description: human-readable name for this bridge instance
+    agent:
+      type: reference
+      kind: substrate.reamde.dev/core/agent
+      required: true
+      mustExist: true
+      description: the external agent served by this bridge
+    harness:
+      type: string
+      required: true
+      description: opaque display label for the adapter (never branched on
+        by the engine)
+    externalHostId:
+      type: string
+      description: harness-native machine identifier, if any
+    enabled:
+      type: bool
+      required: true
+      description: owner kill-switch; disabling blocks commands and sync writes
+    status:
+      type: enum
+      writer: system
+      values:
+        - waiting
+        - connected
+        - offline
+        - error
+      description: live connection state maintained by the engine
+    statusDetail:
+      type: text
+      writer: system
+      description: last error or connection status note
+    lastSeen:
+      type: datetime
+      writer: system
+      description: timestamp of the last bridge state transition
+    bridgeVersion:
+      type: string
+      writer: system
+      description: version string reported by the bridge
+    protocolVersion:
+      type: int
+      writer: system
+      description: External Agent Protocol version reported by the bridge
+    tokenHash:
+      type: string
+      writer: system
+      fts: false
+      description: SHA-256 hex hash of the bridge bearer token
+    capabilities:
+      type: string
+      repeated: true
+      writer: system
+      description: capabilities advertised by the bridge
+    models:
+      type: object
+      repeated: true
+      writer: system
+      description: models advertised by this bridge
+      fields:
+        id:
+          type: string
+          required: true
+        label:
+          type: string
+          required: true
+        provider:
+          type: string
+        providerLabel:
+          type: string
+        default:
+          type: bool
+        options:
+          type: text
+          fts: false
+          description: optional JSON descriptor of harness-specific model
+            options
+    modes:
+      type: object
+      repeated: true
+      writer: system
+      description: opaque session modes advertised by this bridge
+      fields:
+        id:
+          type: string
+          required: true
+        label:
+          type: string
+          required: true
+        default:
+          type: bool

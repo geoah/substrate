@@ -37,7 +37,9 @@ data:
   # Version 30 keeps the write limit a run was started under.
   # Version 31 keeps what each hour cost, the limit a next run waits at and
   # since when reports are unread (decision record 0349).
-  version: 31
+  # Version 32 adds optional bridge, target and external metadata for
+  # external agent runtimes.
+  version: 32
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -404,3 +406,70 @@ data:
       type: reference
       kind: substrate.reamde.dev/llm/thread
       description: the source thread this conversation was handed off from
+    bridge:
+      type: reference
+      kind: substrate.reamde.dev/llm/agentbridge
+      writer: system
+      description: the external agent bridge that owns this thread, absent
+        for native loops
+    target:
+      type: reference
+      kind: substrate.reamde.dev/llm/agenttarget
+      writer: system
+      description: the external target (repo/workspace/env) this thread runs
+        in
+    external:
+      type: object
+      writer: system
+      description: harness-agnostic metadata for an external session
+      fields:
+        sessionId:
+          type: string
+          description: the harness-native session id
+        parentSessionId:
+          type: string
+          description: the harness-native parent session id, when nested or
+            forked
+        relationship:
+          type: enum
+          values:
+            - root
+            - subagent
+            - fork
+          description: how this thread relates to its parent session
+        url:
+          type: url
+          description: deep link into the external harness UI
+        branch:
+          type: string
+          description: git branch associated with this session, when any
+        workspace:
+          type: string
+          description: workspace or checkout label reported by the harness
+        waiting:
+          type: object
+          description: external wait state not represented as an interaction
+          fields:
+            kind:
+              type: enum
+              values:
+                - question
+                - approval
+                - other
+              description: what the external session is waiting on
+            label:
+              type: string
+              description: short human-readable wait summary
+        settledAt:
+          type: datetime
+          description: when the session was settled or archived in the harness
+        origin:
+          type: enum
+          values:
+            - substrate
+            - external
+          description: whether the session started from Substrate or externally
+        metadata:
+          type: text
+          fts: false
+          description: opaque JSON string of harness-specific display metadata

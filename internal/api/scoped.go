@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/geoah/substrate/internal/bridge"
 	"github.com/geoah/substrate/internal/scope"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
@@ -1664,6 +1665,33 @@ func (s *scopedDataset) ConnectMachine(context.Context, substrate.Actor, string)
 
 func (s *scopedDataset) PrepareEnvironment(context.Context, substrate.Actor, string) (*substrate.EnvironmentStatus, error) {
 	return nil, errScope("machines")
+}
+
+func (s *scopedDataset) NewBridgeToken(context.Context, substrate.Actor, string) (string, error) {
+	return "", errScope("bridges")
+}
+
+func (s *scopedDataset) CheckBridgeToken(context.Context, string) (string, error) {
+	return "", errScope("bridges")
+}
+
+func (s *scopedDataset) AcceptBridge(_ context.Context, _ string, conn bridge.Conn) error {
+	if conn != nil {
+		_ = conn.Close()
+	}
+	return errScope("bridges")
+}
+
+func (s *scopedDataset) SyncBridgeCatalog(context.Context, string, bridge.CatalogPayload) error {
+	return errScope("bridges")
+}
+
+func (s *scopedDataset) SyncBridgeData(context.Context, string, bridge.SyncPayload) (bridge.SyncResult, error) {
+	return bridge.SyncResult{}, errScope("bridges")
+}
+
+func (s *scopedDataset) PushBridgeEvents(context.Context, string, bridge.EventsPayload) error {
+	return errScope("bridges")
 }
 
 func (s *scopedDataset) ProcessScheduledActions(context.Context) (int, error) {

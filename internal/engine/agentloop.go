@@ -976,6 +976,9 @@ type agentLoop struct {
 	goingOn bool
 }
 
+func (l *agentLoop) turnHub() *turnHub { return l.hub }
+func (l *agentLoop) isExternal() bool  { return false }
+
 // runAgent is the loop's one entry. Everything the loop writes lands
 // incrementally — thread first, each turn as it settles — so a crash or a
 // budget leaves a readable trace; the delivery machinery around it stays

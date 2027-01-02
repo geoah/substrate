@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/geoah/substrate/internal/bridge"
 	"github.com/geoah/substrate/internal/substrate"
 	"github.com/geoah/substrate/internal/vocabulary"
 )
@@ -461,6 +462,33 @@ func (a *assistantDataset) ConnectMachine(context.Context, substrate.Actor, stri
 
 func (a *assistantDataset) PrepareEnvironment(context.Context, substrate.Actor, string) (*substrate.EnvironmentStatus, error) {
 	return nil, errAssistant("machines")
+}
+
+func (a *assistantDataset) NewBridgeToken(context.Context, substrate.Actor, string) (string, error) {
+	return "", errAssistant("bridges")
+}
+
+func (a *assistantDataset) CheckBridgeToken(context.Context, string) (string, error) {
+	return "", errAssistant("bridges")
+}
+
+func (a *assistantDataset) AcceptBridge(_ context.Context, _ string, conn bridge.Conn) error {
+	if conn != nil {
+		_ = conn.Close()
+	}
+	return errAssistant("bridges")
+}
+
+func (a *assistantDataset) SyncBridgeCatalog(context.Context, string, bridge.CatalogPayload) error {
+	return errAssistant("bridges")
+}
+
+func (a *assistantDataset) SyncBridgeData(context.Context, string, bridge.SyncPayload) (bridge.SyncResult, error) {
+	return bridge.SyncResult{}, errAssistant("bridges")
+}
+
+func (a *assistantDataset) PushBridgeEvents(context.Context, string, bridge.EventsPayload) error {
+	return errAssistant("bridges")
 }
 
 func (a *assistantDataset) ProcessScheduledActions(context.Context) (int, error) {

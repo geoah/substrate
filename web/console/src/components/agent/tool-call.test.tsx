@@ -965,3 +965,17 @@ describe("a tool whose result has a known shape", () => {
     expect(screen.queryByText("What it returned")).toBeNull()
   })
 })
+
+describe("external subagent tool calls", () => {
+  it("prefers arguments.role and arguments.title as the card label", () => {
+    renderCard(
+      call({
+        name: "delegate_task",
+        callable: "substrate.reamde.dev/core/agent/ext.test.dev/ext/t3",
+        arguments: JSON.stringify({ role: "Codebase Researcher" }),
+        output: JSON.stringify({ ok: true }),
+      })
+    )
+    expect(screen.getByText("Codebase Researcher")).toBeTruthy()
+  })
+})

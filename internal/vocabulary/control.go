@@ -54,6 +54,8 @@ var controlKinds = map[string]ControlClass{
 	KindLLMEnvironment:          ControlProviders,
 	KindLLMCodeRepository:       ControlProviders,
 	KindLLMEnvironmentProvider:  ControlProviders,
+	KindLLMAgentBridge:          ControlProviders,
+	KindLLMAgentTarget:          ControlProviders,
 	KindLLMGrant:                ControlPolicies,
 	CoreKind("setting"):         ControlSettings,
 	CoreKind("kind"):            ControlDeclarations,

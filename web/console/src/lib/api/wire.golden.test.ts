@@ -1227,6 +1227,7 @@ const chatRequest: Shape<ChatRequest> = {
   model: false,
   reasoningEffort: false,
   environment: false,
+  external: false,
   accounts: false,
   handoffFrom: false,
   messageId: false,
@@ -1877,6 +1878,9 @@ const notOnTheWire: Record<string, string> = {
     "the answer of the machine's token route, which the golden does not reach",
   MachineStatus:
     "the answer of the machine's connect route, which the golden does not reach",
+  // agents.ts
+  ExternalChatOptions:
+    "mirrors substrate.ExternalChatInput inside ChatRequest, which is not pinned separately in the golden",
   EnvironmentStatus:
     "the answer of the environment's prepare route, which the golden does not reach",
   // actors.ts

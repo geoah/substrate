@@ -89,6 +89,11 @@ export function callableRecord(
   return undefined
 }
 
+/** Whether a core/agent record declares `runtime: external`. */
+export function isExternalAgent(agent: SubstrateRecord | undefined): boolean {
+  return agent?.properties.runtime === "external"
+}
+
 /** The agent a thread ran, as the agent record's id. */
 export function threadAgentId(thread: SubstrateRecord): string | undefined {
   const held = readReference(thread.properties.agent)?.path
@@ -702,9 +707,27 @@ export function callToolLine(
     : fn
       ? FUNCTION_PREFIX + fn
       : call.callable
+  const extSubagentLabel = (() => {
+    if (!subagent && !call.callable?.includes("/agent/")) return undefined
+    const args = parseJSON(call.arguments)
+    const label =
+      typeof args.role === "string" && args.role.trim()
+        ? args.role.trim()
+        : typeof args.title === "string" && args.title.trim()
+          ? args.title.trim()
+          : undefined
+    if (!label) return undefined
+    return {
+      icon: "agent" as const,
+      action: label,
+      doing: `Running ${label}`,
+      done: label,
+    }
+  })()
   return (
     serverToolLine(call.line) ??
     (sandbox ? { icon: "tool", ...sandbox } : undefined) ??
+    extSubagentLabel ??
     (fn ? webLine(call) : undefined) ??
     toolLine({ ...call, callable }, { kind: kindInSentence })
   )

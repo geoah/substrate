@@ -3,6 +3,8 @@ package substrate
 import (
 	"context"
 	"time"
+
+	"github.com/geoah/substrate/internal/bridge"
 )
 
 // Dataset is one repository's fully isolated dataset: every operation the
@@ -337,6 +339,13 @@ type Dataset interface {
 	CheckWorkspaceWatch(ctx context.Context, watchID string) error
 	// TriggerWorkspaceWatch validates a signed sandbox completion webhook and wakes its watch.
 	TriggerWorkspaceWatch(ctx context.Context, watchID, timestamp, signature string, body []byte) error
+	// External agent bridges (internal/engine/agentbridge.go).
+	NewBridgeToken(ctx context.Context, actor Actor, bridgeID string) (string, error)
+	CheckBridgeToken(ctx context.Context, token string) (string, error)
+	AcceptBridge(ctx context.Context, token string, conn bridge.Conn) error
+	SyncBridgeCatalog(ctx context.Context, bridgeID string, payload bridge.CatalogPayload) error
+	SyncBridgeData(ctx context.Context, bridgeID string, payload bridge.SyncPayload) (bridge.SyncResult, error)
+	PushBridgeEvents(ctx context.Context, bridgeID string, payload bridge.EventsPayload) error
 
 	// --- blobs ---
 	// The content-addressed byte store, repository-scoped: store bytes

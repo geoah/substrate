@@ -26,7 +26,9 @@ data:
   # 35: `voice`, optional live bidirectional audio configuration.
   # 36: optional ceilings for high-effort chat runs.
   # 37: `line`, how a call of it by another agent reads (decision record 0381).
-  version: 37
+  # 38: `runtime`, optional `native` or `external`; `prompt` is validated
+  #     conditionally for native agents in the loader.
+  version: 38
   purpose: internal
   names:
     singular: agent
@@ -61,11 +63,17 @@ data:
         a sub-agent
     # NEVER FTS-indexed: a system prompt is a page of prose, and indexing it
     # would make every agent the top hit for any word it happens to use.
+    # Required for native agents; disallowed when runtime is external.
     prompt:
       type: text
       fts: false
-      required: true
       description: the system prompt; the row is the prompt store
+    runtime:
+      type: enum
+      values:
+        - native
+        - external
+      description: where this agent's loop runs; omitted defaults to native
     # The llm/provider the loop reads wire/baseURL/apiKey off at dispatch. The
     # pin is what lets a client offer a picker, and it supplies the kind an
     # authored bare id omits: `openai` stores as

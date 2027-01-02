@@ -28,7 +28,9 @@ data:
   # version 14: the state `replied` with `repliedIn`, a question answered by
   # a chat message, and `resolvedBy`, whose hand resolved it (decision record
   # 0327).
-  version: 14
+  # version 15: externalRequestId, deliveryState and deliveryError for
+  # external agent bridges.
+  version: 15
   # Where this kind was before it moved out of core (decision record
   # 0078). Admitting it on a repository that still declares the old kind
   # carries every live row here, same id and same properties, and
@@ -154,6 +156,25 @@ data:
       managed: true
       description: the chat message the person answered the batch with in
         their own words, where they did; stamped by the send
+    externalRequestId:
+      type: string
+      writer: system
+      description: harness-native request id for correlating concurrent questions
+        on an external thread
+    deliveryState:
+      type: enum
+      writer: system
+      values:
+        - pending
+        - delivered
+        - failed
+      description: delivery state of an owner answer forwarded to an external
+        bridge
+    deliveryError:
+      type: text
+      writer: system
+      description: last error while forwarding an owner answer to an external
+        bridge
     # Answering and dismissing are the OWNER's transitions (a bundle actor is
     # refused: asks are always the user's) and require ifVersion at every
     # tier. `dismissed` is the user declining the whole batch — the agent is
