@@ -1,5 +1,41 @@
 [
   {
+    "version": "0.149.0",
+    "date": "2027-01-02",
+    "inputs": {
+      "3567f6c107af": "d51660004d312fe2",
+      "e64cc2045a4c": "edf612b6e052fc7c",
+      "8bb4da25e269": "68bf66d0d1085c76"
+    },
+    "omitted": [],
+    "fixed": [
+      {
+        "scope": "Apps",
+        "text": "The round buttons beside the chat's message field are clean circles again on a Mac.",
+        "sources": [
+          "#1987@00ab369d33d9"
+        ]
+      }
+    ],
+    "added": [
+      {
+        "scope": "Apps",
+        "text": "On an iPhone Duo, apps now lay out screens on both sides of the fold, showing menus and status side by side when space allows.",
+        "sources": [
+          "3567f6c107af",
+          "e64cc2045a4c"
+        ]
+      },
+      {
+        "scope": "Workouts",
+        "text": "On an iPhone Duo, workouts keep the open exercise beside the session list, with history and stats arranged across the fold for easy viewing.",
+        "sources": [
+          "8bb4da25e269"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.148.0",
     "date": "2027-01-01",
     "inputs": {},
