@@ -48,7 +48,7 @@ const (
 func (t *txn) pushSignal(s substrate.PushSignal) {
 	sink := t.ds.svc.pushSink
 	hub := t.ds.svc.voiceHub
-	if (sink == nil && hub == nil) || t.replaying || t.dryRun || t.bulk != nil || t.movingRecords || t.migrating {
+	if (sink == nil && hub == nil) || t.replaying || t.dryRun || t.bulk != nil || t.movingRecords || t.migrating || t.bridgeBackfill {
 		return
 	}
 	s.Repository = t.ds.scope.Repository

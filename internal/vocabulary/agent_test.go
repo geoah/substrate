@@ -738,3 +738,81 @@ func TestResolveAgentAcceptsTheRecordPath(t *testing.T) {
 		t.Fatal("an unknown agent resolved")
 	}
 }
+
+func TestExternalAgentValidation(t *testing.T) {
+	base := func(extra string) string {
+		return `kind: substrate.reamde.dev/core/package
+metadata:
+  id: ag.example.com/ext
+data:
+  authority: ag.example.com
+  package: ext
+  version: 1
+---
+kind: substrate.reamde.dev/core/agent
+metadata:
+  id: ag.example.com/ext/t3
+data:
+  authority: ag.example.com
+  package: ext
+  description: external coding harness
+  runtime: external
+` + extra
+	}
+
+	reg, err := loadAgAuthority(t, base(""))
+	if err != nil {
+		t.Fatalf("valid external agent refused: %v", err)
+	}
+	ag, err := reg.ResolveAgent("ag.example.com/ext/t3")
+	if err != nil {
+		t.Fatalf("resolve external agent: %v", err)
+	}
+	if !ag.IsExternal() || ag.Runtime != vocabulary.AgentRuntimeExternal {
+		t.Fatalf("expected external runtime, got %q", ag.Runtime)
+	}
+
+	// Native-only fields are rejected on external agents.
+	for _, field := range []struct {
+		name string
+		yaml string
+	}{
+		{"prompt", "  prompt: nope\n"},
+		{"provider", "  provider: default\n"},
+		{"model", "  model: claude-opus-5\n"},
+		{"params", "  params: {temperature: 0.2}\n"},
+		{"resume", "  resume: never\n"},
+		{"permissions", "  permissions: {reads: [\"*\"]}\n"},
+	} {
+		if _, err := loadAgAuthority(t, base(field.yaml)); err == nil {
+			t.Errorf("external agent accepted disallowed field %s", field.name)
+		}
+	}
+
+	// Native agents still require prompt and provider selection.
+	if _, err := loadAgAuthority(t, agAuthority("  description: missing prompt\n  provider: default\n  model: test\n")); err == nil {
+		t.Error("native agent without prompt was accepted")
+	}
+	if _, err := loadAgAuthority(t, agAuthority("  description: missing provider\n  prompt: Hi.\n")); err == nil {
+		t.Error("native agent without provider was accepted")
+	}
+
+	// A native agent's subagents: cannot reference an external agent.
+	withSubagent := base("") + `---
+kind: substrate.reamde.dev/core/agent
+metadata:
+  id: ag.example.com/ext/native
+data:
+  authority: ag.example.com
+  package: ext
+  description: native caller
+  prompt: Call external.
+  provider: default
+  model: test
+  subagents:
+    - ag.example.com/ext/t3
+`
+	if _, err := loadAgAuthority(t, withSubagent); err == nil {
+		t.Error("native agent subagents accepted an external agent")
+	}
+}

@@ -5,17 +5,42 @@
 
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { CheckIcon, PencilIcon, XIcon } from "lucide-react"
+import {
+  CheckIcon,
+  ExternalLinkIcon,
+  GitBranchIcon,
+  PencilIcon,
+  XIcon,
+} from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { CORE_AUTHORITY, LLM_PACKAGE_NAME } from "@/lib/api/http"
 import { patchRecord } from "@/lib/api/records"
 
+export interface ThreadHeadingExternal {
+  environmentLabel?: string
+  branch?: string
+  waitingLabel?: string
+  url?: string
+  harness?: string
+}
+
+function safeExternalUrl(raw?: string): string | undefined {
+  if (!raw) return undefined
+  try {
+    const parsed = new URL(raw)
+    return parsed.protocol === "https:" ? parsed.toString() : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function ThreadHeading({
   title,
   subject,
   thread,
+  external,
 }: {
   /** The heading as displayed, which may be cut short. */
   title: string
@@ -24,8 +49,11 @@ export function ThreadHeading({
   subject?: string
   /** The thread's id; empty for a new chat. */
   thread: string
+  /** Optional external runtime metadata shown as compact badges. */
+  external?: ThreadHeadingExternal
 }) {
   const full = subject ?? title
+  const extUrl = safeExternalUrl(external?.url)
   const client = useQueryClient()
   const [draft, setDraft] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -58,6 +86,37 @@ export function ThreadHeading({
       The chat wasn’t renamed: {error}
     </p>
   )
+  const badges = external && (
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground">
+      {external.environmentLabel && (
+        <span className="truncate rounded bg-muted px-1.5 py-0.5 font-medium">
+          {external.environmentLabel}
+        </span>
+      )}
+      {external.branch && (
+        <span className="inline-flex min-w-0 items-center gap-1 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11.5px]">
+          <GitBranchIcon className="size-3 shrink-0" />
+          <span className="truncate">{external.branch}</span>
+        </span>
+      )}
+      {external.waitingLabel && (
+        <span className="truncate rounded bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-700 dark:text-amber-300">
+          {external.waitingLabel}
+        </span>
+      )}
+      {extUrl && (
+        <a
+          href={extUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-0.5 font-medium hover:underline"
+        >
+          Open in {external.harness ?? "app"}
+          <ExternalLinkIcon className="size-3 shrink-0" />
+        </a>
+      )}
+    </div>
+  )
   if (draft === null) {
     return (
       <div className="flex min-w-0 flex-col">
@@ -80,6 +139,7 @@ export function ThreadHeading({
             </Button>
           )}
         </div>
+        {badges}
         {failure}
       </div>
     )

@@ -32,7 +32,7 @@ project property provider pull rate reaction reading receipt record
 recording recovery referral release reminder report repository request
 result retention return review role routine rule run schedule scheduled
 scrape scratchpad search secret series server session setting share sleep
-source split state status store symptom sync task team thread token tool
+source split state status store symptom sync target task team thread token tool
 trace trait transaction transcript trigger type unit urgent url user view
 visit voice watch web workflow workout workspace
 `)

@@ -44,6 +44,11 @@ func (t *txn) guardAgentOverrideWrite(sp *applySpec) error {
 	if path == "" {
 		return nil
 	}
+	if _, agentID, ok := vocabulary.SplitRecordPath(path); ok {
+		if ag, err := t.declarations().ResolveAgent(agentID); err == nil && ag.IsExternal() {
+			return fmt.Errorf("%w: %s is an external agent and does not accept %s", substrate.ErrValidation, path, kind)
+		}
+	}
 	var other string
 	err := t.tx.QueryRowContext(t.ctx, `
 		SELECT id FROM records

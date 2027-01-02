@@ -1,0 +1,95 @@
+# One selectable workspace, repository or environment advertised by an
+# external agent bridge. Kept separate from llm/environment so Moss's strict
+# MCP sandbox invariants remain untouched.
+kind: substrate.reamde.dev/core/kind
+metadata:
+  id: substrate.reamde.dev/llm/agenttarget
+data:
+  authority: substrate.reamde.dev
+  package: llm
+  description: >-
+    One selectable repository, workspace or environment advertised by an
+    external agent bridge.
+  version: 1
+  purpose: internal
+  ids:
+    type: named
+  names:
+    singular: agenttarget
+  label:
+    singular: Agent target
+    plural: Agent targets
+  displayTemplate: "{label}"
+  properties:
+    bridge:
+      type: reference
+      kind: substrate.reamde.dev/llm/agentbridge
+      required: true
+      mustExist: true
+      writer: system
+      description: the bridge that owns this target
+    agent:
+      type: reference
+      kind: substrate.reamde.dev/core/agent
+      required: true
+      mustExist: true
+      writer: system
+      description: the external agent this target belongs to
+    label:
+      type: string
+      required: true
+      description: display name of the repository or workspace
+    environmentLabel:
+      type: string
+      writer: system
+      description: display name of the host or environment
+    externalId:
+      type: string
+      required: true
+      writer: system
+      description: harness-native project or workspace identifier
+    repository:
+      type: string
+      description: optional GitHub owner/name
+    workspaceRoot:
+      type: string
+      writer: system
+      description: filesystem path on the bridge host for display
+    defaultBranch:
+      type: string
+      writer: system
+      description: optional default git branch
+    defaultMode:
+      type: string
+      writer: system
+      description: default opaque mode id advertised for this target
+    defaultModel:
+      type: string
+      writer: system
+      description: default model id advertised for this target
+    modes:
+      type: object
+      repeated: true
+      writer: system
+      description: opaque session modes advertised for this target
+      fields:
+        id:
+          type: string
+          required: true
+        label:
+          type: string
+          required: true
+        default:
+          type: bool
+    pinned:
+      type: bool
+      writer: system
+      description: whether pinned in the external harness
+    available:
+      type: bool
+      writer: system
+      description: false once the bridge stops advertising this target
+    enabled:
+      type: bool
+      required: true
+      description: owner toggle; disabling blocks both dispatch and sync

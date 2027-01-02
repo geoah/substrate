@@ -642,6 +642,16 @@ export function Composer({
   onPickEnvironment,
   canDisableSandbox = false,
   agentChoosesSandbox = false,
+  externalMode = false,
+  externalTargets,
+  externalTarget,
+  onPickExternalTarget,
+  externalModels,
+  externalModel,
+  onPickExternalModel,
+  externalModes,
+  externalSessionMode,
+  onPickExternalMode,
   agentId,
   agents,
   secondaryAgents,
@@ -695,6 +705,22 @@ export function Composer({
   canDisableSandbox?: boolean
   /** Whether the agent opens a sandbox where the person names none. */
   agentChoosesSandbox?: boolean
+  /** When true, render external target/model/mode pickers and hide native controls. */
+  externalMode?: boolean
+  externalTargets?: Array<{ id: string; label: string; detail?: string }>
+  externalTarget?: string
+  onPickExternalTarget?: (value: string | undefined) => void
+  externalModels?: Array<{
+    id: string
+    label: string
+    providerLabel: string
+    available?: boolean
+  }>
+  externalModel?: string
+  onPickExternalModel?: (value: string | undefined) => void
+  externalModes?: Array<{ id: string; label: string }>
+  externalSessionMode?: string
+  onPickExternalMode?: (value: string | undefined) => void
   agentId?: string
   /** Primary agents a new chat may go to; absent on an existing thread. */
   agents?: string[]
@@ -774,12 +800,13 @@ export function Composer({
   // A call takes the chat's environment and none of the other settings.
   const typed = !spoken
   const advanced =
-    onPickEnvironment ||
-    (typed &&
-      (settled.length > 0 ||
-        onPickReasoningEffort ||
-        onPickAutonomy ||
-        onPickEffort))
+    !externalMode &&
+    (onPickEnvironment ||
+      (typed &&
+        (settled.length > 0 ||
+          onPickReasoningEffort ||
+          onPickAutonomy ||
+          onPickEffort)))
   const customized = Boolean(
     environment ||
     (typed &&
@@ -962,6 +989,127 @@ export function Composer({
                 }))}
                 onPick={spoken.onPickModel}
               />
+            ) : externalMode ? (
+              <>
+                {onPickExternalTarget && externalTargets && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      aria-label={`Target, ${externalTargets.find((t) => t.id === externalTarget)?.label ?? "Choose target"}`}
+                      disabled={running}
+                      className={CHOICE}
+                    >
+                      <TerminalIcon />
+                      <span className="max-w-44 truncate">
+                        {externalTargets.find((t) => t.id === externalTarget)
+                          ?.label ?? "Choose target"}
+                      </span>
+                      <ChevronDownIcon className="text-faint" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      side="top"
+                      align="start"
+                      className="max-h-72 w-64"
+                    >
+                      <DropdownMenuRadioGroup
+                        value={externalTarget ?? ""}
+                        onValueChange={(id) =>
+                          onPickExternalTarget(id || undefined)
+                        }
+                      >
+                        <DropdownMenuLabel>Target workspace</DropdownMenuLabel>
+                        {externalTargets.map((t) => (
+                          <DropdownMenuRadioItem
+                            closeOnClick
+                            key={t.id}
+                            value={t.id}
+                            className="py-1.5"
+                          >
+                            <span className="min-w-0">
+                              <span className="block truncate">{t.label}</span>
+                              {t.detail && (
+                                <span className="block text-xs text-muted-foreground">
+                                  {t.detail}
+                                </span>
+                              )}
+                            </span>
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+                {onPickExternalModel && externalModels?.length ? (
+                  <ModelMenu
+                    disabled={running}
+                    name="Model for this session"
+                    heading="Model for this chat"
+                    label={
+                      externalModels.find((m) => m.id === externalModel)
+                        ?.label ?? "Default model"
+                    }
+                    value={externalModel ?? "default"}
+                    options={[
+                      {
+                        id: "default",
+                        label: "Harness default",
+                        detail: "Use the target or bridge default model",
+                        available: true,
+                      },
+                      ...externalModels.map((m) => ({
+                        id: m.id,
+                        label: m.label,
+                        detail: m.providerLabel,
+                        available: m.available !== false,
+                      })),
+                    ]}
+                    onPick={(id) =>
+                      onPickExternalModel(id === "default" ? undefined : id)
+                    }
+                  />
+                ) : null}
+                {onPickExternalMode && externalModes?.length ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      aria-label={`Mode, ${externalModes.find((m) => m.id === externalSessionMode)?.label ?? "Default mode"}`}
+                      disabled={running}
+                      className={CHOICE}
+                    >
+                      <SlidersHorizontalIcon />
+                      <span className="max-w-36 truncate">
+                        {externalModes.find((m) => m.id === externalSessionMode)
+                          ?.label ?? "Default mode"}
+                      </span>
+                      <ChevronDownIcon className="text-faint" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      side="top"
+                      align="start"
+                      className="max-h-72 w-56"
+                    >
+                      <DropdownMenuRadioGroup
+                        value={externalSessionMode ?? "default"}
+                        onValueChange={(id) =>
+                          onPickExternalMode(id === "default" ? undefined : id)
+                        }
+                      >
+                        <DropdownMenuLabel>Session mode</DropdownMenuLabel>
+                        <DropdownMenuRadioItem closeOnClick value="default">
+                          Default mode
+                        </DropdownMenuRadioItem>
+                        {externalModes.map((m) => (
+                          <DropdownMenuRadioItem
+                            closeOnClick
+                            key={m.id}
+                            value={m.id}
+                          >
+                            {m.label}
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : null}
+              </>
             ) : typed && onPickModel && models?.length ? (
               <ModelMenu
                 disabled={running}
@@ -998,7 +1146,7 @@ export function Composer({
                 </span>
               )
             )}
-            {chosenEnvironment && (
+            {!externalMode && chosenEnvironment && (
               <span className={SETTLED}>
                 <TerminalIcon />
                 <span className="[overflow-wrap:anywhere]">

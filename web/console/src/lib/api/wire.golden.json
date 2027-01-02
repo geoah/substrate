@@ -662,6 +662,7 @@
     "context": false,
     "effort": false,
     "environment": false,
+    "external": false,
     "handoffFrom": false,
     "images": false,
     "message": true,

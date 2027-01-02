@@ -317,3 +317,38 @@ it("stops a call's work where Interrupt stands, and never the call", () => {
   expect(call.onStop).not.toHaveBeenCalled()
   screen.getByRole("button", { name: "End voice" })
 })
+
+it("shows target, model, and mode pickers for external agents and hides native controls", () => {
+  render(
+    <Composer
+      value="Run checks"
+      onChange={vi.fn()}
+      onSend={vi.fn()}
+      busy={false}
+      agentId="ext.test.dev/ext/t3"
+      externalMode
+      externalTargets={[
+        { id: "tgt-1", label: "rxtx.dev", detail: "arakasa" },
+      ]}
+      externalTarget="tgt-1"
+      onPickExternalTarget={vi.fn()}
+      externalModels={[
+        { id: "opus", label: "Claude Opus", providerLabel: "Anthropic" },
+      ]}
+      externalModel="opus"
+      onPickExternalModel={vi.fn()}
+      externalModes={[{ id: "worktree", label: "Worktree" }]}
+      externalSessionMode="worktree"
+      onPickExternalMode={vi.fn()}
+      onPickReasoningEffort={vi.fn()}
+      onPickEffort={vi.fn()}
+      onPickAutonomy={vi.fn()}
+      onPickEnvironment={vi.fn()}
+    />
+  )
+  screen.getByRole("button", { name: "Target, rxtx.dev" })
+  screen.getByRole("button", { name: "Model for this session, Claude Opus" })
+  screen.getByRole("button", { name: "Mode, Worktree" })
+  expect(screen.queryByRole("button", { name: "Advanced settings" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "Voice" })).toBeNull()
+})

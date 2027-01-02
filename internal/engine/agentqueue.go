@@ -537,6 +537,7 @@ func (ds *dataset) unansweredThreads(ctx context.Context) (threads []string, ok 
 		  SELECT id, (props->>'finishedAt')::timestamptz AS finished_at
 		  FROM records
 		  WHERE kind = $1 AND deleted_at IS NULL AND props->>'status' = $3 AND props->>'mode' = $4
+		    AND props->>'bridge' IS NULL
 		), recent AS MATERIALIZED (
 		  SELECT id FROM settled WHERE finished_at > $5
 		)

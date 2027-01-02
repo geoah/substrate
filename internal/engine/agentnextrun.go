@@ -176,7 +176,7 @@ func (l *agentLoop) goesOn(ctx context.Context) (next *nextRun, planless bool) {
 // decide for.
 func (ds *dataset) goesOnAfterCrash(ctx context.Context, threadID string) *nextRun {
 	row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: threadID})
-	if err != nil || row == nil || propString(row, "mode") != agentModeChat || propString(row, "autonomy") == autonomyPlan {
+	if err != nil || row == nil || isExternalThread(row) || propString(row, "mode") != agentModeChat || propString(row, "autonomy") == autonomyPlan {
 		return nil
 	}
 	ag, err := ds.registry().ResolveAgent(referenceID(row.Props["agent"]))

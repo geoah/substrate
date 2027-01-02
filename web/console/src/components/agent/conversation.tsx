@@ -82,7 +82,10 @@ import {
 import { Composer } from "@/components/agent/composer"
 import { DesktopSessions } from "@/components/agent/desktop-sessions"
 import { SandboxIdsContext } from "@/components/agent/sandbox-calls"
-import { ThreadHeading } from "@/components/agent/thread-heading"
+import {
+  ThreadHeading,
+  type ThreadHeadingExternal,
+} from "@/components/agent/thread-heading"
 import { ContextChips, Transcript } from "@/components/agent/transcript"
 import { Button } from "@/components/ui/button"
 import { Callout } from "@/components/ui/callout"
@@ -102,6 +105,7 @@ import {
   callToolLine,
   chatCapable,
   examplePrompts,
+  isExternalAgent,
   isReplayed,
   newestReplyTurn,
   persistedTurns,
@@ -128,6 +132,8 @@ import {
   waitLeft,
 } from "@/lib/turn-outcome"
 import {
+  agentBridgesQueryOptions,
+  agentTargetsQueryOptions,
   attachThread,
   CHAT_AUTONOMY_REVISION,
   CHAT_EFFORT_REVISION,
@@ -135,6 +141,7 @@ import {
   CHAT_SESSION_CONFIG_REVISION,
   AGENT_SANDBOX_REVISION,
   DESKTOP_STOP_REVISION,
+  EXTERNAL_AGENT_REVISION,
   continueThread,
   environmentsQueryOptions,
   SANDBOX_CATALOG_REVISION,
@@ -854,6 +861,135 @@ export function Conversation({
       : undefined
   const sessionReasoning = sessionReasoningChange ?? savedReasoning
   const [sessionEnvironment, setSessionEnvironment] = useState(startEnvironment)
+  const externalMode = isExternalAgent(agent)
+  const hasExternalAgents = hasFeature(
+    discovery.data,
+    "agents",
+    EXTERNAL_AGENT_REVISION
+  )
+  const externalBridgesQuery = useQuery(
+    agentBridgesQueryOptions(externalMode && hasExternalAgents)
+  )
+  const externalTargetsQuery = useQuery(
+    agentTargetsQueryOptions(externalMode && hasExternalAgents)
+  )
+  const [externalTarget, setExternalTarget] = useState<string>()
+  const [externalModel, setExternalModel] = useState<string>()
+  const [externalSessionMode, setExternalSessionMode] = useState<string>()
+  const externalBridgeRecords = useMemo(
+    () => externalBridgesQuery.data?.records ?? [],
+    [externalBridgesQuery.data]
+  )
+  const externalTargetRecords = useMemo(
+    () => externalTargetsQuery.data?.records ?? [],
+    [externalTargetsQuery.data]
+  )
+  const externalTargetOptions = useMemo(
+    () =>
+      externalTargetRecords
+        .filter(
+          (r) =>
+            refId(r.properties.agent) === agentId &&
+            r.properties.enabled === true &&
+            r.properties.available === true
+        )
+        .map((r) => ({
+          id: r.id,
+          label:
+            typeof r.properties.label === "string" ? r.properties.label : r.id,
+          detail:
+            typeof r.properties.environmentLabel === "string"
+              ? r.properties.environmentLabel
+              : undefined,
+        })),
+    [externalTargetRecords, agentId]
+  )
+  const selectedExternalTarget =
+    externalTarget && externalTargetOptions.some((t) => t.id === externalTarget)
+      ? externalTarget
+      : externalTargetOptions.length === 1
+        ? externalTargetOptions[0].id
+        : undefined
+  const selectedExternalTargetRecord = useMemo(
+    () => externalTargetRecords.find((r) => r.id === selectedExternalTarget),
+    [externalTargetRecords, selectedExternalTarget]
+  )
+  const selectedExternalBridgeRecord = useMemo(() => {
+    const bid = selectedExternalTargetRecord
+      ? refId(selectedExternalTargetRecord.properties.bridge)
+      : undefined
+    if (bid) return externalBridgeRecords.find((b) => b.id === bid)
+    return externalBridgeRecords.find(
+      (b) =>
+        refId(b.properties.agent) === agentId && b.properties.enabled === true
+    )
+  }, [externalBridgeRecords, selectedExternalTargetRecord, agentId])
+  const externalModels = useMemo(() => {
+    const raw = selectedExternalBridgeRecord?.properties.models
+    if (!Array.isArray(raw)) return []
+    return raw.flatMap((m) => {
+      if (!m || typeof m !== "object") return []
+      const item = m as Record<string, unknown>
+      if (typeof item.id !== "string") return []
+      return [
+        {
+          id: item.id,
+          label: typeof item.label === "string" ? item.label : item.id,
+          providerLabel:
+            typeof item.providerLabel === "string"
+              ? item.providerLabel
+              : typeof item.provider === "string"
+                ? item.provider
+                : "",
+          available: true,
+        },
+      ]
+    })
+  }, [selectedExternalBridgeRecord])
+  const externalModes = useMemo(() => {
+    const raw =
+      selectedExternalTargetRecord?.properties.modes ??
+      selectedExternalBridgeRecord?.properties.modes
+    if (!Array.isArray(raw)) return []
+    return raw.flatMap((m) => {
+      if (!m || typeof m !== "object") return []
+      const item = m as Record<string, unknown>
+      if (typeof item.id !== "string") return []
+      return [
+        {
+          id: item.id,
+          label: typeof item.label === "string" ? item.label : item.id,
+        },
+      ]
+    })
+  }, [selectedExternalTargetRecord, selectedExternalBridgeRecord])
+  const headingExternal = useMemo<ThreadHeadingExternal | undefined>(() => {
+    if (!externalMode || !threadRecord) return undefined
+    const ext = threadRecord.properties.external as
+      | { branch?: string; url?: string; waiting?: { label?: string } }
+      | undefined
+    const tgtId = refId(threadRecord.properties.target)
+    const tgt = externalTargetRecords.find((r) => r.id === tgtId)
+    const brId = refId(threadRecord.properties.bridge)
+    const br = externalBridgeRecords.find((r) => r.id === brId)
+    const environmentLabel =
+      typeof tgt?.properties.environmentLabel === "string"
+        ? tgt.properties.environmentLabel
+        : undefined
+    const harness =
+      typeof br?.properties.harness === "string"
+        ? br.properties.harness
+        : undefined
+    if (!ext && !environmentLabel && !harness) return undefined
+    return {
+      environmentLabel,
+      branch: typeof ext?.branch === "string" ? ext.branch : undefined,
+      waitingLabel:
+        typeof ext?.waiting?.label === "string" ? ext.waiting.label : undefined,
+      url: typeof ext?.url === "string" ? ext.url : undefined,
+      harness,
+    }
+  }, [externalMode, threadRecord, externalTargetRecords, externalBridgeRecords])
   const [handoffOpen, setHandoffOpen] = useState(false)
   // The question the next message answers in the person's own words, and
   // what it asked; `composerFocus` moves the cursor to the composer.
@@ -1050,13 +1186,14 @@ export function Conversation({
     !environmentOptions.some((e) => e.id === sessionEnvironment)
 
   const effectiveKeylessProvider = useMemo(() => {
+    if (externalMode) return undefined
     if (sessionModel && canPickModel) {
       if (chooseRunsOn([sessionModel], sessionRunCtx).canStart === true) {
         return undefined
       }
     }
     return keylessProvider
-  }, [sessionModel, canPickModel, sessionRunCtx, keylessProvider])
+  }, [externalMode, sessionModel, canPickModel, sessionRunCtx, keylessProvider])
   const voiceSupported =
     Boolean(discovery.data) && hasFeature(discovery.data, "voice")
   const agentVoiceConfigured =
@@ -2016,30 +2153,47 @@ export function Conversation({
     // thread, uses that message's choice and leaves a new draft alone.
     const sentAutonomy = again
       ? again.autonomy
-      : canSetAutonomy
+      : !externalMode && canSetAutonomy
         ? reviewChange
         : undefined
-    const sentEffort = again ? again.effort : canSetEffort ? effort : undefined
+    const sentEffort = again
+      ? again.effort
+      : !externalMode && canSetEffort
+        ? effort
+        : undefined
     if (!again) setEffort(undefined)
     const sentModel = again
       ? again.model
-      : canPickModel
+      : !externalMode && canPickModel
         ? sessionModel
         : undefined
     const sentReasoning = again
       ? again.reasoningEffort
-      : canConfigureSession
+      : !externalMode && canConfigureSession
         ? sessionReasoningChange
         : undefined
     const sentEnvironment = again
       ? again.environment
-      : !current && canConfigureSession
+      : !externalMode && !current && canConfigureSession
         ? sessionEnvironment
         : undefined
-    const sentAccounts = again?.accounts
+    const rawExternal = again
+      ? again.external
+      : externalMode && !current
+        ? {
+            ...(selectedExternalTarget && { target: selectedExternalTarget }),
+            ...(externalModel && { model: externalModel }),
+            ...(externalSessionMode && { mode: externalSessionMode }),
+          }
+        : undefined
+    const sentExternal =
+      rawExternal && Object.keys(rawExternal).length > 0
+        ? rawExternal
+        : undefined
+    const sentAccounts = externalMode ? undefined : again?.accounts
     const sentHandoffFrom = again
       ? again.handoffFrom
-      : !current && canConfigureSession
+      : !externalMode && !current && canConfigureSession
         ? handoffFrom
         : undefined
     const sentContext = again
@@ -2143,6 +2297,7 @@ export function Conversation({
                 ...(sentModel && { model: sentModel }),
                 ...(sentReasoning && { reasoningEffort: sentReasoning }),
                 ...(sentEnvironment && { environment: sentEnvironment }),
+                ...(sentExternal && { external: sentExternal }),
                 ...(sentAccounts?.length && { accounts: sentAccounts }),
                 ...(sentHandoffFrom && { handoffFrom: sentHandoffFrom }),
                 ...(sentContext && { context: sentContext }),
@@ -2193,12 +2348,13 @@ export function Conversation({
         thread: sentTo || undefined,
         message,
         messageId,
-        images: attached,
+        images: externalMode ? undefined : attached,
         effort: sentEffort,
         autonomy: sentAutonomy,
         model: sentModel,
         reasoningEffort: sentReasoning,
         environment: sentEnvironment,
+        external: sentExternal,
         accounts: sentAccounts,
         handoffFrom: sentHandoffFrom,
         context: sentContext,
@@ -2654,17 +2810,21 @@ export function Conversation({
       focusOn={composerFocus}
       images={images}
       onImages={
-        hasFeature(discovery.data, "agents", 24) ? setImages : undefined
+        !externalMode && hasFeature(discovery.data, "agents", 24)
+          ? setImages
+          : undefined
       }
       onSend={() => send()}
       autonomy={review}
-      onPickAutonomy={canSetAutonomy ? setReviewChange : undefined}
+      onPickAutonomy={
+        !externalMode && canSetAutonomy ? setReviewChange : undefined
+      }
       effort={effort}
-      onPickEffort={canSetEffort ? setEffort : undefined}
+      onPickEffort={!externalMode && canSetEffort ? setEffort : undefined}
       model={sessionModel ?? (canPickModel ? keptModel : undefined)}
       models={modelOptions}
       onPickModel={
-        canPickModel
+        !externalMode && canPickModel
           ? // Choosing what the chat already runs on is no change.
             (id) => setSessionModel(id === keptModel ? undefined : id)
           : undefined
@@ -2674,15 +2834,35 @@ export function Conversation({
       settled={settled}
       reasoningEffort={sessionReasoning}
       onPickReasoningEffort={
-        canConfigureSession ? setSessionReasoningChange : undefined
+        !externalMode && canConfigureSession
+          ? setSessionReasoningChange
+          : undefined
       }
       environment={sessionEnvironment}
       environments={environmentOptions}
       onPickEnvironment={
-        !current && canConfigureSession ? setSessionEnvironment : undefined
+        !externalMode && !current && canConfigureSession
+          ? setSessionEnvironment
+          : undefined
       }
       canDisableSandbox={canDisableSandbox}
       agentChoosesSandbox={agentChoosesSandbox}
+      externalMode={externalMode}
+      externalTargets={externalTargetOptions}
+      externalTarget={selectedExternalTarget}
+      onPickExternalTarget={
+        externalMode && !current ? setExternalTarget : undefined
+      }
+      externalModels={externalModels}
+      externalModel={externalModel}
+      onPickExternalModel={
+        externalMode && !current ? setExternalModel : undefined
+      }
+      externalModes={externalModes}
+      externalSessionMode={externalSessionMode}
+      onPickExternalMode={
+        externalMode && !current ? setExternalSessionMode : undefined
+      }
       onStop={
         streaming || nextRun || paused || callStillWorks(turns)
           ? stop
@@ -2695,7 +2875,11 @@ export function Conversation({
       onPickAgent={current ? undefined : onPickAgent}
       onCreateAgent={current ? undefined : onCreateAgent}
       onHandoff={
-        canConfigureSession && current && allAgents?.length && onHandoffToAgent
+        !externalMode &&
+        canConfigureSession &&
+        current &&
+        allAgents?.length &&
+        onHandoffToAgent
           ? () => setHandoffOpen(true)
           : undefined
       }
@@ -2707,7 +2891,7 @@ export function Conversation({
       }
       disabled={!agentId || (!inVoice && Boolean(effectiveKeylessProvider))}
       voice={
-        voiceAvailable || voiceActive
+        !externalMode && (voiceAvailable || voiceActive)
           ? {
               selected: inVoice,
               onSelect: (next) => {
@@ -2825,6 +3009,7 @@ export function Conversation({
               title={title}
               subject={threadSubject(threadRecord)}
               thread={current}
+              external={headingExternal}
             />
           </div>
           <div className="flex shrink-0 items-center gap-1">

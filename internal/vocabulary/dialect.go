@@ -28,7 +28,8 @@ import (
 // 9 adds optional turn and tool ceilings for high-effort chat runs.
 // 10 adds `line` on a function and on an agent declaration, how a call of it
 // reads (decision 0381).
-const Dialect = 10
+// 11 adds `runtime` on an agent declaration (native or external).
+const Dialect = 11
 
 // keyIntroducedAt is the dialect each declaration key arrived in, by the
 // closed key set that holds it, for every key after dialect 2; a key it does
@@ -49,7 +50,7 @@ var keyIntroducedAt = map[string]map[string]int64{
 	"referencePropKeys":  {"writer": 5},
 	"typeDataKeys":       {"retention": 6},
 	"agentToolsFromKeys": {"mcp": 7, "tools": 7, "effect": 7},
-	"agentDataKeys":      {"voice": 8, "line": 10},
+	"agentDataKeys":      {"voice": 8, "line": 10, "runtime": 11},
 	"agentBudgetKeys":    {"highEffortMaxTurns": 9, "highEffortMaxToolCalls": 9},
 	"functionDataKeys":   {"line": 10},
 	"lineKeys":           {"icon": 10, "action": 10, "doing": 10, "done": 10},

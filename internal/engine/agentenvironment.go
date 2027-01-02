@@ -68,6 +68,22 @@ func (t *txn) guardEnvironmentWrite(sp *applySpec) error {
 		return guardCodeRepository(prop)
 	case vocabulary.KindLLMEnvironmentProvider:
 		return t.guardEnvironmentProvider(sp, prop)
+	case vocabulary.KindLLMAgentBridge:
+		agentID := propRefID(prop("agent"))
+		if sp.existing != nil && !sp.resurrect && agentID != propRefID(sp.existing.Props["agent"]) {
+			return fmt.Errorf("%w: a bridge's agent cannot be changed after creation", substrate.ErrConflict)
+		}
+		ag, err := t.declarations().ResolveAgent(agentID)
+		if err != nil || !ag.IsExternal() {
+			return fmt.Errorf("%w: bridge %s must reference a runtime:external agent", substrate.ErrValidation, sp.id)
+		}
+		if sp.existing != nil && sp.existing.Props["enabled"] == true && prop("enabled") != true {
+			bridges, bid := t.ds.bridges, sp.id
+			t.afterCommit = append(t.afterCommit, func() { bridges.disconnect(bid) })
+		}
+		return nil
+	case vocabulary.KindLLMAgentTarget:
+		return nil
 	case vocabulary.KindLLMGrant, vocabulary.KindLLMEnvironment:
 	default:
 		return nil

@@ -447,9 +447,14 @@ type dataset struct {
 	}
 	// machines keeps the links to the repository's machines (machinelinks.go).
 	machines *machineLinks
+	// bridges keeps the links to connected external agent bridges (agentbridge.go).
+	bridges *bridgeLinks
 }
 
 func (ds *dataset) close() {
+	if ds.bridges != nil {
+		ds.bridges.close()
+	}
 	if ds.machines != nil {
 		ds.machines.close()
 	}
@@ -775,6 +780,11 @@ type txn struct {
 	// writer allowed to stamp an interaction's thread reference
 	// (interactions.go admitInteraction).
 	interactionThread bool
+	// bridgeOrigin marks an external bridge sync resolving an interaction so
+	// recordResolution does not echo the answer back to the bridge.
+	bridgeOrigin bool
+	// bridgeBackfill suppresses push signals during historical bridge backfill.
+	bridgeBackfill bool
 	// approvalLoop marks the agent loop's own landing of an approval, the one
 	// writer that creates one; approvalRun marks the engine's run of an
 	// approved call, the one writer of its run properties and of the

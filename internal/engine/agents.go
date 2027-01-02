@@ -217,6 +217,9 @@ func (ds *dataset) callAgentOnce(ctx context.Context, name string, input any, ca
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", callableRefusal(name), err)
 	}
+	if ag.IsExternal() {
+		return nil, fmt.Errorf("%w: external agent %s does not support call mode", substrate.ErrValidation, ag.Identity())
+	}
 	// Admission under the lifecycle fence, held through the whole loop's writes
 	// (thread, every message, settlement) — a disable draining this call waits
 	// for the thread to settle before it returns (bundles.go).
@@ -305,6 +308,16 @@ func (ds *dataset) ChatAgent(ctx context.Context, actor substrate.Actor, name st
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", callableRefusal(name), err)
 	}
+	if ag.HiddenFromChat {
+		// The declaration's own word: an agent hidden from chat (an llm-as-judge)
+		// exists to be called by other agents, and the chat surface says so
+		// instead of opening a thread the console would never have offered.
+		return nil, fmt.Errorf("%w: agent %s is hidden from chat: call it from another agent, or drop data.hiddenFromChat from its declaration",
+			substrate.ErrValidation, ag.Identity())
+	}
+	if ag.IsExternal() {
+		return ds.chatExternalAgent(ctx, actor, ag, in, emit)
+	}
 	if err := ds.validateAutonomy(ctx, actor, in.Autonomy); err != nil {
 		return nil, err
 	}
@@ -315,13 +328,6 @@ func (ds *dataset) ChatAgent(ctx context.Context, actor substrate.Actor, name st
 	ag, err = chatEffort(ag, in.Effort)
 	if err != nil {
 		return nil, err
-	}
-	if ag.HiddenFromChat {
-		// The declaration's own word: an agent hidden from chat (an llm-as-judge)
-		// exists to be called by other agents, and the chat surface says so
-		// instead of opening a thread the console would never have offered.
-		return nil, fmt.Errorf("%w: agent %s is hidden from chat: call it from another agent, or drop data.hiddenFromChat from its declaration",
-			substrate.ErrValidation, ag.Identity())
 	}
 	// A message into a thread continues its run: admitted where the hand
 	// could have started it (run.go).
@@ -438,6 +444,9 @@ func (ds *dataset) ContinueAgentTurn(ctx context.Context, actor substrate.Actor,
 	}
 	if row == nil || row.DeletedAt != nil || row.Kind != typeThread {
 		return nil, fmt.Errorf("%w: thread %s", substrate.ErrNotFound, threadID)
+	}
+	if isExternalThread(row) {
+		return nil, fmt.Errorf("%w: external thread %s does not support continue", substrate.ErrValidation, threadID)
 	}
 	agentID := referenceID(row.Props["agent"])
 	ag, err := ds.registry().ResolveAgent(agentID)
@@ -621,12 +630,18 @@ func (ds *dataset) sentMessage(ctx context.Context, actor substrate.Actor, ag *v
 		return taken("was sent with another effort")
 	}
 	if in.Thread == "" {
-		asked := threadEnvironment(trow)
-		if trow.Props[propSandboxByAgent] == true {
-			asked = ""
-		}
-		if in.Environment != asked {
-			return taken("was sent with another environment")
+		if isExternalThread(trow) {
+			if in.External != nil && in.External.Target != "" && in.External.Target != propRefID(trow.Props[propThreadTarget]) {
+				return taken("was sent with another target")
+			}
+		} else {
+			asked := threadEnvironment(trow)
+			if trow.Props[propSandboxByAgent] == true {
+				asked = ""
+			}
+			if in.Environment != asked {
+				return taken("was sent with another environment")
+			}
 		}
 		if !slices.Equal(normalizeAccounts(in.Accounts), normalizeAccounts(anyStrings(trow.Props["accounts"]))) {
 			return taken("was sent with another account selection")
@@ -667,6 +682,9 @@ func normalizeAccounts(accounts []string) []string {
 }
 
 func (ds *dataset) validateSessionChat(ctx context.Context, actor substrate.Actor, ag *vocabulary.Agent, in substrate.ChatInput) ([]string, error) {
+	if !ag.IsExternal() && in.External != nil {
+		return nil, fmt.Errorf("%w: external options are only valid on runtime:external agents", substrate.ErrValidation)
+	}
 	if in.Model != "" || in.ReasoningEffort != "" || in.Environment != "" || len(in.Accounts) > 0 {
 		if !ds.personalControl(ctx, ds.db, actor) {
 			return nil, fmt.Errorf("%w: only a person chooses session model, reasoning effort, environment or accounts", substrate.ErrForbidden)
@@ -818,8 +836,8 @@ const maxRunningChatTurns = 4
 // and ErrNotFound for one that does not.
 func (ds *dataset) runningTurn(ctx context.Context, threadID string) (*turnHub, error) {
 	if v, ok := ds.runningThreads.Load(threadID); ok {
-		if l, _ := v.(*agentLoop); l != nil && l.hub != nil {
-			return l.hub, nil
+		if at, _ := v.(activeTurn); at != nil && at.turnHub() != nil {
+			return at.turnHub(), nil
 		}
 	}
 	row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: threadID})
@@ -848,11 +866,21 @@ func (ds *dataset) AttachAgentTurn(ctx context.Context, threadID string, emit fu
 // does it now or the next one has yet to start. A triggered run is not
 // stoppable: it ends within its own budget.
 func (ds *dataset) StopAgentTurn(ctx context.Context, actor substrate.Actor, threadID string) (*substrate.AgentResult, error) {
+	row, err := ds.loadRowDB(ctx, eref{Kind: typeThread, ID: threadID})
+	if err != nil {
+		return nil, err
+	}
+	if row == nil || row.DeletedAt != nil || row.Kind != typeThread {
+		return nil, fmt.Errorf("%w: thread %s", substrate.ErrNotFound, threadID)
+	}
 	// A stop continues the run: it settles the turn and its jobs, which are
 	// the run's work. A person or an app stops only a run it could have
 	// started itself (run.go mayContinue), as it answers or approves one.
 	if err := ds.mayContinue(ctx, actor, threadID, false); err != nil {
 		return nil, err
+	}
+	if isExternalThread(row) {
+		return ds.stopExternalTurn(ctx, actor, row)
 	}
 	hub, err := ds.runningTurn(ctx, threadID)
 	// The turn is stopped before its jobs are read: a job the turn registers
@@ -1235,6 +1263,7 @@ func (ds *dataset) settleLostThreads(ctx context.Context) error {
 	}, `
 		SELECT id, COALESCE(props->>'leaseUntil', '') FROM records
 		WHERE kind = $1 AND deleted_at IS NULL AND props->>'status' = $2
+		  AND props->>'bridge' IS NULL
 		ORDER BY id`, typeThread, threadRunning); err != nil {
 		return err
 	}
@@ -1268,7 +1297,7 @@ func (ds *dataset) settleLostThreads(ctx context.Context) error {
 			}
 			status, _ := row.Props["status"].(string)
 			lease, _ := row.Props["leaseUntil"].(string)
-			if status != threadRunning || !leaseExpired(lease, t.now) {
+			if status != threadRunning || isExternalThread(row) || !leaseExpired(lease, t.now) {
 				return nil
 			}
 			reason := lostThreadReason + lease
@@ -1360,6 +1389,7 @@ func (ds *dataset) settleInterruptedThreads(ctx context.Context) error {
 	rows, err := ds.db.QueryContext(ctx, `
 		SELECT id FROM records
 		WHERE kind = $1 AND deleted_at IS NULL AND props->>'status' = $2
+		  AND props->>'bridge' IS NULL
 		ORDER BY id`, typeThread, threadRunning)
 	if err != nil {
 		return err

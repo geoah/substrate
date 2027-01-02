@@ -1517,6 +1517,7 @@ func (t *txn) write(sp *applySpec) (*erow, error) {
 	// Whose rules hold the run's work, which the engine writes after the
 	// hand's own checks: no hand names it (heldto.go).
 	accepted = t.stampHeldTo(sp, row, before, create, accepted)
+	accepted = t.stampExternalDelivery(sp.ty, row, before, accepted)
 	// The newest message of a thread this write settles, the engine's too
 	// (threadmarks.go).
 	if accepted, err = t.stampLastMessage(sp, row, accepted); err != nil {
@@ -1981,7 +1982,7 @@ func (t *txn) installedCode() bool {
 // person's hand, and lands.
 func (t *txn) refuseInstalledPolicyWrite(kind string, op substrate.Op) error {
 	switch kind {
-	case vocabulary.KindLLMGrant, vocabulary.KindLLMEnvironment, vocabulary.KindLLMCodeRepository, vocabulary.KindLLMEnvironmentProvider:
+	case vocabulary.KindLLMGrant, vocabulary.KindLLMEnvironment, vocabulary.KindLLMCodeRepository, vocabulary.KindLLMEnvironmentProvider, vocabulary.KindLLMAgentBridge, vocabulary.KindLLMAgentTarget:
 		if !t.exempts(kind) && !t.personalAgentDecision() {
 			return fmt.Errorf("%w: only the owner can change environments and grants", substrate.ErrForbidden)
 		}
@@ -3462,6 +3463,10 @@ func (t *txn) softDeleteIf(ref eref, ifVersion *int64) (*substrate.Record, error
 			"finalizers": row.Finalizers,
 		}); err != nil {
 			return nil, err
+		}
+		if row.Kind == vocabulary.KindLLMAgentBridge {
+			bridges, bid := t.ds.bridges, id
+			t.afterCommit = append(t.afterCommit, func() { bridges.disconnect(bid) })
 		}
 		// A tombstoned trigger takes its bookkeeping with it: cursor, parked
 		// failures and fire state. A restore re-initializes at its own moment.

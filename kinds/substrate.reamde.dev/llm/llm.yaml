@@ -95,7 +95,10 @@ data:
   # Version 38 lets an environment read its repository with an SSH key.
   # Version 39 keeps how a tool call reads, on its message and its approval.
   # Version 40 says that an agent saves a memory without an approval.
-  version: 40
+  # Version 41 adds llm/agentbridge and llm/agenttarget, external session
+  # fields on llm/thread v32, and external request delivery fields on
+  # llm/interaction v15.
+  version: 41
   # Moved out of `core` (2026-09-12), renaming each local name as it went:
   # `llmprovider` -> `provider`, `llmthread` -> `thread`, `llmmessage` ->
   # `message`, `llminteraction` -> `interaction`. The rename is required, not

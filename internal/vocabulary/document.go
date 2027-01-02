@@ -97,6 +97,8 @@ const (
 	KindLLMTask                = PackageLLM + "/task"
 	KindLLMArtifact            = PackageLLM + "/artifact"
 	KindLLMWatch               = PackageLLM + "/watch"
+	KindLLMAgentBridge         = PackageLLM + "/agentbridge"
+	KindLLMAgentTarget         = PackageLLM + "/agenttarget"
 )
 
 // SeededOwnerData reports whether a kind of a substrate-state package holds

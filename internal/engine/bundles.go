@@ -401,6 +401,9 @@ func (t *txn) checkTriggerCallableRow(tr *trigger) error {
 		if err != nil {
 			return fmt.Errorf("%w: trigger callable: %w", substrate.ErrValidation, err)
 		}
+		if a.IsExternal() {
+			return fmt.Errorf("%w: trigger callable: external agent %s cannot be triggered", substrate.ErrValidation, a.Identity())
+		}
 		ident, rowType, kind = a.Identity(), kindAgent, callableKindAgent
 	default:
 		f, err := t.declarations().ResolveFunction(tr.CallableID)

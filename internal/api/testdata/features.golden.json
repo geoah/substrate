@@ -254,9 +254,14 @@
   {
     "name": "agents",
     "stability": "experimental",
-    "revision": 25,
+    "revision": 26,
     "routes": [
+      "GET /api/v1/bridges/connect",
       "GET /api/v1/substrate.reamde.dev/llm/thread/{id}/events",
+      "POST /api/v1/bridges/catalog",
+      "POST /api/v1/bridges/events",
+      "POST /api/v1/bridges/sync",
+      "POST /api/v1/bridges/{id}/token",
       "POST /api/v1/substrate.reamde.dev/core/agent/{name}/call",
       "POST /api/v1/substrate.reamde.dev/core/agent/{name}/chat",
       "POST /api/v1/substrate.reamde.dev/llm/task/{id}/close",

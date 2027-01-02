@@ -123,6 +123,11 @@ func (t *txn) guardInteraction(sp *applySpec) error {
 				substrate.ErrForbidden, name)
 		}
 	}
+	if sp.existing.Props["externalRequestId"] != nil {
+		if next, named := sp.props["externalRequestId"]; named && !jsonEqual(sp.existing.Props["externalRequestId"], next) {
+			return fmt.Errorf("%w: externalRequestId is immutable on an interaction", substrate.ErrForbidden)
+		}
+	}
 	target, transitioning := sp.states[propInteractionState]
 	cur := sp.existing.States[propInteractionState]
 	if transitioning && target != cur {

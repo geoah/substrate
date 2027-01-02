@@ -68,6 +68,9 @@ const (
 	// that only their owner writes, and what a change that is not the owner's
 	// own takes back from the grants there.
 	exemptMachine exemptOp = "how a machine stands"
+	// exemptBridge is what the engine keeps of an external agent bridge and
+	// the threads, messages, interactions and backfill marks it mirrors.
+	exemptBridge exemptOp = "an external agent bridge"
 )
 
 // exemptKinds are the kinds each exemption writes: an exempt transaction
@@ -77,6 +80,7 @@ var exemptKinds = map[exemptOp][]string{
 	exemptAsk:          {vocabulary.KindLLMInteraction},
 	exemptRunRecord:    {typeTriggerRun},
 	exemptMachine:      {vocabulary.KindLLMEnvironmentProvider, vocabulary.KindLLMEnvironment, vocabulary.KindLLMGrant},
+	exemptBridge:       {vocabulary.KindLLMAgentBridge, vocabulary.KindLLMAgentTarget, typeThread, typeMessage, vocabulary.KindLLMInteraction, typeThreadMark},
 }
 
 // exempts reports whether this transaction is an exemption writing a kind
@@ -358,6 +362,12 @@ func (ds *dataset) mayContinue(ctx context.Context, hand substrate.Actor, thread
 		return fmt.Errorf("read the run this continues: %w", err)
 	}
 	if row == nil {
+		return nil
+	}
+	if isExternalThread(row) {
+		if !ds.personalControl(ctx, ds.db, hand) {
+			return fmt.Errorf("%w: %w: only the owner may continue an external agent thread", substrate.ErrForbidden, substrate.ErrNotPermitted)
+		}
 		return nil
 	}
 	// The thread's holders are its turn's now: the person whose own turn it
