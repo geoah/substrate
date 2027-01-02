@@ -92,6 +92,10 @@ final class RowsScreenModel {
     /// screen: the two edges of where the list shows content.
     var listFrame = CGRect.zero
     var barTop: CGFloat?
+    /// The open set whose editor the list has laid out, in view or near it.
+    @ObservationIgnored var laidOut: RowID?
+    /// Not on a wide screen, where the bar is beside the list.
+    var barCoversList = true
 
     /// Where the list shows content, on screen: from its top to the top of
     /// the bar, at its docked height while it holds it. Both edges are
@@ -100,7 +104,7 @@ final class RowsScreenModel {
     /// button just under the toolbar docked a second one).
     var listViewport: ClosedRange<Double> {
         let top = Double(listFrame.minY)
-        let bottom = Double(barTop ?? listFrame.maxY)
+        let bottom = Double((barCoversList ? barTop : nil) ?? listFrame.maxY)
         return top ... max(top, bottom)
     }
     @ObservationIgnored private var hideTask: Task<Void, Never>?

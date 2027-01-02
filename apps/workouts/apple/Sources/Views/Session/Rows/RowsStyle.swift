@@ -24,7 +24,7 @@ enum RowsStyle {
         let strong = contrast == .increased
         // Dark cards need more of the green to show at all.
         return Color(
-            UIColor { traits in
+            UIColor { @Sendable traits in
                 let alpha: CGFloat = traits.userInterfaceStyle == .dark ? (strong ? 0.24 : 0.14) : (strong ? 0.16 : 0.08)
                 return UIColor.systemGreen.withAlphaComponent(alpha)
             })
