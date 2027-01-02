@@ -1013,7 +1013,9 @@ export function Composer({
                       <DropdownMenuRadioGroup
                         value={externalTarget ?? ""}
                         onValueChange={(id) =>
-                          onPickExternalTarget(id || undefined)
+                          onPickExternalTarget(
+                            externalTargets.find((t) => t.id === id)?.id
+                          )
                         }
                       >
                         <DropdownMenuLabel>Target workspace</DropdownMenuLabel>
@@ -1089,7 +1091,11 @@ export function Composer({
                       <DropdownMenuRadioGroup
                         value={externalSessionMode ?? "default"}
                         onValueChange={(id) =>
-                          onPickExternalMode(id === "default" ? undefined : id)
+                          onPickExternalMode(
+                            id === "default"
+                              ? undefined
+                              : externalModes.find((m) => m.id === id)?.id
+                          )
                         }
                       >
                         <DropdownMenuLabel>Session mode</DropdownMenuLabel>
