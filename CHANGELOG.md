@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.150.0](https://github.com/geoah/substrate/compare/v0.149.0...v0.150.0) (2027-01-02)
+
+
+### Added
+
+* **agents:** external agent runtimes and EAP v1 bridge protocol ([#1991](https://github.com/geoah/substrate/issues/1991)) ([2ec8392](https://github.com/geoah/substrate/commit/2ec83927beeb9d915b74f8636acb5ab38bd959a7))
+
 ## [0.149.0](https://github.com/geoah/substrate/compare/v0.148.0...v0.149.0) (2027-01-02)
 
 
