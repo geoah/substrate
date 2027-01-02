@@ -843,3 +843,71 @@ func TestExternalAgentLifecycleSweepsConcurrencyAndInteractions(t *testing.T) {
 		t.Fatalf("runJudge(external) = %v, want external refusal", err)
 	}
 }
+
+func TestExternalAgentBackfillReadThroughAcrossBatches(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds := openInternalDataset(t)
+	putExternalTestProvider(t, ds)
+	installExternalTestAgents(t, ds)
+	putBridgeRecord(t, ds, "b-bf", extTestPkg+"/t3", "t3", true)
+	if _, err := ds.NewBridgeToken(ctx, substrate.ActorPerson, "b-bf"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Thread batch alone creates the threadmark without readThrough.
+	res, err := ds.SyncBridgeData(ctx, "b-bf", bridge.SyncPayload{
+		Backfill: true,
+		Threads: []bridge.SyncThread{{
+			ExternalSessionID: "bf-root",
+			Status:            threadOK,
+			Subject:           "Backfill root",
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Mappings) != 1 {
+		t.Fatalf("expected 1 mapping, got %d", len(res.Mappings))
+	}
+	rootID := res.Mappings[0].ThreadID
+	ownerID := actorID(ds.personActorFor(ds.ownerPersonCtx(ctx), substrate.ActorPerson))
+	markID := rootID + "." + ownerID
+
+	// 2. Subsequent message batch advances readThrough to the newest assistant message.
+	if _, err := ds.SyncBridgeData(ctx, "b-bf", bridge.SyncPayload{
+		Backfill: true,
+		Messages: []bridge.SyncMessage{
+			{ExternalSessionID: "bf-root", ExternalItemID: "i1", Role: "user", Content: "hi"},
+			{ExternalSessionID: "bf-root", ExternalItemID: "i2", Role: "assistant", Content: "hello"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mark, err := ds.Get(ctx, typeThreadMark, markID)
+	if err != nil {
+		t.Fatalf("get threadmark: %v", err)
+	}
+	wantMsg := externalMessageID(rootID, "i2")
+	if got := propRefID(mark.Properties[propMarkReadThrough]); got != wantMsg {
+		t.Fatalf("threadmark readThrough = %q, want %q", got, wantMsg)
+	}
+
+	// 3. A second message batch advances readThrough further.
+	if _, err := ds.SyncBridgeData(ctx, "b-bf", bridge.SyncPayload{
+		Backfill: true,
+		Messages: []bridge.SyncMessage{
+			{ExternalSessionID: "bf-root", ExternalItemID: "i3", Role: "assistant", Content: "follow-up"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mark2, err := ds.Get(ctx, typeThreadMark, markID)
+	if err != nil {
+		t.Fatalf("get threadmark after second batch: %v", err)
+	}
+	wantMsg2 := externalMessageID(rootID, "i3")
+	if got := propRefID(mark2.Properties[propMarkReadThrough]); got != wantMsg2 {
+		t.Fatalf("threadmark readThrough = %q, want %q", got, wantMsg2)
+	}
+}

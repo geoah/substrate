@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -552,16 +553,26 @@ func (ds *dataset) SyncBridgeCatalog(ctx context.Context, bridgeID string, paylo
 }
 
 func (t *txn) findExternalThread(bridgeID, extSessionID string) (*erow, error) {
+	if row, err := t.loadRow(eref{Kind: typeThread, ID: externalThreadID(bridgeID, extSessionID)}, true); err != nil {
+		return nil, err
+	} else if row != nil && row.DeletedAt == nil && propRefID(row.Props[propThreadBridge]) == bridgeID {
+		return row, nil
+	}
 	bridgePath := vocabulary.RecordPath(vocabulary.KindLLMAgentBridge, bridgeID)
+	probe, err := json.Marshal(map[string]any{
+		propThreadBridge:   referenceValueOf(bridgePath),
+		propThreadExternal: map[string]any{"sessionId": extSessionID},
+	})
+	if err != nil {
+		return nil, err
+	}
 	var id string
-	err := t.row(`
+	err = t.row(`
 		SELECT id FROM records
 		WHERE kind = $1 AND deleted_at IS NULL
-		  AND props->$2->>$3 = $4
-		  AND props->$5->>'sessionId' = $6
+		  AND props @> $2::jsonb
 		ORDER BY created_at ASC LIMIT 1`,
-		typeThread, propThreadBridge, vocabulary.ReferenceValueKey, bridgePath,
-		propThreadExternal, extSessionID).Scan(&id)
+		typeThread, string(probe)).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -569,20 +580,6 @@ func (t *txn) findExternalThread(bridgeID, extSessionID string) (*erow, error) {
 		return nil, err
 	}
 	return t.loadRow(eref{Kind: typeThread, ID: id}, true)
-}
-
-func (t *txn) maxThreadTurn(threadID string) (int64, bool, error) {
-	threadPath := vocabulary.RecordPath(typeThread, threadID)
-	var maxTurn sql.NullInt64
-	err := t.row(`
-		SELECT MAX((props->>'turn')::bigint) FROM records
-		WHERE kind = $1 AND deleted_at IS NULL
-		  AND props->$2->>$3 = $4`,
-		typeMessage, msgRelThread, vocabulary.ReferenceValueKey, threadPath).Scan(&maxTurn)
-	if err != nil {
-		return 0, false, err
-	}
-	return maxTurn.Int64, maxTurn.Valid, nil
 }
 
 // SyncBridgeData is the single durable idempotent write path for mirrored
@@ -899,13 +896,9 @@ func (ds *dataset) SyncBridgeData(ctx context.Context, bridgeID string, payload 
 				nextTurns[threadID] = next + 1
 				return next, nil
 			}
-			maxT, has, err := t.maxThreadTurn(threadID)
+			next, err := t.storedNextTurn(threadID)
 			if err != nil {
 				return 0, err
-			}
-			next := int64(0)
-			if has {
-				next = maxT + 1
 			}
 			nextTurns[threadID] = next + 1
 			return next, nil
@@ -1015,6 +1008,9 @@ func (ds *dataset) SyncBridgeData(ctx context.Context, bridgeID string, payload 
 				if _, err := t.put(substrate.PutInput{Kind: typeMessage, ID: msgID, Properties: props}); err != nil {
 					return err
 				}
+				if payload.Backfill && propString(trow, "mode") == agentModeChat {
+					backfillRoots[sm.ExternalSessionID] = true
+				}
 				res.Accepted++
 				continue
 			}
@@ -1028,6 +1024,9 @@ func (ds *dataset) SyncBridgeData(ctx context.Context, bridgeID string, payload 
 			if len(diff) > 0 {
 				if _, err := t.patch(eref{Kind: typeMessage, ID: msgID}, substrate.PatchInput{Properties: diff}); err != nil {
 					return err
+				}
+				if payload.Backfill && propString(trow, "mode") == agentModeChat {
+					backfillRoots[sm.ExternalSessionID] = true
 				}
 				res.Accepted++
 			} else {
@@ -1129,12 +1128,18 @@ func (ds *dataset) SyncBridgeData(ctx context.Context, bridgeID string, payload 
 			for _, id := range *payload.ActiveSessionIDs {
 				active[id] = true
 			}
-			rows, err := t.tx.QueryContext(t.ctx, `
+			probe, err := json.Marshal(map[string]any{
+				"status":         threadRunning,
+				propThreadBridge: referenceValueOf(bridgePath),
+			})
+			if err != nil {
+				return err
+			}
+			rows, err := t.query(`
 				SELECT id FROM records
 				WHERE kind = $1 AND deleted_at IS NULL
-				  AND props->>'status' = $2
-				  AND props->$3->>$4 = $5`,
-				typeThread, threadRunning, propThreadBridge, vocabulary.ReferenceValueKey, bridgePath)
+				  AND props @> $2::jsonb`,
+				typeThread, string(probe))
 			if err != nil {
 				return err
 			}
@@ -1191,6 +1196,19 @@ func (ds *dataset) SyncBridgeData(ctx context.Context, bridgeID string, payload 
 					if existing, err := t.loadRow(mref, false); err != nil {
 						return err
 					} else if existing != nil && existing.DeletedAt == nil {
+						lastMsgID, err := t.newestMessage(trow.ID)
+						if err != nil {
+							return err
+						}
+						if lastMsgID != "" && referenceTargetOf(existing, propMarkReadThrough).ID != lastMsgID {
+							if _, err := t.patch(mref, substrate.PatchInput{
+								Properties: map[string]any{
+									propMarkReadThrough: referenceValueOf(vocabulary.RecordPath(typeMessage, lastMsgID)),
+								},
+							}); err != nil {
+								return err
+							}
+						}
 						continue
 					}
 					lastMsgID, err := t.newestMessage(trow.ID)
@@ -1250,15 +1268,20 @@ func (ds *dataset) PushBridgeEvents(ctx context.Context, bridgeID string, payloa
 		return fmt.Errorf("%w: externalSessionId is required", substrate.ErrValidation)
 	}
 	bridgePath := vocabulary.RecordPath(vocabulary.KindLLMAgentBridge, bridgeID)
+	probe, err := json.Marshal(map[string]any{
+		propThreadBridge:   referenceValueOf(bridgePath),
+		propThreadExternal: map[string]any{"sessionId": payload.ExternalSessionID},
+	})
+	if err != nil {
+		return err
+	}
 	var threadID, status string
-	err := ds.db.QueryRowContext(ctx, `
+	err = ds.db.QueryRowContext(ctx, `
 		SELECT id, COALESCE(props->>'status', '') FROM records
 		WHERE kind = $1 AND deleted_at IS NULL
-		  AND props->$2->>$3 = $4
-		  AND props->$5->>'sessionId' = $6
+		  AND props @> $2::jsonb
 		ORDER BY created_at ASC LIMIT 1`,
-		typeThread, propThreadBridge, vocabulary.ReferenceValueKey, bridgePath,
-		propThreadExternal, payload.ExternalSessionID).Scan(&threadID, &status)
+		typeThread, string(probe)).Scan(&threadID, &status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("%w: unknown external session %s", substrate.ErrNotFound, payload.ExternalSessionID)
 	}
@@ -1499,13 +1522,9 @@ func (ds *dataset) chatExternalAgent(ctx context.Context, actor substrate.Actor,
 				repliesToExtID = propString(qrow, "externalRequestId")
 			}
 		}
-		maxT, has, err := t.maxThreadTurn(threadID)
+		turn, err := t.storedNextTurn(threadID)
 		if err != nil {
 			return err
-		}
-		turn := int64(0)
-		if has {
-			turn = maxT + 1
 		}
 		if _, err := t.put(substrate.PutInput{Kind: typeMessage, ID: msgID, Properties: map[string]any{
 			msgRelThread: referenceValueOf(vocabulary.RecordPath(typeThread, threadID)),
