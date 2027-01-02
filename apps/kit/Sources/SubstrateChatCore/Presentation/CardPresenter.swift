@@ -282,12 +282,12 @@ enum CardPresenter {
         return out
     }
 
-    /// Each suggestion's `propose` call, by the request it landed.
+    /// The call each suggestion came from, by the request it landed.
     static func proposals(_ turns: [Turn]) -> [String: ToolCall] {
         var out: [String: ToolCall] = [:]
         for turn in turns where turn.role == .assistant {
             for call in turn.tools {
-                if let id = requestID(of: call) { out[id] = call }
+                for id in requestIDs(of: call) { out[id] = call }
             }
         }
         return out

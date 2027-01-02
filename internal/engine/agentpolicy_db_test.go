@@ -10,7 +10,9 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
@@ -672,6 +674,99 @@ func TestPolicyFunctionsArmGatesAToolCallsEffects(t *testing.T) {
 	}
 	if _, err := ds.Get(ctx, crewPackage+"/widget", fid("w-direct")); err != nil {
 		t.Fatalf("a function-only gate held an agent's own write: %v", err)
+	}
+}
+
+// TestEveryHeldEffectOfAToolCallIsARequest: a call whose function returned
+// several gated effects puts all of them before the owner, since accepting one
+// applies that one alone. A refused effect among them leaves nothing behind.
+func TestEveryHeldEffectOfAToolCallIsARequest(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ds, fake := openAgentDataset(t)
+	putPolicy(t, ds, "gate-task-puts", map[string]any{
+		"selector": map[string]any{"kinds": []any{taskKind}, "ops": []any{"put"}},
+		"action":   "gate",
+	})
+	call := func(args string) (string, map[string]any, string) {
+		t.Helper()
+		fake.script("budget", fakeTurn{calls: []fakeCall{{"annotate", args}}}, fakeTurn{content: "held."})
+		res, err := ds.CallAgent(ctx, crewPackage+"/budgeter", "annotate some")
+		if err != nil {
+			t.Fatalf("call: %v", err)
+		}
+		tool := lastToolMessage(t, ds, res.Thread)
+		if tool["ok"] == true {
+			t.Fatalf("a held batch reported ok: %v", tool)
+		}
+		content, _ := tool["content"].(string)
+		return res.Thread, tool, content
+	}
+	requests := func() []*substrate.Record {
+		t.Helper()
+		page, err := ds.List(ctx, substrate.Query{Filter: substrate.Filter{Kinds: []string{vocabulary.KindRecordPatchRequest}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page.Records
+	}
+
+	thread, tool, content := call(`{"id":"` + fid("t-one") + `","more":["` + fid("t-two") + `"]}`)
+	held := requests()
+	if len(held) != 2 {
+		t.Fatalf("two held effects made %d requests: %s", len(held), content)
+	}
+	stamped := map[any]bool{}
+	for _, entry := range changesOfRow(tool) {
+		stamped[entry["id"]] = entry["kind"] == vocabulary.KindRecordPatchRequest
+	}
+	targets := map[any]bool{}
+	for _, req := range held {
+		path := vocabulary.RecordPath(vocabulary.KindRecordPatchRequest, req.ID)
+		if !stamped[req.ID] || !strings.Contains(content, "held for review as "+path) {
+			t.Fatalf("the call says nothing of %s: %v: %s", path, tool["changes"], content)
+		}
+		opens, _ := rowObligations(threadRow{props: map[string]any{"role": "tool", "content": content}}, 0)
+		if !slices.Contains(opens, "rec:"+path) {
+			t.Fatalf("a compaction would not know that %s is waited for: %v", path, opens)
+		}
+		targets[req.Properties["targetId"]] = true
+	}
+	if !targets[fid("t-one")] || !targets[fid("t-two")] {
+		t.Fatalf("the requests are for %v", targets)
+	}
+	for n, req := range held {
+		// Each decision resumes the thread, for a turn of its own.
+		heard := fmt.Sprintf("heard of %d.", n+1)
+		fake.script("budget", fakeTurn{content: heard})
+		if _, err := ds.Patch(ctx, substrate.ActorPerson, vocabulary.KindRecordPatchRequest, req.ID, substrate.PatchInput{
+			Properties: map[string]any{"decision": "accepted"}, IfVersion: &req.Version,
+		}); err != nil {
+			t.Fatalf("accept: %v", err)
+		}
+		landed := 0
+		for _, id := range []string{fid("t-one"), fid("t-two")} {
+			if _, err := ds.Get(ctx, taskKind, id); err == nil {
+				landed++
+			}
+		}
+		if landed != n+1 {
+			t.Fatalf("after %d of two were accepted %d tasks landed", n+1, landed)
+		}
+		waitUntil(t, "the thread to hear of request "+req.ID, func() bool {
+			return slices.Contains(assistantContents(t, ds, thread), heard)
+		})
+	}
+
+	putPolicy(t, ds, "refuse-task-deletes", map[string]any{
+		"selector": map[string]any{"kinds": []any{taskKind}, "ops": []any{"delete"}},
+		"action":   "refuse",
+	})
+	if _, _, content := call(`{"id":"` + fid("t-three") + `","drop":"` + fid("t-one") + `"}`); !strings.Contains(content, "refuse-task-deletes refuses delete") {
+		t.Fatalf("a batch with a refused effect answered %s", content)
+	}
+	if got := requests(); len(got) != 2 {
+		t.Fatalf("a refused batch left %d requests, want the two there were", len(got))
 	}
 }
 

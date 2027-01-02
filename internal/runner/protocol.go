@@ -322,6 +322,12 @@ func Envelope(ch substrate.Change, e *substrate.Record, repositoryAuthority stri
 	if names, ok := ch.Payload["properties"].([]any); ok && len(names) > 0 {
 		change["changed"] = names
 	}
+	// A put that brought a deleted record back is an update whose `changed` is
+	// how it differs from the record that was deleted, which may be nothing. So
+	// the return is said by itself, or no guard could wait for it.
+	if restored, _ := ch.Payload["restored"].(bool); restored {
+		change["restored"] = true
+	}
 	envelope := map[string]any{
 		"change":     change,
 		"record":     nil,

@@ -596,20 +596,28 @@ type gatedWrite struct {
 // transaction of its own: the whole propose flow, entered from the side.
 // Returns the request id.
 func (ds *dataset) convertToRequest(ctx context.Context, actor substrate.Actor, causedBy int64, sink *[]changeEntry, gw *gatedWrite) (string, error) {
-	var requestID string
-	err := ds.inTx(ctx, actor, false, func(t *txn) error {
+	if err := ds.convertToRequests(ctx, actor, causedBy, sink, []*gatedWrite{gw}); err != nil {
+		return "", err
+	}
+	return gw.requestID, nil
+}
+
+// convertToRequests is convertToRequest for every write one tool call has
+// held, in one transaction, so the owner is asked for all of them or none.
+// Each write's requestID says which request it became.
+func (ds *dataset) convertToRequests(ctx context.Context, actor substrate.Actor, causedBy int64, sink *[]changeEntry, held []*gatedWrite) error {
+	return ds.inTx(ctx, actor, false, func(t *txn) error {
 		t.causedBy = causedBy
 		if sink != nil {
 			t.changeSink = sink
 		}
-		var err error
-		requestID, err = t.putGatedRequest(gw)
-		return err
+		for _, gw := range held {
+			if _, err := t.putGatedRequest(gw); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
-	if err != nil {
-		return "", err
-	}
-	return requestID, nil
 }
 
 // putGatedRequest writes the held write's recordpatchrequest in this
@@ -717,9 +725,13 @@ func (t *txn) putGatedRequest(gw *gatedWrite) (string, error) {
 }
 
 // heldForReview is the message the model (and a caller) reads when the door
-// gated a write: honest about what happened, carrying the one id that finds
-// the request again.
-func heldForReview(requestID, why string) error {
-	return fmt.Errorf("%w: held for review as %s — %s",
-		substrate.ErrGated, vocabulary.RecordPath(vocabulary.KindRecordPatchRequest, requestID), why)
+// gated a write: honest about what happened, carrying the id that finds each
+// request again. The compactor (reHeldForReview) and the apps read the paths
+// back out of it.
+func heldForReview(why string, requests ...string) error {
+	named := make([]string, len(requests))
+	for i, id := range requests {
+		named[i] = "held for review as " + vocabulary.RecordPath(vocabulary.KindRecordPatchRequest, id)
+	}
+	return fmt.Errorf("%w: %s — %s", substrate.ErrGated, strings.Join(named, ", "), why)
 }

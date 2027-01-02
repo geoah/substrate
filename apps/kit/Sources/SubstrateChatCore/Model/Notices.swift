@@ -227,36 +227,45 @@ func isMintedID(_ s: String) -> Bool {
     return s.count == 12 && s.allSatisfy { ("a" ... "z").contains($0) || ("2" ... "7").contains($0) }
 }
 
-/// The change request a settled call landed: from the engine's stamp where
-/// the row carries one, else (a live card, an older row) from the payload,
-/// checked strictly, because the NAME is an alias and not provenance. A
-/// failed call landed one when the owner's policy held its write for review.
-func requestID(of call: ToolCall) -> String? {
-    if let stamped = call.changes?.first(where: { $0.kind == Kinds.request && $0.op == "put" }) { return stamped.id }
-    if call.ok == false { return heldRequestID(toolFailure(call.output)) }
-    guard call.ok == true else { return nil }
+/// The change requests a settled call landed, in the order it named them:
+/// from the engine's stamps where the row carries them, else (a live card, an
+/// older row) from the payload, checked strictly, because the NAME is an
+/// alias and not provenance. A failed call landed them when the owner's
+/// policy held its writes for review, one for each write.
+func requestIDs(of call: ToolCall) -> [String] {
+    let stamped = (call.changes ?? []).filter { $0.kind == Kinds.request && $0.op == "put" }.map(\.id)
+    if !stamped.isEmpty { return once(stamped) }
+    if call.ok == false { return once(heldRequestIDs(toolFailure(call.output))) }
+    guard call.ok == true else { return [] }
     if let callable = call.callable {
-        guard callable == "\(Kinds.function)/\(HostFunction.propose)" else { return nil }
+        guard callable == "\(Kinds.function)/\(HostFunction.propose)" else { return [] }
     } else if call.name != "propose" {
-        return nil
+        return []
     }
     guard let object = JSONValue.parse(call.output)?.object, object.count == 1,
         let id = object["id"]?.string, isMintedID(id)
-    else { return nil }
-    return id
+    else { return [] }
+    return [id]
 }
 
-/// The request a held write's refusal names (policy.go `heldForReview`): a
-/// live card's only word of it, since the stream carries no stamps. The path
-/// is read as the engine reads it back, and the id must be one it minted.
-private func heldRequestID(_ failure: String?) -> String? {
-    guard let failure, let marker = failure.range(of: "held for review as ") else { return nil }
+private func once(_ ids: [String]) -> [String] {
+    var seen: Set<String> = []
+    return ids.filter { seen.insert($0).inserted }
+}
+
+/// The requests a held write's refusal names (policy.go `heldForReview`): a
+/// live card's only word of them, since the stream carries no stamps. Each
+/// path is read as the engine reads it back, and its id must be one it minted.
+private func heldRequestIDs(_ failure: String?) -> [String] {
+    guard let failure else { return [] }
     let allowed = Set("._~:@/-")
-    let path = failure[marker.upperBound...].prefix { ($0.isASCII && ($0.isLetter || $0.isNumber)) || allowed.contains($0) }
     let prefix = "\(Kinds.request)/"
-    guard path.hasPrefix(prefix) else { return nil }
-    let id = String(path.dropFirst(prefix.count))
-    return isMintedID(id) ? id : nil
+    return failure.components(separatedBy: "held for review as ").dropFirst().compactMap { said in
+        let path = said.prefix { ($0.isASCII && ($0.isLetter || $0.isNumber)) || allowed.contains($0) }
+        guard path.hasPrefix(prefix) else { return nil }
+        let id = String(path.dropFirst(prefix.count))
+        return isMintedID(id) ? id : nil
+    }
 }
 
 /// The interaction a settled `ask` landed, from the engine's stamp.

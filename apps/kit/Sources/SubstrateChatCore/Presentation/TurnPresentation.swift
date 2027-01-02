@@ -150,6 +150,39 @@ public struct ToolRowPresentation: Codable, Hashable, Sendable, Identifiable {
     /// A call to another assistant, drawn as its own panel in place of the
     /// line.
     public var subagent: SubagentPanel?
+    /// Its place among the changes its call asked for, where the call asked
+    /// for several: the call's own row is the first of them.
+    public var place: ChangePlace?
+}
+
+/// Where a row stands among the changes one call asked for. The first few
+/// are drawn, then "Show 4 more changes", as the console does: a function may
+/// ask for many, and each card reads records of its own.
+public struct ChangePlace: Codable, Hashable, Sendable {
+    /// How many are drawn before the rest is asked for.
+    public static let first = 3
+
+    public enum Drawn: Hashable, Sendable {
+        case row
+        /// The button that shows this row and the ones after it, and the
+        /// call to add to `whole`.
+        case more(String, call: String)
+        case nothing
+    }
+
+    /// The call's own row.
+    public var call: String
+    /// From 0.
+    public var index: Int
+    public var count: Int
+
+    /// How the row is drawn, by the calls whose every change was asked for.
+    public func drawn(whole: Set<String>) -> Drawn {
+        guard index >= Self.first, !whole.contains(call) else { return .row }
+        guard index == Self.first else { return .nothing }
+        let more = count - Self.first
+        return .more("Show \(more) more \(more == 1 ? "change" : "changes")", call: call)
+    }
 }
 
 /// The one record a tool line names, read for its heading.
