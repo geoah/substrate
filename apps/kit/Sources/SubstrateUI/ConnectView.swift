@@ -31,6 +31,9 @@ public struct ConnectHeader: View {
             }
             Text(appName)
                 .font(.largeTitle.weight(.bold))
+                // On one side of a phone on its side a long name shrinks before it is cut.
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
             if let tagline {
                 Text(tagline)
                     .foregroundStyle(.secondary)
@@ -63,9 +66,38 @@ public struct ConnectScreen<Header: View, PasswordDoor: View>: View {
     }
 
     public var body: some View {
+        // Beside each other on a screen on its side, where the keyboard would
+        // cover the field: the closed iPhone Duo, and the open one, whose fold
+        // would run through the middle of the one column.
+        GeometryReader { proxy in
+            let sides = Self.sides(proxy)
+            SidesLayout(sides: sides) {
+                if sides != nil {
+                    // In the middle, and scrolling where the keyboard or large type leaves too little.
+                    ScrollView { header.padding(16).frame(maxWidth: .infinity) }
+                        .defaultScrollAnchor(.center, for: .alignment)
+                        .scrollBounceBehavior(.basedOnSize)
+                }
+                form(headed: sides == nil)
+            }
+        }
+        .onAppear { focused = text.isEmpty }
+    }
+
+    /// A phone's only: an iPad and a Mac keep the one column.
+    private static func sides(_ proxy: GeometryProxy) -> Sides? {
+        #if os(iOS)
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return nil }
+        return Sides(proxy).flatMap { $0.areColumns ? $0 : nil }
+        #else
+        return nil
+        #endif
+    }
+
+    private func form(headed: Bool) -> some View {
         ScrollView {
             VStack(spacing: 28) {
-                header.padding(.top, 48)
+                if headed { header.padding(.top, 48) }
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text(presentation.field.label)
@@ -115,7 +147,6 @@ public struct ConnectScreen<Header: View, PasswordDoor: View>: View {
             .frame(maxWidth: 440)
             .frame(maxWidth: .infinity)
         }
-        .onAppear { focused = text.isEmpty }
     }
 
     private var addressField: some View {

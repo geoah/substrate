@@ -60,6 +60,8 @@ struct ChatSplitView: View {
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
     @State private var showSettings = false
+    /// Half open, the two columns meet at the iPhone Duo's fold.
+    @State private var fold: CGRect?
 
     private var current: ChildKey? { host.chats?.scenes[scene]?.current }
 
@@ -67,15 +69,23 @@ struct ChatSplitView: View {
         let _ = Meter.shared.count(.body, "Split")
         NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
             ChatListView(scene: scene, showSettings: $showSettings)
-                .navigationSplitViewColumnWidth(min: ChatSize.sidebar.least, ideal: ChatSize.sidebar.ideal, max: ChatSize.sidebar.most)
+                .navigationSplitViewColumnWidth(
+                    min: fold?.midX ?? ChatSize.sidebar.least, ideal: fold?.midX ?? ChatSize.sidebar.ideal,
+                    max: fold?.midX ?? ChatSize.sidebar.most
+                )
+                .safeAreaPadding(.trailing, (fold?.width ?? 0) / 2)
         } detail: {
-            if let current {
-                ConversationView(key: current, scene: scene)
-                    .id(current)
-            } else {
-                NoChatView(scene: scene)
+            Group {
+                if let current {
+                    ConversationView(key: current, scene: scene)
+                        .id(current)
+                } else {
+                    NoChatView(scene: scene)
+                }
             }
+            .safeAreaPadding(.leading, (fold?.width ?? 0) / 2)
         }
+        .onGeometryChange(for: CGRect?.self, of: \.bentFold) { fold = $0 }
         .onAppear {
             host.send(FirstScreen.appeared(scene: scene, restored: restored, left: left))
             take()
