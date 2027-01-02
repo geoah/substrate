@@ -107,24 +107,23 @@ struct RootView: View {
                 if let session = model.session {
                     if session.isApp {
                         if model.accessEnded {
-                            AccessEndedScreen()
+                            AccessEndedScreen().readableWidth()
                         } else if model.setupNeedsApproval {
-                            ServerStatusView()
+                            ServerStatusView().readableWidth()
                         } else {
                             HomeView()
                         }
                     } else if model.sessionExpired {
-                        SessionExpiredView()
+                        SessionExpiredView().readableWidth()
                     } else if !model.setupChecked || !model.setupComplete {
-                        SetupView()
+                        SetupView().readableWidth()
                     } else {
                         HomeView()
                     }
                 } else {
-                    SignInView()
+                    SignInView().readableWidth()
                 }
             }
-            .readableWidth()
         }
         .alert(
             "Couldn't sign out",

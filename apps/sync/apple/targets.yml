@@ -12,6 +12,9 @@ targets:
     dependencies:
       - target: SubstrateShare
       - package: SubstrateKit
+      # The two sides of an iPhone Duo's inner display (Sides).
+      - package: SubstrateKit
+        product: SubstrateUI
     scheme:
       testTargets:
         - SubstrateSyncTests
