@@ -66,7 +66,7 @@ func TestBridgeHTTPAndWebSocketRoundTrip(t *testing.T) {
 		ProtocolVersion: bridge.ProtocolVersion,
 		BridgeVersion:   "0.1.0",
 		Targets: []bridge.Target{
-			{ExternalID: "repo-1", Label: "Repo 1", EnvironmentLabel: "arakasa"},
+			{ExternalID: "repo-1", Label: "Repo 1", EnvironmentLabel: "workstation"},
 		},
 	})
 	wantStatus(t, catRec, http.StatusOK)

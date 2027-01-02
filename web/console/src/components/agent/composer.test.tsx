@@ -328,7 +328,7 @@ it("shows target, model, and mode pickers for external agents and hides native c
       agentId="ext.test.dev/ext/t3"
       externalMode
       externalTargets={[
-        { id: "tgt-1", label: "rxtx.dev", detail: "arakasa" },
+        { id: "tgt-1", label: "demo-repo", detail: "workstation" },
       ]}
       externalTarget="tgt-1"
       onPickExternalTarget={vi.fn()}
@@ -346,7 +346,7 @@ it("shows target, model, and mode pickers for external agents and hides native c
       onPickEnvironment={vi.fn()}
     />
   )
-  screen.getByRole("button", { name: "Target, rxtx.dev" })
+  screen.getByRole("button", { name: "Target, demo-repo" })
   screen.getByRole("button", { name: "Model for this session, Claude Opus" })
   screen.getByRole("button", { name: "Mode, Worktree" })
   expect(screen.queryByRole("button", { name: "Advanced settings" })).toBeNull()

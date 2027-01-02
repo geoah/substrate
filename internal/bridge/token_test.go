@@ -6,12 +6,12 @@ import (
 )
 
 func TestTokenRoundTrip(t *testing.T) {
-	tok := NewToken("rnd-0vrkvsgbs6bnz2sjy4196kccck", "t3-arakasa")
+	tok := NewToken("rnd-0vrkvsgbs6bnz2sjy4196kccck", "t3-workstation")
 	if !strings.HasPrefix(tok, "sbr_") {
 		t.Fatalf("token = %q, want sbr_ prefix", tok)
 	}
 	repo, id, ok := ParseToken(tok)
-	if !ok || repo != "rnd-0vrkvsgbs6bnz2sjy4196kccck" || id != "t3-arakasa" {
+	if !ok || repo != "rnd-0vrkvsgbs6bnz2sjy4196kccck" || id != "t3-workstation" {
 		t.Fatalf("ParseToken = (%q, %q, %v)", repo, id, ok)
 	}
 	if h := TokenHash(tok); len(h) != 64 {

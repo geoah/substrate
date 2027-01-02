@@ -302,8 +302,8 @@ func TestExternalAgentBridgeGuardsTokensAndCatalog(t *testing.T) {
 		Models:          []bridge.Model{{ID: "m1", Label: "Model One", Default: true}},
 		Modes:           []bridge.Mode{{ID: "worktree", Label: "Worktree", Default: true}},
 		Targets: []bridge.Target{
-			{ExternalID: "proj-a", Label: "Repo A", EnvironmentLabel: "arakasa"},
-			{ExternalID: "proj-b", Label: "Repo B", EnvironmentLabel: "arakasa"},
+			{ExternalID: "proj-a", Label: "Repo A", EnvironmentLabel: "workstation"},
+			{ExternalID: "proj-b", Label: "Repo B", EnvironmentLabel: "workstation"},
 		},
 	}
 	if err := ds.SyncBridgeCatalog(ctx, "b-t3", cat); err != nil {
@@ -316,7 +316,7 @@ func TestExternalAgentBridgeGuardsTokensAndCatalog(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	cat.Targets = []bridge.Target{{ExternalID: "proj-b", Label: "Repo B Renamed", EnvironmentLabel: "arakasa"}}
+	cat.Targets = []bridge.Target{{ExternalID: "proj-b", Label: "Repo B Renamed", EnvironmentLabel: "workstation"}}
 	if err := ds.SyncBridgeCatalog(ctx, "b-t3", cat); err != nil {
 		t.Fatal(err)
 	}
@@ -404,12 +404,12 @@ func TestExternalAgentSyncDepthOrdinalsAndTwoHarnesses(t *testing.T) {
 	putBridgeRecord(t, ds, "b-pi", extTestPkg+"/pi", "fake-pi", true)
 
 	for _, b := range []struct{ id, extID, label string }{
-		{"b-t3", "rxtx", "rxtx.dev"},
+		{"b-t3", "demo", "demo-repo"},
 		{"b-pi", "notes", "notes-repo"},
 	} {
 		if err := ds.SyncBridgeCatalog(ctx, b.id, bridge.CatalogPayload{
 			ProtocolVersion: bridge.ProtocolVersion,
-			Targets:         []bridge.Target{{ExternalID: b.extID, Label: b.label, EnvironmentLabel: "arakasa"}},
+			Targets:         []bridge.Target{{ExternalID: b.extID, Label: b.label, EnvironmentLabel: "workstation"}},
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -419,12 +419,12 @@ func TestExternalAgentSyncDepthOrdinalsAndTwoHarnesses(t *testing.T) {
 	backfill := bridge.SyncPayload{
 		Backfill: true,
 		Threads: []bridge.SyncThread{
-			{ExternalSessionID: "root-0", TargetExternalID: "rxtx", Relationship: "root", Subject: "Root session", Status: threadOK, SettledAt: &settledAt},
-			{ExternalSessionID: "child-1", ParentSessionID: "root-0", TargetExternalID: "rxtx", Relationship: "subagent", Status: threadOK},
-			{ExternalSessionID: "child-2", ParentSessionID: "child-1", TargetExternalID: "rxtx", Relationship: "subagent", Status: threadOK},
-			{ExternalSessionID: "child-3", ParentSessionID: "child-2", TargetExternalID: "rxtx", Relationship: "subagent", Status: threadOK},
-			{ExternalSessionID: "child-4", ParentSessionID: "child-3", TargetExternalID: "rxtx", Relationship: "subagent", Status: threadOK},
-			{ExternalSessionID: "fork-1", ParentSessionID: "root-0", TargetExternalID: "rxtx", Relationship: "fork", Subject: "Forked", Status: threadOK},
+			{ExternalSessionID: "root-0", TargetExternalID: "demo", Relationship: "root", Subject: "Root session", Status: threadOK, SettledAt: &settledAt},
+			{ExternalSessionID: "child-1", ParentSessionID: "root-0", TargetExternalID: "demo", Relationship: "subagent", Status: threadOK},
+			{ExternalSessionID: "child-2", ParentSessionID: "child-1", TargetExternalID: "demo", Relationship: "subagent", Status: threadOK},
+			{ExternalSessionID: "child-3", ParentSessionID: "child-2", TargetExternalID: "demo", Relationship: "subagent", Status: threadOK},
+			{ExternalSessionID: "child-4", ParentSessionID: "child-3", TargetExternalID: "demo", Relationship: "subagent", Status: threadOK},
+			{ExternalSessionID: "fork-1", ParentSessionID: "root-0", TargetExternalID: "demo", Relationship: "fork", Subject: "Forked", Status: threadOK},
 		},
 		Messages: []bridge.SyncMessage{
 			{ExternalSessionID: "root-0", ExternalItemID: "u-0", Role: "user", Content: "Hello", Author: "human"},
@@ -576,8 +576,8 @@ func TestExternalAgentLifecycleSweepsConcurrencyAndInteractions(t *testing.T) {
 	if err := ds.SyncBridgeCatalog(ctx, "b-t3", bridge.CatalogPayload{
 		ProtocolVersion: bridge.ProtocolVersion,
 		Targets: []bridge.Target{
-			{ExternalID: "t1", Label: "One", EnvironmentLabel: "arakasa"},
-			{ExternalID: "t2", Label: "Two", EnvironmentLabel: "arakasa"},
+			{ExternalID: "t1", Label: "One", EnvironmentLabel: "workstation"},
+			{ExternalID: "t2", Label: "Two", EnvironmentLabel: "workstation"},
 		},
 	}); err != nil {
 		t.Fatal(err)
