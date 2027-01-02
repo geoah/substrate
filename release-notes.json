@@ -1,5 +1,22 @@
 [
   {
+    "version": "0.150.0",
+    "date": "2027-01-02",
+    "inputs": {
+      "#1991@2ec83927beeb": "a571d155abc8ac12"
+    },
+    "omitted": [],
+    "added": [
+      {
+        "scope": "Agents",
+        "text": "You can now run external agent runtimes using the new External Agent Protocol v1, enabling integration with external coding harnesses securely through a scoped bridge.",
+        "sources": [
+          "#1991@2ec83927beeb"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.149.0",
     "date": "2027-01-02",
     "inputs": {
