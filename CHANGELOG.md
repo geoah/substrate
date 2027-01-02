@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.149.0](https://github.com/geoah/substrate/compare/v0.148.0...v0.149.0) (2027-01-02)
+
+
+### Added
+
+* **apps:** lay the kit's screens out on both sides of an iPhone Duo's fold ([3567f6c](https://github.com/geoah/substrate/commit/3567f6c107afbbacf645c718915b65a8c54dd5c6))
+* **sync:** show the sources beside the status on an open iPhone Duo ([e64cc20](https://github.com/geoah/substrate/commit/e64cc2045a4c51c3c4f46b3a686a315342f63b79))
+* **workouts:** keep the open exercise beside the session on an open iPhone Duo ([8bb4da2](https://github.com/geoah/substrate/commit/8bb4da25e26942e04e01465beb9515850a4b1779))
+
+
+### Fixed
+
+* **chat:** keep the composer's round buttons clean circles ([#1987](https://github.com/geoah/substrate/issues/1987)) ([00ab369](https://github.com/geoah/substrate/commit/00ab369d33d96a4d264bc3aa3bd945a51d411541))
+
 ## [0.148.0](https://github.com/geoah/substrate/compare/v0.147.0...v0.148.0) (2027-01-01)
 
 

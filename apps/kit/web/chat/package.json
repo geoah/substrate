@@ -1,7 +1,7 @@
 {
   "name": "@substrate/chat",
   "private": true,
-  "version": "0.148.0",
+  "version": "0.149.0",
   "description": "Shared conversation markup, composer options, activity and approval controls for React.",
   "repository": {
     "type": "git",
