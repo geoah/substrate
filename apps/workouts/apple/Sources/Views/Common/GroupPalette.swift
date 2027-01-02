@@ -14,9 +14,11 @@ enum GroupPalette {
     /// The orange of a group and of a warm-up's `W`.
     static let warmup = adaptive(light: 0xB35C00, dark: 0xFF9F0A)
 
+    /// `@Sendable`, as every dynamic colour here: SwiftUI also resolves one off
+    /// the main thread, and a closure of the main actor's stops the app there.
     static func adaptive(light: UInt32, dark: UInt32) -> Color {
         Color(
-            UIColor { traits in
+            UIColor { @Sendable traits in
                 UIColor(rgb: traits.userInterfaceStyle == .dark ? dark : light)
             })
     }

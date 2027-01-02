@@ -273,6 +273,8 @@ struct RowsBlockView: View {
                 ) { visible in
                     screen.logVisibility(set.id, visible: visible)
                 }
+                .onAppear { screen.laidOut = set.id }
+                .onDisappear { if screen.laidOut == set.id { screen.laidOut = nil } }
             } else if set.state == .done, let row = presentation.row(set.id) {
                 // A done set: its check unticks it, its `…` holds Untick set and Delete set (owner, 2026-11-02).
                 RowsSetLine(

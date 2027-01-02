@@ -132,9 +132,10 @@ struct SessionCover: View {
         Group {
             switch layout {
             case .rows:
-                RowsSessionView(presentation: presentation, finish: beginFinish) { exercise in
-                    path.append(exercise)
-                }
+                RowsSessionView(
+                    presentation: presentation, finish: beginFinish,
+                    showExercise: { path.append($0) }, showSession: { path.append($0) }
+                )
             case .table:
                 tableContent(presentation)
             }
@@ -152,6 +153,8 @@ struct SessionCover: View {
             }
         }
         .toolbar { toolbar(presentation) }
+        // The list scrolls itself to the set to do, which would put Finish away.
+        .toolbarMinimizationBehavior(.never, for: .navigationBar)
         .toolbar { keyboardToolbar(presentation) }
         .onChange(of: focus) { old, new in focusChanged(from: old, to: new) }
     }

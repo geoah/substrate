@@ -89,6 +89,7 @@ struct RowsEditorPanel: View {
         .padding(.top, 2)
         .padding(.bottom, 4)
         .accessibilityElement(children: .contain)
+        .modifier(RowsLogVisibility(viewport: screen.listViewport, action: onLogVisibility))
     }
 
     private var background: Color {
@@ -356,7 +357,7 @@ struct RowsEditorPanel: View {
         .accessibilityLabel(primary.accessibilityLabel)
         // The dock follows this button alone, in whichever layout shows it:
         // not the secondary action beside or under it, not the padding.
-        .modifier(RowsLogVisibility(viewport: screen.listViewport, action: onLogVisibility))
+        .anchorPreference(key: PrimaryButtonBounds.self, value: .bounds) { $0 }
     }
 
     private func secondaryButton(_ button: RowsButton, fullWidth: Bool) -> some View {
@@ -378,10 +379,21 @@ struct RowsEditorPanel: View {
     }
 }
 
+/// The primary button, in whichever of the panel's layouts shows it.
+nonisolated private struct PrimaryButtonBounds: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
+    }
+}
+
 /// Reports whether the primary button (Log, Start, Stop) is in the list's viewport, on screen:
 /// between the list's top and the bar over its foot (`RowsDock.isInView`). Geometry
 /// reports on appearing too, so a panel laid out again says where it is at
-/// once; a lazy list dropping it counts as out of view.
+/// once; a lazy list dropping it counts as out of view. The panel reports, not
+/// the button: one that changes its layout (the phone unfolded) has another
+/// button, and each would say only what it saw last.
 private struct RowsLogVisibility: ViewModifier {
     let viewport: ClosedRange<Double>
     let action: ((Bool) -> Void)?
@@ -389,13 +401,18 @@ private struct RowsLogVisibility: ViewModifier {
     func body(content: Content) -> some View {
         if let action {
             content
-                .onGeometryChange(for: Bool.self) { proxy in
-                    let frame = proxy.frame(in: .global)
-                    return RowsDock.isInView(Double(frame.minY) ... Double(frame.maxY), viewport: viewport)
-                } action: { visible in
-                    action(visible)
+                .backgroundPreferenceValue(PrimaryButtonBounds.self) { bounds in
+                    if let bounds {
+                        Color.clear
+                            .onGeometryChange(for: Bool.self) { proxy in
+                                let button = proxy[bounds].offsetBy(dx: 0, dy: proxy.frame(in: .global).minY)
+                                return RowsDock.isInView(Double(button.minY) ... Double(button.maxY), viewport: viewport)
+                            } action: { visible in
+                                action(visible)
+                            }
+                            .onDisappear { action(false) }
+                    }
                 }
-                .onDisappear { action(false) }
         } else {
             content
         }

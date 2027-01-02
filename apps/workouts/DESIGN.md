@@ -2391,6 +2391,12 @@ and the next set directly, and nothing counts up for a set that is not timed. Ev
 tap opens the picker. The island fades out while a sheet is up, as the rest bar does. On a page pushed inside the
 cover it stays, with the next set docked, while a rest or a timed set counts; a tap on the set's name goes back.
 
+**On a screen with two sides** (an open iPhone Duo on its side, or half open; `Sides` of `SubstrateUI`) the list is on
+the first side and the exercise of the open set on the second, its history first, with the same bar at that side's
+foot. The bar covers no row there, so the list keeps no inset for it. The two sides meet at the fold, flat or bent, and
+with the phone half open like a laptop the list is above it. Opening, closing or turning the phone takes the list back
+to the open set. Everywhere else the exercise is a push away, as above. Statistics go in two columns by the same rule.
+
 **Sizes and accessibility.** System text styles throughout (17, 15 and 13 pt at the default size; the numbers 26 pt,
 the clocks 28 pt; nothing larger), with `@ScaledMetric` for the rings, steppers and cells, so everything grows with
 Dynamic Type. Every time on screen ticks with `Text(timerInterval:)` or a once-a-second `TimelineView` in monospaced

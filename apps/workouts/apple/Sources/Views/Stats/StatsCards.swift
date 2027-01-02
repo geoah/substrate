@@ -1,4 +1,5 @@
 import Charts
+import SubstrateUI
 import SwiftUI
 import WorkoutsCore
 
@@ -96,10 +97,26 @@ final class StatsMemo {
     }
 }
 
-/// The cards of one presentation.
+/// The cards of one presentation: one column, or on an iPhone Duo's inner
+/// display two with the fold between them, the period's totals beside what
+/// they are made of.
 struct StatsCards: View {
     let stats: StatsPresentation
     var sessionLimit = 3
+    @State private var columns: Columns?
+
+    /// The widths on the two sides of the fold.
+    nonisolated private struct Columns: Equatable {
+        var first: CGFloat
+        var gap: CGFloat
+
+        init?(_ proxy: GeometryProxy) {
+            // By the width alone: this height is the cards' own, which the columns change.
+            guard proxy.size.width >= 700, let sides = Sides(proxy), sides.areColumns else { return nil }
+            first = sides.first.width
+            gap = max(12, sides.second.minX - sides.first.maxX)
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -120,34 +137,74 @@ struct StatsCards: View {
                         Text(stats.scope == .all ? StatsPresentation.noSessions : StatsPresentation.noRoutineSessions)
                     }
                 }
-            } else {
-                StatsTilesGrid(totals: stats.totals)
-                if let consistency = stats.consistency {
-                    ConsistencyCard(consistency: consistency, weeks: stats.weeks)
-                }
-                StatsCard(title: volumeTitle) {
-                    if stats.isEmpty {
-                        Text(StatsPresentation.emptyPeriod)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        StatsVolumeChart(bars: stats.volume, unit: stats.volumeUnit, period: stats.period)
+            } else if let columns {
+                HStack(alignment: .top, spacing: columns.gap) {
+                    VStack(spacing: 12) {
+                        totals
+                        muscles
                     }
+                    .frame(width: columns.first)
+                    // Each as tall as its own cards, or the tiles take the difference.
+                    .fixedSize(horizontal: false, vertical: true)
+                    VStack(spacing: 12) {
+                        training
+                        sessions
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                if let last = stats.lastSession {
-                    LastSessionCard(comparison: last)
-                }
-                if !stats.exercises.isEmpty {
-                    ExercisesCard(groups: stats.exercises)
-                }
-                if !stats.records.isEmpty {
-                    RecordsCard(records: stats.records)
-                }
-                if !stats.muscles.isEmpty {
-                    MusclesCard(stats: stats)
-                }
-                SessionsCard(stats: stats, limit: sessionLimit)
+            } else {
+                totals
+                training
+                muscles
+                sessions
             }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: Columns?.self) {
+            Columns($0)
+        } action: {
+            columns = $0
+        }
+    }
+
+    @ViewBuilder
+    private var totals: some View {
+        StatsTilesGrid(totals: stats.totals)
+        if let consistency = stats.consistency {
+            ConsistencyCard(consistency: consistency, weeks: stats.weeks)
+        }
+        StatsCard(title: volumeTitle) {
+            if stats.isEmpty {
+                Text(StatsPresentation.emptyPeriod)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                StatsVolumeChart(bars: stats.volume, unit: stats.volumeUnit, period: stats.period)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var training: some View {
+        if let last = stats.lastSession {
+            LastSessionCard(comparison: last)
+        }
+        if !stats.exercises.isEmpty {
+            ExercisesCard(groups: stats.exercises)
+        }
+        if !stats.records.isEmpty {
+            RecordsCard(records: stats.records)
+        }
+    }
+
+    private var sessions: some View {
+        SessionsCard(stats: stats, limit: sessionLimit)
+    }
+
+    @ViewBuilder
+    private var muscles: some View {
+        if !stats.muscles.isEmpty {
+            MusclesCard(stats: stats)
         }
     }
 

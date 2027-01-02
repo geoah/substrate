@@ -9,7 +9,7 @@ import WorkoutsCore
 /// again with Increase Contrast.
 enum GhostValueStyle {
     static let color = Color(
-        UIColor { traits in
+        UIColor { @Sendable traits in
             switch (traits.userInterfaceStyle == .dark, traits.accessibilityContrast == .high) {
             case (false, false): UIColor(rgb: 0x6C6C70)
             case (false, true): UIColor(rgb: 0x48484A)

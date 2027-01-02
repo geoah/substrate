@@ -18,6 +18,9 @@ targets:
       - package: WorkoutsKit
         product: WorkoutsSync
       - package: SubstrateKit
+      # The two sides of an iPhone Duo's inner display (Sides).
+      - package: SubstrateKit
+        product: SubstrateUI
       # The session's Live Activity.
       - target: SubstrateWorkoutsWidgets
         embed: true
