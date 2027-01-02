@@ -41,6 +41,9 @@ struct ActionButtonStyle: ButtonStyle {
     }
 }
 
+/// As wide as a page reads well on an iPad.
+let pageWidth: CGFloat = 640
+
 extension View {
     /// The one main action on a screen, filled.
     func primaryAction() -> some View { buttonStyle(ActionButtonStyle(kind: .primary)) }
@@ -54,7 +57,7 @@ extension View {
     /// A page as wide as reads well on an iPad, on the grouped background
     /// edge to edge.
     func readableWidth() -> some View {
-        frame(maxWidth: 640)
+        frame(maxWidth: pageWidth)
             .frame(maxWidth: .infinity)
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
     }

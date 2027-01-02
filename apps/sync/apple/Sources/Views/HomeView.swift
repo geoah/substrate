@@ -1,75 +1,37 @@
 import SubstrateKit
+import SubstrateUI
 import SwiftUI
 
 /// The overview: what is happening now, one row per source with its state,
 /// and the way to the activity. Each source's details and settings are on its
 /// own page, and the account and the app's settings behind the gear. Above
 /// them, what the server says about Sync's access, where it says anything.
+/// An open iPhone Duo has the sources on a side of their own, off the fold.
 struct HomeView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.openURL) private var openURL
     @State private var reviewing = false
 
     var body: some View {
-        List {
-            if !model.homeIssues.isEmpty {
-                Section {
-                    AppStatusBanner(
-                        issues: model.homeIssues, appName: SyncManifest.appName, host: host,
-                        actions: AppStatusActions(
-                            review: { reviewing = true },
-                            signInAgain: { Task { await model.authorize() } },
-                            moveToAppAccess: { Task { await model.authorize() } },
-                            retry: { Task { await model.status.refresh(force: true) } },
-                            openFix: model.session.map { session in { path in ServerAddress.page(session.server, path: path).map { openURL($0) } } })
-                    )
-                    .disabled(model.authorizing)
-                }
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-            }
-            if let problem = model.authorizeError {
-                Section {
-                    ProblemBox(
-                        title: model.session?.isApp == true ? "The review didn't finish" : "Couldn't move to app access",
-                        message: problem)
-                }
-            }
-            if !model.unrevoked.isEmpty {
-                Section {
-                    UnrevokedNotices(appName: SyncManifest.appName, unrevoked: model.unrevoked)
-                }
-            }
-
-            Section {
-                StatusCard()
-            }
-
-            Section("Sources") {
-                ForEach(Source.allCases) { source in
-                    NavigationLink {
-                        SourceView(source: source)
-                    } label: {
-                        SourceRow(source: source)
+        GeometryReader { room in
+            let sides = Self.sides(room)
+            SidesLayout(sides: sides) {
+                List {
+                    notices
+                    Section {
+                        StatusCard()
                     }
-                    .accessibilityIdentifier("source.\(source.rawValue)")
+                    if sides == nil { sources }
+                    activity
                 }
-            }
-
-            Section {
-                NavigationLink {
-                    ActivityView()
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Label("Activity", systemImage: "list.bullet.rectangle")
-                        if let run = model.state.runs.first {
-                            Text("Last: \(run.source.title), \(run.finished.shortAgo)")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }
+                .frame(maxWidth: sides == nil ? pageWidth : .infinity)
+                .frame(maxWidth: .infinity)
+                if sides != nil {
+                    List { sources }
                 }
             }
         }
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
         .navigationTitle("Substrate Sync")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -91,6 +53,74 @@ struct HomeView: View {
                     Task { await model.authorize() }
                 },
                 onCancel: { reviewing = false })
+        }
+    }
+
+    /// A phone's only: an iPad keeps the one column, and so does a folded
+    /// phone on its side, whose halves are too narrow for a source and its badge.
+    private static func sides(_ room: GeometryProxy) -> Sides? {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return nil }
+        return Sides(room)?.roomy.flatMap { $0.areColumns ? $0 : nil }
+    }
+
+    @ViewBuilder
+    private var notices: some View {
+        if !model.homeIssues.isEmpty {
+            Section {
+                AppStatusBanner(
+                    issues: model.homeIssues, appName: SyncManifest.appName, host: host,
+                    actions: AppStatusActions(
+                        review: { reviewing = true },
+                        signInAgain: { Task { await model.authorize() } },
+                        moveToAppAccess: { Task { await model.authorize() } },
+                        retry: { Task { await model.status.refresh(force: true) } },
+                        openFix: model.session.map { session in { path in ServerAddress.page(session.server, path: path).map { openURL($0) } } })
+                )
+                .disabled(model.authorizing)
+            }
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+        }
+        if let problem = model.authorizeError {
+            Section {
+                ProblemBox(
+                    title: model.session?.isApp == true ? "The review didn't finish" : "Couldn't move to app access",
+                    message: problem)
+            }
+        }
+        if !model.unrevoked.isEmpty {
+            Section {
+                UnrevokedNotices(appName: SyncManifest.appName, unrevoked: model.unrevoked)
+            }
+        }
+    }
+
+    private var sources: some View {
+        Section("Sources") {
+            ForEach(Source.allCases) { source in
+                NavigationLink {
+                    SourceView(source: source)
+                } label: {
+                    SourceRow(source: source)
+                }
+                .accessibilityIdentifier("source.\(source.rawValue)")
+            }
+        }
+    }
+
+    private var activity: some View {
+        Section {
+            NavigationLink {
+                ActivityView()
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Activity", systemImage: "list.bullet.rectangle")
+                    if let run = model.state.runs.first {
+                        Text("Last: \(run.source.title), \(run.finished.shortAgo)")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
         }
     }
 
@@ -176,7 +206,7 @@ private struct StatusCard: View {
         if enabled.isEmpty {
             return Shown(
                 symbol: "power", color: .secondary, headline: "Nothing is turned on",
-                detail: "Open a source below and turn it on to start.")
+                detail: "Open a source and turn it on to start.")
         }
         let overviews = enabled.map { ($0, model.overview($0)) }
         func named(_ sources: [Source]) -> String { sources.map(\.title).formatted(.list(type: .and)) }
@@ -184,14 +214,14 @@ private struct StatusCard: View {
         if !failed.isEmpty {
             let errors = Set(failed.compactMap(\.1.error))
             let headline = failed.count == 1 ? "\(failed[0].0.title) didn't sync" : "\(failed.count) sources didn't sync"
-            let detail = errors.count == 1 ? errors.first! : "Open each one below to see what went wrong."
+            let detail = errors.count == 1 ? errors.first! : "Open each one to see what went wrong."
             return Shown(symbol: "exclamationmark.triangle.fill", color: .red, headline: headline, detail: detail)
         }
         let blocked = overviews.filter { $0.1.badge == "No access" }.map(\.0)
         if !blocked.isEmpty {
             return Shown(
                 symbol: "hand.raised.fill", color: .orange, headline: "\(named(blocked)) \(blocked.count == 1 ? "needs" : "need") access",
-                detail: "Open \(blocked.count == 1 ? "it" : "each") below to allow it, or turn \(blocked.count == 1 ? "it" : "them") off.")
+                detail: "Open \(blocked.count == 1 ? "it" : "each") to allow it, or turn \(blocked.count == 1 ? "it" : "them") off.")
         }
         if overviews.contains(where: { $0.1.badge == "Stopped" }) {
             return Shown(symbol: "stop.circle.fill", color: .orange, headline: "Sync stopped", detail: "Sync again to carry on where it left off.")
@@ -207,7 +237,7 @@ private struct StatusCard: View {
         if never.count == enabled.count {
             return Shown(
                 symbol: "arrow.triangle.2.circlepath", color: .secondary, headline: "Not synced yet",
-                detail: "Sync Now sends everything that is turned on below.")
+                detail: "Sync Now sends everything that is turned on.")
         }
         if !never.isEmpty {
             return Shown(
@@ -263,7 +293,7 @@ private struct SourceRow: View {
                     icon
                     VStack(alignment: .leading, spacing: 2) {
                         Text(source.title).font(.body.weight(.medium))
-                        subtitle.lineLimit(1)
+                        subtitle.lineLimit(3)
                     }
                     Spacer(minLength: 8)
                     StatusBadge(text: overview.badge, color: overview.tone.color)
