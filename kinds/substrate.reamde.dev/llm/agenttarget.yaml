@@ -42,7 +42,7 @@ data:
     environmentLabel:
       type: string
       writer: system
-      description: display name of the host or environment
+      description: display name of the machine or environment
     externalId:
       type: string
       required: true
@@ -54,7 +54,7 @@ data:
     workspaceRoot:
       type: string
       writer: system
-      description: filesystem path on the bridge host for display
+      description: filesystem path on the bridge machine for display
     defaultBranch:
       type: string
       writer: system

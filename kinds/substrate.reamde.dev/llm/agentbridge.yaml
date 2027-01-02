@@ -39,7 +39,7 @@ data:
         by the engine)
     externalHostId:
       type: string
-      description: harness-native host identifier, if any
+      description: harness-native machine identifier, if any
     enabled:
       type: bool
       required: true
