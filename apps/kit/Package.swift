@@ -139,7 +139,7 @@ let package = Package(
         // Resources: files an older build wrote, read back (Workouts' format 1
         // outbox).
         .testTarget(
-            name: "SubstrateKitTests", dependencies: ["SubstrateKit", "SubstrateLocal", "SubstrateScreens", "SubstrateTesting"],
+            name: "SubstrateKitTests", dependencies: ["SubstrateKit", "SubstrateLocal", "SubstrateScreens", "SubstrateTesting", "SubstrateUI"],
             resources: [.copy("Resources")]),
         // Resources: a cache folder as the build before the chat's core wrote
         // it, and the copies of the push wire's fixtures its tests read.
