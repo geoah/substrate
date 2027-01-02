@@ -8,8 +8,8 @@ data:
   authority: substrate.reamde.dev
   package: llm
   description: >-
-    One selectable repository, workspace or environment advertised by an
-    external agent bridge.
+    One selectable repository, workspace or environment advertised by an external
+    agent bridge.
   version: 1
   purpose: internal
   ids:

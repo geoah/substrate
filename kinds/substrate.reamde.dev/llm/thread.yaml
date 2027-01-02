@@ -410,13 +410,14 @@ data:
       type: reference
       kind: substrate.reamde.dev/llm/agentbridge
       writer: system
-      description: the external agent bridge that owns this thread, absent for
-        native loops
+      description: the external agent bridge that owns this thread, absent
+        for native loops
     target:
       type: reference
       kind: substrate.reamde.dev/llm/agenttarget
       writer: system
-      description: the external target (repo/workspace/env) this thread runs in
+      description: the external target (repo/workspace/env) this thread runs
+        in
     external:
       type: object
       writer: system

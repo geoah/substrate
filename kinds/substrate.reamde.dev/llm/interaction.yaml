@@ -159,8 +159,8 @@ data:
     externalRequestId:
       type: string
       writer: system
-      description: harness-native request id for correlating concurrent
-        questions on an external thread
+      description: harness-native request id for correlating concurrent questions
+        on an external thread
     deliveryState:
       type: enum
       writer: system
